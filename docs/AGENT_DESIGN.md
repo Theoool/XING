@@ -650,7 +650,9 @@ WITH claimed AS (
      WHERE status = 'READY'
        AND available_at <= now()
        AND (assigned_agent IS NULL OR assigned_agent = :agent)
-     ORDER BY priority DESC, available_at
+     ORDER BY priority * 60
+                + LEAST(EXTRACT(epoch FROM now() - available_at) / 60, 240) DESC,
+              available_at
      LIMIT 1
        FOR UPDATE SKIP LOCKED
 )
@@ -670,18 +672,36 @@ RETURNING t.*, t.lease_generation AS my_generation;
 
 `SKIP LOCKED` 让多 worker 天然不抢同一行；租约让 worker 崩溃后 90 秒自动可回收。二者组合不需要任何分布式锁。
 
+排序是「优先级 × 60 分钟 + 已等待分钟（上限 240）」而不是纯 `priority DESC`。
+`priority` 的默认值是 0，纯优先级等于 FIFO；而一旦真的用上优先级，
+低优先级任务又会被源源不断的高优先级任务饿死。按分钟折算让两者可比：
+优先级 1 ≈ 多等一小时，等待满 240 分钟后不再加权（否则躺三天的任务会永远压住新任务）。
+
 `RETURNING` 里的 `my_generation` 必须由 worker 保存下来，之后每次写入都要带它（§8.4）。**忘记保存 = fencing 全部失效**，而且不会报错，只是偶尔丢一次结果。
 
 ### 8.2 三个周期性动作
 
-实现上是**一个循环 + 时间戳节流**（`worker/main.py`），不是三个独立协程：三者都要写
-同一张 `tasks` 表，分开跑反而要处理互相等待，单循环更容易在测试里驱动。
+实现上是**一个运维协程 + 时间戳节流**（`worker/main.py`），与消费循环分开：
+这三个动作是全局维护，N 条消费泳道各跑一遍等于把同一批 SQL 放大 N 倍。
 
 1. **推进**（每 5 秒）：`UPDATE tasks SET status='READY' WHERE status='RETRYING' AND available_at <= now()`。
 2. **续租**（执行期间每 30 秒）：`UPDATE tasks SET lease_expires_at = now() + 90s WHERE id = :id AND locked_by = :worker_id AND lease_generation = :gen AND status = 'RUNNING'`。返回 0 行说明租约已被他人接管，**立即中止执行**，不再写任何业务数据。
 3. **回收**（每 30 秒）：`status='RUNNING' AND lease_expires_at < now()` 按重试额度分两条语句 —— 额度耗尽直接 `FAILED`，否则 `RETRYING` + `retry_count += 1`。两者都清空 `locked_by`/`locked_at`/`lease_expires_at`，并 `lease_generation = lease_generation + 1`。
 
 三条都是单条 UPDATE，不需要锁表，也不需要外部调度器。
+
+**失败处置按原因分三档**（`worker/failures.py`），不再是 `isinstance(NonRetryableError)` 二分：
+
+| 原因 | 去向 | 消耗重试额度 | 退避 |
+|---|---|---|---|
+| 确定性失败（预算、输入非法、step 耗尽） | `FAILED` | — | — |
+| 限流 429 / 5xx / 超时 | `RETRYING` | **否** | `10s × 2^(n-1)`，封顶 300s，×0.5~1 抖动 |
+| 其它未知异常 | `RETRYING` | 是 | 同上 |
+
+限流不消耗额度，是因为任务本身没有错 —— 429 三次就判 FAILED 会把「供应商抖动」
+记成「任务失败」。但宽限必须有上限（`TASK_TRANSIENT_GRACE`，默认 5，
+计数写在 `error.grace_attempts` 里）：供应商长期不可用时任务必须能落到 `FAILED`，
+而不是永远转圈。
 
 ### 8.3 收尾：fencing 的唯一执行点
 
@@ -745,9 +765,10 @@ SET xing:worker:<worker_id> '{"worker_id":...,"agent":...,"beat":...}' EX 30
 「排队 2 分 10 秒，没人领取」，这也修正了一个长期的语义错误 —— `READY` 从来不是
 「执行中」，它只是「等着被执行」。
 
-> 心跳解决的是**可见性**，不是吞吐。当前仍是单进程单任务串行：一条 expand 排在
-> 一条 deepen 后面就得等。要提吞吐得开并发池或按 agent 拆进程，那时
-> `worker_id` 天然是多值的，接口不需要改。
+> 心跳解决的是**可见性**，不是吞吐。吞吐由 `WORKER_CONCURRENCY`（默认 4）条
+> 消费泳道提供：一个进程内并发领取，一次 expand 等网络时不再空转。
+> 泳道共享同一个 `worker_id`（主机名:pid）—— 租约只关心「哪个进程」，
+> 代次负责区分同一进程内的先后，不需要把 worker_id 做成多值。
 
 ---
 

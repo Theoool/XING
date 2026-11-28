@@ -200,8 +200,14 @@ async def _create(task: TaskContext, payload: TaskCreate, max_cost: Decimal) -> 
 
     预算放在 ``input`` 而不是新列：它是「这次执行的参数」，与 goal、brief 同类；
     加列会让 ``tasks`` 多一个只被一种任务类型使用的字段。
+
+    **优先级透传**：子任务继承父任务的 ``priority``。不透传的话，用户把一个
+    目标标成「急」，只有 plan 这一步排在前面，真正耗时的 research / write
+    仍然是 0 —— 优先级就只是装饰。放在这里而不是逐个 ``TaskCreate`` 写，
+    是为了以后加第四步时不会漏。
     """
     payload.input.setdefault("max_cost", str(max_cost))
+    payload.priority = task.priority
     async with WorkerSession() as session:
         created = await create_task(session, workspace_id=task.workspace_id, payload=payload)
     return created.id

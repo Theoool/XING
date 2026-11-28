@@ -30,12 +30,19 @@ from xing.models.decision import (
     TraceType,
 )
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
 from xing.models.metrics import AgeBucket, Feedback, FeedbackType, PerformanceSnapshot
 from xing.models.production import (
     Production,
     ProductionStatus,
     Publication,
     PublicationStatus,
+)
+from xing.models.profile import (
+    IpContentPillar,
+    IpProfile,
+    IpProfileVersion,
+    PillarStatus,
 )
 from xing.models.runtime import (
     AgentRun,
@@ -70,10 +77,17 @@ __all__ = [
     "ExternalEvent",
     "Feedback",
     "FeedbackType",
+    "IpContentPillar",
+    "IpProfile",
+    "IpProfileVersion",
+    "KnowledgeAsset",
+    "KnowledgeChunk",
+    "KnowledgeItem",
     "LlmCall",
     "LlmCallStatus",
     "LlmPurpose",
     "PerformanceSnapshot",
+    "PillarStatus",
     "Production",
     "ProductionStatus",
     "Publication",

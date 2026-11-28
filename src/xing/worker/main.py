@@ -1,23 +1,29 @@
 """worker 进程入口。
 
-一个循环干三件事，按间隔节流：
+结构与之前不同：**一个运维协程 + N 个消费协程**。
 
-    每轮      领取一个任务并执行（队列空则退避 POLL_INTERVAL）
-    每 5 秒   把退避到期的 RETRYING 转成 READY
-    每 30 秒  回收租约过期的 RUNNING
-    每 120 秒 对账僵尸 run（任务已终态或超时，却还停在 RUNNING）
+    消费 × N   各自循环：领取一个任务并执行（队列空则退避 POLL_INTERVAL）
+    运维 × 1   每 5 秒把退避到期的 RETRYING 转成 READY；
+               每 30 秒回收租约过期的 RUNNING；
+               每 120 秒对账僵尸 run（任务已终态或超时，却还停在 RUNNING）
+    心跳 × 1   每 5 秒往 Redis 写一次心跳
 
-另外有一个独立协程每 5 秒往 Redis 写一次心跳（见 ``_heartbeat``）：
-队列是拉模型，没有心跳就没人知道 worker 是死了还是在忙。
+为什么拆成 N 个消费协程：一个 LLM 应用 90% 的时间在等网络（一次 expand 30~40 秒）。
+串行消费时，这段时间进程完全空转，吞吐被绑死在「进程数 × 1」上。
+``claim_one`` 已经是 ``FOR UPDATE SKIP LOCKED``，多协程并发领取天然安全 ——
+不需要额外的锁，也不需要「哪个协程领哪个任务」的调度器。
 
-不做成独立协程，是因为它们都要写同一张 tasks 表，
-分开跑反而要处理互相等待；一个循环里按时间戳节流更简单，也更容易在测试里驱动。
+为什么运维不在消费循环里：N 个消费者各跑一遍 promote / reclaim / reap，
+等于把同一张表的维护 SQL 放大 N 倍，而且它们互相之间没有协调。
+运维是全局动作，只该有一个执行者。
+
+心跳为什么独立：主循环被任务占住时（跑一趟重试更久），心跳仍要按时写，
+否则界面会报「worker 不在」而实际上它正在干活。
 
 用法：
     python -m xing.worker.main                # 消费所有类型
     python -m xing.worker.main --agent writer # 只消费 assigned_agent 为空或 writer 的任务
-
-Phase 1a 只有 echo handler，见 worker/handlers.py。
+    python -m xing.worker.main --concurrency 8
 """
 
 import argparse
@@ -42,12 +48,13 @@ POLL_INTERVAL = 1.0
 PROMOTE_INTERVAL = 5.0
 RECLAIM_INTERVAL = 30.0
 REAP_INTERVAL = 120.0
+MAINTENANCE_TICK = 1.0
 
 
 async def _heartbeat(worker_id: str, agent: str | None, stop: asyncio.Event) -> None:
     """独立协程发心跳。
 
-    不能跟着主循环写：主循环跑一个 expand 会占住 30~40 秒，跑一趟重试更久，
+    不能跟着消费循环写：一次 expand 会占住 30~40 秒，跑一趟重试更久，
     心跳跟着它就会在「正在干活」的时候过期，界面反而报 worker 不在。
     Redis 挂了只记一条日志，不退出 —— 队列能不能消费不取决于心跳。
     """
@@ -59,78 +66,118 @@ async def _heartbeat(worker_id: str, agent: str | None, stop: asyncio.Event) -> 
         await asyncio.sleep(heartbeat.INTERVAL)
 
 
+async def _maintenance(stop: asyncio.Event) -> None:
+    """全局维护：推进重试、回收租约、对账僵尸 run。只有一个实例在跑。"""
+    last_promote = 0.0
+    last_reclaim = 0.0
+    last_reap = 0.0
+
+    while not stop.is_set():
+        now = time.monotonic()
+
+        if now - last_promote >= PROMOTE_INTERVAL:
+            last_promote = now
+            async with WorkerSession() as session:
+                promoted = await queue.promote_retrying(session)
+            if promoted:
+                log.info("worker.promoted", count=promoted)
+
+        if now - last_reclaim >= RECLAIM_INTERVAL:
+            last_reclaim = now
+            async with WorkerSession() as session:
+                retrying, failed = await queue.reclaim_expired(session)
+            if retrying or failed:
+                log.warning("worker.reclaimed", to_retry=retrying, to_failed=failed)
+
+        if now - last_reap >= REAP_INTERVAL:
+            last_reap = now
+            async with WorkerSession() as session:
+                reaped = await reaper.reap_stale_runs(session)
+            if reaped:
+                # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
+                log.warning("worker.reaped_orphan_runs", count=reaped)
+
+        await asyncio.sleep(MAINTENANCE_TICK)
+
+
+async def _consume(
+    *,
+    lane: int,
+    worker_id: str,
+    agent: str | None,
+    stop: asyncio.Event,
+    poll_interval: float,
+) -> None:
+    """一条消费泳道：领一个、跑完、再领。队列空时退避。"""
+    idle = 0
+    while not stop.is_set():
+        try:
+            outcome = await runner.claim_and_run(worker_id=worker_id, agent=agent)
+        except Exception:
+            # 单次执行失败不能让整条泳道退出：队列里还有别人的任务。
+            log.exception("worker.tick_failed", lane=lane)
+            outcome = None
+
+        if outcome is None:
+            idle += 1
+            # 空闲退避，上限 5 秒。不用固定 1 秒轮询，是为了让空队列时数据库安静。
+            await asyncio.sleep(min(poll_interval * min(idle, 5), 5.0))
+        else:
+            idle = 0
+
+
 async def serve(
     *,
     agent: str | None,
     stop: asyncio.Event,
     poll_interval: float = POLL_INTERVAL,
+    concurrency: int | None = None,
 ) -> None:
     worker_id = runner.make_worker_id()
+    lanes = max(1, concurrency if concurrency is not None else settings.worker_concurrency)
+
     log.info(
         "worker.started",
         worker_id=worker_id,
         agent=agent,
+        lanes=lanes,
         handlers=registered_types(),
         env=settings.app_env,
     )
 
-    last_promote = 0.0
-    last_reclaim = 0.0
-    last_reap = 0.0
-    idle = 0
-
-    # 心跳与主循环并发：主循环被任务占住时，心跳仍要按时写。
     hb = asyncio.create_task(_heartbeat(worker_id, agent, stop))
+    maintenance = asyncio.create_task(_maintenance(stop))
+    consumers = [
+        asyncio.create_task(
+            _consume(
+                lane=index,
+                worker_id=worker_id,
+                agent=agent,
+                stop=stop,
+                poll_interval=poll_interval,
+            )
+        )
+        for index in range(lanes)
+    ]
 
     try:
-        while not stop.is_set():
-            now = time.monotonic()
-
-            if now - last_promote >= PROMOTE_INTERVAL:
-                last_promote = now
-                async with WorkerSession() as session:
-                    promoted = await queue.promote_retrying(session)
-                if promoted:
-                    log.info("worker.promoted", count=promoted)
-
-            if now - last_reclaim >= RECLAIM_INTERVAL:
-                last_reclaim = now
-                async with WorkerSession() as session:
-                    retrying, failed = await queue.reclaim_expired(session)
-                if retrying or failed:
-                    log.warning("worker.reclaimed", to_retry=retrying, to_failed=failed)
-
-            if now - last_reap >= REAP_INTERVAL:
-                last_reap = now
-                async with WorkerSession() as session:
-                    reaped = await reaper.reap_stale_runs(session)
-                if reaped:
-                    # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
-                    log.warning("worker.reaped_orphan_runs", count=reaped)
-
-            try:
-                outcome = await runner.claim_and_run(worker_id=worker_id, agent=agent)
-            except Exception:
-                # 单次执行失败不能让整个 worker 退出：队列里还有别人的任务
-                log.exception("worker.tick_failed")
-                outcome = None
-
-            if outcome is None:
-                idle += 1
-                # 空闲退避，上限 5 秒。不用固定 1 秒轮询，是为了让空队列时数据库安静。
-                await asyncio.sleep(min(poll_interval * min(idle, 5), 5.0))
-            else:
-                idle = 0
+        await stop.wait()
     finally:
+        # 停止信号之后：先给在跑的任务 ``worker_shutdown_grace`` 秒收尾，
+        # 再取消。直接 cancel 会把任务留在 RUNNING，要等租约过期才被回收 ——
+        # 那段时间队列看起来是「有人在跑」，实际上没人。
+        _, still_running = await asyncio.wait(consumers, timeout=settings.worker_shutdown_grace)
+        for task in still_running:
+            task.cancel()
+        maintenance.cancel()
         hb.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await hb
+        await asyncio.gather(*consumers, maintenance, hb, return_exceptions=True)
         await heartbeat.retire(worker_id)
 
     log.info("worker.stopped", worker_id=worker_id)
 
 
-async def _main(agent: str | None) -> None:
+async def _main(agent: str | None, concurrency: int | None) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -139,7 +186,7 @@ async def _main(agent: str | None) -> None:
             loop.add_signal_handler(sig, stop.set)
 
     try:
-        await serve(agent=agent, stop=stop)
+        await serve(agent=agent, stop=stop, concurrency=concurrency)
     finally:
         await dispose()
         await close_redis()
@@ -152,10 +199,16 @@ def main() -> None:
         default=None,
         help="只消费该 Agent 的任务（assigned_agent 为该值或为空）",
     )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=None,
+        help="并发消费的泳道数（默认取 WORKER_CONCURRENCY，4）",
+    )
     args = parser.parse_args()
 
     setup_logging()
-    asyncio.run(_main(args.agent))
+    asyncio.run(_main(args.agent, args.concurrency))
 
 
 if __name__ == "__main__":

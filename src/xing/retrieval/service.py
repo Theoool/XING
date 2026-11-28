@@ -1,0 +1,264 @@
+"""混合检索：向量臂 + 全文臂，一条 SQL 里融合。
+
+## 为什么是一条 SQL 而不是两次查询再在 Python 里加
+
+40+40 条候选搬进 Python 要两轮往返、两次结果序列化，然后再写一个和 SQL 等价的
+融合循环 —— 同一个算法有两个实现，改一处忘另一处就是静默的排序错误。放进一条
+语句后，「取候选」和「算名次」在同一个快照上发生，不存在「向量臂查完了、全文臂
+查的时候数据变了」这种中间态。
+
+``fusion.py`` 里那份 Python 实现仍然保留，它的用途是对拍（见那个模块的注释）。
+
+## 两个必须显式设置的 HNSW 参数
+
+``hnsw.ef_search = 40`` 是 pgvector 的默认值，而我们的候选池就是 40。两者相等
+意味着「HNSW 只找到 40 个，我们全要」—— 一旦加上 ``WHERE workspace_id = ...``
+（还有 kinds 过滤），PG 会走 post-filter：先在全局图里取 40 个近邻，再筛掉不属于
+本租户的，返回条数随租户数据占比塌陷，极端情况返回 0 条且不报错。
+
+所以这里做两件事：
+
+- ``ef_search`` 抬到 100：候选集要显著大于「我们要的 40 条」，过滤才有余量。
+- ``iterative_scan = relaxed_order``：0.8.0+ 才有的能力 —— 命中不足时在图上继续
+  迭代，直到凑够 LIMIT 或扫完。``relaxed_order`` 不保证全局最优的 k 条，但保证
+  「有这么多就返回这么多」。对 RRF 来说，名次的小幅偏差远好过某一路整段缺失。
+
+两条都是 ``SET LOCAL``：生命周期是本事务，连接还池时不会把参数带给下一个人。
+第二个参数做了存在性探测 —— 低版本的 pgvector 上没有这个 GUC，直接 SET 会让
+事务进入 aborted 状态，后面所有查询一起失败。
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import structlog
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.agents.provider import get_embedder
+from xing.core.config import settings
+from xing.core.errors import ApiError
+from xing.knowledge.tokenize import to_tsquery
+from xing.retrieval.fusion import BOTH, FTS, RRF_K, VEC, HitPath
+from xing.schemas.knowledge import SearchHit
+
+log = structlog.get_logger(__name__)
+
+#: 每一臂取多少候选。等于最终 k 的若干倍：RRF 的价值在于「另一路排得靠前的
+#: 也能进最终榜单」，候选池太小就退化成了两个独立榜单的交集。
+POOL = 40
+
+#: HNSW 的检索宽度。必须显著大于 POOL —— 见模块注释。
+EF_SEARCH = 100
+
+#: 默认返回条数。8 条大约是一屏，也正好是「够一次写作参考」的量。
+DEFAULT_K = 8
+
+_SQL = text(
+    """
+    WITH vec_cand AS MATERIALIZED (
+        SELECT id, embedding <=> CAST(:vec AS vector) AS dist
+          FROM knowledge_chunks
+         WHERE workspace_id = CAST(:ws AS uuid)
+           AND (
+                :kinds_csv = ''
+                OR item_id IN (
+                    SELECT i.id FROM knowledge_items i
+                     WHERE i.workspace_id = CAST(:ws AS uuid)
+                       AND i.kind = ANY(string_to_array(:kinds_csv, ','))
+                )
+           )
+         ORDER BY dist, id
+         LIMIT :pool
+    ),
+    fts_cand AS MATERIALIZED (
+        SELECT id, ts_rank_cd(tsv, q) AS rk
+          FROM knowledge_chunks, to_tsquery('simple', CAST(:tsq AS text)) AS q
+         WHERE workspace_id = CAST(:ws AS uuid)
+           AND tsv @@ q
+           AND (
+                :kinds_csv = ''
+                OR item_id IN (
+                    SELECT i.id FROM knowledge_items i
+                     WHERE i.workspace_id = CAST(:ws AS uuid)
+                       AND i.kind = ANY(string_to_array(:kinds_csv, ','))
+                )
+           )
+         ORDER BY rk DESC, id
+         LIMIT :pool
+    ),
+    ranked AS (
+        SELECT id,
+               1.0 / (:rrf_k + row_number() OVER (ORDER BY dist, id)) AS s,
+               'VEC' AS src
+          FROM vec_cand
+        UNION ALL
+        SELECT id,
+               1.0 / (:rrf_k + row_number() OVER (ORDER BY rk DESC, id)) AS s,
+               'FTS' AS src
+          FROM fts_cand
+    ),
+    merged AS (
+        SELECT id,
+               SUM(s) AS score,
+               bool_or(src = 'VEC') AS in_vec,
+               bool_or(src = 'FTS') AS in_fts
+          FROM ranked
+         GROUP BY id
+    )
+    SELECT m.id AS chunk_id, m.score, m.in_vec, m.in_fts,
+           c.content, c.seq, c.item_id, c.asset_id, c.token_count,
+           i.kind AS item_kind, i.title AS item_title, a.filename
+      FROM merged m
+      JOIN knowledge_chunks c ON c.id = m.id
+      JOIN knowledge_items i ON i.id = c.item_id
+      JOIN knowledge_assets a ON a.id = c.asset_id
+     WHERE m.score >= :min_score
+     ORDER BY m.score DESC, m.id
+     LIMIT :k
+    """
+)
+
+
+async def embed_query(query: str) -> list[float]:
+    """把查询串向量化。
+
+    **不记账。** ``runtime.embed_texts`` 要求一个 ``run_id``，而 ``agent_runs``
+    的语义是「一次 agent 执行」—— 有 task、有 attempt、可重试。一次 HTTP 搜索
+    三样都没有，给它建一条 run 会把这本账变成「请求日志」，真正需要审计的执行
+    反而被淹没。代价是这笔花费不进 ``llm_calls``：一次查询约 20 token，
+    比写那一行的成本还低，token 数记在日志里足以回答「检索花了多少」。
+    """
+    provider = get_embedder()
+    response = await provider.embed(
+        model=settings.embedding_model,
+        texts=[query],
+        dimensions=settings.embedding_dim,
+    )
+    if len(response.vectors) != 1:
+        raise ApiError(500, "EMBEDDING_FAILED", f"向量化返回了 {len(response.vectors)} 条")
+    vector = response.vectors[0]
+    if len(vector) != settings.embedding_dim:
+        # 配置写 1024、库里列也是 1024，但模型实际吐出别的维度 —— 说明
+        # EMBEDDING_MODEL 换过而库没重建。让它在这里停下，而不是让 PG 报
+        # 「expected 1024 dimensions, got 768」，那个错指向的是 SQL 而不是配置。
+        raise ApiError(
+            500,
+            "EMBEDDING_DIM_MISMATCH",
+            f"模型返回 {len(vector)} 维，但库中列与配置都是 {settings.embedding_dim} 维",
+        )
+    log.info(
+        "retrieval.query_embedded",
+        model=settings.embedding_model,
+        tokens=response.input_tokens,
+        chars=len(query),
+    )
+    return vector
+
+
+async def search(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    query: str,
+    k: int = DEFAULT_K,
+    kinds: list[str] | None = None,
+    min_score: float | None = None,
+) -> list[SearchHit]:
+    """自然语言查询 → 命中的切片，按融合分数降序。"""
+    vector = await embed_query(query)
+    return await search_by_vector(
+        session,
+        workspace_id=workspace_id,
+        query=query,
+        vector=vector,
+        k=k,
+        kinds=kinds,
+        min_score=min_score,
+    )
+
+
+async def search_by_vector(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    query: str,
+    vector: list[float],
+    k: int = DEFAULT_K,
+    kinds: list[str] | None = None,
+    min_score: float | None = None,
+) -> list[SearchHit]:
+    """已有查询向量时的检索。单独一层是为了能绕过 embedding 测融合逻辑。
+
+    测试里要断言「纯语义命中」「纯关键词命中」「两者都命中」三种 ``hit_path``，
+    而 stub provider 给出的向量是文本哈希，没有语义 —— 靠它构造这三种情形等于
+    靠运气。把「向量化」和「检索」拆开，测试就能直接喂一个受控的向量。
+    """
+    if not query.strip():
+        return []
+
+    await _set_planner_hints(session)
+
+    rows = (
+        await session.execute(
+            _SQL,
+            {
+                # pgvector 接受 ``[1,2,3]`` 文本形式；用 repr 保证浮点是 round-trip
+                # 精确的（9 位有效数字的格式化会悄悄丢精度）。
+                "vec": "[" + ",".join(map(str, vector)) + "]",
+                "ws": str(workspace_id),
+                "tsq": to_tsquery(query),
+                "kinds_csv": ",".join(kinds) if kinds else "",
+                "pool": POOL,
+                "rrf_k": RRF_K,
+                "min_score": min_score if min_score is not None else 0.0,
+                "k": k,
+            },
+        )
+    ).all()
+
+    hits = [
+        SearchHit(
+            chunk_id=row.chunk_id,
+            score=float(row.score),
+            hit_path=_hit_path(row.in_vec, row.in_fts),
+            content=row.content,
+            seq=row.seq,
+            token_count=row.token_count,
+            item_id=row.item_id,
+            item_kind=row.item_kind,
+            item_title=row.item_title,
+            asset_id=row.asset_id,
+            filename=row.filename,
+        )
+        for row in rows
+    ]
+    log.info(
+        "retrieval.search",
+        workspace_id=str(workspace_id),
+        query_chars=len(query),
+        hits=len(hits),
+        vec_hits=sum(1 for hit in hits if hit.hit_path != FTS),
+        fts_hits=sum(1 for hit in hits if hit.hit_path != VEC),
+    )
+    return hits
+
+
+def _hit_path(in_vec: bool, in_fts: bool) -> HitPath:
+    """命中路径是结果的一部分：调不调得准，用户得能看见。"""
+    if in_vec and in_fts:
+        return BOTH
+    return VEC if in_vec else FTS
+
+
+async def _set_planner_hints(session: AsyncSession) -> None:
+    """设置 HNSW 的检索宽度与迭代扫描。见模块注释。"""
+    # SET 不支持绑定参数（PG 的 SET 不是普通语句），值是模块常量，不来自输入。
+    await session.execute(text(f"SET LOCAL hnsw.ef_search = {EF_SEARCH}"))
+    supported = await session.scalar(text("SELECT current_setting('hnsw.iterative_scan', true)"))
+    if supported is not None:
+        await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+
+
+__all__ = ["DEFAULT_K", "EF_SEARCH", "POOL", "embed_query", "search", "search_by_vector"]

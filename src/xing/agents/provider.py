@@ -16,9 +16,10 @@
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 from xing.core.config import settings
@@ -58,6 +59,35 @@ class LlmProvider(Protocol):
         temperature: float | None = None,
         json_object: bool = False,
     ) -> LlmResponse: ...
+
+
+@dataclass(frozen=True, slots=True)
+class EmbedResponse:
+    """一次批量向量化的结果。
+
+    ``vectors`` 按输入顺序一一对应 —— 顺序是**唯一**能把向量和文本对上的信息，
+    供应商不会回传 id。数量对不上就是实现错了，必须由调用方校验（见
+    ``runtime.embed_texts``），而不是先写库再发现。
+    """
+
+    vectors: list[list[float]]
+    input_tokens: int
+    model: str
+    request: dict[str, Any] = field(default_factory=dict)
+    response: dict[str, Any] = field(default_factory=dict)
+
+
+class EmbeddingProvider(Protocol):
+    """向量化能力。
+
+    与 :class:`LlmProvider` **分成两个 Protocol**，不合成一个：向量化不产文本、
+    不参与回放，也不走「用途 → 档位 → 模型」的路由。合成一个只会让 stub 与
+    每个未来的 provider 都被迫实现一个「不做也不影响」的方法。
+    """
+
+    name: str
+
+    async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse: ...
 
 
 def fill(shape: Any) -> Any:
@@ -122,6 +152,17 @@ class StubProvider:
             response={"text": body, "finish_reason": "stop", "stub": True},
         )
 
+    async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
+        """确定性伪向量。token 数按字符数算 —— 与 chat 的 stub 同一口径：
+        字符数是 token 数的上界，所以预留额仍然是上界。"""
+        return EmbedResponse(
+            vectors=[_pseudo_vector(text, dimensions) for text in texts],
+            input_tokens=sum(len(text) for text in texts),
+            model=model,
+            request={"count": len(texts), "dimensions": dimensions, "stub": True},
+            response={"count": len(texts), "dimensions": dimensions, "stub": True},
+        )
+
 
 def _pseudo_text(seed: int, length: int) -> str:
     """由 seed 决定的伪文本。不追求可读，只追求确定且长度可控。"""
@@ -132,6 +173,35 @@ def _pseudo_text(seed: int, length: int) -> str:
     start = seed % len(pool)
     rotated = pool[start:] + pool[:start]
     return (rotated * (length // len(rotated) + 1))[:length]
+
+
+def _pseudo_vector(text: str, dimensions: int) -> list[float]:
+    """由文本哈希决定的伪向量：确定性、单位长度、非零。
+
+    三条都是必须的：
+
+    - **确定性**：同一个文件重跑解析必须得到同一批向量，否则「重跑会不会改变
+      检索结果」永远说不清，测试也没法复现。
+    - **非零**：pgvector 的余弦距离对零向量无定义（返回 NaN），排序会静默错乱。
+      这里先归一化，距离天然落在 [0, 2]。
+    - **无语义**：测试不该依赖「这两个词意思接近」。真需要语义的断言（RRF 命中
+      路径）自己造向量，比指望一个 stub 假装懂中文可靠。
+    """
+    values: list[float] = []
+    counter = 0
+    while len(values) < dimensions:
+        # sha512 = 64 字节 = 32 个 16 位切片，一次哈希填 32 维；
+        # 用 sha256 只有一半。这里只是个桩，但十几次和二十几次哈希的差别
+        # 会出现在每个用大文档跑集成测试的用例里。
+        block = hashlib.sha512(f"{counter}\x00{text}".encode()).digest()
+        for index in range(0, 64, 2):
+            if len(values) >= dimensions:
+                break
+            # 每个 16 位切片映射到 [-1, 1)
+            values.append(int.from_bytes(block[index : index + 2], "big") / 32767.5 - 1.0)
+        counter += 1
+    norm = math.sqrt(sum(value * value for value in values)) or 1.0
+    return [value / norm for value in values]
 
 
 class OpenAIProvider:
@@ -213,6 +283,51 @@ class OpenAIProvider:
             response={"text": text, "finish_reason": choice.finish_reason},
         )
 
+    async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
+        """批量向量化。直连 SDK 而不是 ``langchain_openai.OpenAIEmbeddings``。
+
+        理由只有一条：**我们要 usage**。LangChain 的封装只回向量，把
+        ``prompt_tokens`` 丢掉；而「预留是花费上界」这条不变量的结算依据正是
+        usage。为了省十行代码而丢掉记账依据，等于让成本明细对不上账。
+
+        ``dimensions`` 是 DashScope text-embedding-v3 的可选参数（1024/768/512）。
+        我们显式传它，是为了让「写死在列类型里的 1024」与请求参数一致 ——
+        不传时默认值恰好也是 1024，但那是供应商的默认，不是我们的契约。
+        兼容网关未必认这个字段，400 时退一步重发，长度仍由调用方校验。
+        """
+        payload: dict[str, Any] = {
+            "model": model,
+            "input": texts,
+            "encoding_format": "float",
+            "dimensions": dimensions,
+        }
+        try:
+            resp = await self._client.embeddings.create(**payload)
+        except Exception as exc:
+            message = str(exc).lower()
+            if "dimensions" not in message and "encoding_format" not in message:
+                raise
+            payload.pop("dimensions", None)
+            payload.pop("encoding_format", None)
+            resp = await self._client.embeddings.create(**payload)
+
+        usage = resp.usage
+        if usage is None:
+            raise RuntimeError("provider 未返回 usage，无法记账 —— 拒绝在无成本信息的调用上继续")
+        # 顺序是唯一能把向量与文本对上的信息。API 保证按 index 返回，
+        # 但兼容实现不一定；显式排序比相信「它应该有序」便宜。
+        ordered = sorted(resp.data, key=lambda item: item.index)
+        return EmbedResponse(
+            vectors=[list(item.embedding) for item in ordered],
+            input_tokens=usage.prompt_tokens,
+            model=model,
+            request={"count": len(texts), "dimensions": dimensions, "model": model},
+            response={
+                "count": len(ordered),
+                "dimensions": len(ordered[0].embedding) if ordered else 0,
+            },
+        )
+
 
 @lru_cache(maxsize=1)
 def get_provider() -> LlmProvider:
@@ -226,3 +341,17 @@ def get_provider() -> LlmProvider:
             enable_thinking=settings.llm_enable_thinking,
         )
     return StubProvider()
+
+
+@lru_cache(maxsize=1)
+def get_embedder() -> EmbeddingProvider:
+    """向量化用的 provider。
+
+    与 chat **共用同一个实例**（``get_provider`` 有缓存，这里不会再建一个客户端）：
+    同一网关、同一 key、同一份超时设置。分成两个客户端只会多一套连接池与
+    一套需要同步的配置，换不来任何隔离 —— 它们本来就是同一个服务。
+    """
+    provider = get_provider()
+    if not hasattr(provider, "embed"):
+        raise RuntimeError(f"provider {provider.name!r} 不支持向量化")
+    return cast(EmbeddingProvider, provider)

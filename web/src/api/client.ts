@@ -76,6 +76,8 @@ export const http = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: Body) =>
     request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
+  /** 204 在这里返回 undefined，调用方按 `void` 用。 */
+  delete: <T = void>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
 
 export function errorMessage(error: unknown): string {

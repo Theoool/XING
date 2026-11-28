@@ -46,6 +46,40 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
 
+    # ---------------- 对象存储 ----------------
+    #
+    # endpoint 不带协议前缀（minio-py 要的是 "host:port"）：容器内是
+    # minio:9000，本机直跑是 localhost:9000。写成 URL 会让 minio-py 在
+    # 解析时把 http:// 当成 host 的一部分。
+    s3_endpoint: str = "localhost:9000"
+    #: 预签名 URL 里的对外地址。空 = 与 ``s3_endpoint`` 相同。
+    #:
+    #: 必须是独立配置，不能生成后再把 host 换掉：S3 SigV4 的签名**包含 Host**，
+    #: 改了 host 签名立刻失效。正确做法是用对外地址建第二个客户端专门签 URL。
+    #: 容器里 API 走 minio:9000 读写，浏览器拿到的却是 localhost:9000/公网域名。
+    s3_public_endpoint: str = ""
+    s3_access_key: str = "xing_minio"
+    s3_secret_key: str = "xing_minio_dev_pwd"
+    s3_bucket: str = "xing"
+    s3_region: str = "us-east-1"
+    #: 生产必须为 True。这里默认 False 只服务于本地 MinIO。
+    s3_secure: bool = False
+    #: 预签名有效期（秒）。15 分钟够传 20MB，太长等于发一把长期钥匙。
+    s3_presign_ttl: int = 900
+
+    # ---------------- Embedding ----------------
+    #
+    # 与 chat 同源（同一网关、同一 key）是刻意的：少一套 key、少一套故障域，
+    # 也少一个「为什么这两段文字的向量不同源」的解释。
+    embedding_model: str = "text-embedding-v3"
+    #: **写死在迁移与 HNSW 索引里**。改这一行要重算全量向量并重建索引，
+    #: 不是改个配置就生效的事。
+    embedding_dim: int = 1024
+    #: 单次请求最多几条文本 —— 这是**模型的硬限制**，不是调优参数。
+    #: text-embedding-v3 / v4 是 10 行，v1 / v2 是 25 行。发多了直接 400，
+    #: 而且报错只写「超出最大行数」，看不出该改成几。
+    embedding_batch: int = 10
+
     # 逗号分隔，例如 "http://localhost:3000,http://localhost:5173"
     cors_origins: str = "*"
 
@@ -56,7 +90,33 @@ class Settings(BaseSettings):
     # 默认 stub 的理由：没有 key 也要能把「预算 → 调用 → 记账 → 回放」跑通，
     # 否则整条 Agent 链路在本地无法验证。
     llm_provider: str = "stub"
+    #: 不分档时的默认模型，也是 ``llm_model_smart`` / ``llm_model_fast`` 的兜底。
     llm_model: str = "stub-1"
+    #: 需要判断力的调用（规划、写作、修复）用这个。
+    #: 留空 = 跟随 ``llm_model``；**故意不写死一个具体模型**：
+    #: 换模型要同时确认价格表，否则预留额会算错，而算错是静默的。
+    llm_model_smart: str = ""
+    #: 机械性调用（打分、自检、工具选择）用这个。
+    #: 留空 = 跟随 smart。两条都留空时行为与改造前完全一致 —— 单个模型。
+    llm_model_fast: str = ""
+
+    # ---------------- 调度 ----------------
+    #
+    # 一个 worker 进程内并发消费几个任务。LLM 应用 90% 的时间在等网络，
+    # 串行等于把并发度绑死在进程数上。``claim_one`` 用 SKIP LOCKED，
+    # 多协程并发领取不会抢到同一行。
+    #
+    # 每条泳道在整个任务执行期间占一条连接（handler 要自己的 session），
+    # 所以别设到超过 worker 连接池的容量（worker 的 pool_size + max_overflow）。
+    worker_concurrency: int = 4
+    #: 收到停止信号后等在跑的任务收尾的秒数，超时才取消。
+    worker_shutdown_grace: float = 30.0
+    #: 失败退避：base * 2^(n-1)，上限 cap，再乘 0.5~1.0 的抖动。
+    task_retry_base_seconds: float = 10.0
+    task_retry_max_seconds: float = 300.0
+    #: 限流 / 5xx / 超时不消耗重试额度，但也不能无限宽限 ——
+    #: 供应商长期 429 时要让任务落到 FAILED，而不是永远转圈。
+    task_transient_grace: int = 5
 
     # 思考型模型（qwen3 系等）的思维链计入 completion_tokens，既花钱又占
     # max_output_tokens —— 给 800 上限时正文会被思考挤到截断。

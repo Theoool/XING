@@ -1139,6 +1139,7 @@ async def _enqueue_opinion_check(task: TaskContext) -> UUID | None:
                 task_type="check_opinion",
                 input={"seed_task_id": str(task.id)},
                 assigned_agent="opinion",
+                priority=task.priority,
                 dedup_key=f"{task.id}:opinion",
             ),
         )

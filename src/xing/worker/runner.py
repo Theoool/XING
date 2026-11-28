@@ -5,8 +5,10 @@
 1. **只有持有效租约代次的 worker 能改状态**。收尾一律走 :func:`queue.finalize`，
    它把 ``lease_generation`` 写进 WHERE；0 行影响意味着「结果作废」，
    不是错误。
-2. **失败分两种**。有重试额度 → ``RETRYING`` + 退避；耗尽 → ``FAILED``。
-   两种都必须清空租约，否则任务永远显示「有人在跑」。
+2. **失败按原因处置，不是二分**。确定性失败 → ``FAILED``；限流 / 5xx 这类
+   环境问题 → ``RETRYING`` 但**不消耗重试额度**（受宽限次数约束）；
+   其它 → 消耗一次额度后退避重试，耗尽才 ``FAILED``。见 :mod:`xing.worker.failures`。
+   两条路都必须清空租约，否则任务永远显示「有人在跑」。
 3. **状态由 worker 写，Agent 不写**。handler 负责业务数据（contents 等），
    任务状态只在这里改。
 4. **handler 不碰 Task 对象**。它拿到的是 :class:`TaskContext`（值对象），
@@ -25,9 +27,9 @@ from uuid import UUID
 
 import structlog
 
-from xing.core.errors import NonRetryableError
+from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
-from xing.worker import queue
+from xing.worker import failures, queue
 from xing.worker.context import TaskContext
 from xing.worker.db import WorkerSession
 from xing.worker.handlers import get_handler
@@ -189,20 +191,72 @@ async def run_task(
 async def _record_failure(
     task_id: UUID, worker_id: str, generation: int, exc: Exception
 ) -> Outcome:
+    """按失败原因处置，而不是二分「重试 / 不重试」。
+
+    三档（见 :mod:`xing.worker.failures`）：
+
+    1. **确定性失败** → 直接 FAILED。重试只会烧额度并让真实原因淹没在重试记录里。
+    2. **环境问题**（限流 / 5xx / 超时）→ RETRYING，但 ``retry_count`` **不变**。
+       429 三次就判任务失败是错的：任务本身没错，重跑就能成功。
+       宽限次数记在 ``error.grace_attempts`` 里，超过 ``task_transient_grace``
+       之后回到第 3 档 —— 供应商长期不可用时，任务必须能落到 FAILED。
+    3. **其它** → 消耗一次额度；没额度了才 FAILED。
+
+    退避统一走 ``retry_delay``：指数 + 抖动。原来是 ``10 * n``，
+    一批任务同时失败就会同时醒来，把刚恢复的供应商再打一遍。
+    """
     async with WorkerSession() as session:
         task = await session.get(Task, task_id)
         if task is None or task.locked_by != worker_id or task.lease_generation != generation:
             return Outcome("LEASE_LOST")
 
         now = datetime.now(UTC)
-        # 确定性失败（预算耗尽、输入非法、模型空响应）重试不会改变结果：
-        # 只会烧掉重试额度、堵住队列，并让真实原因淹没在重试记录里。
-        permanent = isinstance(exc, NonRetryableError)
-        code = exc.code if isinstance(exc, NonRetryableError) else type(exc).__name__
-        error = {"code": code, "message": str(exc)[:2000]}
-        next_retry = task.retry_count + 1
+        disposition = failures.classify(exc)
+        error: dict[str, Any] = {
+            "code": disposition.code,
+            "message": str(exc)[:2000],
+        }
 
-        if not permanent and next_retry <= task.max_retries:
+        if disposition.permanent:
+            return await _fail(
+                session,
+                task_id,
+                worker_id=worker_id,
+                generation=generation,
+                now=now,
+                error=error,
+                detail=str(exc),
+            )
+
+        # 环境问题不消耗重试额度，但必须计次：否则 429 会让任务永远转圈。
+        grace = failures.grace_attempts(task.error) + 1 if disposition.transient else 0
+        if disposition.transient and grace <= settings.task_transient_grace:
+            delay = failures.retry_delay(grace)
+            error["grace_attempts"] = grace
+            ok = await queue.finalize(
+                session,
+                task_id,
+                worker_id=worker_id,
+                generation=generation,
+                status=TaskStatus.RETRYING,
+                # retry_count 刻意不变：这是宽限，不是消耗额度。
+                available_at=now + timedelta(seconds=delay),
+                error=error,
+            )
+            if not ok:
+                return Outcome("LEASE_LOST")
+            log.warning(
+                "worker.task_grace_retry",
+                task_id=str(task_id),
+                code=disposition.code,
+                grace=grace,
+                delay_s=round(delay, 1),
+            )
+            return Outcome("RETRYING", str(exc))
+
+        next_retry = task.retry_count + 1
+        if next_retry <= task.max_retries:
+            delay = failures.retry_delay(next_retry)
             ok = await queue.finalize(
                 session,
                 task_id,
@@ -210,29 +264,54 @@ async def _record_failure(
                 generation=generation,
                 status=TaskStatus.RETRYING,
                 retry_count=next_retry,
-                available_at=now + timedelta(seconds=10 * next_retry),
+                available_at=now + timedelta(seconds=delay),
                 error=error,
             )
             if not ok:
                 return Outcome("LEASE_LOST")
             log.warning(
-                "worker.task_retrying", task_id=str(task_id), retry=next_retry, error=str(exc)
+                "worker.task_retrying",
+                task_id=str(task_id),
+                retry=next_retry,
+                code=disposition.code,
+                delay_s=round(delay, 1),
             )
             return Outcome("RETRYING", str(exc))
 
-        ok = await queue.finalize(
+        return await _fail(
             session,
             task_id,
             worker_id=worker_id,
             generation=generation,
-            status=TaskStatus.FAILED,
-            completed_at=now,
+            now=now,
             error=error,
+            detail=str(exc),
         )
-        if not ok:
-            return Outcome("LEASE_LOST")
-        log.error("worker.task_failed", task_id=str(task_id), error=str(exc))
-        return Outcome("FAILED", str(exc))
+
+
+async def _fail(
+    session: Any,
+    task_id: UUID,
+    *,
+    worker_id: str,
+    generation: int,
+    now: datetime,
+    error: dict[str, Any],
+    detail: str,
+) -> Outcome:
+    ok = await queue.finalize(
+        session,
+        task_id,
+        worker_id=worker_id,
+        generation=generation,
+        status=TaskStatus.FAILED,
+        completed_at=now,
+        error=error,
+    )
+    if not ok:
+        return Outcome("LEASE_LOST")
+    log.error("worker.task_failed", task_id=str(task_id), error=detail, code=error["code"])
+    return Outcome("FAILED", detail)
 
 
 async def claim_and_run(

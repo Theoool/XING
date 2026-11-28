@@ -79,4 +79,41 @@ BEGIN
 END
 $$;
 
+-- IP Profile 也吃同一个亏，而且方向相反的两张表要分开处理：
+--   ip_profile_versions 是历史，只该 INSERT；
+--   ip_profiles 是当前值，可改但**不可删**（它只随工作区级联消失）。
+-- 检查表是否存在而不是假设迁移已跑：这个脚本要在任意时刻可重复执行。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'ip_profile_versions'
+    ) THEN
+        REVOKE UPDATE, DELETE, TRUNCATE ON ip_profile_versions FROM xing_app;
+        RAISE NOTICE 'ip_profile_versions: append-only 已强制（去掉 UPDATE/DELETE）';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'ip_profiles'
+    ) THEN
+        REVOKE DELETE, TRUNCATE ON ip_profiles FROM xing_app;
+        RAISE NOTICE 'ip_profiles: 不可 DELETE（随工作区级联消失）';
+    END IF;
+END
+$$;
+
+-- 知识切片同理：向量是 worker 算的，应用侧只读（删资产时级联）。
+-- 给 INSERT 只是让「谁写了这个向量」多一个可能的答案。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'knowledge_chunks'
+    ) THEN
+        REVOKE INSERT, UPDATE, TRUNCATE ON knowledge_chunks FROM xing_app;
+        RAISE NOTICE 'knowledge_chunks: 只读（向量由 worker 写入）';
+    END IF;
+END
+$$;
+
 \echo 'app role ready'

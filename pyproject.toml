@@ -20,6 +20,12 @@ dependencies = [
     "pgvector>=0.3.6",
     "structlog>=24.4.0",
     "httpx>=0.28.0",
+    "minio>=7.2.20",
+    "pypdf>=7.2.0",
+    "python-docx>=1.2.0",
+    "trafilatura>=2.4.0",
+    "langchain-text-splitters>=1.2.0",
+    "jieba",
 ]
 
 [dependency-groups]
@@ -29,6 +35,7 @@ dev = [
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "watchfiles>=1.0.0",
+    "fpdf2>=2.9.0",
 ]
 
 [build-system]
@@ -40,6 +47,10 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 
+[[tool.uv.index]]
+url = "https://mirrors.cloud.tencent.com/pypi/simple/"
+default = true
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
@@ -47,6 +58,12 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+filterwarnings = [
+    # jieba 0.42 的正则里有未转义的 ``\.``，Python 3.12+ 报 SyntaxWarning。
+    # 它是**编译期**警告，警告发出时的模块名不是 ``jieba`` 而是它内部的几个
+    # 子模块，``module`` 字段匹配不稳，所以只按消息 + 类别过滤。
+    "ignore:invalid escape sequence",
+]
 
 [tool.mypy]
 python_version = "3.12"

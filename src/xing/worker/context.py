@@ -33,6 +33,9 @@ class TaskContext:
     #: 前置任务 id。handler 用它去找上游输出（``agents.upstream``）。
     #: 顺序由数据库返回顺序决定 —— 依赖是集合，不是序列，任何顺序假设都是错的。
     depends_on: tuple[UUID, ...] = ()
+    #: 排产优先级。派发者（如 orchestrator）把它透传给子任务，
+    #: 让「用户标了急的目标」整条链都排在前面，而不是只有第一步快。
+    priority: int = 0
 
     @classmethod
     def from_task(cls, task: Task) -> "TaskContext":
@@ -44,6 +47,7 @@ class TaskContext:
             retry_count=task.retry_count,
             max_retries=task.max_retries,
             depends_on=tuple(task.depends_on or ()),
+            priority=task.priority,
         )
 
     @property

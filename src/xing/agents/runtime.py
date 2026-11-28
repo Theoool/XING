@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -36,7 +37,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 
 from xing.agents.pricing import cost_of, price_of, reserve_upper_bound
-from xing.agents.provider import LlmProvider, LlmResponse, get_provider
+from xing.agents.provider import (
+    EmbeddingProvider,
+    LlmProvider,
+    LlmResponse,
+    get_embedder,
+    get_provider,
+)
+from xing.agents.routing import downgrade, model_for
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -79,6 +87,17 @@ class InvalidOutput(RunError):
     """结构化输出两次都不合法。重试没有意义：同样的 prompt 会给同样的垃圾。"""
 
     code = "INVALID_OUTPUT"
+
+
+class EmbedInvalid(RunError):
+    """向量化的返回值不合约：条数或维度对不上。
+
+    不可重试。条数不符意味着「向量和文本对不上号」，写进库就是一批随机指向的
+    切片；维度不符意味着列类型与模型不匹配 —— 两者都是部署/配置错误，
+    重试只会把同样的错误再执行一遍。
+    """
+
+    code = "EMBED_INVALID"
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +222,7 @@ def make_replay_key(
     return digest
 
 
-async def call_model(
+async def _call_once(
     run_id: UUID,
     *,
     purpose: str,
@@ -219,6 +238,7 @@ async def call_model(
     prompt_overhead: int | None = None,
     temperature: float | None = None,
     json_object: bool = False,
+    escalate: int = 0,
 ) -> LlmResponse:
     """预留 → 调用（事务外）→ 结算。三步各自独立事务。
 
@@ -236,7 +256,7 @@ async def call_model(
     交给一个指望 JSON 的调用方。
     """
     prov = provider or get_provider()
-    mdl = model or settings.llm_model
+    mdl = model or model_for(purpose, escalate=escalate)
     max_out = max_output_tokens or price_of(mdl).max_output_tokens
     replay_key = make_replay_key(
         prov.name, mdl, system, prompt, web_search=web_search, json_object=json_object
@@ -267,35 +287,7 @@ async def call_model(
                 )
                 return replayed
 
-        reserved = await session.scalar(
-            update(AgentRun)
-            .where(
-                AgentRun.id == run_id,
-                AgentRun.status == AgentRunStatus.RUNNING,
-                AgentRun.total_cost + AgentRun.reserved_cost + amount <= AgentRun.max_cost,
-            )
-            .values(reserved_cost=AgentRun.reserved_cost + amount)
-            .returning(AgentRun.id)
-            .execution_options(synchronize_session=False)
-        )
-        if reserved is None:
-            status = await session.scalar(select(AgentRun.status).where(AgentRun.id == run_id))
-            if status != AgentRunStatus.RUNNING:
-                raise RunNotRunning(f"run 已终结（status={status}）")
-            budget = (
-                await session.execute(
-                    select(
-                        AgentRun.total_cost,
-                        AgentRun.reserved_cost,
-                        AgentRun.max_cost,
-                    ).where(AgentRun.id == run_id)
-                )
-            ).one()
-            raise BudgetExceeded(
-                "金额预算不足："
-                f"已花 {budget[0]} + 已预留 {budget[1]} + 需要 {amount} > 上限 {budget[2]}"
-            )
-
+        await _reserve_cost(session, run_id, amount)
         await session.commit()
 
     # ---- 2. 调用（事务外，不持连接）-----------------------------------
@@ -367,6 +359,68 @@ async def call_model(
     return response
 
 
+async def call_model(
+    run_id: UUID,
+    *,
+    purpose: str,
+    step_no: int,
+    prompt: str,
+    system: str = "",
+    provider: LlmProvider | None = None,
+    model: str | None = None,
+    max_output_tokens: int | None = None,
+    allow_replay: bool = True,
+    shape: dict[str, Any] | None = None,
+    web_search: bool = False,
+    prompt_overhead: int | None = None,
+    temperature: float | None = None,
+    json_object: bool = False,
+    escalate: int = 0,
+) -> LlmResponse:
+    """选模型 → 调用一次；预算不够时降一档再试一次。
+
+    模型由 ``purpose`` 决定（见 :mod:`xing.agents.routing`），而不是全局一个值：
+    规划和自检对判断力的要求差一个数量级，却曾付同样的单价。
+    调用方显式传 ``model`` 时以它为准，此时**不做降档** —— 换掉调用方点名的
+    模型是擅自改变行为，宁可让它失败。
+
+    为什么预算不足要降档重试：一次调用被预算拒掉时，任务会以
+    ``BUDGET_EXCEEDED`` 终态收场，用户看到的是「这笔内容没做出来，因为钱不够」。
+    而同样的输入在便宜模型上往往能装进预算 —— 在约束下完成，比报告约束有价值。
+    只降一次：再降就没有更便宜的档了（``routing.downgrade`` 会返回 None）。
+    """
+    chosen = model or model_for(purpose, escalate=escalate)
+    common: dict[str, Any] = {
+        "purpose": purpose,
+        "step_no": step_no,
+        "prompt": prompt,
+        "system": system,
+        "provider": provider,
+        "max_output_tokens": max_output_tokens,
+        "allow_replay": allow_replay,
+        "shape": shape,
+        "web_search": web_search,
+        "prompt_overhead": prompt_overhead,
+        "temperature": temperature,
+        "json_object": json_object,
+    }
+    try:
+        return await _call_once(run_id, model=chosen, **common)
+    except BudgetExceeded as exc:
+        # 步数预算耗尽（StepBudgetExceeded）跟模型价格无关，降档也装不进去。
+        cheaper = None if exc.code != "BUDGET_EXCEEDED" or model is not None else downgrade(chosen)
+        if cheaper is None:
+            raise
+        log.warning(
+            "agent.budget_downgrade",
+            run_id=str(run_id),
+            purpose=purpose,
+            from_model=chosen,
+            to_model=cheaper,
+        )
+        return await _call_once(run_id, model=cheaper, **common)
+
+
 async def call_structured[ModelT: BaseModel](
     run_id: UUID,
     *,
@@ -392,7 +446,9 @@ async def call_structured[ModelT: BaseModel](
     同一个请求的第一次真正执行，不该消耗修复机会。
     """
 
-    async def ask(text: str, purpose_name: str, *, allow_replay: bool) -> LlmResponse:
+    async def ask(
+        text: str, purpose_name: str, *, allow_replay: bool, escalate: int = 0
+    ) -> LlmResponse:
         return await call_model(
             run_id,
             purpose=purpose_name,
@@ -407,6 +463,7 @@ async def call_structured[ModelT: BaseModel](
             # 实测同一步连续两次都写坏，一次把数组写成了键值对，一次漏了引号。
             json_object=True,
             temperature=0.2,
+            escalate=escalate,
         )
 
     response = await ask(prompt, purpose, allow_replay=True)
@@ -439,6 +496,10 @@ async def call_structured[ModelT: BaseModel](
         ),
         LlmPurpose.REPAIR,
         allow_replay=True,
+        # 修复必须比写坏它的那个模型更聪明，否则这次调用只是把同一段错误
+        # 再买一遍。REPAIR 本身已经映射到 smart 档，这里显式升档是为了
+        # 「以后把 REPAIR 调成 fast 省钱」时不会悄悄退化成同一个模型。
+        escalate=1,
     )
     parsed, error = _try_parse(schema, repaired.text)
     if parsed is not None:
@@ -448,6 +509,122 @@ async def call_structured[ModelT: BaseModel](
     # 第一行是给人看的一句话（任务失败码里的 message），后面几行是给模型的修复线索。
     first_line = error.partition("\n")[0]
     raise InvalidOutput(f"结构化输出两次不合法（{schema.__name__}）：{first_line}")
+
+
+async def embed_texts(
+    run_id: UUID,
+    *,
+    texts: list[str],
+    step_no: int = 0,
+    provider: EmbeddingProvider | None = None,
+) -> list[list[float]]:
+    """一次批量向量化，与对话调用共用同一套预算与明细。
+
+    四个决定：
+
+    1. **模型来自 ``settings.embedding_model``，不来自路由表。** 向量维度写死在
+       列类型与 HNSW 索引里，换模型要重算全量 —— 它必须是部署级常量，
+       不是某个用途的档位。
+    2. **一次调用 = 一个批次。** 明细粒度对齐供应商计费粒度：重试时才知道
+       哪一批白付了钱。批次大小由调用方定（见 ``knowledge.embedding``），
+       这一层不猜。
+    3. **不把向量落进 ``llm_calls``。** 一批 10 条 × 1024 维 ≈ 200KB 一行，
+       而它的审计价值为零：向量已经在 ``knowledge_chunks`` 里，再存一份只会让
+       成本表变成第二个向量库。记条数与维度足以回答「这次调用做了什么」。
+    4. **不做回放。** 回放的前提是响应被完整存下来；既然不存向量，就无从命中。
+       把 300KB 塞进 JSONB 去换一次省钱的命中，代价远大于收益。
+    """
+    if not texts:
+        return []
+
+    prov = provider or get_embedder()
+    model = settings.embedding_model
+    dimensions = settings.embedding_dim
+    # 输入上界用字符数：一个 token 至少覆盖一个字符，这条对所有分词器成立。
+    amount = reserve_upper_bound(model, sum(len(text) for text in texts), None)
+
+    async with WorkerSession() as session:
+        workspace_id = await session.scalar(
+            select(AgentRun.workspace_id).where(AgentRun.id == run_id)
+        )
+        if workspace_id is None:
+            raise RunNotRunning(f"run 不存在: {run_id}")
+        await _reserve_cost(session, run_id, amount)
+        await session.commit()
+
+    started = time.perf_counter()
+    try:
+        response = await prov.embed(model=model, texts=texts, dimensions=dimensions)
+    except BaseException as exc:
+        # 与对话调用同一原则：失败也可能已经计费，账本不能只记成功的那部分。
+        await _settle_failure(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            amount=amount,
+            purpose=LlmPurpose.EMBED,
+            step_no=step_no,
+            provider=prov.name,
+            model=model,
+            replay_key=None,
+            exc=exc,
+        )
+        raise
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    _check_vectors(response.vectors, expected=len(texts), dimensions=dimensions)
+
+    actual = cost_of(model, response.input_tokens, 0)
+    await _settle_success(
+        run_id=run_id,
+        workspace_id=workspace_id,
+        amount=amount,
+        purpose=LlmPurpose.EMBED,
+        step_no=step_no,
+        provider=prov.name,
+        model=model,
+        replay_key=None,
+        # 复用对话的结算路径：它对「先释放预留、再插明细」的顺序有正确假设，
+        # 为了一个字段不同而复制一份，迟早会有一份忘记更新。
+        response=LlmResponse(
+            text="",
+            input_tokens=response.input_tokens,
+            output_tokens=0,
+            model=model,
+            request=response.request,
+            response=response.response,
+        ),
+        actual=actual,
+        latency_ms=latency_ms,
+    )
+
+    log.info(
+        "agent.embed_succeeded",
+        run_id=str(run_id),
+        count=len(texts),
+        tokens=response.input_tokens,
+        cost=str(actual),
+        latency_ms=latency_ms,
+    )
+    return response.vectors
+
+
+def _check_vectors(vectors: list[list[float]], *, expected: int, dimensions: int) -> None:
+    """校验「条数对得上、维度对得上、没有 NaN」。
+
+    写库之前校验，不是写库之后。向量和文本靠**顺序**对应，供应商不回传 id ——
+    一旦条数不符，写进去的就是一批随机指向的切片，检索照样能返回结果，
+    只是那些结果与问题无关。这种错误静默且不可逆（要重算全量）。
+    """
+    if len(vectors) != expected:
+        raise EmbedInvalid(f"向量条数不符：请求 {expected} 条，返回 {len(vectors)} 条")
+    for index, vector in enumerate(vectors):
+        if len(vector) != dimensions:
+            raise EmbedInvalid(
+                f"第 {index} 条向量维度是 {len(vector)}，列定义是 {dimensions} 维"
+                "（换模型必须走迁移并重算全量）"
+            )
+        if not all(math.isfinite(value) for value in vector):
+            raise EmbedInvalid(f"第 {index} 条向量含非有限值")
 
 
 def _try_parse[ModelT: BaseModel](schema: type[ModelT], text: str) -> tuple[ModelT | None, str]:
@@ -655,6 +832,41 @@ async def close_run_safely(run_id: UUID, exc: BaseException) -> None:
 # ---------------------------------------------------------------- internals
 
 
+async def _reserve_cost(session: Any, run_id: UUID, amount: Decimal) -> None:
+    """条件 UPDATE 占额度。0 行影响就是占不到 —— 再把原因翻译准确。
+
+    抽出来是因为向量化与对话调用要走同一条预算规则：两处各写一遍，
+    总有一处会在某次改动后少一个 ``status == RUNNING`` 或算错加法。
+    """
+    reserved = await session.scalar(
+        update(AgentRun)
+        .where(
+            AgentRun.id == run_id,
+            AgentRun.status == AgentRunStatus.RUNNING,
+            AgentRun.total_cost + AgentRun.reserved_cost + amount <= AgentRun.max_cost,
+        )
+        .values(reserved_cost=AgentRun.reserved_cost + amount)
+        .returning(AgentRun.id)
+        .execution_options(synchronize_session=False)
+    )
+    if reserved is not None:
+        return
+
+    status = await session.scalar(select(AgentRun.status).where(AgentRun.id == run_id))
+    if status != AgentRunStatus.RUNNING:
+        raise RunNotRunning(f"run 已终结（status={status}）")
+    budget = (
+        await session.execute(
+            select(AgentRun.total_cost, AgentRun.reserved_cost, AgentRun.max_cost).where(
+                AgentRun.id == run_id
+            )
+        )
+    ).one()
+    raise BudgetExceeded(
+        f"金额预算不足：已花 {budget[0]} + 已预留 {budget[1]} + 需要 {amount} > 上限 {budget[2]}"
+    )
+
+
 async def _replay(
     session: Any,
     run_id: UUID,
@@ -770,7 +982,7 @@ async def _settle_success(
     step_no: int,
     provider: str,
     model: str,
-    replay_key: str,
+    replay_key: str | None,
     response: LlmResponse,
     actual: Decimal,
     latency_ms: int,
@@ -821,10 +1033,10 @@ async def _settle_failure(
     step_no: int,
     provider: str,
     model: str,
-    replay_key: str,
+    replay_key: str | None,
     exc: BaseException,
 ) -> None:
-    """失败也要留明细：供应商可能已经计费，账本不能只记成功的调用。"""
+    """失败也要留明细：供应商可能已经计费，账本只记成功的调用等于挑好看的记。"""
 
     async def _run() -> None:
         async with WorkerSession() as session:

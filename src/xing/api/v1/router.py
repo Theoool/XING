@@ -2,17 +2,30 @@
 
 from fastapi import APIRouter
 
-from xing.api.v1 import contents, decisions, dev, events, strategies, tasks, topics, workspaces
+from xing.api.v1 import (
+    contents,
+    decisions,
+    dev,
+    events,
+    ip_profiles,
+    knowledge,
+    strategies,
+    tasks,
+    topics,
+    workspaces,
+)
 
 router = APIRouter()
 
 for module in (
     workspaces,
     strategies,
+    ip_profiles,
     events,
     topics,
     decisions,
     contents,
+    knowledge,
     tasks,
     dev,
 ):

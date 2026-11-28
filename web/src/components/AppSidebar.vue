@@ -6,6 +6,8 @@ import {
   Compass,
   Feather,
   FolderOpen,
+  IdCard,
+  Library,
   Loader2,
   Plus,
 } from 'lucide-vue-next'
@@ -34,7 +36,9 @@ const nav = computed(() => {
     { key: 'studio', to: `${base}/studio`, label: '选题台', icon: Feather, hint: '种子 → 候选 → 深入' },
     { key: 'contents', to: `${base}/contents`, label: '内容库', icon: FolderOpen, hint: '成稿与人工审核' },
     { key: 'tasks', to: `${base}/tasks`, label: '任务流', icon: Activity, hint: '每个 Agent 的执行记录' },
-    { key: 'strategy', to: `${base}/strategy`, label: '内容战略', icon: Compass, hint: '定位、读者、语气与边界' },
+    { key: 'knowledge', to: `${base}/knowledge`, label: '知识库', icon: Library, hint: '材料、条目与待确认' },
+    { key: 'profile', to: `${base}/profile`, label: 'IP 档案', icon: IdCard, hint: '我是谁：定位、读者、语气' },
+    { key: 'strategy', to: `${base}/strategy`, label: '内容战略', icon: Compass, hint: '方向、平台、频率与禁区' },
   ]
 })
 

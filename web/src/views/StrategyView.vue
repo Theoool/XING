@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { AlertTriangle, ArrowDownToLine, Check, Loader2, Pencil, Plus, Save, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, Check, Loader2, Pencil, Plus, Save, Trash2 } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { strategiesApi } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { Strategy, StrategyVersionHistoryItem } from '@/api/types'
+import VersionHistory from '@/components/VersionHistory.vue'
 import { formatDate, relativeTime } from '@/lib/format'
+import type { HistoryVersion } from '@/lib/history'
 import {
   DEFAULT_STRATEGY,
   LEGACY_KEYS,
@@ -48,6 +50,19 @@ const selected = computed(
   () => strategies.value.find((item) => item.id === selectedId.value) ?? null,
 )
 const isActive = computed(() => selected.value?.status === 'ACTIVE')
+
+/** 历史条目转成版本组件认识的那一种形状：只差「配置」在这个域里叫
+ *  `strategy_config`，组件统一叫 `snapshot`。 */
+const historyItems = computed<HistoryVersion[]>(() =>
+  history.value.map((item) => ({
+    id: item.id,
+    version_number: item.version_number,
+    change_summary: item.change_summary,
+    created_at: item.created_at,
+    is_current: item.is_current,
+    snapshot: item.strategy_config,
+  })),
+)
 
 /** 草稿的唯一数据源是 `rows`（JSON 模式下暂时是 `jsonText`）。
  *  没有第二份「表单副本」—— 两份状态迟早不一致，而这里的不一致会直接写进线上基准。 */
@@ -199,8 +214,8 @@ function discard(): void {
   if (selected.value) applyEditor(selected.value)
 }
 
-function useVersion(item: StrategyVersionHistoryItem): void {
-  rows.value = toRows(item.strategy_config)
+function useVersion(item: HistoryVersion): void {
+  rows.value = toRows(item.snapshot)
   jsonMode.value = false
   toast.push(`已载入 v${item.version_number} 的配置；保存会生成新版本，旧版本不会被改动`, 'success')
 }
@@ -666,42 +681,12 @@ watch(
 
       <!-- 右栏：版本历史。没有它，编辑等于覆盖 —— 用户看不到上一版长什么样 -->
       <aside class="min-w-0">
-        <section class="surface p-4">
-          <div class="mb-2.5 flex items-center justify-between">
-            <p class="eyebrow">版本历史</p>
-            <span class="text-[10.5px] text-muted">不可修改</span>
-          </div>
-          <p v-if="!history.length" class="text-[11.5px] leading-relaxed text-muted">
-            还没有版本记录。
-          </p>
-          <ol v-else class="space-y-2">
-            <li
-              v-for="item in history"
-              :key="item.id"
-              class="rounded-md border border-line-soft px-2.5 py-2"
-              :class="item.is_current ? 'bg-ok-soft/50' : ''"
-            >
-              <div class="flex items-center gap-1.5">
-                <span class="num text-[11.5px] text-ink">v{{ item.version_number }}</span>
-                <span v-if="item.is_current" class="text-[10px] text-ok">生效中</span>
-                <span class="ml-auto text-[10px] text-muted">{{ relativeTime(item.created_at) }}</span>
-              </div>
-              <p class="mt-1 text-[11.5px] leading-relaxed text-ink-2">
-                {{ item.change_summary || '（未写说明）' }}
-              </p>
-              <button
-                v-if="!item.is_current"
-                class="mt-1.5 inline-flex items-center gap-1 text-[10.5px] text-accent hover:underline"
-                @click="useVersion(item)"
-              >
-                <ArrowDownToLine :size="10" /> 以此为底稿
-              </button>
-            </li>
-          </ol>
-          <p class="mt-3 border-t border-line-soft pt-2.5 text-[10.5px] leading-relaxed text-muted">
-            「以此为底稿」只是把旧配置载入编辑器，不会改动历史；保存后才会生成新版本。
-          </p>
-        </section>
+        <VersionHistory
+          :versions="historyItems"
+          empty-text="还没有版本记录。"
+          footnote="「以此为底稿」只是把旧配置载入编辑器，不会改动历史；保存后才会生成新版本。"
+          @use="useVersion"
+        />
 
         <section class="surface mt-4 p-4">
           <p class="eyebrow mb-2">这份配置被谁读</p>

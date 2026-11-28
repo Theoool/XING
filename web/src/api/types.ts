@@ -275,6 +275,60 @@ export interface StrategyVersionHistoryItem extends StrategyVersion {
   is_current: boolean
 }
 
+/** 「我是谁」的十个字段。与 `schemas/profile.py::ProfileFields` 逐项对应。 */
+export interface IpProfileFields {
+  display_name: string
+  headline: string | null
+  bio: string | null
+  domain: string | null
+  positioning: string | null
+  differentiation: string | null
+  target_audience: string | null
+  audience_pain: string | null
+  business_goal: string | null
+  voice: Record<string, unknown>
+}
+
+/** 不可变快照 —— 改档案等于新增一条，不是原地修改。 */
+export interface IpProfileVersion {
+  id: string
+  version_number: number
+  snapshot: Record<string, unknown>
+  change_summary: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface IpProfileVersionHistoryItem extends IpProfileVersion {
+  is_current: boolean
+}
+
+/** 当前档案：字段取自主表（当前版本的物化投影）。 */
+export interface IpProfile extends IpProfileFields {
+  id: string
+  workspace_id: string
+  current_version_number: number
+  lock_version: number
+  created_at: string
+  updated_at: string
+  current_version: IpProfileVersion
+}
+
+/** `GET /ip-profiles/current`：档案 + 在用支柱，一个加载点。 */
+export interface IpProfileDetail extends IpProfile {
+  pillars: ContentPillar[]
+}
+
+/** 内容支柱。`weight` 是 Decimal，后端序列化成字符串（"0.500"）。 */
+export interface ContentPillar {
+  id: string
+  name: string
+  description: string | null
+  weight: string
+  status: 'ACTIVE' | 'ARCHIVED'
+  created_at: string
+}
+
 export interface Page<T> {
   items: T[]
   next_cursor: string | null
@@ -461,4 +515,90 @@ export const DROP_REASON_LABEL: Record<string, string> = {
   EXCLUDED_PREVIOUS_ROUND: '上一轮已有',
   DUPLICATE: '与本轮重复',
   OVER_LIMIT: '超出材料上限',
+}
+
+/* ---------------------------------------------------------------- 知识库 */
+
+export type KnowledgeAssetStatus = 'PENDING' | 'PARSING' | 'READY' | 'FAILED'
+
+export interface KnowledgeAsset {
+  id: string
+  filename: string
+  mime: string
+  size_bytes: number
+  /** 提交前为 null：摘要由服务端在 commit 时读一遍对象算出。 */
+  sha256: string | null
+  status: KnowledgeAssetStatus
+  /** 解析失败的可读原因（「可能是扫描件」这类），成功时为 null。 */
+  error: string | null
+  char_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AssetTicket {
+  asset_id: string
+  upload_url: string
+  /** 必须原样带给对象存储：Content-Type 进了签名。 */
+  headers: Record<string, string>
+  expires_in: number
+  storage_key: string
+}
+
+export interface AssetCommit {
+  asset: KnowledgeAsset
+  /** true = 这个文件之前传过，返回的是既有资产，没有重新解析。 */
+  duplicate: boolean
+}
+
+export type KnowledgeItemKind =
+  | 'EXPERIENCE'
+  | 'KNOWLEDGE'
+  | 'OPINION'
+  | 'CASE'
+  | 'PRODUCT'
+  | 'BRAND'
+
+/** 列表条目只有开头：一份十万字的文档不该出现在列表响应里。 */
+export interface KnowledgeItemBrief {
+  id: string
+  asset_id: string
+  kind: KnowledgeItemKind
+  title: string | null
+  excerpt: string
+  char_count: number
+  confirmed_by_user: boolean
+  visibility: 'PRIVATE' | 'WORKSPACE' | 'PUBLIC'
+  created_at: string
+}
+
+export interface KnowledgeItem extends Omit<KnowledgeItemBrief, 'excerpt' | 'char_count'> {
+  body: string
+  confidence: number
+  updated_at: string
+}
+
+export const ITEM_KIND_LABEL: Record<KnowledgeItemKind, string> = {
+  EXPERIENCE: '经历',
+  KNOWLEDGE: '知识',
+  OPINION: '观点',
+  CASE: '案例',
+  PRODUCT: '产品',
+  BRAND: '品牌',
+}
+
+export const ITEM_KIND_HINT: Record<KnowledgeItemKind, string> = {
+  EXPERIENCE: '我亲手做过、亲历过的事',
+  KNOWLEDGE: '学到的方法、模型、结论',
+  OPINION: '我的判断，可能与主流不同',
+  CASE: '具体项目/公司/人的经过与结果',
+  PRODUCT: '我做的或我在用的东西',
+  BRAND: '对外一致的表达与边界',
+}
+
+export const ASSET_STATUS_LABEL: Record<KnowledgeAssetStatus, string> = {
+  PENDING: '排队中',
+  PARSING: '解析中',
+  READY: '可检索',
+  FAILED: '解析失败',
 }

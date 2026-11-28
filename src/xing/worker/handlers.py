@@ -79,3 +79,7 @@ from xing.agents import researcher as _researcher  # noqa: E402,F401
 from xing.agents import reviewer as _reviewer  # noqa: E402,F401
 from xing.agents import scorer as _scorer  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
+
+# 知识解析不是 Agent：它不调模型，只是把文件读成文本。放在 worker 侧注册
+# 是因为它是「一次几秒到几十秒的 I/O + CPU」，不能压在请求里。
+from xing.knowledge import handler as _knowledge_handler  # noqa: E402,F401

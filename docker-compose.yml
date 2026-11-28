@@ -21,6 +21,12 @@ x-app-env: &app-env
   # 刻意不默认走 openai：一旦默认联网，pytest 会真的花钱，而且结果不再可复现。
   LLM_PROVIDER: ${LLM_PROVIDER:-stub}
   LLM_MODEL: ${LLM_MODEL:-stub-1}
+  # 分档路由：空 = 两个档都跟随 LLM_MODEL（与改造前一致）。
+  # 启用前必须先在 agents/pricing.py 给 FAST 模型补价格，否则调用会报 UnknownModel。
+  LLM_MODEL_SMART: ${LLM_MODEL_SMART:-}
+  LLM_MODEL_FAST: ${LLM_MODEL_FAST:-}
+  # worker 进程内并发消费的泳道数。LLM 调用主要在等网络，串行等于空转。
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
   # 仅对思考型模型（qwen3 等）有意义。留空 = 不发送该字段。
   LLM_ENABLE_THINKING: ${LLM_ENABLE_THINKING:-}
   # 检索后端。stub = 确定性假结果（离线测试）；tavily = 显式搜索 API；
@@ -32,6 +38,22 @@ x-app-env: &app-env
   SEARCH_API_KEY: ${SEARCH_API_KEY:-}
   SEARCH_BASE_URL: ${SEARCH_BASE_URL:-https://api.tavily.com}
   SEARCH_MAX_RESULTS: ${SEARCH_MAX_RESULTS:-4}
+  # 对象存储。容器内走服务名 minio:9000；预签名 URL 里的 Host 也来自这里，
+  # 所以浏览器直传时这个地址必须能从宿主机访问 —— 本地开发要映射 9000 端口。
+  S3_ENDPOINT: ${S3_ENDPOINT:-minio:9000}
+  # 预签名 URL 的 Host。浏览器在宿主机上，访问不到容器内的 minio:9000，
+  # 所以这里指到映射出来的端口。生产换成对外域名（或 CDN）。
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-localhost:9000}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-xing_minio}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-xing_minio_dev_pwd}
+  S3_BUCKET: ${S3_BUCKET:-xing}
+  S3_SECURE: ${S3_SECURE:-false}
+  # 向量化。与 chat 同一网关、同一 key。
+  # EMBEDDING_DIM 写死在迁移与 HNSW 索引里：改它要重算全量向量并重建索引。
+  # EMBEDDING_BATCH 是模型硬限制（v3/v4 每次最多 10 行），不是调优参数。
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+  EMBEDDING_BATCH: ${EMBEDDING_BATCH:-10}
 
 services:
   db:
@@ -103,6 +125,29 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
+
+  # 对象存储。知识库上传、解析产物、未来的视频文件都落这里。
+  #
+  # 为什么钉 tag 而不是 latest：compose 里其他镜像都钉了版本，latest 会让
+  # 「上周还能跑」变成无法复现的问题。升级前先跑 tests/test_storage.py。
+  #
+  # 不用 healthcheck：这个 tag 的镜像里没有 curl/mc，探测会永远 unhealthy，
+  # 那比没有 healthcheck 更糟 —— 一个永远红的灯等于没有灯。
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: xing-minio
+    restart: unless-stopped
+    environment:
+      # 单节点开发部署，root 账号就是业务账号。生产要换成 IAM 用户 +
+      # 只给 bucket 级权限，否则一次配置泄漏等于整个存储裸奔。
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-xing_minio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-xing_minio_dev_pwd}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    command: server /data --console-address ":9001"
 
   api:
     build:
@@ -180,3 +225,5 @@ volumes:
     name: xing-pgdata
   redisdata:
     name: xing-redisdata
+  miniodata:
+    name: xing-miniodata

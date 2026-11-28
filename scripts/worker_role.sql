@@ -60,6 +60,16 @@ GRANT SELECT                           ON workspaces         TO xing_worker;
 GRANT SELECT                           ON workspace_members  TO xing_worker;
 GRANT SELECT                           ON strategies         TO xing_worker;
 GRANT SELECT                           ON strategy_versions  TO xing_worker;
+-- IP 身份：与 strategies 并列的另一份「我是谁」，写作与评分都要读。
+-- 给 UPDATE 是因为解析完知识后可能回填领域标签；不给 DELETE —— Profile
+-- 只随工作区级联消失，单独删一份身份没有业务含义。
+GRANT SELECT, INSERT, UPDATE           ON ip_profiles         TO xing_worker;
+-- 版本快照只增不改：审计的前提。没有 UPDATE/DELETE，改写历史在数据库层
+-- 就是不可能的，而不是"代码里没这么写"。
+GRANT SELECT, INSERT                   ON ip_profile_versions TO xing_worker;
+-- 支柱只读。1.0 没有「机器自动生成主题」的路径，给 INSERT 只会扩大
+-- 「一段走漏的代码往用户主题里塞垃圾」的面，换不到任何能力。
+GRANT SELECT                           ON ip_content_pillars  TO xing_worker;
 -- 选题需要写，不只是读：
 --   expander 产出候选（INSERT CANDIDATE），scorer 回填四个分数并把前三个
 --   标成 RECOMMENDED（UPDATE）。但没有 DELETE —— 选题只被 REJECTED/EXPIRED，
@@ -84,6 +94,14 @@ GRANT SELECT, INSERT                   ON topic_stances      TO xing_worker;
 -- 没有 UPDATE 就无法把 PENDING 改成 APPROVED，没有 DELETE 就无法抹掉待办。
 -- 这比「靠代码不写 UPDATE」强，因为它是数据库层面的事实。
 GRANT SELECT, INSERT                   ON approvals          TO xing_worker;
+
+-- 知识库：解析要回填 status / char_count / sha256，所以资产可写，但**不可删** ——
+-- 用户传的东西只有用户能删。条目与切片是 worker 自己的产物，重解析要能先清掉
+-- 上次写坏的结果，所以给 DELETE。这条 DELETE 的边界是「删自己写的派生数据」，
+-- 不是「删用户资产」，两者在授权上是分开的两张表。
+GRANT SELECT, INSERT, UPDATE           ON knowledge_assets TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON knowledge_items  TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON knowledge_chunks TO xing_worker;
 
 -- 刻意不授权：users（用户资料）、feedback、publications。
 -- 需要时单独加，并在这里写清理由。

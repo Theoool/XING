@@ -476,6 +476,7 @@ async def _enqueue_scoring(task: TaskContext, seed_task_id: UUID) -> UUID | None
                 task_type="score_topics",
                 input={"seed_task_id": str(seed_task_id)},
                 assigned_agent="scorer",
+                priority=task.priority,
                 dedup_key=f"{seed_task_id}:score",
             ),
         )

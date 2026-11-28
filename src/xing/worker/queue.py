@@ -36,6 +36,13 @@ DEFAULT_LEASE_SECONDS = 90
 #: 等有真实失败分布再做，现在做只是猜。
 RECLAIM_BACKOFF = timedelta(seconds=10)
 
+#: 一个优先级单位折算多少分钟的排队时间。
+PRIORITY_POINT_MINUTES = 60
+
+#: 等待老化的上限（分钟）。到顶之后不再继续加权 ——
+#: 不设上限的话，一条躺了三天的任务会永远压住新任务。
+AGING_CAP_MINUTES = 240
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -60,14 +67,35 @@ async def claim_one(
     ``workspace_id`` 把领取范围钉在一个租户上。默认不传 = 全租户共享池
     （生产的常态）；需要时（按租户隔离的 worker 池、测试里只跑自己的队列）
     可以收紧，否则「领到别人的任务」是不可控的。
+
+    排序是「优先级 + 等待时间」的和，不是纯优先级：
+
+        分数 = priority × 60 分钟 + min(已等待分钟, 240)
+
+    纯 ``priority DESC`` 的问题是 ``priority`` 长期为 0（全项目默认值），
+    排序退化成 FIFO；而一旦真的开始用优先级，低优先级任务又可能被源源不断的
+    高优先级任务饿死。按分钟折算把两者放进同一个尺度：优先级 1 相当于多等了
+    一小时。上限 240 分钟保证躺太久的任务不会永远压住新任务。
+
+    老化按 ``available_at`` 算。对 PENDING（等依赖）的任务而言它等于创建时间，
+    所以一条内容的三步会一起变老、连着被领取，而不是被别的批次插队拆散。
+
+    代价是 ``idx_tasks_claimable``（``workspace_id, priority DESC, available_at``）
+    的前缀用不上了。队列规模是「几十条」量级，``SKIP LOCKED`` 扫一遍足够快；
+    真到几万条待领任务时，这里要换成 generated column + 索引。
     """
+    waited_minutes = func.extract("epoch", func.now() - Task.available_at) / 60.0
+    claim_score = Task.priority * PRIORITY_POINT_MINUTES + func.least(
+        waited_minutes, float(AGING_CAP_MINUTES)
+    )
+
     stmt = (
         select(Task)
         .where(
             Task.status == TaskStatus.READY,
             Task.available_at <= func.now(),
         )
-        .order_by(Task.priority.desc(), Task.available_at)
+        .order_by(claim_score.desc(), Task.available_at)
         .limit(1)
         .with_for_update(skip_locked=True)
     )

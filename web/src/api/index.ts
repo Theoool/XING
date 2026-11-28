@@ -4,10 +4,21 @@
 import { http } from './client'
 import type {
   Approval,
+  AssetCommit,
+  AssetTicket,
   ChainStatus,
   Content,
+  ContentPillar,
   ContentVersion,
   ExternalEvent,
+  IpProfile,
+  KnowledgeAsset,
+  KnowledgeItem,
+  KnowledgeItemBrief,
+  KnowledgeItemKind,
+  IpProfileDetail,
+  IpProfileFields,
+  IpProfileVersionHistoryItem,
   Page,
   QueueStatus,
   Strategy,
@@ -51,6 +62,42 @@ export const strategiesApi = {
     ),
   activate: (ws: string, id: string) =>
     http.post<Strategy>(`/workspaces/${ws}/strategies/${id}/activate`),
+}
+
+/** IP 档案：一工作区一条，版本化。名字是「我是谁」，所以只有 PATCH 与新增版本。 */
+export const ipProfilesApi = {
+  current: (ws: string) => http.get<IpProfileDetail>(`/workspaces/${ws}/ip-profiles/current`),
+  create: (ws: string, fields: Partial<IpProfileFields> & { display_name: string }) =>
+    http.post<IpProfile>(`/workspaces/${ws}/ip-profiles`, fields),
+  /** 只传改动的字段。服务端合并进当前快照后写新版本。 */
+  patch: (ws: string, id: string, changes: Record<string, unknown>, summary: string) =>
+    http.patch<IpProfile>(`/workspaces/${ws}/ip-profiles/${id}`, {
+      ...changes,
+      change_summary: summary,
+    }),
+  /** 整体替换成一份完整快照（「以某一版为底稿再提交」走它）。 */
+  addVersion: (ws: string, id: string, snapshot: Record<string, unknown>, summary: string) =>
+    http.post<IpProfile>(`/workspaces/${ws}/ip-profiles/${id}/versions`, {
+      snapshot,
+      change_summary: summary,
+    }),
+  versions: (ws: string, id: string, limit = 20) =>
+    http.get<IpProfileVersionHistoryItem[]>(
+      `/workspaces/${ws}/ip-profiles/${id}/versions?limit=${limit}`,
+    ),
+  pillars: (ws: string, id: string) =>
+    http.get<ContentPillar[]>(`/workspaces/${ws}/ip-profiles/${id}/pillars`),
+  addPillar: (ws: string, id: string, body: { name: string; description?: string | null; weight?: number }) =>
+    http.post<ContentPillar>(`/workspaces/${ws}/ip-profiles/${id}/pillars`, body),
+  updatePillar: (
+    ws: string,
+    id: string,
+    pillarId: string,
+    body: Partial<Pick<ContentPillar, 'name' | 'description' | 'weight' | 'status'>>,
+  ) => http.patch<ContentPillar>(`/workspaces/${ws}/ip-profiles/${id}/pillars/${pillarId}`, body),
+  /** 归档，不删行：历史选题的 fit_reason 还指着它的名字。 */
+  archivePillar: (ws: string, id: string, pillarId: string) =>
+    http.delete(`/workspaces/${ws}/ip-profiles/${id}/pillars/${pillarId}`),
 }
 
 export const topicsApi = {
@@ -126,6 +173,40 @@ export const contentsApi = {
     http.post<Content>(`/workspaces/${ws}/contents/${id}/reject`, { comment: comment ?? null }),
   approvals: (ws: string, id: string) =>
     http.get<Approval[]>(`/workspaces/${ws}/contents/${id}/approvals`),
+}
+
+/** 知识库：上传是两段式（presign → PUT → commit），解析在后台。
+ *
+ * 这里刻意不封装「一步上传」：PUT 要带进度事件，而进度只有 XHR 有，
+ * fetch 没有。上传动作留在页面里，这里只给三段各自的请求。 */
+export const knowledgeApi = {
+  assets: (ws: string) =>
+    http.get<KnowledgeAsset[]>(`/workspaces/${ws}/knowledge/assets`),
+  presign: (ws: string, body: { filename: string; size_bytes: number; mime: string }) =>
+    http.post<AssetTicket>(`/workspaces/${ws}/knowledge/assets/presign`, body),
+  commit: (ws: string, assetId: string) =>
+    http.post<AssetCommit>(`/workspaces/${ws}/knowledge/assets/${assetId}/commit`),
+  remove: (ws: string, assetId: string) =>
+    http.delete(`/workspaces/${ws}/knowledge/assets/${assetId}`),
+  importUrl: (ws: string, url: string) =>
+    http.post<KnowledgeAsset>(`/workspaces/${ws}/knowledge/url`, { url }),
+  items: (
+    ws: string,
+    params: { kind?: KnowledgeItemKind; confirmed?: boolean; assetId?: string; limit?: number } = {},
+  ) => {
+    const query = new URLSearchParams({ limit: String(params.limit ?? 50) })
+    if (params.kind) query.set('kind', params.kind)
+    if (params.confirmed !== undefined) query.set('confirmed', String(params.confirmed))
+    if (params.assetId) query.set('asset_id', params.assetId)
+    return http.get<KnowledgeItemBrief[]>(`/workspaces/${ws}/knowledge/items?${query}`)
+  },
+  item: (ws: string, itemId: string) =>
+    http.get<KnowledgeItem>(`/workspaces/${ws}/knowledge/items/${itemId}`),
+  updateItem: (
+    ws: string,
+    itemId: string,
+    body: { kind?: KnowledgeItemKind; title?: string | null; confirmed?: boolean },
+  ) => http.patch<KnowledgeItem>(`/workspaces/${ws}/knowledge/items/${itemId}`, body),
 }
 
 export const eventsApi = {

@@ -161,7 +161,7 @@ class LlmCall(Base):
     workspace_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     run_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
 
-    #: plan / tool_decision / generate / self_check / repair。无默认值 ——
+    #: plan / tool_decision / generate / self_check / repair / embed。无默认值 ——
     #: 归类是调用方的责任，数据库不猜。
     purpose: Mapped[str] = mapped_column(Text, nullable=False)
     #: run 级：第几次执行。与 agent_runs.attempt 相同，冗余在此便于按调用聚合。
@@ -283,3 +283,7 @@ class LlmPurpose:
     ANALYZE = "analyze"
     SELF_CHECK = "self_check"
     REPAIR = "repair"
+    #: 向量化。它不产出文本，也不进「档位 → 模型」路由表：embedding 用
+    #: ``settings.embedding_model``，与 chat 模型是两条通道（见 ``runtime.embed_texts``）。
+    #: 单独一类是为了让「钱花在向量化上」在成本明细里可被单独看见。
+    EMBED = "embed"

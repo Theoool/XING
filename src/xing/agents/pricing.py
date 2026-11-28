@@ -50,6 +50,13 @@ PRICES: dict[str, ModelPrice] = {
     # 不是账单口径 —— 真实计费以供应商账单为准。留在这里是为了让
     # 「预留 → 结算」有确定的数字可算，而不是靠猜。
     "qwen3.7-flash": ModelPrice(Decimal("0.00005"), Decimal("0.00040"), 8192),
+    # 向量模型。两个 0 不是占位，是语义：
+    #   output_per_1k = 0   —— embedding 没有输出 token，只有输入。
+    #   max_output_tokens = 0 —— 于是 reserve_upper_bound(model, chars, None)
+    #                            算出的上界恰好只有输入部分，不需要第二个函数。
+    # 官方单价约 ¥0.0005/1K token（≈ $0.00007）。这里取 0.0001 是**故意略高**：
+    # 预留多留一点只是效率问题，留少了会让预算 CHECK 在结算路径上触发。
+    "text-embedding-v3": ModelPrice(Decimal("0.00010"), Decimal("0"), 0),
 }
 
 

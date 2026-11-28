@@ -607,6 +607,8 @@ async def _enqueue_generation(
                 task_type="write_content",
                 input={**common, "title": topic.title, "brief": text},
                 assigned_agent="writer",
+                # 继承 deepen 的优先级：一条被标急的选题，落到写作时不该重新排队。
+                priority=task.priority,
                 dedup_key=f"{topic.id}:write",
             ),
         )
@@ -625,6 +627,7 @@ async def _enqueue_generation(
                     "upstream_task_id": str(write.id),
                 },
                 assigned_agent="reviewer",
+                priority=task.priority,
                 dedup_key=f"{topic.id}:review",
             ),
         )

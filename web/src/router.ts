@@ -43,6 +43,22 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '任务流' },
   },
   {
+    // 档案是战略的上游：先有「我是谁」，才有「往哪写」。
+    // 它也是版本化对象，所以和战略一样占一个导航位，而不是塞进设置弹窗。
+    path: '/w/:wsId/profile',
+    name: 'profile',
+    component: () => import('@/views/ProfileView.vue'),
+    meta: { title: 'IP 档案' },
+  },
+  {
+    // 知识库是「只有你有的东西」：写作时被引用的材料都从这里来。
+    // 与选题台并列，因为它是输入端，不是配置。
+    path: '/w/:wsId/knowledge',
+    name: 'knowledge',
+    component: () => import('@/views/KnowledgeView.vue'),
+    meta: { title: '知识库' },
+  },
+  {
     // 战略是整条流水线的输入：展开/评分的提示词、事件相关度的关键词都读它。
     // 放在导航里而不是藏进设置，因为「改配置 = 新增一版」这件事本身需要被看见。
     path: '/w/:wsId/strategy',

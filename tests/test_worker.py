@@ -31,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
 from xing.worker import handlers, queue, runner
+from xing.worker import main as worker_main
 from xing.worker.db import WorkerSession
 from xing.worker.db import dispose as dispose_worker
 
@@ -410,3 +411,131 @@ async def test_created_task_is_ready_when_dependency_already_done(workspace_id):
     task = await _get(downstream)
     assert task is not None
     assert task.status == TaskStatus.READY
+
+
+# ---------------------------------------------------------------- 调度
+#
+# 下面四条测的都是「不加这行代码就会静默错」的地方：
+# 限流不该消耗额度、宽限必须有上限、优先级排序、多泳道确实并行。
+
+
+class _RateLimited(Exception):
+    """长得像 SDK 的限流异常：有 status_code，类名不同。"""
+
+    status_code = 429
+
+
+async def test_rate_limit_does_not_consume_retry_budget(workspace_id, monkeypatch):
+    """429 不是任务的错。消耗额度会让「供应商抖动三次」变成任务失败。"""
+
+    async def limited(task):  # noqa: ANN001
+        raise _RateLimited("429 Too Many Requests")
+
+    monkeypatch.setitem(handlers._REGISTRY, "rate_limited", limited)
+    task_id = await _add_task(workspace_id, task_type="rate_limited", max_retries=1)
+
+    outcome = await runner.claim_and_run(worker_id="w1", workspace_id=workspace_id)
+    assert outcome is not None and outcome.status == "RETRYING"
+
+    task = await _get(task_id)
+    assert task is not None
+    assert task.status == TaskStatus.RETRYING
+    assert task.retry_count == 0, "限流消耗了重试额度"
+    assert task.error is not None
+    assert task.error["code"] == "RATE_LIMIT"
+    assert task.error["grace_attempts"] == 1
+    # 退避是 10s×0.5~1：不能在几百毫秒内被重新领走，否则等于空转重试
+    assert task.available_at > datetime.now(UTC) + timedelta(seconds=3)
+
+
+async def test_transient_grace_is_bounded(workspace_id, monkeypatch):
+    """宽限不能无限：供应商长期 429 时任务必须能落到 FAILED。"""
+
+    async def limited(task):  # noqa: ANN001
+        raise _RateLimited("429")
+
+    monkeypatch.setitem(handlers._REGISTRY, "rate_limited", limited)
+    monkeypatch.setattr(settings, "task_transient_grace", 2)
+
+    task_id = await _add_task(
+        workspace_id,
+        task_type="rate_limited",
+        max_retries=0,
+        # 之前已经宽限过 2 次：再来一次就超过上限
+        error={"code": "RATE_LIMIT", "message": "429", "grace_attempts": 2},
+    )
+
+    outcome = await runner.claim_and_run(worker_id="w1", workspace_id=workspace_id)
+    assert outcome is not None and outcome.status == "FAILED"
+
+    task = await _get(task_id)
+    assert task is not None
+    assert task.status == TaskStatus.FAILED
+    assert task.error is not None and task.error["code"] == "RATE_LIMIT"
+
+
+async def test_claim_prefers_higher_priority(workspace_id):
+    low = await _add_task(workspace_id, priority=0)
+    high = await _add_task(workspace_id, priority=5)
+
+    async with WorkerSession() as session:
+        claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
+        await session.commit()
+
+    assert claimed is not None
+    assert claimed.id == high, "高优先级没有排到前面"
+    assert claimed.id != low
+
+
+async def test_waiting_task_eventually_overtakes_priority(workspace_id):
+    """防饿死：等了 3 小时的低优先级任务，应该压过刚建的 priority=1。
+
+    分数 = priority × 60 + min(等待分钟, 240)：180 > 60。
+    没有这一条，持续的「急件」流会让普通任务永远排不上。
+    """
+    old = await _add_task(workspace_id, priority=0)
+    async with WorkerSession() as session:
+        await session.execute(
+            text("update tasks set available_at = now() - interval '3 hours' where id = :id"),
+            {"id": old},
+        )
+        await session.commit()
+
+    await _add_task(workspace_id, priority=1)
+
+    async with WorkerSession() as session:
+        claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
+        await session.commit()
+
+    assert claimed is not None
+    assert claimed.id == old
+
+
+async def test_serve_runs_lanes_in_parallel(workspace_id, monkeypatch):
+    """N 条泳道必须同时在领任务，而不是排队等。
+
+    不真的跑 handler：这里测的是 ``serve`` 的并发结构，用计数的假
+    ``claim_and_run`` 就能把「同一时刻有几个在跑」量出来。
+    """
+    state = {"active": 0, "peak": 0}
+
+    async def fake_claim(**_kwargs):  # noqa: ANN003
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        try:
+            await asyncio.sleep(0.05)
+        finally:
+            state["active"] -= 1
+        return None
+
+    monkeypatch.setattr(runner, "claim_and_run", fake_claim)
+
+    stop = asyncio.Event()
+    serving = asyncio.create_task(
+        worker_main.serve(agent=None, stop=stop, poll_interval=0.01, concurrency=4)
+    )
+    await asyncio.sleep(0.3)
+    stop.set()
+    await serving
+
+    assert state["peak"] == 4, f"并发泳道没有全部动起来（峰值 {state['peak']}）"

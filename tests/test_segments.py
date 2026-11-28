@@ -1,0 +1,367 @@
+"""段落切分与按段重写。
+
+这一组用例守的是「只改这一段」这件事本身。它坏掉的方式都很安静：
+
+- 切分把空行吃掉 → 每改一段，全文排版都变一次，而没人会去看 diff；
+- 服务端按模型给的位置改 → 改错段，不报错；
+- 合并后段数变了 → 后面所有段坐标集体漂移，改第三段会连带改第七段。
+
+所以下面的断言都是**结构断言**（段数、hash、其余字符一字未动），不是
+「读起来对不对」。
+"""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from xing.content import segments as segment_tools
+from xing.core.config import settings
+from xing.db.worker import WorkerSession
+from xing.main import app
+from xing.models.content import Content, ContentVersion
+from xing.models.conversation import SEGMENT
+from xing.models.task import Task
+from xing.worker import runner
+
+API = "/api/v1"
+
+SAMPLE = (
+    "# 为什么账单没降\n\n"
+    "大多数技术负责人以为，推理成本就是单价乘 Token 数。\n\n"
+    "## 一、单价降了，账单没降\n\n"
+    "GPT-4o 的单价只有 GPT-4 的一半，但很多公司的账单持平甚至更高。\n\n"
+    "- 重试与人工复核变多了\n"
+    "- 上下文一次比一次长\n\n"
+    "## 二、真正在涨的是三件事\n\n"
+    "重试、长上下文、低效的 Prompt 设计。\n"
+)
+
+
+@pytest.fixture
+async def client():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as instance:
+        yield instance
+
+
+@pytest.fixture
+async def workspace(client: AsyncClient):
+    response = await client.post(f"{API}/workspaces", json={"name": f"seg-{uuid4()}"})
+    assert response.status_code == 201, response.text
+    created = response.json()
+    yield created
+
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(text("delete from workspaces where id = :id"), {"id": created["id"]})
+    await admin.dispose()
+
+
+# --- 切分器 -----------------------------------------------------------------
+
+
+def test_split_keeps_every_character_of_the_original():
+    """偏移量必须逐段对得上原文 —— 这是「其余字一个不动」的前提。"""
+    parsed = segment_tools.split(SAMPLE)
+    assert segment_tools.verify(SAMPLE, parsed)
+    for segment in parsed:
+        assert SAMPLE[segment.start : segment.end] == segment.text
+
+
+def test_split_treats_a_fenced_block_as_one_segment():
+    """围栏里的空行是内容，不是分隔符。"""
+    body = "前言。\n\n```python\n\ndef f():\n    return 1\n\n```\n\n后记。\n"
+    parsed = segment_tools.split(body)
+    kinds = [s.kind for s in parsed]
+    assert kinds == ["paragraph", "code", "paragraph"]
+    assert "def f():" in parsed[1].text
+    assert segment_tools.verify(body, parsed)
+
+
+def test_heading_is_its_own_segment():
+    """标题不跟正文绑在一起：改标题和改论证是两个请求。"""
+    parsed = segment_tools.split(SAMPLE)
+    assert parsed[0].kind == "heading"
+    assert parsed[1].kind == "paragraph"
+
+
+def test_replace_touches_only_the_target_segment():
+    parsed = segment_tools.split(SAMPLE)
+    target = parsed[4]
+    merged = segment_tools.replace(SAMPLE, 4, "改过的这一段。", expect_hash=target.hash)
+
+    after = segment_tools.split(merged)
+    assert len(after) == len(parsed)
+    assert after[4].text == "改过的这一段。"
+    for index, segment in enumerate(after):
+        if index == 4:
+            continue
+        assert segment.text == parsed[index].text
+    # 空行数量不变：排版没被动过
+    assert merged.count("\n\n") == SAMPLE.count("\n\n")
+
+
+def test_replace_rejects_a_hash_mismatch():
+    parsed = segment_tools.split(SAMPLE)
+    with pytest.raises(ValueError, match="段落已变化"):
+        segment_tools.replace(SAMPLE, 1, "新的", expect_hash="deadbeefdeadbeef")
+    assert parsed[1].hash != "deadbeefdeadbeef"
+
+
+def test_replace_rejects_a_rewrite_that_changes_segment_count():
+    """新文本里带空行 → 段数变了 → 必须拒绝，否则后面所有段坐标集体漂移。"""
+    with pytest.raises(ValueError, match="段数"):
+        segment_tools.replace(SAMPLE, 1, "第一句。\n\n第二句。")
+
+
+# --- 端到端 -----------------------------------------------------------------
+
+
+async def _run_until(ws: UUID, task_id: UUID, *, tries: int = 8) -> str:
+    """把指定任务跑到终态。
+
+    队列是全租户共享的池子，一次 ``claim_and_run`` 可能领到别的文件留下的
+    READY 任务 —— 全量跑时那样断言「这一次就一定跑到了我的任务」会随执行
+    顺序变红。真实 worker 本来就是循环领取，这里照同一个模型写。
+    """
+    status = "READY"
+    for _ in range(tries):
+        await runner.claim_and_run(worker_id="w-seg", workspace_id=ws)
+        async with WorkerSession() as session:
+            status = str(await session.scalar(select(Task.status).where(Task.id == task_id)))
+        if status in ("SUCCEEDED", "FAILED", "CANCELLED"):
+            return status
+    return status
+
+
+async def _seed_content(ws: UUID, *, body: str = SAMPLE) -> tuple[UUID, int]:
+    """直接落一篇文章 + v1，不跑 writer —— 这里要测的是改写，不是写作。"""
+    parsed = segment_tools.split(body)
+    async with WorkerSession() as session:
+        # created_by 有外键，必须用真实用户：先取工作区 owner，再插文章。
+        owner = await session.scalar(
+            text(
+                "select user_id from workspace_members "
+                "where workspace_id = :ws and role = 'OWNER' limit 1"
+            ),
+            {"ws": ws},
+        )
+        content = Content(
+            workspace_id=ws,
+            title="为什么账单没降",
+            content_type="ARTICLE",
+            status="DRAFT",
+            current_version_number=1,
+            lock_version=0,
+            created_by=owner,
+        )
+        session.add(content)
+        await session.flush()
+        session.add(
+            ContentVersion(
+                workspace_id=ws,
+                content_id=content.id,
+                version_number=1,
+                title=content.title,
+                body=body,
+                extra_metadata={
+                    "segments": [
+                        {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+                        for s in parsed
+                    ]
+                },
+                change_summary="seed",
+            )
+        )
+        content_id = content.id
+        await session.commit()
+    return content_id, 1
+
+
+async def test_rewrite_produces_a_new_version_and_leaves_others_alone(
+    client: AsyncClient, workspace: dict
+) -> None:
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    parsed = segment_tools.split(SAMPLE)
+    index = 4
+
+    async with WorkerSession() as session:
+        task = Task(
+            workspace_id=ws,
+            task_type="rewrite_segment",
+            priority=0,
+            input={
+                "content_id": str(content_id),
+                "base_version": 1,
+                "segment_index": index,
+                "segment_hash": parsed[index].hash,
+                "instruction": "写得更口语，短句",
+            },
+            dedup_key=f"seg-test-{uuid4()}",
+        )
+        session.add(task)
+        await session.commit()
+        task_id = task.id
+
+    assert await _run_until(ws, task_id) == "SUCCEEDED"
+
+    async with WorkerSession() as session:
+        versions = list(
+            (
+                await session.execute(
+                    select(ContentVersion)
+                    .where(ContentVersion.content_id == content_id)
+                    .order_by(ContentVersion.version_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        content = await session.get(Content, content_id)
+
+    assert [v.version_number for v in versions] == [1, 2]
+    after = segment_tools.split(versions[1].body)
+    assert len(after) == len(parsed)
+    for i, segment in enumerate(after):
+        if i == index:
+            continue
+        assert segment.text == parsed[i].text, f"第 {i} 段被改动了"
+
+    # 段落快照跟着新版本一起落库，前端据此继续渲染铅笔
+    snapshot = versions[1].extra_metadata["segments"]
+    assert len(snapshot) == len(parsed)
+    assert snapshot[index]["hash"] == after[index].hash
+    assert versions[1].extra_metadata["base_version"] == 1
+    assert versions[1].extra_metadata["rewritten_segment"] == index
+    assert content is not None and content.current_version_number == 2
+
+
+async def test_stale_segment_hash_fails_instead_of_editing_the_wrong_paragraph(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """用户看着旧版本点重写 → 必须失败，不能按旧坐标改新稿。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+
+    async with WorkerSession() as session:
+        task = Task(
+            workspace_id=ws,
+            task_type="rewrite_segment",
+            priority=0,
+            input={
+                "content_id": str(content_id),
+                "base_version": 1,
+                "segment_index": 1,
+                "segment_hash": "0000000000000000",
+                "instruction": "改一下",
+            },
+            dedup_key=f"seg-stale-{uuid4()}",
+        )
+        session.add(task)
+        await session.commit()
+        stale_id = task.id
+
+    assert await _run_until(ws, stale_id) == "FAILED"
+
+    async with WorkerSession() as session:
+        failed = await session.get(Task, stale_id)
+        assert failed is not None and failed.error["code"] == "SEGMENT_DRIFT"
+        versions = list(
+            (
+                await session.execute(
+                    select(ContentVersion.version_number).where(
+                        ContentVersion.content_id == content_id
+                    )
+                )
+            ).scalars()
+        )
+    assert versions == [1], "漂移时不允许产出新版本"
+
+
+async def test_rewrite_endpoint_requires_a_draft(client: AsyncClient, workspace: dict) -> None:
+    """会话还没有成稿时不允许改段 —— 报错要说人话，而不是 500。"""
+    ws = workspace["id"]
+    conversation = (await client.post(f"{API}/workspaces/{ws}/conversations", json={})).json()
+
+    response = await client.post(
+        f"{API}/workspaces/{ws}/conversations/{conversation['id']}/segments/0/rewrite",
+        json={
+            "base_version": 1,
+            "segment_index": 0,
+            "segment_hash": "abc123",
+            "instruction": "改一下",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "NO_CONTENT"
+
+
+async def test_rewrite_endpoint_rejects_mismatched_index(
+    client: AsyncClient, workspace: dict
+) -> None:
+    ws = workspace["id"]
+    conversation = (await client.post(f"{API}/workspaces/{ws}/conversations", json={})).json()
+
+    response = await client.post(
+        f"{API}/workspaces/{ws}/conversations/{conversation['id']}/segments/2/rewrite",
+        json={
+            "base_version": 1,
+            "segment_index": 5,
+            "segment_hash": "abc123",
+            "instruction": "改一下",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "SEGMENT_INDEX_MISMATCH"
+
+
+async def test_rewrite_notes_the_change_in_the_conversation(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """关联了会话时，改写结果要在对话里留一条 —— 用户回来能看到「改过这一段」。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    parsed = segment_tools.split(SAMPLE)
+
+    conversation = (
+        await client.post(f"{API}/workspaces/{workspace['id']}/conversations", json={})
+    ).json()
+    async with WorkerSession() as session:
+        await session.execute(
+            text("update conversations set content_id = :c where id = :id"),
+            {"c": content_id, "id": conversation["id"]},
+        )
+        task = Task(
+            workspace_id=ws,
+            task_type="rewrite_segment",
+            priority=0,
+            input={
+                "content_id": str(content_id),
+                "base_version": 1,
+                "segment_index": 1,
+                "segment_hash": parsed[1].hash,
+                "instruction": "更口语",
+                "conversation_id": conversation["id"],
+            },
+            dedup_key=f"seg-note-{uuid4()}",
+        )
+        session.add(task)
+        await session.commit()
+        note_task_id = task.id
+
+    assert await _run_until(ws, note_task_id) == "SUCCEEDED"
+
+    detail = (
+        await client.get(f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}")
+    ).json()
+    notes = [m for m in detail["messages"] if m["kind"] == SEGMENT]
+    assert len(notes) == 1
+    assert notes[0]["metadata"]["segment_index"] == 1
+    assert notes[0]["metadata"]["version_number"] == 2

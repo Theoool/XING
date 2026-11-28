@@ -25,6 +25,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from xing.schemas.brief import BRIEF_SHAPE, BriefDoc, BriefSection
+
 Shape = Any
 
 
@@ -358,10 +360,12 @@ CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
     (StanceSet, STANCE_SET_SHAPE),
     (GroundedCandidates, GROUNDED_CANDIDATES_SHAPE),
     (OpinionVerdicts, OPINION_VERDICTS_SHAPE),
+    (BriefDoc, BRIEF_SHAPE),
 )
 
 
 __all__ = [
+    "BRIEF_SHAPE",
     "CONTRACTS",
     "DEEPEN_SHAPE",
     "GROUNDED_CANDIDATES_SHAPE",
@@ -374,6 +378,8 @@ __all__ = [
     "STANCE_SET_SHAPE",
     "TOPIC_CANDIDATES_SHAPE",
     "TOPIC_SCORES_SHAPE",
+    "BriefDoc",
+    "BriefSection",
     "DeepenResult",
     "EvidenceItem",
     "GroundedCandidate",

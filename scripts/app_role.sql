@@ -116,4 +116,20 @@ BEGIN
 END
 $$;
 
+-- 对话消息必须 append-only：改简报是插新行 + 移动会话指针，不是更新旧行。
+-- ALTER DEFAULT PRIVILEGES 会给新表自动补 S/I/U/D，不显式收回就等于没有约束，
+-- 而两张表的语义正好相反 —— conversations 要可改（标题、归档、简报指针），
+-- conversation_messages 一个字都不许改。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'conversation_messages'
+    ) THEN
+        REVOKE UPDATE, DELETE, TRUNCATE ON conversation_messages FROM xing_app;
+        RAISE NOTICE 'conversation_messages: append-only 已强制（去掉 UPDATE/DELETE）';
+    END IF;
+END
+$$;
+
 \echo 'app role ready'

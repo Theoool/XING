@@ -29,6 +29,10 @@ class ContentVersionCreate(BaseModel):
     body: str = Field(min_length=1)
     title: str | None = None
     change_summary: str | None = None
+    #: 这一版怎么来的。API 这条路默认是人在改，所以只接受 ``human:*`` 前缀
+    #: （``human:edit`` / ``human:rollback``）；机器产生的版本由 worker 直接写，
+    #: 不经过这个 schema。缺省 None 时不写来源标注，与引入它之前行为一致。
+    source: str | None = Field(default=None, max_length=64)
 
 
 class ContentVersionOut(BaseModel):

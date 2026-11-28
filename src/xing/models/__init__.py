@@ -15,6 +15,7 @@ from xing.models.content import (
     ContentType,
     ContentVersion,
 )
+from xing.models.conversation import Conversation, ConversationMessage
 from xing.models.core import (
     User,
     Workspace,
@@ -70,6 +71,8 @@ __all__ = [
     "ContentStatus",
     "ContentType",
     "ContentVersion",
+    "Conversation",
+    "ConversationMessage",
     "Decision",
     "DecisionStatus",
     "DecisionTrace",

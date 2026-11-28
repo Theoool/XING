@@ -19,6 +19,7 @@
 - [8. 决策 Decisions](#8-决策-decisions)
 - [9. 内容 Contents](#9-内容-contents)
 - [10. 任务 Tasks](#10-任务-tasks)
+- [10.5 对话与简报 Conversations](#105-对话与简报-conversations)
 - [11. 开发辅助 Dev](#11-开发辅助-dev)
 - [12. 状态机总表](#12-状态机总表)
 - [13. 端到端最小流程](#13-端到端最小流程)
@@ -1503,6 +1504,106 @@ worker 因为一次 GC 停顿被误判）。
 
 > 心跳由独立协程发，不跟着主循环 —— 主循环跑一个 expand 会占住 30~40 秒，
 > 跟着它写心跳会在「正在干活」的时候过期。
+
+
+---
+
+## 10.5 对话与简报 Conversations
+
+写作的链路是**对话 → 简报 → 正文 → 按段改**。四个环节都在同一组端点下，
+因为它们是同一次来回的不同阶段，不是四个独立资源。
+
+三条纪律贯穿全部路径：
+
+1. **改 = 新增**。``conversation_messages`` 是 append-only（``xing_app`` 只有
+   SELECT/INSERT）。改简报是插一条新的 ``BRIEF`` 消息并把
+   ``conversations.current_brief_message_id`` 移过去 —— 旧的那份留在对话里，
+   用户要能回答「上一版说了什么」。
+2. **写一律排队**（聊天除外）。生成简报 / 写正文 / 改一段都返回 ``202`` +
+   ``task_id``，前端订阅任务进度。聊天不产出资产且用户正等着，走同步。
+3. **坐标只来自服务端**。段落下标与 ``segment_hash`` 都由服务端在版本
+   ``metadata.segments`` 里给出，前端原样回传。
+
+### POST /api/v1/workspaces/{ws}/conversations
+
+建会话。``content_id`` 有值 = 对已有文章继续改（``kind=REVISE``），没有 = 从零聊。
+
+```json
+{"title": null, "content_id": null, "topic_id": null, "kind": "DRAFT"}
+```
+
+### GET /api/v1/workspaces/{ws}/conversations
+
+会话列表（不含已归档），按最近活动倒序。可选 ``content_id`` 过滤。
+
+### GET /api/v1/workspaces/{ws}/conversations/{id}
+
+详情。消息按**时间升序**返回（渲染顺序），分页游标向过去翻：``?before=<message_id>``。
+``current_brief`` 冗余给一份完整 ``BriefDoc``，省掉前端在消息里按 id 找。
+
+### PATCH /api/v1/workspaces/{ws}/conversations/{id}
+
+``{"title": "..."}`` 或 ``{"status": "ARCHIVED"}``。会话行本身是可改的
+（只有标题和开关状态），消息一条都改不了。
+
+### POST /api/v1/workspaces/{ws}/conversations/{id}/messages
+
+发一条消息，**同步**返回两条：``[用户消息, 助手消息]``。
+
+助手失败时**不抛错**：用户那条已经存下，失败以 ``kind=NOTICE`` 的一条消息留在
+对话里 —— 丢掉用户刚写的字是更糟的结果。
+
+### POST /api/v1/workspaces/{ws}/conversations/{id}/briefs → 202
+
+排 ``generate_brief`` 任务。``goal`` 取自会话里最近一条用户消息；
+``instruction`` 是「这一版要额外注意什么」。
+
+幂等键是「请求时最后一条消息的 id」：同一状态下连点只排一个任务；
+简报产出后（多了一条消息）再点就是一次真正的重生成。
+
+任务成功后产出：一条 ``kind=BRIEF`` 的 assistant 消息，正文在 ``metadata.brief``。
+
+### PATCH /api/v1/workspaces/{ws}/conversations/{id}/brief
+
+``{"brief": {完整 BriefDoc}, "change_summary": "标题更准"}``。
+
+给**完整的一份**而不是字段级 patch：简报是一份要整体成立的文件，逐字段改会让
+「把第三节删了但 evidence_refs 还指着它」这类不一致留在库里。
+
+``role`` 写 ``assistant``、``metadata.source='human'``：对话框里只有一种简报气泡，
+是谁改的记在 metadata 里，不由气泡样式承担。
+
+### POST /api/v1/workspaces/{ws}/conversations/{id}/drafts → 202
+
+排 ``write_content`` 任务，``brief_doc`` 整个进任务入参（worker 不再回查简报，
+避免「用户确认的是哪一版」变成一次可能被并发改写的读）。
+
+没有确认过的简报 → ``409 NO_BRIEF``。同一份简报重复点只产一版；
+改了简报自然是新任务。
+
+### POST /api/v1/workspaces/{ws}/conversations/{id}/segments/{index}/rewrite → 202
+
+```json
+{"base_version": 3, "segment_index": 2, "segment_hash": "9f2c...", "instruction": "更口语"}
+```
+
+路径与包体两处都指定了下标时必须一致，否则 ``422 SEGMENT_INDEX_MISMATCH``。
+
+任务侧的三道防线（``agents/rewriter.py``）：
+
+1. 按服务端切分结果定位，模型不参与数段落；
+2. 合并前比对 ``segment_hash``，不匹配 → ``SEGMENT_DRIFT``（别人刚存了新稿）；
+3. 合并后重新切分再断言：段数不变、非目标段 hash 全等。
+
+产出是新版本（``content_versions`` 不可变），``metadata`` 里带新的
+``segments`` 快照与 ``base_version``。
+
+### 任务失败与重试
+
+``dedup_key`` 是唯一索引，撞键时 ``create_task`` 返回既有行**且不看状态**。
+所以服务层加了一层：既有任务是 ``FAILED`` / ``CANCELLED`` 时换键重排
+（``...:...:...#r2``、``#r3``）。否则「模型网关抖一下」之后用户点重试
+拿到的还是那条失败任务，界面上表现为「点了没反应」。
 
 ---
 

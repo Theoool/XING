@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -154,7 +155,18 @@ async def add_version(
     body: str,
     title: str | None,
     change_summary: str | None,
+    extra_metadata: dict[str, Any] | None = None,
 ) -> ContentOut:
+    """新增一版。**这是唯一写 ``content_versions`` 的入口。**
+
+    ``extra_metadata`` 是给调用方标注「这一版怎么来的」用的
+    （``source`` / ``source_detail`` / ``changed_by_role``，见 ``schemas/content.py``）。
+    它默认 ``None``，此时行为与引入它之前逐字节一致 —— 现有调用方不需要改。
+
+    为什么不让调用方自己插 ``ContentVersion``：版本号在行锁内递增，
+    绕过这条路径就是让 ``UNIQUE(content_id, version_number)`` 去处理并发，
+    而那时已经有两个事务各自读过 ``current_version_number`` 了。
+    """
     content = (
         await session.execute(
             select(Content)
@@ -180,6 +192,9 @@ async def add_version(
             version_number=next_version,
             title=next_title,
             body=body,
+            # 显式给 {} 而不是不传：列有 server_default，但「这一版没有来源标注」
+            # 与「忘了传」在库里长得一样，而前者是合法状态、后者是 bug。
+            extra_metadata=dict(extra_metadata or {}),
             change_summary=change_summary,
             created_by=user_id,
         )

@@ -95,10 +95,25 @@ def fill(shape: Any) -> Any:
 
     只被 ``StubProvider`` 与契约测试使用：它是「没有 key 时的模型」，
     不是业务逻辑的一部分。
+
+    形状描述词的约定（``tests/test_agent_contracts.py`` 逐对校验）：
+
+        "str" / "int" / "float" / "bool"   → 对应类型的最小占位值
+        "enum:A|B"                         → 取第一个（Literal 的合法值）
+        "repeat:N:<inner>"                 → N 个 ``inner``，用于「至少 N 条」的列表
+        ["str"]                            → 3 个元素的列表（默认数量）
+        {"k": "str"}                       → 对象
+
+    ``repeat:`` 是为 ``title_options``（要求 8~12 条）加的：默认 3 个会直接
+    过不了校验，于是 stub 链路要跑 repair，而 repair 用的还是同一个 stub、
+    还是 3 个，最终 ``INVALID_OUTPUT`` —— 一个只有 stub 才会踩的假失败。
     """
     if isinstance(shape, str):
         if shape.startswith("enum:"):
             return shape[5:].split("|")[0]
+        if shape.startswith("repeat:"):
+            _, count, inner = shape.split(":", 2)
+            return [fill(inner) for _ in range(int(count))]
         return {"str": "stub", "int": 1, "float": 0.5, "bool": True}[shape]
     if isinstance(shape, list):
         # 固定 3 个元素。带 ``min_length=3`` 的列表契约（选题候选）需要一个

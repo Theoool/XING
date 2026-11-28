@@ -27,7 +27,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.agents import runtime, schemas, upstream
-from xing.agents.writer import length_guide
+from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.content import (

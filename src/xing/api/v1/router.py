@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from xing.api.v1 import (
     contents,
+    conversations,
     decisions,
     dev,
     events,
@@ -25,6 +26,7 @@ for module in (
     topics,
     decisions,
     contents,
+    conversations,
     knowledge,
     tasks,
     dev,

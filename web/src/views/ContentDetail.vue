@@ -17,6 +17,8 @@ import { RouterLink } from 'vue-router'
 import { chainApi, contentsApi, topicsApi } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { Approval, Content, ContentVersion, ReviewVerdict, Topic } from '@/api/types'
+import { segmentsOf } from '@/api/types'
+import ArticleBody from '@/components/ArticleBody.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { formatDate } from '@/lib/format'
 import { useToastStore } from '@/stores/toast'
@@ -57,6 +59,15 @@ const html = computed(() => {
 })
 
 const wordCount = computed(() => body.value.replace(/\s/g, '').length)
+
+/** 当前版本的段落快照。有它才能按段改；旧版本没有快照，退回整篇渲染。 */
+const segments = computed(() => segmentsOf(content.value?.current_version))
+
+/** 改写完成后重取：正文、版本号、段落快照都变了。 */
+async function reload(): Promise<void> {
+  await load()
+  toast.push('这一段已改写，旧版本留在版本历史里', 'success')
+}
 
 async function load(): Promise<void> {
   const workspaceId = ws.currentId
@@ -158,7 +169,17 @@ watch(() => props.id, load)
 
       <div class="grid gap-7 lg:grid-cols-[minmax(0,1fr)_318px]">
         <article class="surface px-8 py-7">
-          <div v-if="html" class="prose-xing" v-html="html" />
+          <!-- 有段落快照就按段渲染：每段一个「重写」，改哪段由用户点，不由模型猜。
+               没有快照的老版本退回整篇渲染 —— 那时还没有「按段」这件事。 -->
+          <ArticleBody
+            v-if="segments.length"
+            :ws-id="ws.currentId ?? ''"
+            :content-id="props.id"
+            :segments="segments"
+            :version="content?.current_version_number ?? 1"
+            @updated="reload"
+          />
+          <div v-else-if="html" class="prose-xing" v-html="html" />
           <p v-else class="py-16 text-center text-[13px] text-muted">
             这条内容还没有正文版本。
           </p>

@@ -6,6 +6,7 @@ import {
   Compass,
   Feather,
   FolderOpen,
+  PenLine,
   IdCard,
   Library,
   Loader2,
@@ -34,6 +35,7 @@ const nav = computed(() => {
   const base = ws.currentId ? `/w/${ws.currentId}` : ''
   return [
     { key: 'studio', to: `${base}/studio`, label: '选题台', icon: Feather, hint: '种子 → 候选 → 深入' },
+    { key: 'write', to: `${base}/write`, label: '写作台', icon: PenLine, hint: '对话 → 简报 → 正文' },
     { key: 'contents', to: `${base}/contents`, label: '内容库', icon: FolderOpen, hint: '成稿与人工审核' },
     { key: 'tasks', to: `${base}/tasks`, label: '任务流', icon: Activity, hint: '每个 Agent 的执行记录' },
     { key: 'knowledge', to: `${base}/knowledge`, label: '知识库', icon: Library, hint: '材料、条目与待确认' },

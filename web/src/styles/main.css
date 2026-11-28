@@ -121,6 +121,18 @@
       placeholder:text-[#b0a89b] focus:border-[#c9bfae] focus:outline-none;
   }
 
+  /* 多行输入用「跟着内容长」的高度。
+     固定 h-16 会把一句话从中间截断（最后一行只露半截），编辑简报时看不见
+     自己写了什么 —— 而这不是「能滚动就行」的事：看不清就等于没法校对。
+     `field-sizing` 是渐进增强，不支持的浏览器退回 min-height + 滚动。 */
+  .field-auto {
+    @apply w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] text-ink
+      placeholder:text-[#b0a89b] focus:border-[#c9bfae] focus:outline-none;
+    field-sizing: content;
+    min-height: 2.75rem;
+    resize: vertical;
+  }
+
   .chip {
     @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]
       font-medium whitespace-nowrap;

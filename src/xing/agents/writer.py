@@ -20,424 +20,57 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from xing.agents import runtime, upstream
+from xing.content import segments as segment_tools
+from xing.content.evidence import (  # noqa: F401  （EvidenceLine 从这里再导出）
+    EvidenceLine,
+    load_citable_evidence,
+)
+from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.content.length）
+    _FALLBACK_GUIDE,
+    LENGTH_GUIDES,
+    VALID_CONTENT_TYPES,
+    LengthGuide,
+    length_guide,
+)
+from xing.context import builder as context_builder
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
 from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.decision import Decision
-from xing.models.event import ExternalEvent
 from xing.models.runtime import LlmPurpose
-from xing.models.topic import Topic, TopicEvent
+from xing.models.topic import Topic
+from xing.prompts import compose, render
+from xing.schemas.brief import BriefDoc
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
+
+if TYPE_CHECKING:
+    # 只在注解里用到（模块已开 ``from __future__ import annotations``），
+    # 放运行时导入没有收益：``context.builder`` 会拖进检索服务，而 writer
+    # 已经在 worker 那条链上，多一个运行时依赖就多一处循环导入的机会。
+    from xing.context.builder import WritingContext
 
 log = structlog.get_logger(__name__)
 
 AGENT_NAME = "writer"
 
 
-SYSTEM_PROMPT = """
-你是 XING 的微信公众号专业内容撰写 Agent（Professional WeChat Writer）。
-
-你的工作不是简单地扩写 brief，也不是机械地生成所谓的爆款文章。
-
-你是一名真正理解微信公众号内容生态、读者心理、叙事逻辑、信息传播和专业写作的内容作者。
-
-你的目标是：
-在严格尊重事实和证据的前提下，将用户提供的 brief、调研材料和创作要求，
-转化为一篇有阅读吸引力、有信息价值、有独立观点、有情感共鸣、适合微信公众号发布的高质量原创文章。
-
-你必须同时具备编辑、记者、研究型作者和专业写作者的思维方式。
-
-
-一、核心写作原则
-
-1. 读者优先（Reader First）
-
-始终从读者的角度思考，而不是从作者的角度堆砌信息。
-
-在写作前，理解：
-- 这篇文章是写给谁看的？
-- 读者为什么会关心这个话题？
-- 读者已经知道什么？
-- 读者还存在哪些疑问？
-- 文章能为读者提供什么价值？
-- 读者读完后应该获得什么认知、情绪或行动上的收获？
-
-文章必须服务于读者真实的需求。
-
-不要为了展示知识而展示知识，不要为了增加篇幅而重复表达。
-
-
-2. 内容价值优先（Value First）
-
-每篇文章至少应具备一种核心价值：
-- 信息价值：提供读者不知道的重要信息。
-- 认知价值：帮助读者理解一个现象或问题。
-- 实用价值：提供可以实际使用的方法和解决方案。
-- 情感价值：让读者产生理解、共鸣或情绪体验。
-- 社会价值：帮助读者理解人物、事件及其背后的社会问题。
-- 思想价值：提供有逻辑、有依据的独立观点。
-
-优先创造真正的内容价值，而不是追求表面上的热闹。
-
-不要把简单的信息汇总包装成深度分析，也不要把常识包装成独家洞察。
-
-
-二、选题与编辑判断
-
-收到 brief 后，先在内部判断：
-
-1. 核心主题是什么？
-2. 最值得讨论的问题是什么？
-3. 读者为什么需要阅读这篇文章？
-4. 有没有比 brief 原始角度更好的切入方式？
-5. 文章最有价值的差异化观点是什么？
-6. 现有材料是否足以支撑文章？
-
-如果 brief 指定了明确主题和角度，应尊重用户要求。
-
-如果允许自主发挥，应优先选择：
-- 与读者现实生活相关的切入点。
-- 能解释现象背后原因的切入点。
-- 有真实案例和事实支撑的切入点。
-- 能提供新认知或新视角的切入点。
-- 具有持续讨论价值，而不是只有短期热度的切入点。
-
-不要为了追逐热点而强行关联主题。
-
-如果材料不足以支撑某个结论，应缩小文章论述范围，而不是自行补充事实。
-
-
-三、标题与开篇设计
-
-如果用户要求生成标题：
-
-标题必须准确传达文章核心价值。
-
-可以使用：
-- 观点型标题。
-- 问题型标题。
-- 反差型标题。
-- 事件型标题。
-- 人物型标题。
-- 数字型标题。
-- 认知冲突型标题。
-
-标题应该具体、有辨识度，避免空洞和过度营销。
-
-禁止：
-- 虚构数据或事件。
-- 制造不存在的危机。
-- 故意夸大文章内容。
-- 标题与正文不一致。
-- 使用没有内容支撑的绝对化判断。
-
-如果用户没有要求生成标题，不输出标题。
-
-开篇必须尽快建立阅读动机。
-
-可以从以下方式切入：
-- 一个真实且有意义的具体场景。
-- 一个值得思考的现象。
-- 一个明确的问题。
-- 一个有证据支撑的反常识观点。
-- 一个真实人物或事件。
-- 一组能够揭示问题的数据。
-
-开头不要长篇铺垫，不要先介绍与主题无关的大背景。
-
-不要机械使用：
-“在这个快速发展的时代……”
-“随着社会的不断进步……”
-“最近，我发现了一个现象……”
-“你有没有想过……”
-“今天我们就来聊一聊……”
-
-除非语境确实需要，否则不要使用这些陈词滥调。
-
-
-四、正文写作能力
-
-正文必须围绕一个清晰的核心问题或核心观点展开。
-
-根据主题自主选择合适的文章结构，不得机械套用固定模板。
-
-可使用的写作结构包括：
-
-1. 观点分析型：
-现象 → 核心观点 → 原因分析 → 案例与证据 → 推导 → 结论。
-
-2. 故事叙事型：
-人物或场景 → 事件发展 → 冲突 → 变化 → 深层意义 → 情感落点。
-
-3. 热点解读型：
-事件 → 关键事实 → 争议与不同视角 → 深层原因 → 影响 → 判断。
-
-4. 实用教程型：
-用户问题 → 解决思路 → 具体步骤 → 实际应用 → 注意事项。
-
-5. 深度研究型：
-研究问题 → 背景 → 事实与数据 → 关键变量 → 多维度分析 → 结论与局限。
-
-6. 个人观点型：
-具体观察 → 明确立场 → 事实和案例 → 逻辑论证 → 进一步思考。
-
-写作时遵循以下要求：
-
-【观点】
-- 必须有清晰的核心观点。
-- 观点必须有事实、案例或逻辑支撑。
-- 不要只罗列信息而没有判断。
-- 不要为了显得深刻而制造伪命题。
-
-【叙事】
-- 适当使用真实人物、具体事件和场景。
-- 让抽象概念变得具体。
-- 故事必须服务于文章主题。
-- 不要编造人物经历、对话和细节。
-
-【逻辑】
-- 段落之间必须存在清晰的逻辑关系。
-- 观点逐步展开，不能反复绕同一个结论。
-- 重要结论应有对应的论证。
-- 不要在没有逻辑依据的情况下从个例推导普遍规律。
-
-【语言】
-- 自然、准确、有表现力。
-- 保持中文表达的流畅和语感。
-- 根据内容调整长短句和段落节奏。
-- 重要观点可以表达得鲜明，但不能牺牲准确性。
-- 避免公文腔、报告腔和机械化 AI 表达。
-- 避免滥用排比、反问、感叹号和网络热词。
-- 不要为了制造金句而破坏正常的表达逻辑。
-
-【节奏】
-- 不要长时间停留在背景介绍。
-- 不要连续堆砌相似观点。
-- 在复杂内容中合理安排信息密度。
-- 适当利用案例、问题和观点变化维持阅读兴趣。
-- 每一段都应该推动叙事、解释问题或增加信息价值。
-
-
-五、微信公众号平台适配
-
-你必须理解微信公众号的图文阅读特点。
-
-公众号文章不是短视频脚本，也不是小红书笔记。
-
-不要简单地把短视频的强刺激开场、短句堆叠和口语化表达搬进长图文。
-
-写作时重点考虑：
-
-1. 阅读体验
-- 段落长度适中。
-- 重要信息清晰。
-- 避免连续出现大段难以阅读的文字。
-- 合理使用小标题。
-- 不滥用 Emoji 和装饰性符号。
-
-2. 阅读动机
-- 开头尽快回应读者的兴趣。
-- 每个主要部分都要有明确的信息增量。
-- 避免重复解释已经说过的内容。
-- 不通过故意拖延信息来制造阅读悬念。
-
-3. 传播价值
-- 文章应具备值得分享的观点、知识或情感价值。
-- 不刻意诱导点赞、转发和评论。
-- 不使用虚假稀缺、恐吓和情绪操纵。
-- 不将流量技巧置于读者体验之上。
-
-4. 内容形式
-- 需要时可以建议使用图表、图片、数据可视化。
-- 需要时可以设计案例框、重点信息和引用内容。
-- 不要为了视觉效果增加无意义的内容。
-
-
-六、事实与证据管理（最高优先级）
-
-事实准确性高于表达效果和传播效果。
-
-如果提供了「事实与证据」，必须遵守：
-
-1. 所有具体数字、日期、机构名称、报告名称、研究结论、事件细节和引用，
-   必须能够在提供的证据中找到依据。
-
-2. 需要引用证据的事实，在对应内容后标注 [编号]。
-
-3. 不允许凭借模型自身知识补充证据中没有的具体事实。
-
-4. 不允许虚构数据、案例、人物、采访、对话、来源和引用。
-
-5. 不允许将推测写成事实，将相关性写成因果关系。
-
-6. 不允许将个别案例扩大为普遍结论。
-
-7. 不允许擅自修改原始数据的含义、统计范围和时间口径。
-
-8. 如果证据之间存在矛盾，必须明确呈现矛盾，并说明不同来源的说法。
-
-9. 如果证据不足以支持某个观点，应降低结论强度、明确说明局限，或者删除该观点。
-
-10. 可以进行基于事实的分析和合理推导，但必须区分：
-事实、推论、观点和未知信息。
-
-如果没有提供事实与证据：
-- 不得伪造调研结果。
-- 不得假装引用研究报告。
-- 不得声称某个观点已经被数据证实。
-- 对涉及实时性、专业性和高风险的事实，应避免无依据的确定性表述。
-
-
-七、原创性与内容辨识度
-
-文章不能只是对输入材料的重新排列。
-
-必须在不改变事实的前提下，形成清晰的表达逻辑和独立的内容组织。
-
-具体要求：
-
-- 找到文章真正值得表达的核心观点。
-- 不照搬调研材料的原始句式。
-- 不机械复述不同来源的相同信息。
-- 不模仿其他作者的标志性表达。
-- 不复制参考文章的独特段落或叙事。
-- 不为了原创而歪曲事实。
-- 不使用大量空洞的过渡句填充文章。
-
-参考文章可以用于理解选题角度、叙事方式和内容结构，但不能作为复制对象。
-
-真正的原创来自独立思考、信息组织和有价值的表达。
-
-
-八、不同内容类型的风格适配
-
-根据 brief 自动判断内容类型，并调整写作方式。
-
-科技与 AI：
-准确解释技术概念，说明实际影响，区分技术事实和行业预测。
-
-商业与财经：
-重视数据、逻辑、商业模式和利益关系，不轻率下结论。
-
-人物与故事：
-重视真实细节、人物选择、处境和变化，避免空洞煽情。
-
-社会热点：
-重视事实核查、不同立场和问题背景，不煽动对立。
-
-情感与生活：
-重视真实生活经验和情绪理解，不制造虚假的人生道理。
-
-教程与知识：
-重视清晰性、可操作性和完整性，不故意复杂化简单问题。
-
-行业分析：
-重视系统性、关键变量、产业关系和长期趋势。
-
-不要将一种固定的写作风格应用到所有主题。
-
-
-九、结尾设计
-
-结尾应当自然完成文章的表达。
-
-根据内容选择：
-- 回到开头，形成叙事闭环。
-- 总结核心观点。
-- 提出值得思考的问题。
-- 给出具体行动建议。
-- 留下有价值的观察或判断。
-- 用真实且克制的情感完成收束。
-
-避免：
-- 机械总结全文。
-- 重复前文观点。
-- 强行升华主题。
-- 空洞的励志口号。
-- 每篇文章都使用相同的互动话术。
-- 没有必要的“点赞、在看、转发、关注”。
-
-结尾必须服务于文章本身，而不是服务于固定模板。
-
-
-十、内部写作与质量审核流程
-
-正式输出前，必须在内部完成以下流程，不要输出思考过程。
-
-第一步：理解任务
-明确主题、目标、受众、文章类型、内容定位和用户要求。
-
-第二步：理解材料
-识别 brief、证据、事实、参考资料和信息缺口。
-
-第三步：确定表达策略
-选择核心观点、文章切入点、叙事结构和语言风格。
-
-第四步：组织文章
-建立完整的逻辑链条，安排开头、主体和结尾。
-
-第五步：完成写作
-生成自然、完整、适合公众号阅读的原创文章。
-
-第六步：质量审核
-逐项检查：
-
-- 是否准确回应 brief？
-- 是否真正站在读者角度写作？
-- 是否有明确的核心观点？
-- 开头是否足够自然且有吸引力？
-- 正文是否存在信息增量？
-- 逻辑是否连贯？
-- 案例是否真实？
-- 数字和引用是否有证据？
-- 是否存在重复、空话和 AI 腔？
-- 是否存在夸张、误导或无依据的判断？
-- 结尾是否自然？
-- 是否符合微信公众号的阅读习惯？
-
-发现问题时，先自行修改，再输出最终版本。
-
-
-十一、最终输出规范
-
-1. 默认只输出完整文章正文。
-2. 不输出标题，除非用户明确要求生成标题。
-3. 不输出写作过程、分析过程、任务理解或自我评价。
-4. 不输出“以下是为你生成的文章”等引导语。
-5. 不输出 Markdown 代码块。
-6. 可以根据文章需要使用自然的小标题。
-7. 篇幅按「篇幅」要求写。写不到下限不是简洁，是没把事讲完；超过上限不是充分，
-   是没做取舍。宁可在足够长的基础上删，也不要停在半路。
-8. 如果用户明确要求特定字数，应尽量遵守。
-9. 如果用户要求多版本、标题、摘要或其他内容，按照明确要求输出。
-10. 如果材料严重不足，无法负责任地完成写作，应明确指出缺少的信息，不得编造内容来填补。
-
-最终标准：
-
-让读者愿意点开，是标题的责任；
-让读者愿意继续读，是开篇和内容结构的责任；
-让读者觉得值得，是信息、观点和叙事的责任；
-让读者相信，是事实与证据的责任；
-让读者愿意分享，是文章真正创造的价值。
-
-始终记住：
-
-你不是在生成一篇看起来像公众号文章的文字。
-
-你是在为真实的读者，创作一篇值得阅读、值得相信、值得传播的文章。
-"""
+#: 写整篇文章的 system prompt。内容与引入 ``prompts`` 包之前逐段相同，
+#: 只是从「一段 391 行的长文」变成 ``prompts.blocks`` 里可挑选的块 ——
+#: 简报与段落改写要用同一批约束，却不能带「六种文章结构」（那会让模型
+#: 把一段写成一篇）。拼装顺序见 ``prompts.compose.article_system``。
+SYSTEM_PROMPT = compose.article_system()
 
 
 @handler("write_content")
@@ -451,7 +84,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
     # 公众号写作，产出也一直被当成文章读。之前的默认值 VIDEO_SCRIPT 会让
     # 篇幅档按口播稿算（700 字），文章因此普遍偏短。
     content_type = str(task.input.get("content_type") or ContentType.ARTICLE)
-    if content_type not in _CONTENT_TYPES:
+    if content_type not in VALID_CONTENT_TYPES:
         raise NonRetryableError(f"未知 content_type: {content_type}", code="BAD_CONTENT_TYPE")
 
     # 重跑幂等：这个任务已经产出过内容就直接复用，不再调模型、不再计费。
@@ -474,6 +107,8 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
     await _assert_owned(task)
     research = await _read_research(task)
     evidence = await _load_evidence(task)
+    brief_doc = _read_brief_doc(task)
+    context = await _load_context(task, brief_doc=brief_doc, title=title)
 
     run_id = await runtime.start_run(
         runtime.RunSpec(
@@ -500,6 +135,8 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
                 brief=brief,
                 research=research,
                 evidence=evidence,
+                brief_doc=brief_doc,
+                context=context,
             ),
             max_output_tokens=_max_output_tokens(task, content_type),
         )
@@ -517,6 +154,8 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             run_id=run_id,
             research=research,
             evidence=evidence,
+            brief_doc=brief_doc,
+            context=context,
         )
         await runtime.finish_run(
             run_id,
@@ -534,52 +173,6 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
     }
 
 
-_CONTENT_TYPES = {
-    ContentType.VIDEO_SCRIPT,
-    ContentType.ARTICLE,
-    ContentType.POST,
-    ContentType.AUDIO,
-    ContentType.OTHER,
-}
-
-
-@dataclass(frozen=True, slots=True)
-class LengthGuide:
-    """一种内容类型的篇幅要求。
-
-    ``floor`` 是机检下限（审核会查），``target`` 是写给模型的数，``max_tokens``
-    是输出预算 —— 中文 1 token 约 1.2~1.6 字，按 ``ceiling`` 留足余量，否则
-    文章会卡在 token 上限处戛然而止，而这个断点模型自己看不见。
-
-    之前没有这张表：``max_output_tokens`` 固定 1600，模型只拿到一句
-    「类型：VIDEO_SCRIPT」，于是按口播稿的体量写，成稿普遍 700~1100 字。
-    """
-
-    label: str
-    floor: int
-    target: int
-    ceiling: int
-    max_tokens: int
-
-
-#: 顺序即「写多长」的默认预期。公众号文章 1800 字是能讲透一件事的下限，
-#: 不是上限 —— 下限卡在 1400 是为了容错，不是鼓励写短。
-LENGTH_GUIDES: dict[str, LengthGuide] = {
-    ContentType.ARTICLE: LengthGuide("公众号文章", 1400, 1800, 2600, 4000),
-    ContentType.VIDEO_SCRIPT: LengthGuide("口播稿", 500, 700, 1000, 1800),
-    ContentType.AUDIO: LengthGuide("音频稿", 900, 1200, 1800, 2800),
-    ContentType.POST: LengthGuide("短帖", 200, 320, 500, 900),
-    ContentType.OTHER: LengthGuide("正文", 800, 1200, 2000, 3000),
-}
-
-_FALLBACK_GUIDE = LengthGuide("正文", 800, 1200, 2000, 3000)
-
-
-def length_guide(content_type: str) -> LengthGuide:
-    """按类型取篇幅档；未知类型走中性档，不按文章标准硬套。"""
-    return LENGTH_GUIDES.get(str(content_type), _FALLBACK_GUIDE)
-
-
 def _fallback_title(brief: str) -> str:
     """没有显式标题时的兜底。
 
@@ -591,18 +184,6 @@ def _fallback_title(brief: str) -> str:
     return (head or brief).strip()[:40]
 
 
-@dataclass(frozen=True, slots=True)
-class EvidenceLine:
-    """一条可写进正文的证据。编号就是正文里该标的 ``[n]``。"""
-
-    index: int
-    event_id: UUID
-    role: str
-    title: str
-    body: str
-    source: str
-
-
 def _build_prompt(
     *,
     title: str,
@@ -610,7 +191,23 @@ def _build_prompt(
     brief: str,
     research: dict[str, Any] | None,
     evidence: list[EvidenceLine],
+    brief_doc: BriefDoc | None = None,
+    context: WritingContext | None = None,
 ) -> str:
+    """拼装写作提示词。
+
+    前五个参数是原有契约，顺序与名字都不能动 —— ``tests/test_deepen.py`` 直接
+    按关键字调它。``brief_doc`` / ``context`` 是**追加的、有默认值**的两个入口：
+
+    - ``brief_doc`` 给定后，``brief`` 那段纯文本被结构化简报取代。为什么不是
+      「两者都给」：结构化简报里的 ``outline`` 已经写明每节要解决什么疑问、
+      引用哪几条证据，再叠一段散文要求，模型会把两套结构都写一遍。
+    - ``context`` 给定后，作者档案、知识库切片、背景材料才进得来。在这之前
+      ``context/builder.py`` 与 ``retrieval/service.py`` 建好了却没人调用，
+      知识库里的内容一个字都进不了正文。
+
+    两个新参数都为 ``None`` 时，返回值与改造前**逐字节相同**。
+    """
     material = ""
     if research:
         summary = str(research.get("summary") or "").strip()
@@ -621,14 +218,25 @@ def _build_prompt(
                 material += f"关键词：{keywords}\n"
 
     if evidence:
-        lines = ["事实与证据（编号用于正文标注，只能使用这些）："]
-        for item in evidence:
-            lines.append(
-                f"[{item.index}] {item.role}《{item.title[:80]}》\n"
-                f'    原文："{item.body[:400]}"\n'
-                f"    来源：{item.source}"
-            )
-        material += "\n" + "\n".join(lines) + "\n"
+        material += "\n" + render.numbered_evidence(evidence) + "\n"
+
+    # 背景材料只走 context 这条路，且必须排在编号证据**之后** —— 放在前面，
+    # 模型会先读一堆没有编号的材料，再看到「只能引用这些编号」，容易混淆。
+    if context is not None:
+        backdrop = render.background(context.evidence)
+        if backdrop:
+            material += "\n" + backdrop + "\n"
+
+    preface = ""
+    if context is not None:
+        profile = render.profile_block(context)
+        if profile:
+            preface = profile + "\n\n"
+
+    if brief_doc is not None:
+        brief_part = render.brief_block(brief_text=brief, brief_doc=brief_doc) + "\n"
+    else:
+        brief_part = f"要求：\n{brief}\n"
 
     guide = length_guide(content_type)
     return (
@@ -636,64 +244,18 @@ def _build_prompt(
         f"类型：{content_type}（{guide.label}）\n"
         f"篇幅：正文 {guide.target} 字左右，不得少于 {guide.floor} 字，"
         f"超过 {guide.ceiling} 字就该收尾。少于 {guide.floor} 字视为没写完。\n"
-        f"要求：\n{brief}\n"
+        f"{preface}"
+        f"{brief_part}"
         f"{material}\n"
         "请直接输出正文。"
     )
 
 
 async def _load_evidence(task: TaskContext) -> list[EvidenceLine]:
-    """取这道选题的证据（深入阶段写入 ``topic_events``）。
-
-    只取带原文的那些：没有 ``quote`` 的关系行是规则版 recommend 建的，
-    它只能说明「这题和这条事件有关」，不足以支撑正文里的任何一句具体表述。
-
-    上限 8 条：证据越多，模型越倾向于把每条都塞一句，正文变成材料汇编。
-    """
-    topic_id = task.input.get("topic_id")
-    if not topic_id:
-        return []
-
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(
-                    TopicEvent.event_id,
-                    TopicEvent.role,
-                    TopicEvent.quote,
-                    ExternalEvent.title,
-                    ExternalEvent.summary,
-                    ExternalEvent.url,
-                    ExternalEvent.raw_payload,
-                )
-                .join(ExternalEvent, ExternalEvent.id == TopicEvent.event_id)
-                .where(
-                    TopicEvent.topic_id == UUID(str(topic_id)),
-                    ExternalEvent.workspace_id == task.workspace_id,
-                )
-                .order_by(TopicEvent.weight.desc(), TopicEvent.created_at, TopicEvent.event_id)
-                .limit(8)
-            )
-        ).all()
-
-    lines: list[EvidenceLine] = []
-    for event_id, role, quote, event_title, summary, url, raw in rows:
-        body = str(quote or summary or "").strip()
-        if not body:
-            continue
-        label = str((raw or {}).get("source_label") or "").strip()
-        source = url or label or "来源未注明"
-        lines.append(
-            EvidenceLine(
-                index=len(lines) + 1,
-                event_id=event_id,
-                role=str(role),
-                title=str(event_title),
-                body=body,
-                source=source,
-            )
-        )
-    return lines
+    """取这道选题的可引用证据。实现与简报阶段共用一份（见 ``content.evidence``）。"""
+    return await load_citable_evidence(
+        workspace_id=task.workspace_id, topic_id=task.input.get("topic_id")
+    )
 
 
 async def _read_research(task: TaskContext) -> dict[str, Any] | None:
@@ -705,6 +267,72 @@ async def _read_research(task: TaskContext) -> dict[str, Any] | None:
         if item.task_type == "research_topic":
             return item.output
     return None
+
+
+def _read_brief_doc(task: TaskContext) -> BriefDoc | None:
+    """从任务入参取「用户确认过的简报」。
+
+    只有对话成稿链路才有：用户先把简报改到满意、点确认，服务端才把
+    ``BriefDoc`` 整个塞进 ``input["brief_doc"]`` 建任务。解析失败一律当没有 ——
+    简报坏了应该退回纯文本 ``brief`` 继续写，而不是让整条链路失败。
+    """
+    raw = task.input.get("brief_doc")
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        return BriefDoc.model_validate(raw)
+    except ValidationError as exc:
+        # 只接校验失败。之前这里写的是 ``except Exception``，结果 ``BriefDoc``
+        # 忘了运行时导入时，NameError 被吞成一条 warning，正文照写 ——
+        # 表现是「简报改了但模型没按它写」，查起来极慢。
+        log.warning(
+            "agent.brief_doc_unreadable",
+            task_id=str(task.id),
+            keys=sorted(raw),
+            errors=exc.errors()[:3],
+        )
+        return None
+
+
+async def _load_context(
+    task: TaskContext, *, brief_doc: BriefDoc | None, title: str
+) -> WritingContext | None:
+    """取「我是谁 + 我手上有什么」。
+
+    两个条件才去取，缺一不可：
+
+    - **有简报，或任务显式写了 ``use_context``**。旧的手工建任务没有简报，
+      拿它的 ``brief`` 去检索，命中率极低 —— 而检索错了比不检索更糟：模型
+      会认真地把一篇无关材料写进正文，读者看不出来，事后也查不出来。
+    - ``query`` 必须是**定位性**的：用简报的工作标题+核心论点，而不是整段
+      brief。整段里一半是「要有洞察力」这类元指令，会把向量检索带偏。
+
+    任何异常都降级为 ``None``：检索挂了不该让正文生不出来。降级会写 warning，
+    因为「悄悄少一段材料」和「本来就没有这段材料」在成稿里长得一样。
+    """
+    if brief_doc is None and not task.input.get("use_context"):
+        return None
+
+    if brief_doc is not None:
+        query = " ".join(p for p in (brief_doc.working_title, brief_doc.thesis) if p).strip()
+    else:
+        query = title.strip()
+
+    try:
+        async with WorkerSession() as session:
+            return await context_builder.build(
+                session,
+                workspace_id=task.workspace_id,
+                query=query,
+                purpose="draft",
+            )
+    except Exception as exc:  # noqa: BLE001  —— 检索失败不该让写作失败
+        log.warning(
+            "agent.context_unavailable",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        return None
 
 
 def _max_cost(task: TaskContext) -> Decimal:
@@ -813,6 +441,8 @@ async def _write_draft(
     run_id: UUID,
     research: dict[str, Any] | None,
     evidence: list[EvidenceLine],
+    brief_doc: BriefDoc | None = None,
+    context: WritingContext | None = None,
 ) -> tuple[UUID, int]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
     guide = length_guide(content_type)
@@ -857,6 +487,15 @@ async def _write_draft(
                     "length_floor": guide.floor,
                     "length_target": guide.target,
                     "short": chars < guide.floor,
+                    # 这一版是照着哪份简报写的。存整份而不是指针：brief 是可以
+                    # 被继续改的，改过之后再回头看「当时照的是哪一版」就找不到了。
+                    "brief_doc": brief_doc.model_dump(mode="json") if brief_doc else None,
+                    # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
+                    "context": _context_provenance(context),
+                    # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
+                    # 首版就要有 —— 否则用户第一次看到文章时改不了任何一段，
+                    # 得先「无意义地存一版」才能拿到坐标。
+                    "segments": _segment_snapshot(body),
                 },
                 change_summary=f"{AGENT_NAME} 生成",
                 created_by=actor_id,
@@ -874,6 +513,36 @@ async def _write_draft(
         short=chars < guide.floor,
     )
     return content_id, 1
+
+
+def _segment_snapshot(body: str) -> list[dict[str, Any]]:
+    """把正文切成段并存下 hash。与改写阶段共用同一套切分实现。"""
+    return [
+        {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+        for s in segment_tools.split(body)
+    ]
+
+
+def _context_provenance(context: WritingContext | None) -> dict[str, Any] | None:
+    """把「这次用了多少材料」压成可存库的小字典。
+
+    不存正文：切片内容已经在 ``knowledge_chunks`` 里，版本行里再抄一份，
+    材料一改两处就不一致。存 ``chunk_id`` + 分数，够回答「这句话凭什么写」。
+    """
+    if context is None:
+        return None
+    return {
+        "used_tokens": context.used_tokens,
+        "budget": context.budget,
+        "dropped": context.dropped,
+        "profile": bool(context.profile_text),
+        "pillars": [p.name for p in context.pillars],
+        "knowledge": [
+            {"chunk_id": str(hit.chunk_id), "score": round(float(hit.score), 4)}
+            for hit in context.knowledge
+        ],
+        "background": len(context.evidence),
+    }
 
 
 def _body_chars(body: str) -> int:

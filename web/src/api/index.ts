@@ -4,11 +4,16 @@
 import { http } from './client'
 import type {
   Approval,
+  BriefDoc,
   AssetCommit,
   AssetTicket,
   ChainStatus,
   Content,
   ContentPillar,
+  Conversation,
+  ConversationDetail,
+  ConversationKind,
+  ConversationMessage,
   ContentVersion,
   ExternalEvent,
   IpProfile,
@@ -24,6 +29,7 @@ import type {
   Strategy,
   StrategyVersionHistoryItem,
   Task,
+  TaskRef,
   TaskTrace,
   Topic,
   TopicStatus,
@@ -227,3 +233,61 @@ export function expandTopics(
 
 export { http }
 export type { Page }
+
+/** 对话成稿：先谈清楚写什么，再写。
+ *
+ * 三条写路径都是「新增」而不是「更新」—— 改简报 = 插一条新的 BRIEF 消息
+ * 并移动指针。所以这里没有 `updateBrief(id)`，只有 `editBrief(ws, id, brief)`。
+ *
+ * 除 `sendMessage` 外全部返回 `TaskRef`：它们要落库、计费、可能跑几十秒，
+ * 前端订阅任务的阶段事件来画进度，而不是等一个长请求。
+ */
+export const conversationsApi = {
+  list: (ws: string, params: { contentId?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams({ limit: String(params.limit ?? 30) })
+    if (params.contentId) query.set('content_id', params.contentId)
+    return http.get<Conversation[]>(`/workspaces/${ws}/conversations?${query}`)
+  },
+  create: (
+    ws: string,
+    body: { title?: string | null; content_id?: string; topic_id?: string; kind?: ConversationKind } = {},
+  ) => http.post<Conversation>(`/workspaces/${ws}/conversations`, body),
+  get: (ws: string, id: string, before?: string) => {
+    const query = before ? `?before=${before}` : ''
+    return http.get<ConversationDetail>(`/workspaces/${ws}/conversations/${id}${query}`)
+  },
+  rename: (ws: string, id: string, title: string) =>
+    http.patch<Conversation>(`/workspaces/${ws}/conversations/${id}`, { title }),
+  archive: (ws: string, id: string) =>
+    http.patch<Conversation>(`/workspaces/${ws}/conversations/${id}`, { status: 'ARCHIVED' }),
+  /** 同步返回 [用户消息, 助手消息]。助手失败时第二条是 NOTICE，不是异常。 */
+  sendMessage: (ws: string, id: string, content: string) =>
+    http.post<ConversationMessage[]>(`/workspaces/${ws}/conversations/${id}/messages`, { content }),
+  generateBrief: (ws: string, id: string, body: { instruction?: string; content_type?: string } = {}) =>
+    http.post<TaskRef>(`/workspaces/${ws}/conversations/${id}/briefs`, body),
+  editBrief: (ws: string, id: string, brief: BriefDoc, changeSummary?: string) =>
+    http.patch<ConversationMessage>(`/workspaces/${ws}/conversations/${id}/brief`, {
+      brief,
+      change_summary: changeSummary,
+    }),
+  /** 重写第 index 段。``segment_hash`` 必须来自当前版本，否则服务端会拒绝（漂移）。 */
+  rewriteSegment: (
+    ws: string,
+    id: string,
+    index: number,
+    baseVersion: number,
+    segmentHash: string,
+    instruction: string,
+  ) =>
+    http.post<TaskRef>(`/workspaces/${ws}/conversations/${id}/segments/${index}/rewrite`, {
+      base_version: baseVersion,
+      segment_index: index,
+      segment_hash: segmentHash,
+      instruction,
+    }),
+  requestDraft: (
+    ws: string,
+    id: string,
+    body: { brief_message_id?: string; content_type?: string; title?: string } = {},
+  ) => http.post<TaskRef>(`/workspaces/${ws}/conversations/${id}/drafts`, body),
+}

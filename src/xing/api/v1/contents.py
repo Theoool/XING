@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.core.errors import ApiError
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
@@ -81,6 +82,19 @@ async def add_version(
     session: WorkspaceDb,
     user_id: CurrentUserId,
 ) -> ContentOut:
+    # 来源标注只在不传时保持原样（空 metadata）。API 是「人在改」这条路径，
+    # 所以强制 human: 前缀 —— 机器产生的版本由 worker 直接写，不经过这里，
+    # 若允许客户端声称 ``agent:writer``，来源字段就失去了它唯一的意义。
+    extra: dict[str, object] | None = None
+    if payload.source:
+        if not payload.source.startswith("human:"):
+            raise ApiError(
+                422,
+                "BAD_VERSION_SOURCE",
+                "API 新增版本的 source 只接受 human: 前缀（机器版本由 worker 写入）",
+            )
+        extra = {"source": payload.source, "changed_by_role": "human"}
+
     return await content_service.add_version(
         session,
         workspace_id=workspace_id,
@@ -89,6 +103,7 @@ async def add_version(
         body=payload.body,
         title=payload.title,
         change_summary=payload.change_summary,
+        extra_metadata=extra,
     )
 
 

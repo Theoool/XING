@@ -24,6 +24,14 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '选题台' },
   },
   {
+    // 写作台是「成稿」的上游：聊天 → 简报 → 正文。与内容库并列而不是嵌进去，
+    // 因为它在成稿之前 —— 内容库里只有已经写出来的东西。
+    path: '/w/:wsId/write',
+    name: 'write',
+    component: () => import('@/views/WritingView.vue'),
+    meta: { title: '写作台' },
+  },
+  {
     path: '/w/:wsId/contents',
     name: 'contents',
     component: () => import('@/views/ContentLibrary.vue'),

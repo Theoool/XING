@@ -602,3 +602,114 @@ export const ASSET_STATUS_LABEL: Record<KnowledgeAssetStatus, string> = {
   READY: '可检索',
   FAILED: '解析失败',
 }
+
+/** 对话与简报。
+ *
+ * 简报是一份**可以被人改的文档**，不是写作的中间产物 —— 所以它在前端是
+ * 一等对象（BriefCard 直接渲染、可直接编辑），而不是埋在正文里的元数据。
+ */
+
+export type ConversationKind = 'DRAFT' | 'REVISE'
+export type ConversationStatus = 'OPEN' | 'ARCHIVED'
+export type MessageRole = 'user' | 'assistant' | 'system'
+export type MessageKind = 'TEXT' | 'BRIEF' | 'SEGMENT' | 'NOTICE'
+
+export interface BriefSection {
+  heading: string
+  /** 这一节要解决读者的什么疑问（不是「这一节讲什么」）。 */
+  purpose: string
+  key_points: string[]
+  /** 指向正文里的 ``[n]``。空数组是合法的：过渡段不需要证据。 */
+  evidence_refs: number[]
+  est_chars: number
+}
+
+export interface BriefDoc {
+  working_title: string
+  goal: string
+  audience: string
+  audience_state: string
+  angle: string
+  thesis: string
+  keywords: string[]
+  /** 8~12 个候选标题。只要 3 个时模型会给 3 个同构说法。 */
+  title_options: string[]
+  hook: string
+  outline: BriefSection[]
+  story_beats: string[]
+  style: string
+  cta: string
+  /** 哪里可能夸大 / 触及敏感类目 / 缺授权。 */
+  risks: string[]
+  /** 材料和缺口。显式承认缺什么，比要求「不要编」有效。 */
+  evidence_gaps: string[]
+}
+
+export interface Conversation {
+  id: string
+  content_id: string | null
+  topic_id: string | null
+  kind: ConversationKind
+  title: string | null
+  status: ConversationStatus
+  current_brief_message_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ConversationMessage {
+  id: string
+  role: MessageRole
+  kind: MessageKind
+  content: string
+  metadata: {
+    brief?: BriefDoc
+    source?: 'human'
+    edited_by?: string
+    change_summary?: string | null
+    run_id?: string
+    error?: string
+    [key: string]: unknown
+  }
+  task_id: string | null
+  created_at: string
+}
+
+export interface ConversationDetail {
+  conversation: Conversation
+  messages: ConversationMessage[]
+  has_more: boolean
+  current_brief: BriefDoc | null
+}
+
+/** 排产结果。前端拿 task_id 去订阅进度。 */
+export interface TaskRef {
+  task_id: string
+  dedup_key: string | null
+}
+
+/** 版本里存的段落快照（由服务端切分，前端只负责渲染与回传 hash）。
+ *
+ * 坐标必须来自服务端：前端自己切一份，两份规则稍有差别就会让「改第三段」
+ * 落到第四段上，而两边都不会报错。
+ */
+export interface SegmentSnapshot {
+  index: number
+  kind: 'heading' | 'paragraph' | 'list' | 'quote' | 'code' | 'table' | 'rule' | string
+  hash: string
+  text: string
+}
+
+/** 从版本 metadata 里取段落快照。没有快照（旧版本）时返回空数组。 */
+export function segmentsOf(version: ContentVersion | null | undefined): SegmentSnapshot[] {
+  const raw = version?.metadata?.segments
+  if (!Array.isArray(raw)) return []
+  return raw.filter(
+    (row): row is SegmentSnapshot =>
+      !!row &&
+      typeof row === 'object' &&
+      typeof (row as SegmentSnapshot).text === 'string' &&
+      typeof (row as SegmentSnapshot).hash === 'string' &&
+      typeof (row as SegmentSnapshot).index === 'number',
+  )
+}

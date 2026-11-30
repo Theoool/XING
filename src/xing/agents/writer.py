@@ -46,6 +46,7 @@ from xing.context import builder as context_builder
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
+from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.decision import Decision
 from xing.models.runtime import LlmPurpose
@@ -97,6 +98,9 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             content_id=str(content_id),
             version=version_number,
         )
+        # 重跑复用既有稿件时也要补一次挂接：上一次可能死在「已落库、未回挂」
+        # 之间，那条会话就会永远停在「正在写」。
+        await _link_conversation(task, content_id)
         return {
             "content_id": str(content_id),
             "version_number": version_number,
@@ -161,6 +165,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             run_id,
             output={"content_id": str(content_id), "version_number": version_number},
         )
+        await _link_conversation(task, content_id)
     except BaseException as exc:
         # 预算耗尽 / 取消 / 任何异常：run 必须收尾，否则永远 RUNNING。
         await runtime.close_run_safely(run_id, exc)
@@ -513,6 +518,39 @@ async def _write_draft(
         short=chars < guide.floor,
     )
     return content_id, 1
+
+
+async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
+    """把「对话写出来的稿子」挂回会话。
+
+    没有这一步，会话永远不知道自己已经产出成稿：左栏停在「正在写」，
+    下一次想改只能从内容库重新开一个会话，之前的目标、简报、讨论全丢。
+    这就是「对话写完不回挂」那个断点，它必须由写稿的人在落库后补上，
+    因为只有这里同时知道 conversation_id 和新稿件的 id。
+
+    只在指向不同时写：重跑会多次调用，不做判断就是每次一条无意义的 UPDATE。
+    """
+    conversation_id = _uuid_or_none(task.input.get("conversation_id"))
+    if conversation_id is None:
+        return
+    async with WorkerSession() as session:
+        conversation = (
+            await session.execute(
+                select(Conversation).where(
+                    Conversation.id == conversation_id,
+                    Conversation.workspace_id == task.workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if conversation is None or conversation.content_id == content_id:
+            return
+        conversation.content_id = content_id
+        await session.commit()
+    log.info(
+        "agent.conversation_linked",
+        conversation_id=str(conversation_id),
+        content_id=str(content_id),
+    )
 
 
 def _segment_snapshot(body: str) -> list[dict[str, Any]]:

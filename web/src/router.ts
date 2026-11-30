@@ -24,24 +24,25 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '选题台' },
   },
   {
-    // 写作台是「成稿」的上游：聊天 → 简报 → 正文。与内容库并列而不是嵌进去，
-    // 因为它在成稿之前 —— 内容库里只有已经写出来的东西。
+    // 写作台同时装「正在写」和「已成稿」：左栏是会话 + 内容，右栏是对话面板
+    // 或成稿详情。它不是内容库的上游页面，而是内容库的家 —— 写完就在同一屏
+    // 里看结果，改稿不用先回列表再点进来。
     path: '/w/:wsId/write',
     name: 'write',
     component: () => import('@/views/WritingView.vue'),
     meta: { title: '写作台' },
   },
   {
+    // 内容库已并进写作台。旧地址保留为跳转，历史书签不会 404。
     path: '/w/:wsId/contents',
-    name: 'contents',
-    component: () => import('@/views/ContentLibrary.vue'),
-    meta: { title: '内容库' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/write` }),
   },
   {
+    // 成稿仍占一个地址（可分享、可刷新），但渲染的是同一个工作台：
+    // 左栏高亮这篇，右栏显示详情。
     path: '/w/:wsId/contents/:id',
     name: 'content',
-    component: () => import('@/views/ContentDetail.vue'),
-    props: true,
+    component: () => import('@/views/WritingView.vue'),
     meta: { title: '内容详情' },
   },
   {
@@ -86,16 +87,10 @@ const routes: RouteRecordRaw[] = [
 
   // 旧地址：守卫会在渲染前补上 /w/:wsId，这里只需要一条能匹配的规则。
   { path: '/studio', name: 'legacy-studio', component: () => import('@/views/TopicStudio.vue') },
-  {
-    path: '/contents',
-    name: 'legacy-contents',
-    component: () => import('@/views/ContentLibrary.vue'),
-  },
+  { path: '/contents', redirect: '/write' },
   {
     path: '/contents/:id',
-    name: 'legacy-content',
-    component: () => import('@/views/ContentDetail.vue'),
-    props: true,
+    component: () => import('@/views/WritingView.vue'),
   },
   { path: '/tasks', name: 'legacy-tasks', component: () => import('@/views/TaskMonitor.vue') },
 

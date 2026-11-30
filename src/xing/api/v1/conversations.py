@@ -36,7 +36,7 @@ from xing.services import conversation_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/conversations", tags=["conversations"])
 
-
+# 要删除 禁止自己新建
 @router.post(
     "",
     response_model=ConversationOut,

@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
+from xing.content import segments as segment_tools
 from xing.core.errors import ApiError
 from xing.models.content import (
     Approval,
@@ -31,12 +33,17 @@ from xing.models.content import (
     ContentStatus,
     ContentVersion,
 )
+from xing.models.task import Task, TaskStatus
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
     ContentOut,
+    ContentRevise,
     ContentVersionOut,
 )
+from xing.schemas.conversation import TaskRef
+from xing.schemas.task import TaskCreate
+from xing.services import task_service
 
 
 def _to_out(content: Content) -> ContentOut:
@@ -116,7 +123,115 @@ async def get_content(session: AsyncSession, *, workspace_id: UUID, content_id: 
 
     if content is None:
         raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
-    return _to_out(content)
+    return _with_derived_segments(_to_out(content))
+
+
+def _with_derived_segments(out: ContentOut) -> ContentOut:
+    """老稿子没有分段快照时，按当前正文即时切一份随响应返回。
+
+    为什么要派生而不是回填：切分规则以后可能调整，把派生结果写进库等于
+    「用当时那版规则把历史冻住」；而只读派生永远跟着当前实现走。第一次真正
+    改写时，rewriter 会把快照落进新版本，从此那条版本就有真快照了。
+
+    不写库还有一个实际原因：详情是 GET，读接口产生写操作会让缓存、权限审计
+    和并发读都变得难以解释。
+    """
+    version = out.current_version
+    if version is None:
+        return out
+    metadata = version.metadata or {}
+    if isinstance(metadata.get("segments"), list):
+        return out
+    parsed = segment_tools.split(version.body)
+    if not parsed:
+        return out
+    # 赋一个新 dict，而不是在原地改：原地改会碰到 ORM 那一份 metadata，
+    # 后续 flush 可能把派生结果当成用户的修改写回去。
+    version.metadata = {
+        **metadata,
+        "segments": [
+            {"index": seg.index, "kind": seg.kind, "hash": seg.hash, "text": seg.text}
+            for seg in parsed
+        ],
+        "segments_derived": True,
+    }
+    return out
+
+
+async def revise_content(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    content_id: UUID,
+    payload: ContentRevise,
+) -> TaskRef:
+    """排一个「整篇改写」任务。
+
+    为什么不在这里同步生成：一整篇是几十秒到几分钟的调用，HTTP 等不起；
+    更重要的是它必须和其它 Agent 一样留下 run、token 与成本记录，走旁路
+    同步调用就会产生一批「没进账的生成」。
+    """
+    content = (
+        await session.execute(
+            select(Content).where(Content.id == content_id, Content.workspace_id == workspace_id)
+        )
+    ).scalar_one_or_none()
+    if content is None:
+        raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
+
+    base_version = payload.base_version or content.current_version_number
+    exists = await session.scalar(
+        select(ContentVersion.id).where(
+            ContentVersion.content_id == content_id,
+            ContentVersion.workspace_id == workspace_id,
+            ContentVersion.version_number == base_version,
+        )
+    )
+    if exists is None:
+        raise ApiError(409, "VERSION_NOT_FOUND", f"第 {base_version} 版不存在")
+
+    digest = hashlib.sha256(payload.instruction.strip().encode()).hexdigest()[:12]
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        payload=TaskCreate(
+            task_type="rewrite_content",
+            input={
+                "content_id": str(content_id),
+                "base_version": base_version,
+                "instruction": payload.instruction.strip(),
+                "actor_id": str(user_id),
+            },
+            dedup_key=await _retry_aware_key(
+                session,
+                workspace_id=workspace_id,
+                base=f"revise:{content_id}:{base_version}:{digest}",
+            ),
+            assigned_agent="rewriter",
+        ),
+    )
+    return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
+
+
+async def _retry_aware_key(session: AsyncSession, *, workspace_id: UUID, base: str) -> str:
+    """同一句话重试要能真的再跑一次。
+
+    ``dedup_key`` 是唯一索引，``create_task`` 撞键直接返回既有行且不看状态，
+    失败的那条会把后来的请求永久吃掉。所以只有「已有任务已经死了」才换键。
+    """
+    attempt = 0
+    candidate = base
+    while True:
+        status = await session.scalar(
+            select(Task.status).where(
+                Task.workspace_id == workspace_id, Task.dedup_key == candidate
+            )
+        )
+        if status is None or status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+            return candidate
+        attempt += 1
+        candidate = f"{base}#r{attempt}"
 
 
 async def list_contents(

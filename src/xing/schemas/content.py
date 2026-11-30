@@ -76,6 +76,18 @@ class ContentReview(BaseModel):
     comment: str | None = None
 
 
+class ContentRevise(BaseModel):
+    """整篇改写。
+
+    ``base_version`` 由客户端带上「我看着哪一版点的」：不给就按当前版。
+    给了但版号已经落后，服务端不会悄悄改最新版 —— 那等于让用户的要求
+    作用在一篇他没看过的稿子上。
+    """
+
+    instruction: str = Field(min_length=1, max_length=2000)
+    base_version: int | None = None
+
+
 class ApprovalOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

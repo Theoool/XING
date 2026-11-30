@@ -55,6 +55,7 @@ from xing.models.conversation import (
 )
 from xing.models.runtime import LlmPurpose
 from xing.models.task import Task, TaskStatus
+from xing.models.topic import Topic
 from xing.prompts import compose, render
 from xing.schemas.brief import BriefDoc
 from xing.schemas.conversation import (
@@ -107,6 +108,16 @@ async def create(
         if exists is None:
             raise ApiError(404, "CONTENT_NOT_FOUND", "文章不存在")
 
+    if payload.topic_id is not None:
+        # 与 content_id 同一条纪律：跨租户的引用在这里挡掉。不挡的话，
+        # 「从别人的选题开写」会一直走到 worker 取不到选题才失败，那时
+        # 任务已经落库、已经计过费了。
+        topic_exists = await session.scalar(
+            select(Topic.id).where(Topic.id == payload.topic_id, Topic.workspace_id == workspace_id)
+        )
+        if topic_exists is None:
+            raise ApiError(404, "TOPIC_NOT_FOUND", "选题不存在")
+
     conversation = Conversation(
         workspace_id=workspace_id,
         content_id=payload.content_id,
@@ -129,6 +140,7 @@ async def list_conversations(
     query = select(Conversation).where(
         Conversation.workspace_id == workspace_id, Conversation.status != ARCHIVED
     )
+
     if content_id is not None:
         query = query.where(Conversation.content_id == content_id)
     rows = (

@@ -35,7 +35,7 @@ from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentVersion
-from xing.models.conversation import ASSISTANT, SEGMENT, ConversationMessage
+from xing.models.conversation import ASSISTANT, SEGMENT, TEXT, ConversationMessage
 from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.runtime import LlmPurpose
 from xing.prompts import compose
@@ -148,6 +148,92 @@ async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
     return {**output, "run_id": str(run_id)}
 
 
+@handler("rewrite_content")
+async def rewrite_content(task: TaskContext) -> dict[str, Any]:
+    """整篇改写：按一句要求把整篇重写一遍，产出新版本。
+
+    与 ``rewrite_segment`` 的区别不是「改多改少」，而是**允许动结构**：
+    用户说「重写成更短的评论」时，段落数就该变。所以这里不做段数断言，
+    只保留「旧版不动、新版另存」这一条 —— 不满意可以回到上一版。
+    """
+    content_id = _uuid(task.input.get("content_id"))
+    if content_id is None:
+        raise NonRetryableError("rewrite_content 需要 input.content_id", code="MISSING_CONTENT")
+
+    base_version = _int(task.input.get("base_version"))
+    instruction = str(task.input.get("instruction") or "").strip()
+    if not instruction:
+        raise NonRetryableError(
+            "rewrite_content 需要 input.instruction", code="MISSING_INSTRUCTION"
+        )
+
+    version, content_type = await _load_snapshot(
+        task, content_id=content_id, version_number=base_version
+    )
+    if not version.body.strip():
+        raise NonRetryableError("正文是空的，没有可改的内容", code="EMPTY_BODY")
+    brief = _brief_of(version)
+
+    actor_id = await _resolve_actor(task)
+    run_id = await runtime.start_run(
+        runtime.RunSpec(
+            workspace_id=task.workspace_id,
+            agent_name=AGENT_NAME,
+            goal=f"整篇改写：{instruction}"[:500],
+            task_id=task.id,
+            attempt=task.attempt,
+            parent_run_id=_uuid(task.input.get("parent_run_id")),
+            max_cost=_decimal(task.input.get("max_cost"), "1.0"),
+        )
+    )
+
+    try:
+        step_no = await runtime.begin_step(run_id)
+        system, prompt = compose.compose_revise(
+            body=version.body,
+            instruction=instruction,
+            brief=brief,
+        )
+        response = await runtime.call_model(
+            run_id,
+            purpose=LlmPurpose.GENERATE,
+            step_no=step_no,
+            system=system,
+            prompt=prompt,
+            # 整篇要给足篇幅预算：按半篇给会让「改完整篇」每次都被截断。
+            max_output_tokens=max(1600, length_guide(content_type).max_tokens),
+        )
+        rewritten = response.text.strip()
+        if not rewritten:
+            raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
+        if rewritten == version.body.strip():
+            raise NonRetryableError("改写结果与原文相同，没有产生新版本", code="NO_CHANGE")
+    except BaseException as exc:
+        await runtime.close_run_safely(run_id, exc)
+        raise
+
+    version_number = await _save_revised(
+        task,
+        content_id=content_id,
+        body=rewritten,
+        actor_id=actor_id,
+        run_id=run_id,
+        instruction=instruction,
+        previous=version,
+    )
+    await _note_in_conversation(
+        task,
+        content_id=content_id,
+        version_number=version_number,
+        index=None,
+        text=rewritten,
+    )
+    output = {"content_id": str(content_id), "version_number": version_number}
+    await runtime.finish_run(run_id, output=output)
+    log.info("agent.content_revised", content_id=str(content_id), version=version_number)
+    return {**output, "run_id": str(run_id)}
+
+
 def _split(*, body: str, content_id: UUID) -> list[segment_tools.Segment]:
     parsed = segment_tools.split(body)
     if not segment_tools.verify(body, parsed):
@@ -252,30 +338,81 @@ async def _save_version(
     return updated.current_version_number
 
 
+async def _save_revised(
+    task: TaskContext,
+    *,
+    content_id: UUID,
+    body: str,
+    actor_id: UUID,
+    run_id: UUID,
+    instruction: str,
+    previous: Any,
+) -> int:
+    """整篇改写的新版本。结构与 ``_save_version`` 一致，差异只在溯源字段：
+    标记 ``rewritten_scope=document``，让「这一版是整篇重来的」可查。
+    """
+    parsed = segment_tools.split(body)
+    async with WorkerSession() as session:
+        updated = await content_service.add_version(
+            session,
+            workspace_id=task.workspace_id,
+            content_id=content_id,
+            user_id=actor_id,
+            body=body,
+            title=None,
+            change_summary=f"整篇改写：{instruction}"[:200],
+            extra_metadata={
+                "task_id": str(task.id),
+                "run_id": str(run_id),
+                "agent": AGENT_NAME,
+                "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
+                "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
+                "char_count": len("".join(body.split())),
+                "rewritten_scope": "document",
+                "base_version": previous.version_number,
+                "segments": [
+                    {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+                    for s in parsed
+                ],
+            },
+        )
+    return updated.current_version_number
+
+
 async def _note_in_conversation(
     task: TaskContext,
     *,
     content_id: UUID,
     version_number: int,
-    index: int,
+    index: int | None,
     text: str,
 ) -> None:
-    """对话里留一条记录。没关联会话时跳过 —— 编辑器里直接改也走这条路。"""
+    """对话里留一条记录。没关联会话时跳过 —— 编辑器里直接改也走这条路。
+
+    ``index`` 为空表示整篇改写：此时不把整篇文章塞进对话（那会把消息流
+    变成正文的第二份副本），只留一句「存成第几版」。
+    """
     conversation_id = _uuid(task.input.get("conversation_id"))
     if conversation_id is None:
         return
+    whole = index is None
     async with WorkerSession() as session:
         session.add(
             ConversationMessage(
                 workspace_id=task.workspace_id,
                 conversation_id=conversation_id,
                 role=ASSISTANT,
-                kind=SEGMENT,
-                content=str(text)[:2000],
+                kind=TEXT if whole else SEGMENT,
+                content=(
+                    f"已按你的要求整篇改了一版，存为 v{version_number}。"
+                    if whole
+                    else str(text)[:2000]
+                ),
                 extra_metadata={
                     "content_id": str(content_id),
                     "version_number": version_number,
                     "segment_index": index,
+                    "scope": "document" if whole else "segment",
                     "task_id": str(task.id),
                 },
                 task_id=task.id,

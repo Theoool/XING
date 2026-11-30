@@ -140,7 +140,9 @@ async def _run_until(ws: UUID, task_id: UUID, *, tries: int = 8) -> str:
     return status
 
 
-async def _seed_content(ws: UUID, *, body: str = SAMPLE) -> tuple[UUID, int]:
+async def _seed_content(
+    ws: UUID, *, body: str = SAMPLE, with_segments: bool = True
+) -> tuple[UUID, int]:
     """直接落一篇文章 + v1，不跑 writer —— 这里要测的是改写，不是写作。"""
     parsed = segment_tools.split(body)
     async with WorkerSession() as session:
@@ -170,12 +172,16 @@ async def _seed_content(ws: UUID, *, body: str = SAMPLE) -> tuple[UUID, int]:
                 version_number=1,
                 title=content.title,
                 body=body,
-                extra_metadata={
-                    "segments": [
-                        {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
-                        for s in parsed
-                    ]
-                },
+                extra_metadata=(
+                    {
+                        "segments": [
+                            {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+                            for s in parsed
+                        ]
+                    }
+                    if with_segments
+                    else {}
+                ),
                 change_summary="seed",
             )
         )
@@ -365,3 +371,92 @@ async def test_rewrite_notes_the_change_in_the_conversation(
     assert len(notes) == 1
     assert notes[0]["metadata"]["segment_index"] == 1
     assert notes[0]["metadata"]["version_number"] == 2
+
+
+# --- 老稿子的分段派生 ------------------------------------------------------
+
+
+async def test_detail_derives_segments_when_the_version_has_none(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """15 篇历史稿件没有快照，读详情时必须仍然拿得到段落坐标。
+
+    不写库：详情是 GET，读接口产生写操作会让缓存、审计和并发读都变得不可解释。
+    """
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws, with_segments=False)
+
+    detail = (await client.get(f"{API}/workspaces/{workspace['id']}/contents/{content_id}")).json()
+    metadata = detail["current_version"]["metadata"]
+    assert metadata["segments_derived"] is True
+    assert len(metadata["segments"]) == len(segment_tools.split(SAMPLE))
+    assert metadata["segments"][0]["text"]
+
+
+async def test_derived_segments_are_not_persisted(client: AsyncClient, workspace: dict) -> None:
+    """派生结果只出现在响应里，回查数据库仍为空 —— 否则第一次读就把历史冻住了。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws, with_segments=False)
+    await client.get(f"{API}/workspaces/{workspace['id']}/contents/{content_id}")
+
+    async with WorkerSession() as session:
+        metadata = await session.scalar(
+            select(ContentVersion.extra_metadata).where(
+                ContentVersion.content_id == content_id, ContentVersion.version_number == 1
+            )
+        )
+    assert not (metadata or {}).get("segments")
+
+
+# --- 整篇改写 -------------------------------------------------------------
+
+
+async def test_whole_revise_saves_a_new_version_and_keeps_the_old_one(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """整篇改写的产出是新版本，不是覆盖：旧版必须一个字符都不变。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+
+    enqueued = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content_id}/revise",
+        json={"instruction": "整体压缩，保留结论", "base_version": 1},
+    )
+    assert enqueued.status_code == 202, enqueued.text
+    task_id = enqueued.json()["task_id"]
+
+    assert await _run_until(ws, UUID(task_id)) == "SUCCEEDED"
+
+    async with WorkerSession() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(ContentVersion)
+                    .where(ContentVersion.content_id == content_id)
+                    .order_by(ContentVersion.version_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [row.version_number for row in rows] == [1, 2]
+    assert rows[0].body == SAMPLE
+    assert rows[1].extra_metadata["rewritten_scope"] == "document"
+    assert rows[1].extra_metadata["segments"]
+
+
+async def test_revise_twice_with_the_same_words_reuses_one_task(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """同一句话点两次只排一个任务：否则一次犹豫就是两份成本。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    payload = {"instruction": "改得更短", "base_version": 1}
+
+    first = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content_id}/revise", json=payload
+    )
+    second = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content_id}/revise", json=payload
+    )
+    assert first.json()["task_id"] == second.json()["task_id"]

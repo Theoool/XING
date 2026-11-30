@@ -254,6 +254,7 @@ workspace_id = app.current_workspace_id() AND app.is_workspace_member(workspace_
 | GET | `/workspaces/{workspace_id}/contents/{content_id}` | 详情（含当前版本） |
 | GET | `/workspaces/{workspace_id}/contents/{content_id}/versions` | 版本历史 |
 | POST | `/workspaces/{workspace_id}/contents/{content_id}/versions` | 新增版本 |
+| POST | `/workspaces/{workspace_id}/contents/{content_id}/revise` | 整篇改写（排任务，出新版本） |
 | POST | `/workspaces/{workspace_id}/contents/{content_id}/approve` | 审核通过 |
 | POST | `/workspaces/{workspace_id}/contents/{content_id}/reject` | 审核驳回 |
 | GET | `/workspaces/{workspace_id}/contents/{content_id}/approvals` | 审批历史 |
@@ -1167,6 +1168,26 @@ selected_option, rationale, score, decided_by, decided_at, created_at, traces[]`
 ```
 
 **错误**：`404 CONTENT_NOT_FOUND`
+
+> **分段快照可能是派生的。** 若当前版本的 `metadata.segments` 不存在，
+> 详情会把按当前正文即时切分的结果放进响应，并带 `metadata.segments_derived: true`。
+> 这是为了历史稿件（引入分段之前写的那批）也能直接按段改写；派生结果**不写库**，
+> 第一次真正改写时才由 worker 把快照落进新版本。
+
+### POST /workspaces/{workspace_id}/contents/{content_id}/revise
+
+整篇改写。排一个 `rewrite_content` 任务，产出**新版本**，旧版保留。
+
+```json
+{ "instruction": "压缩到 1200 字，删掉第二节的铺垫", "base_version": 2 }
+```
+
+**响应 202**：`{"task_id": "...", "dedup_key": "revise:<content>:2:<instruction-hash>"}`
+
+- `base_version` 缺省为当前版本；给的是旧版就按那一版作底稿，不会悄悄改用最新版。
+- 同一版本 + 同一句话重复提交只排一个任务；失败过之后再点会换 `#r{n}` 键真的重跑。
+- 产出的版本 `metadata.rewritten_scope = "document"`，段落快照随之重算。
+- **错误**：`404 CONTENT_NOT_FOUND` / `409 VERSION_NOT_FOUND`
 
 ### GET /workspaces/{workspace_id}/contents/{content_id}/versions
 

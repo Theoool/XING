@@ -177,6 +177,12 @@ export const contentsApi = {
     http.post<Content>(`/workspaces/${ws}/contents/${id}/approve`, { comment: comment ?? null }),
   reject: (ws: string, id: string, comment?: string) =>
     http.post<Content>(`/workspaces/${ws}/contents/${id}/reject`, { comment: comment ?? null }),
+  /** 整篇改写：排任务，返回 task_id。产出新版本，旧版保留。 */
+  revise: (ws: string, id: string, body: { instruction: string; base_version?: number }) =>
+    http.post<{ task_id: string; dedup_key: string | null }>(
+      `/workspaces/${ws}/contents/${id}/revise`,
+      body,
+    ),
   approvals: (ws: string, id: string) =>
     http.get<Approval[]>(`/workspaces/${ws}/contents/${id}/approvals`),
 }

@@ -181,6 +181,51 @@ def compose_segment(
     return segment_system(), "\n\n".join(chunks)
 
 
+def revise_system() -> str:
+    """整篇改写的 system。
+
+    与「改一段」相反，这里必须留着结构规则与输出格式：整篇改完仍然是一篇
+    能直接发的文章，而不是若干段的拼接。不保留 ``INPUT_CHECKLIST`` 与
+    ``TITLE_AND_HOOK`` 的完整版，是因为「改成什么样」已经由现有正文定了。
+    """
+    return PromptParts(
+        parts=(
+            blocks.ROLE,
+            blocks.STRUCTURE_RULES,
+            blocks.VOICE_RULES,
+            blocks.ENDING_RULES,
+            blocks.FACT_DISCIPLINE,
+            blocks.ORIGINALITY,
+            blocks.OUTPUT_ARTICLE,
+        )
+    ).system()
+
+
+def compose_revise(
+    *,
+    body: str,
+    instruction: str,
+    brief: BriefDoc | None = None,
+    profile: str = "",
+) -> tuple[str, str]:
+    """整篇改写的 (system, prompt)。
+
+    正文与要求都放进 prompt，顺序是「要求 → 现状 → 交付」：模型对末尾的
+    指令最敏感，把「输出完整改后正文」放在最后，能少掉一大堆「以下是修改版」
+    之类的开场白。
+    """
+    chunks: list[str] = []
+    if profile:
+        chunks.append(profile)
+    if brief is not None:
+        chunks.append(render.format_brief(brief))
+    chunks.append(f"这是一篇已经写好的稿子，现在按下面的要求整体改写：{instruction.strip()}")
+    chunks.append("改写要保留原有的事实与材料引用；不要新增没有依据的数据、案例或引语。")
+    chunks.append("现有正文：\n<<<\n" + body.strip() + "\n>>>")
+    chunks.append("请输出改写后的完整正文（Markdown），不要解释改了什么。")
+    return revise_system(), "\n\n".join(chunks)
+
+
 def compose_chat(
     *,
     history: Sequence[tuple[str, str]],
@@ -213,6 +258,8 @@ __all__ = [
     "chat_system",
     "compose_brief",
     "compose_chat",
+    "compose_revise",
     "compose_segment",
+    "revise_system",
     "segment_system",
 ]

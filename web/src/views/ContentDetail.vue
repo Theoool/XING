@@ -6,15 +6,17 @@ import {
   CheckCircle2,
   ChevronRight,
   Loader2,
+  PenLine,
   ShieldCheck,
   ShieldX,
+  Sparkles,
   XCircle,
 } from 'lucide-vue-next'
 import { marked } from 'marked'
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 
-import { chainApi, contentsApi, topicsApi } from '@/api'
+import { chainApi, contentsApi, conversationsApi, tasksApi, topicsApi } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { Approval, Content, ContentVersion, ReviewVerdict, Topic } from '@/api/types'
 import { segmentsOf } from '@/api/types'
@@ -24,10 +26,18 @@ import { formatDate } from '@/lib/format'
 import { useToastStore } from '@/stores/toast'
 import { useWorkspaceStore } from '@/stores/workspace'
 
-const props = defineProps<{ id: string }>()
+const props = withDefaults(
+  defineProps<{
+    id: string
+    /** 嵌在写作台右栏里：去掉自己的返回链接和整页留白，窄容器下自动单列。 */
+    embedded?: boolean
+  }>(),
+  { embedded: false },
+)
 
 const ws = useWorkspaceStore()
 const toast = useToastStore()
+const router = useRouter()
 
 const content = ref<Content | null>(null)
 const versions = ref<ContentVersion[]>([])
@@ -38,6 +48,12 @@ const loading = ref(true)
 const error = ref('')
 const acting = ref(false)
 const comment = ref('')
+const startingChat = ref(false)
+
+/** 整篇改写：输入一句要求，产出新版本。 */
+const reviseOpen = ref(false)
+const reviseInstruction = ref('')
+const revising = ref(false)
 
 const TYPE_LABEL: Record<string, string> = {
   ARTICLE: '文章',
@@ -101,6 +117,73 @@ async function load(): Promise<void> {
   }
 }
 
+/** 用对话改这篇：复用已有的改稿会话，没有才新建。
+ *
+ * 为什么先查再建：同一篇文章点两次「用对话改」不该在左栏留下两个一模一样的
+ * 会话。判据是 kind=REVISE + content_id —— 从零写的那条不该被复用。
+ */
+async function reviseInChat(): Promise<void> {
+  const workspaceId = ws.currentId
+  if (!workspaceId || !content.value) return
+  startingChat.value = true
+  try {
+    const existing = await conversationsApi
+      .list(workspaceId, { contentId: content.value.id, limit: 10 })
+      .catch(() => [])
+    const conversation =
+      existing.find((row) => row.kind === 'REVISE') ??
+      (await conversationsApi.create(workspaceId, {
+        content_id: content.value.id,
+        kind: 'REVISE',
+        title: `改：${content.value.title}`.slice(0, 200),
+      }))
+    await router.push(`/w/${workspaceId}/write?c=${conversation.id}`)
+  } catch (err) {
+    toast.push(errorMessage(err), 'error')
+  } finally {
+    startingChat.value = false
+  }
+}
+
+/** 整篇改写：排一个 rewrite_content 任务，轮询到终态再刷新。
+ *
+ * 为什么等轮询而不是立刻返回：整篇生成是分钟级的，不等待的话用户看见的
+ * 是一篇没变的稿子，会以为没生效而再点一次 —— 于是排了三个任务。
+ */
+async function reviseWhole(): Promise<void> {
+  const workspaceId = ws.currentId
+  const instruction = reviseInstruction.value.trim()
+  if (!workspaceId || !content.value || !instruction) return
+  revising.value = true
+  try {
+    const task = await contentsApi.revise(workspaceId, content.value.id, {
+      instruction,
+      base_version: content.value.current_version_number,
+    })
+    let status = ''
+    for (let i = 0; i < 100; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      const row = await tasksApi.get(workspaceId, task.task_id)
+      status = row.status
+      if (status === 'SUCCEEDED' || status === 'FAILED' || status === 'CANCELLED') {
+        if (status !== 'SUCCEEDED') {
+          throw new Error(row.error?.message ?? '整篇改写失败')
+        }
+        break
+      }
+    }
+    if (status !== 'SUCCEEDED') throw new Error('改写超时，去任务流里看')
+    await load()
+    reviseOpen.value = false
+    reviseInstruction.value = ''
+    toast.push('已产出新版本，旧版留在版本历史里', 'success')
+  } catch (err) {
+    toast.push(errorMessage(err), 'error')
+  } finally {
+    revising.value = false
+  }
+}
+
 async function decide(action: 'approve' | 'reject'): Promise<void> {
   const workspaceId = ws.currentId
   if (!workspaceId || !content.value) return
@@ -125,8 +208,12 @@ watch(() => props.id, load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1180px] px-8 py-8 lg:px-10">
+  <div
+    class="mx-auto max-w-[1180px]"
+    :class="embedded ? 'px-6 py-6' : 'px-8 py-8 lg:px-10'"
+  >
     <RouterLink
+      v-if="!embedded"
       :to="`/w/${ws.currentId}/contents`"
       class="mb-6 inline-flex items-center gap-1.5 text-[12px] text-muted transition hover:text-ink"
     >
@@ -165,9 +252,80 @@ watch(() => props.id, load)
         >
           来自选题「{{ topic.title }}」 <ChevronRight :size="11" />
         </RouterLink>
+
+        <!-- 三个粒度：对话（结构/角度）、整篇改写（一句话要求）、按段改（正文里） -->
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            :disabled="startingChat"
+            @click="reviseInChat"
+          >
+            <Loader2 v-if="startingChat" :size="12" class="animate-spin" />
+            <PenLine v-else :size="12" />
+            用对话改这篇
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            :disabled="revising"
+            @click="reviseOpen = !reviseOpen"
+          >
+            <Loader2 v-if="revising" :size="12" class="animate-spin" />
+            <Sparkles v-else :size="12" />
+            {{ revising ? '正在整篇改写…' : '整篇改写' }}
+          </button>
+          <span class="text-[11px] text-muted">
+            只改一句话用正文里的「重写」；调角度、换结构用这两个
+          </span>
+        </div>
+
+        <div
+          v-if="reviseOpen"
+          class="mt-3 rounded-[var(--radius-card)] border border-line bg-paper-2/60 px-3.5 py-3"
+        >
+          <textarea
+            v-model="reviseInstruction"
+            rows="2"
+            class="field resize-none !py-2 text-[12.5px]"
+            placeholder="一句话说清楚要改成什么样，比如「压缩到 1200 字，删掉第二节的铺垫，结尾落到行动上」"
+            :disabled="revising"
+          />
+          <div class="mt-2 flex items-center justify-between gap-3">
+            <p class="text-[10.5px] leading-relaxed text-muted">
+              会产出新版本，旧版留在版本历史里；原有事实与引用保留，不新增没依据的内容。
+            </p>
+            <div class="flex shrink-0 gap-2">
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                :disabled="revising"
+                @click="reviseOpen = false"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="btn-accent btn-sm"
+                :disabled="revising || !reviseInstruction.trim()"
+                @click="reviseWhole"
+              >
+                <Loader2 v-if="revising" :size="12" class="animate-spin" />
+                改写
+              </button>
+            </div>
+          </div>
+        </div>
       </header>
 
-      <div class="grid gap-7 lg:grid-cols-[minmax(0,1fr)_318px]">
+      <div
+        class="grid"
+        :class="
+          embedded
+            ? 'gap-6 xl:grid-cols-[minmax(0,1fr)_300px]'
+            : 'gap-7 lg:grid-cols-[minmax(0,1fr)_318px]'
+        "
+      >
         <article class="surface px-8 py-7">
           <!-- 有段落快照就按段渲染：每段一个「重写」，改哪段由用户点，不由模型猜。
                没有快照的老版本退回整篇渲染 —— 那时还没有「按段」这件事。 -->
@@ -185,7 +343,10 @@ watch(() => props.id, load)
           </p>
         </article>
 
-        <aside class="space-y-4 lg:sticky lg:top-7 lg:self-start">
+        <aside
+          class="space-y-4"
+          :class="embedded ? 'xl:sticky xl:top-5 xl:self-start' : 'lg:sticky lg:top-7 lg:self-start'"
+        >
           <!-- 审核结论：先给判断，再给理由 -->
           <section class="surface overflow-hidden">
             <div class="flex items-center gap-2 border-b border-line-soft px-4 py-3">

@@ -5,7 +5,6 @@ import {
   ChevronsUpDown,
   Compass,
   Feather,
-  FolderOpen,
   PenLine,
   IdCard,
   Library,
@@ -35,8 +34,7 @@ const nav = computed(() => {
   const base = ws.currentId ? `/w/${ws.currentId}` : ''
   return [
     { key: 'studio', to: `${base}/studio`, label: '选题台', icon: Feather, hint: '种子 → 候选 → 深入' },
-    { key: 'write', to: `${base}/write`, label: '写作台', icon: PenLine, hint: '对话 → 简报 → 正文' },
-    { key: 'contents', to: `${base}/contents`, label: '内容库', icon: FolderOpen, hint: '成稿与人工审核' },
+    { key: 'write', to: `${base}/write`, label: '写作台', icon: PenLine, hint: '对话 → 简报 → 成稿' },
     { key: 'tasks', to: `${base}/tasks`, label: '任务流', icon: Activity, hint: '每个 Agent 的执行记录' },
     { key: 'knowledge', to: `${base}/knowledge`, label: '知识库', icon: Library, hint: '材料、条目与待确认' },
     { key: 'profile', to: `${base}/profile`, label: 'IP 档案', icon: IdCard, hint: '我是谁：定位、读者、语气' },
@@ -47,8 +45,8 @@ const nav = computed(() => {
 const initial = computed(() => (ws.current?.name ?? 'X').slice(0, 1).toUpperCase())
 
 function isActive(key: string): boolean {
-  // 内容详情属于内容库：用路由名判断，不用路径前缀（/w/:id/contents/:cid）。
-  if (key === 'contents') return route.name === 'contents' || route.name === 'content'
+  // 成稿详情属于写作台：它是同一个工作台里的选中态，不是另一个页面。
+  if (key === 'write') return route.name === 'write' || route.name === 'content'
   return route.name === key
 }
 

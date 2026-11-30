@@ -18,7 +18,8 @@
  * 要补事件，而这里丢一个 tick 毫无影响。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { CornerDownLeft, Loader2, Sparkles } from 'lucide-vue-next'
+import { RouterLink } from 'vue-router'
+import { CornerDownLeft, Loader2, PenLine, Sparkles } from 'lucide-vue-next'
 
 import { conversationsApi, tasksApi } from '@/api'
 import BriefCard from '@/components/BriefCard.vue'
@@ -28,6 +29,13 @@ import type { BriefDoc, ConversationDetail, ConversationMessage } from '@/api/ty
 const props = defineProps<{
   wsId: string
   conversationId: string
+  /** 从选题 / 知识条目带进来的开场白。只预填输入框，不自动发送 ——
+   *  「点了就花一次模型调用」是用户没有同意的事。 */
+  draftSeed?: string
+  /** 同一个 seedNonce 递增才重新填：重复点同一条材料也要能再次带入。 */
+  seedNonce?: number
+  /** REVISE 会话的目标文章标题。面板顶部要回答「我现在改的是哪一篇」。 */
+  focusTitle?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -51,6 +59,20 @@ const scroller = ref<HTMLElement | null>(null)
 
 const messages = computed<ConversationMessage[]>(() => detail.value?.messages ?? [])
 const currentBrief = computed<BriefDoc | null>(() => detail.value?.current_brief ?? null)
+
+/** 改稿会话的目标文章：有 content_id 才显示顶部条带。 */
+const revisingContentId = computed(() => detail.value?.conversation.content_id ?? null)
+
+/** 选题 / 知识材料带入的开场白：填进输入框，让用户自己按发送。 */
+watch(
+  [() => props.draftSeed, () => props.seedNonce],
+  ([seed]) => {
+    const text = seed?.trim()
+    if (!text) return
+    draftContent.value = draftContent.value.trim() ? `${draftContent.value}\n\n${text}` : text
+  },
+  { immediate: true },
+)
 
 /** 只有「最新那份简报」才给「按这份写正文」，历史简报给了会让人误点旧版。 */
 function isCurrentBrief(message: ConversationMessage): boolean {
@@ -218,13 +240,37 @@ onBeforeUnmount(stopTimer)
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
+    <!-- 改稿会话：先回答「我在改哪一篇」，再谈怎么改 -->
+    <div
+      v-if="revisingContentId"
+      class="flex shrink-0 items-center gap-2 border-b border-line-soft bg-paper-2/70 px-4 py-2"
+    >
+      <PenLine :size="12" class="shrink-0 text-accent" />
+      <span class="shrink-0 text-[11.5px] text-muted">正在改</span>
+      <span class="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
+        {{ focusTitle || '这篇稿子' }}
+      </span>
+      <RouterLink
+        :to="`/w/${wsId}/contents/${revisingContentId}`"
+        class="shrink-0 text-[11px] text-accent hover:underline"
+      >
+        看正文
+      </RouterLink>
+    </div>
+
     <!-- 消息流 -->
     <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto px-4 py-4">
       <p v-if="loading" class="text-sm text-muted">加载中…</p>
 
       <p v-else-if="!messages.length" class="mx-auto max-w-md py-10 text-center text-sm text-muted">
-        先说一句你想写什么。<br />
-        比如「我想写一篇讲推理成本为什么降不下来的文章，给做技术决策的人看」。
+        <template v-if="revisingContentId">
+          说说这篇要怎么改：哪里判断不对、想换成什么角度、哪一节要重写。<br />
+          改完仍然存成新版本，旧版留在版本历史里。
+        </template>
+        <template v-else>
+          先说一句你想写什么。<br />
+          比如「我想写一篇讲推理成本为什么降不下来的文章，给做技术决策的人看」。
+        </template>
       </p>
 
       <ol v-else class="space-y-3">
@@ -322,7 +368,11 @@ onBeforeUnmount(stopTimer)
         <textarea
           v-model="draftContent"
           class="field h-20 resize-none py-2 text-[13.5px]"
-          placeholder="说说你想写什么…（Enter 发送，Shift+Enter 换行）"
+          :placeholder="
+            revisingContentId
+              ? '说说这篇要怎么改…（Enter 发送，Shift+Enter 换行）'
+              : '说说你想写什么…（Enter 发送，Shift+Enter 换行）'
+          "
           maxlength="4000"
           @keydown.enter="onEnter"
         />

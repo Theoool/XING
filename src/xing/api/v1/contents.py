@@ -18,9 +18,11 @@ from xing.schemas.content import (
     ContentCreate,
     ContentOut,
     ContentReview,
+    ContentRevise,
     ContentVersionCreate,
     ContentVersionOut,
 )
+from xing.schemas.conversation import TaskRef
 from xing.services import content_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/contents", tags=["contents"])
@@ -104,6 +106,32 @@ async def add_version(
         title=payload.title,
         change_summary=payload.change_summary,
         extra_metadata=extra,
+    )
+
+
+@router.post(
+    "/{content_id}/revise",
+    response_model=TaskRef,
+    status_code=202,
+    summary="整篇改写",
+    description=(
+        "排一个 ``rewrite_content`` 任务：按 ``instruction`` 重写整篇，产出新版本，旧版保留。"
+        "``base_version`` 是「我看着哪一版提的要求」，落后于当前版本会用那一版作为底稿。"
+    ),
+)
+async def revise_content(
+    workspace_id: UUID,
+    content_id: UUID,
+    payload: ContentRevise,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+) -> TaskRef:
+    return await content_service.revise_content(
+        session,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        content_id=content_id,
+        payload=payload,
     )
 
 

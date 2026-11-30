@@ -77,7 +77,7 @@ cd web && npm install && npm run dev   # 前端：http://localhost:5173
 ├── scripts/app_role.sql        # 应用角色与授权（RLS 前提；含轨迹表 append-only）
 ├── scripts/worker_role.sql     # worker 角色（BYPASSRLS，仅运行期表）
 ├── docker/postgres/init/       # 首次建库：扩展、参数、应用角色
-├── web/                        # Vue 3 前端（选题台 / 内容库 / 任务流 / 取证过程）
+├── web/                        # Vue 3 前端（选题台 / 写作台与成稿 / 任务流 / 取证过程）
 │   ├── src/api/                # 客户端、problem+json 错误映射、类型
 │   ├── src/stores/             # workspace（租户）/ chain（链路状态机）
 │   └── src/views/              # 五个页面
@@ -287,6 +287,17 @@ docker compose exec db psql -U xing -d xing -c \
 ./dev.sh rlscheck    # 以 xing_app 角色验证租户隔离，自动回滚
 ./dev.sh test        # pytest，含 RLS 上下文注入与 worker 并发回归
 ```
+
+本地不经 `dev.sh` 直接跑 `pytest` 时，`.env` 里需要这一行：
+
+```bash
+DATABASE_ADMIN_URL=postgresql+asyncpg://xing:xing_dev_pwd@localhost:5432/xing
+```
+
+测试的准备动作（把任务置为 `FAILED`、清理工作区）走这条连接。缺了它会退化成
+`xing_app`，`UPDATE` / `DELETE` 被 RLS 过滤成 0 行 —— 用例会以「重试没有生成
+新任务」这类**业务断言**失败的形式报出来，根因却在环境。容器内跑不受影响，
+compose 已经注入了 `db:5432` 的版本。
 
 ### RLS 是怎么真正生效的
 

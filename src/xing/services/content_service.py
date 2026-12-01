@@ -165,12 +165,17 @@ async def revise_content(
     user_id: UUID,
     content_id: UUID,
     payload: ContentRevise,
+    conversation_id: UUID | None = None,
 ) -> TaskRef:
     """排一个「整篇改写」任务。
 
     为什么不在这里同步生成：一整篇是几十秒到几分钟的调用，HTTP 等不起；
     更重要的是它必须和其它 Agent 一样留下 run、token 与成本记录，走旁路
     同步调用就会产生一批「没进账的生成」。
+
+    ``conversation_id`` 只在「从对话里发起的改写」时传入：改写完成后 worker
+    会往这条对话里留一句「已存为 v2」，用户不用自己去内容库找。从内容详情页
+    直接点改写时不传 —— 那里没有对话可留。
     """
     content = (
         await session.execute(
@@ -202,6 +207,7 @@ async def revise_content(
                 "base_version": base_version,
                 "instruction": payload.instruction.strip(),
                 "actor_id": str(user_id),
+                "conversation_id": str(conversation_id) if conversation_id else None,
             },
             dedup_key=await _retry_aware_key(
                 session,

@@ -31,9 +31,20 @@ const props = withDefaults(
     id: string
     /** 嵌在写作台右栏里：去掉自己的返回链接和整页留白，窄容器下自动单列。 */
     embedded?: boolean
+    /** 和副驾同屏：收起审核/版本侧栏，把宽度让给正文。 */
+    compact?: boolean
+    /** 正文里被选中的段落下标（由副驾回传），用于高亮。 */
+    activeSegment?: number | null
+    /** 自增即重读。改写完成后父级靠它让正文换成新版本。 */
+    refreshNonce?: number
   }>(),
-  { embedded: false },
+  { embedded: false, compact: false, activeSegment: null, refreshNonce: 0 },
 )
+
+const emit = defineEmits<{
+  /** 用户点中了某一段：父级把它交给副驾。 */
+  focusSegment: [{ index: number; ordinal: number; hash: string; version: number }]
+}>()
 
 const ws = useWorkspaceStore()
 const toast = useToastStore()
@@ -205,12 +216,20 @@ async function decide(action: 'approve' | 'reject'): Promise<void> {
 
 onMounted(load)
 watch(() => props.id, load)
+// 副驾改出新版本后由父级递增：正文必须换成新版，否则用户会以为没生效。
+watch(() => props.refreshNonce, load)
 </script>
 
 <template>
   <div
-    class="mx-auto max-w-[1180px]"
-    :class="embedded ? 'px-6 py-6' : 'px-8 py-8 lg:px-10'"
+    class="mx-auto"
+    :class="[
+      compact
+        ? 'max-w-[860px] px-5 py-5'
+        : embedded
+          ? 'max-w-[1180px] px-6 py-6'
+          : 'max-w-[1180px] px-8 py-8 lg:px-10',
+    ]"
   >
     <RouterLink
       v-if="!embedded"
@@ -232,7 +251,7 @@ watch(() => props.id, load)
     </div>
 
     <template v-else-if="content">
-      <header class="mb-7">
+      <header :class="compact ? 'mb-5' : 'mb-7'">
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <StatusChip :status="content.status" kind="content" />
           <span class="text-[11.5px] text-muted">
@@ -242,7 +261,10 @@ watch(() => props.id, load)
             · <span class="num">{{ wordCount }}</span> 字
           </span>
         </div>
-        <h1 class="display max-w-[820px] text-[27px] leading-[1.4] font-semibold">
+        <h1
+          class="display max-w-[820px] font-semibold"
+          :class="compact ? 'text-[22px] leading-[1.45]' : 'text-[27px] leading-[1.4]'"
+        >
           {{ content.title }}
         </h1>
         <RouterLink
@@ -254,7 +276,7 @@ watch(() => props.id, load)
         </RouterLink>
 
         <!-- 三个粒度：对话（结构/角度）、整篇改写（一句话要求）、按段改（正文里） -->
-        <div class="mt-4 flex flex-wrap items-center gap-2">
+        <div v-if="!compact" class="mt-4 flex flex-wrap items-center gap-2">
           <button
             type="button"
             class="btn-ghost btn-sm"
@@ -321,12 +343,14 @@ watch(() => props.id, load)
       <div
         class="grid"
         :class="
-          embedded
-            ? 'gap-6 xl:grid-cols-[minmax(0,1fr)_300px]'
-            : 'gap-7 lg:grid-cols-[minmax(0,1fr)_318px]'
+          compact
+            ? 'grid-cols-1'
+            : embedded
+              ? 'gap-6 xl:grid-cols-[minmax(0,1fr)_300px]'
+              : 'gap-7 lg:grid-cols-[minmax(0,1fr)_318px]'
         "
       >
-        <article class="surface px-8 py-7">
+        <article class="surface" :class="compact ? 'px-6 py-5' : 'px-8 py-7'">
           <!-- 有段落快照就按段渲染：每段一个「重写」，改哪段由用户点，不由模型猜。
                没有快照的老版本退回整篇渲染 —— 那时还没有「按段」这件事。 -->
           <ArticleBody
@@ -335,7 +359,9 @@ watch(() => props.id, load)
             :content-id="props.id"
             :segments="segments"
             :version="content?.current_version_number ?? 1"
+            :active-index="activeSegment"
             @updated="reload"
+            @focus="emit('focusSegment', $event)"
           />
           <div v-else-if="html" class="prose-xing" v-html="html" />
           <p v-else class="py-16 text-center text-[13px] text-muted">
@@ -344,6 +370,7 @@ watch(() => props.id, load)
         </article>
 
         <aside
+          v-if="!compact"
           class="space-y-4"
           :class="embedded ? 'xl:sticky xl:top-5 xl:self-start' : 'lg:sticky lg:top-7 lg:self-start'"
         >

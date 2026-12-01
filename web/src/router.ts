@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
+import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 /** 工作区是租户边界，也是 URL 的一部分。
@@ -60,6 +61,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'IP 档案' },
   },
   {
+    // 成员是租户里「人」的那一面。只有能邀请的人才会在侧栏看到它。
+    path: '/w/:wsId/members',
+    name: 'members',
+    component: () => import('@/views/MembersView.vue'),
+    meta: { title: '成员' },
+  },
+  {
     // 知识库是「只有你有的东西」：写作时被引用的材料都从这里来。
     // 与选题台并列，因为它是输入端，不是配置。
     path: '/w/:wsId/knowledge',
@@ -83,6 +91,43 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/TraceView.vue'),
     props: true,
     meta: { title: '取证过程' },
+  },
+
+  // 认证页不套侧栏：还没登录时侧栏没有意义，它显示的工作区列表也是空的。
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: '登录', public: true },
+  },
+  {
+    // 接受邀请：需要登录，但不需要（也还）不属于任何工作区。
+    // 未登录时守卫会带 next 跳到登录页，登录后自动回到这里继续接受。
+    path: '/invite',
+    name: 'invite',
+    component: () => import('@/views/InviteView.vue'),
+    meta: { title: '加入工作区', noWorkspace: true },
+  },
+  {
+    // 账号设置是跨租户的：它讲的是「你是谁」，不属于任何一个工作区。
+    // 所以地址里没有 wsId，守卫见到 account 就不再补工作区段。
+    path: '/settings',
+    name: 'settings',
+    component: () => import('@/views/SettingsView.vue'),
+    meta: { title: '设置', account: true },
+  },
+  {
+    // 邮件里的链接落在这里。token 在 query 上，进入即消费，不需要先登录。
+    path: '/verify-email',
+    name: 'verify-email',
+    component: () => import('@/views/VerifyEmailView.vue'),
+    meta: { title: '验证邮箱', public: true },
+  },
+  {
+    path: '/reset-password',
+    name: 'reset-password',
+    component: () => import('@/views/ResetPasswordView.vue'),
+    meta: { title: '重置密码', public: true },
   },
 
   // 旧地址：守卫会在渲染前补上 /w/:wsId，这里只需要一条能匹配的规则。
@@ -113,6 +158,34 @@ function withWorkspace(to: { path: string; fullPath: string }, wsId: string) {
 }
 
 router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  await auth.ensure()
+
+  // 公开页（登录、邮件落地页）：已登录的人访问 /login 应该回首页，
+  // 而不是看着登录表单发呆。
+  if (to.meta.public) {
+    if (auth.authed && to.name === 'login') return '/'
+    return true
+  }
+
+  // 未登录：记下原地址，登录后回到这里。不用 redirect query 之外的状态，
+  // 刷新页面也不会丢。
+  if (!auth.authed) {
+    return { name: 'login', query: { next: to.fullPath } }
+  }
+
+  // 接受邀请：已登录，但还不属于这个（或任何）工作区。不能走下面的
+  // 「把地址补成 /w/<id>/...」逻辑，否则 /invite 会被改写成
+  // /w/<id>/invite 然后掉进 404 兜底。
+  if (to.meta.noWorkspace) return true
+
+  // 账号设置：地址里没有租户段，但侧栏要显示工作区列表，所以先把它读出来。
+  // 不读的话 App 会一直停在「正在读取工作区」的等待态上。
+  if (to.meta.account) {
+    await useWorkspaceStore().ensureLoaded()
+    return true
+  }
+
   const ws = useWorkspaceStore()
   await ws.ensureLoaded()
 

@@ -25,10 +25,20 @@ os.environ["SEARCH_PROVIDER"] = "stub"
 # 预签名 URL 的用例要能访问 localhost:9000（minio 映射到宿主机），
 # 在容器内跑时 localhost 指向容器自己，所以那 13 条在容器里必然是红的。
 
-import pytest  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
+from uuid import UUID  # noqa: E402
 
-from xing.db.session import dispose_engine  # noqa: E402
+import pytest  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+from xing.cache.redis import close_redis  # noqa: E402
+from xing.core.config import settings  # noqa: E402
+from xing.core.dev_identity import ensure_dev_identity  # noqa: E402
+from xing.core.security import generate_token, hash_token  # noqa: E402
+from xing.db.session import SessionLocal, dispose_engine  # noqa: E402
 from xing.db.worker import dispose as dispose_worker  # noqa: E402
+from xing.main import app  # noqa: E402
+from xing.models.auth import UserSession  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -49,3 +59,63 @@ async def _dispose_engine_between_tests():
     yield
     await dispose_engine()
     await dispose_worker()
+    # Redis 客户端也是模块级单例，同样会跨事件循环复用。
+    # 补上这一步之前，任何用到限流/邮件的用例在第二个测试起就报
+    # ``Event loop is closed`` —— 看起来像限流代码的问题，实际是测试夹具的。
+    await close_redis()
+
+
+async def issue_session_token(user_id: UUID) -> str:
+    """给指定用户直接插一条会话，返回明文 token。
+
+    为什么不走 ``/auth/login``：绝大多数用例要的是「已登录的客户端」，不是
+    「登录接口对不对」。走接口会让每个用例多两次 argon2 计算（约 160ms），
+    几百个用例就是几十秒。登录接口由 ``test_auth.py`` 单独覆盖。
+    """
+    token = generate_token()
+    now = datetime.now(UTC)
+    async with SessionLocal() as db:
+        db.add(
+            UserSession(
+                user_id=user_id,
+                token_hash=hash_token(token),
+                auth_method="password",
+                created_at=now,
+                last_seen_at=now,
+                expires_at=now + timedelta(days=30),
+            )
+        )
+        await db.commit()
+    return token
+
+
+@pytest.fixture
+async def client():
+    """已登录（dev 用户）的 HTTP 客户端。
+
+    定义在 conftest 而不是各文件：认证接通后，每个 API 用例都需要一个有效会话，
+    复制粘贴八份只会让「新加一个测试文件」多一个必忘的步骤。
+    """
+    identity = await ensure_dev_identity()
+    assert identity is not None, "development 环境必须能创建 dev 身份"
+    token = await issue_session_token(identity.user_id)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={settings.session_cookie_name: token},
+    ) as instance:
+        yield instance
+
+
+@pytest.fixture
+def auth_headers():
+    """``await auth_headers(other_user_id)`` 得到另一个用户的认证头。
+
+    用于租户隔离：换成别的用户访问同一工作区，读为空、写被拒。
+    """
+
+    async def _headers(user_id: UUID) -> dict[str, str]:
+        token = await issue_session_token(user_id)
+        return {"Authorization": f"Bearer {token}"}
+
+    return _headers

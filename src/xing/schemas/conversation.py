@@ -102,9 +102,18 @@ class ConversationDetail(BaseModel):
 
 
 class MessageCreate(BaseModel):
-    """发一句话。同步返回助手回复 —— 对话延迟敏感，不走队列。"""
+    """发一句话。同步返回助手回复 —— 对话延迟敏感，不走队列。
+
+    ``segment_index`` 有值 = 用户是在正文里点中了某一段才说这句话的。
+    这时服务端不再去解析「第几段」的自然语言：前端已经把切分坐标和那一版的
+    hash 给准了，用它更不容易错位。不带就是普通一句话，由意图识别决定是
+    聊天还是整篇改写。
+    """
 
     content: str = Field(min_length=1, max_length=4000)
+    segment_index: int | None = Field(default=None, ge=0)
+    segment_hash: str | None = Field(default=None, max_length=64)
+    base_version: int | None = Field(default=None, ge=1)
 
 
 class BriefGenerate(BaseModel):

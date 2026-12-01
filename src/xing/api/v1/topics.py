@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import CurrentUserId, TopicWrite, WorkspaceDb
 from xing.schemas.chain import ChainRetry, ChainStatus
 from xing.schemas.topic import (
     TopicOut,
@@ -34,6 +34,7 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/topics", tags=["topics"])
 async def recommend_topics(
     workspace_id: UUID,
     session: WorkspaceDb,
+    _: TopicWrite,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
     lookback_days: Annotated[int, Query(ge=1, le=90)] = 14,
 ) -> list[TopicRecommendation]:
@@ -81,6 +82,7 @@ async def retry_chain_step(
     payload: ChainRetry,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: TopicWrite,
 ) -> ChainStatus:
     return await chain_service.retry_step(
         session,
@@ -98,6 +100,7 @@ async def select_topic(
     payload: TopicSelect,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: TopicWrite,
 ) -> TopicOut:
     """选定会同时写一条 TOPIC_SELECTION 决策，绑定到当前生效战略版本。"""
     topic, _decision_id = await topic_service.select_topic(
@@ -118,6 +121,7 @@ async def reject_topic(
     payload: TopicReject,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: TopicWrite,
 ) -> TopicOut:
     return await topic_service.reject_topic(
         session,

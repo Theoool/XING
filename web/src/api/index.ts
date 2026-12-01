@@ -4,6 +4,8 @@
 import { http } from './client'
 import type {
   Approval,
+  AuthProviders,
+  AuthSession,
   BriefDoc,
   AssetCommit,
   AssetTicket,
@@ -24,6 +26,11 @@ import type {
   IpProfileDetail,
   IpProfileFields,
   IpProfileVersionHistoryItem,
+  Invite,
+  InviteAccepted,
+  InviteCreated,
+  Me,
+  Member,
   Page,
   QueueStatus,
   Strategy,
@@ -35,6 +42,53 @@ import type {
   TopicStatus,
   Workspace,
 } from './types'
+
+export const authApi = {
+  me: () => http.get<Me>('/auth/me'),
+  providers: () => http.get<AuthProviders>('/auth/providers'),
+  register: (payload: {
+    email: string
+    password: string
+    display_name: string
+    workspace_name?: string
+  }) => http.post<Me>('/auth/register', payload),
+  login: (email: string, password: string, remember = false) =>
+    http.post<Me>('/auth/login', { email, password, remember }),
+  logout: () => http.post<void>('/auth/logout'),
+  updateProfile: (changes: { display_name?: string; avatar_url?: string }) =>
+    http.patch<Me>('/auth/me', changes),
+  changePassword: (currentPassword: string | null, newPassword: string) =>
+    http.post<void>('/auth/password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  sessions: () => http.get<AuthSession[]>('/auth/sessions'),
+  revokeSession: (id: string) => http.delete<void>(`/auth/sessions/${id}`),
+  forgotPassword: (email: string) => http.post<void>('/auth/forgot-password', { email }),
+  resetPassword: (token: string, newPassword: string) =>
+    http.post<void>('/auth/reset-password', { token, new_password: newPassword }),
+  verifyEmail: (token: string) => http.post<Me>('/auth/verify-email', { token }),
+  resendVerification: () => http.post<void>('/auth/resend-verification'),
+  /** GitHub 登录是整页跳转：拿不到 302 之后的事情，只能让浏览器自己走。 */
+  githubLogin: () => {
+    window.location.href = '/api/v1/auth/oauth/github/start'
+  },
+}
+
+export const membersApi = {
+  list: (ws: string) => http.get<Member[]>(`/workspaces/${ws}/members`),
+  updateRole: (ws: string, userId: string, role: string) =>
+    http.patch<void>(`/workspaces/${ws}/members/${userId}`, { role }),
+  remove: (ws: string, userId: string) => http.delete<void>(`/workspaces/${ws}/members/${userId}`),
+  transfer: (ws: string, userId: string) =>
+    http.post<void>(`/workspaces/${ws}/members/${userId}/transfer-ownership`),
+  invites: (ws: string) => http.get<Invite[]>(`/workspaces/${ws}/invites`),
+  invite: (ws: string, email: string, role: string) =>
+    http.post<InviteCreated>(`/workspaces/${ws}/invites`, { email, role }),
+  revoke: (ws: string, inviteId: string) =>
+    http.delete<void>(`/workspaces/${ws}/invites/${inviteId}`),
+  accept: (token: string) => http.post<InviteAccepted>(`/invites/${token}/accept`),
+}
 
 export const workspacesApi = {
   list: () => http.get<Workspace[]>('/workspaces'),
@@ -267,8 +321,18 @@ export const conversationsApi = {
   archive: (ws: string, id: string) =>
     http.patch<Conversation>(`/workspaces/${ws}/conversations/${id}`, { status: 'ARCHIVED' }),
   /** 同步返回 [用户消息, 助手消息]。助手失败时第二条是 NOTICE，不是异常。 */
-  sendMessage: (ws: string, id: string, content: string) =>
-    http.post<ConversationMessage[]>(`/workspaces/${ws}/conversations/${id}/messages`, { content }),
+  sendMessage: (
+    ws: string,
+    id: string,
+    content: string,
+    target?: { segmentIndex?: number; segmentHash?: string; baseVersion?: number },
+  ) =>
+    http.post<ConversationMessage[]>(`/workspaces/${ws}/conversations/${id}/messages`, {
+      content,
+      segment_index: target?.segmentIndex ?? null,
+      segment_hash: target?.segmentHash ?? null,
+      base_version: target?.baseVersion ?? null,
+    }),
   generateBrief: (ws: string, id: string, body: { instruction?: string; content_type?: string } = {}) =>
     http.post<TaskRef>(`/workspaces/${ws}/conversations/${id}/briefs`, body),
   editBrief: (ws: string, id: string, brief: BriefDoc, changeSummary?: string) =>

@@ -38,24 +38,41 @@
 
 业务接口统一前缀 `/api/v1`。健康检查不在该前缀下。
 
-### 1.2 认证（开发期）
+### 1.2 认证
 
-当前**没有登录体系**，身份由 `api/deps.py::get_current_user_id` 决定：
+会话是**服务端对象**（`user_sessions` 表），浏览器只拿一个 HttpOnly Cookie
+（`xing_session`，`SameSite=Lax`）。也接受 `Authorization: Bearer <token>`，
+给没有 Cookie 的移动端/小程序留口。
 
-| 请求情况 | 得到的身份 |
+| 场景 | 行为 |
 |---|---|
-| 不带任何头 | 固定 dev 用户 `dev@xing.local`（首次请求时自动创建，并附带一个 `XING Dev` 工作区） |
-| 带 `X-User-ID: <uuid>` | 该用户，用于验证租户隔离（需先通过 `POST /api/v1/dev/users` 创建） |
-| `APP_ENV` 不是 `development` | 一律 `401 AUTH_REQUIRED`，不会静默放行 |
+| 没有有效会话 | `401 UNAUTHENTICATED` |
+| 会话过期 | `401 SESSION_EXPIRED` |
+| 账号被停用 | `403 ACCOUNT_SUSPENDED` |
+| 非工作区成员 | `404 WORKSPACE_NOT_FOUND` |
 
 ```
-X-User-ID: 0193f2a1-7c4e-7a3b-9d21-0f5c8b6e4a12
+POST /api/v1/auth/register   邮箱 + 密码 + 显示名，返回 Me 并种 Cookie（自动建首个工作区）
+POST /api/v1/auth/login      邮箱 + 密码；remember=true 为 30 天，否则 12 小时
+POST /api/v1/auth/logout     撤销当前会话（幂等）
+GET  /api/v1/auth/me         用户 + 工作区（含 role 与 permissions）
+PATCH /api/v1/auth/me        改显示名 / 头像
+POST /api/v1/auth/password   改密码；成功后撤销其他设备，当前保留
+GET  /api/v1/auth/sessions   我的登录设备
+DELETE /api/v1/auth/sessions/{id}
+POST /api/v1/auth/forgot-password   永远 202（不暴露邮箱是否存在）
+POST /api/v1/auth/reset-password    消费邮件令牌，撤销全部会话
+POST /api/v1/auth/verify-email
+POST /api/v1/auth/resend-verification
+GET  /api/v1/auth/providers        登录页据此决定是否显示 GitHub 按钮
+GET  /api/v1/auth/oauth/github/start
+GET  /api/v1/auth/oauth/github/callback
 ```
 
-接认证时只改这一个函数（换成解 JWT + 校验成员关系），业务路由、服务层、RLS 注入都不用动。
+开发账号：`dev@xing.dev` / `xing-dev-2026`。开发期邮件进 `GET /api/v1/dev/mailbox`。
 
-> **注意**：`X-User-ID` 不做任何校验，客户端可以声称是任何人。它只是开发期调试开关，
-> 生产环境必须关掉（代码里已经用 `settings.is_dev` 硬拦）。
+**租户来自路径，不来自 header**：所有业务接口都是 `/api/v1/workspaces/{workspace_id}/...`。
+路径里的工作区必须与「当前用户是成员」同时成立，否则 404。
 
 ### 1.3 请求与响应
 
@@ -1574,6 +1591,43 @@ worker 因为一次 GC 停顿被误判）。
 助手失败时**不抛错**：用户那条已经存下，失败以 ``kind=NOTICE`` 的一条消息留在
 对话里 —— 丢掉用户刚写的字是更糟的结果。
 
+**一句话要么落成动作，要么就是聊天。** 服务端先读意图，读得出来就排任务，
+并把任务挂在返回的助手消息上：
+
+```json
+{
+  "content": "把第二段改短",
+  "segment_index": null,
+  "segment_hash": null,
+  "base_version": null
+}
+```
+
+- 说「把第二段改短」「整篇压缩一下」→ 助手消息的 ``metadata.action`` 是
+  ``{"kind": "REWRITE_SEGMENT" | "REVISE_DOCUMENT", "segment_index": 3,
+  "segment_ordinal": 2, "base_version": 3, "task_id": "..."}``，``task_id``
+  同时写在消息行的 ``task_id`` 上，前端据此轮询并显示「正在改第 2 段…」。
+- 带问号（「你觉得第二段改短好吗？」）一律当聊天：那是在问意见，不是下指令。
+
+**用户在正文里点中某一段时**，客户端把坐标一起带上来，服务端不再解析自然语言：
+
+```json
+{
+  "content": "换成成本视角，句子拆短",
+  "segment_index": 3,
+  "segment_hash": "9f2c...",
+  "base_version": 3
+}
+```
+
+``segment_index`` 是切分器的下标（0 起，含标题块）；``segment_ordinal``
+（响应里）是用户看到的「第几段」（1 起，不含标题）。两个都给：前者给程序定位，
+后者给人看。这句话仍然作为一条普通用户消息落库 —— 改完之后用户要能看见
+自己提了什么要求。
+
+说「第 99 段」而正文只有 4 段时返回 ``kind=NOTICE``「这篇正文只有 4 段」，
+**不排任务**：让它排一个注定失败的任务只是把错误推远。
+
 ### POST /api/v1/workspaces/{ws}/conversations/{id}/briefs → 202
 
 排 ``generate_brief`` 任务。``goal`` 取自会话里最近一条用户消息；
@@ -1618,6 +1672,12 @@ worker 因为一次 GC 停顿被误判）。
 
 产出是新版本（``content_versions`` 不可变），``metadata`` 里带新的
 ``segments`` 快照与 ``base_version``。
+
+任务成功后往关联会话里插一条 ``kind=SEGMENT`` 的助手消息。它的 ``content``
+是一句回执（「已改第 3 段，存为 v5。旧版留在版本历史里。」），**不是新段落
+全文** —— 新段落就在正文里，在窄栏对话里再贴一遍只会把消息流撑长。
+全文前 280 字放 ``metadata.preview``，坐标放 ``metadata.segment_index`` /
+``segment_ordinal`` / ``version_number``。
 
 ### 任务失败与重试
 

@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import ContentApprove, ContentWrite, CurrentUserId, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.schemas.content import (
     ApprovalOut,
@@ -30,7 +30,11 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/contents", tags=["contents
 
 @router.post("", response_model=ContentOut, status_code=201, summary="创建内容")
 async def create_content(
-    workspace_id: UUID, payload: ContentCreate, session: WorkspaceDb, user_id: CurrentUserId
+    workspace_id: UUID,
+    payload: ContentCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
 ) -> ContentOut:
     return await content_service.create_content(
         session, workspace_id=workspace_id, user_id=user_id, payload=payload
@@ -83,6 +87,7 @@ async def add_version(
     payload: ContentVersionCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: ContentWrite,
 ) -> ContentOut:
     # 来源标注只在不传时保持原样（空 metadata）。API 是「人在改」这条路径，
     # 所以强制 human: 前缀 —— 机器产生的版本由 worker 直接写，不经过这里，
@@ -125,6 +130,7 @@ async def revise_content(
     payload: ContentRevise,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: ContentWrite,
 ) -> TaskRef:
     return await content_service.revise_content(
         session,
@@ -142,6 +148,7 @@ async def approve_content(
     payload: ContentReview,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: ContentApprove,
 ) -> ContentOut:
     return await content_service.approve_content(
         session,
@@ -159,6 +166,7 @@ async def reject_content(
     payload: ContentReview,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _: ContentApprove,
 ) -> ContentOut:
     return await content_service.reject_content(
         session,

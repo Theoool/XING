@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
 
-from xing.api.deps import WorkspaceDb
+from xing.api.deps import EventWrite, WorkspaceDb
 from xing.schemas.common import Page
 from xing.schemas.event import EventIngest, EventIngestResult, EventOut
 from xing.services import event_service
@@ -25,7 +25,11 @@ SourceTypeFilter = Literal["NEWS", "SEARCH", "SOCIAL", "RSS", "API", "MANUAL", "
     description="同一 workspace 下 (source_type, external_id) 唯一；重复投递返回 200 并更新原记录。",  # noqa: E501
 )
 async def ingest_event(
-    workspace_id: UUID, payload: EventIngest, session: WorkspaceDb, response: Response
+    workspace_id: UUID,
+    payload: EventIngest,
+    session: WorkspaceDb,
+    response: Response,
+    _perm: EventWrite,
 ) -> EventIngestResult:
     created, event = await event_service.ingest(session, workspace_id=workspace_id, payload=payload)
     if not created:

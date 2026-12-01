@@ -77,7 +77,7 @@ cd web && npm install && npm run dev   # 前端：http://localhost:5173
 ├── scripts/app_role.sql        # 应用角色与授权（RLS 前提；含轨迹表 append-only）
 ├── scripts/worker_role.sql     # worker 角色（BYPASSRLS，仅运行期表）
 ├── docker/postgres/init/       # 首次建库：扩展、参数、应用角色
-├── web/                        # Vue 3 前端（选题台 / 写作台与成稿 / 任务流 / 取证过程）
+├── web/                        # Vue 3 前端（选题台 / 写作台与成稿 / 任务流 / 知识库 / 档案与战略）
 │   ├── src/api/                # 客户端、problem+json 错误映射、类型
 │   ├── src/stores/             # workspace（租户）/ chain（链路状态机）
 │   └── src/views/              # 五个页面
@@ -155,15 +155,26 @@ make help          # 装了 make（macOS / Linux / WSL）
 
 ## API
 
-开发阶段**不做登录**，但租户隔离是真的在跑。当前用户由 `api/deps.py::get_current_user_id` 给出：
+认证已经接通。会话存在服务端（`user_sessions`），浏览器拿 HttpOnly Cookie，
+移动端可以改用 `Authorization: Bearer <token>`（同一个 token，两种携带方式）。
+身份由 `api/deps.py::get_current_user` 给出：
 
 | 场景 | 行为 |
 |---|---|
-| 不带任何 header | 使用固定 dev 用户（`dev@xing.local`，自动创建，并拥有一个 `XING Dev` 工作区） |
-| 带 `X-User-ID: <uuid>` | 切换到该用户，用于验证隔离（用户需先用 `POST /api/v1/dev/users` 建出来） |
-| `APP_ENV` 非 development | 直接 401，不会静默放行 |
+| 没有有效会话 | `401 UNAUTHENTICATED` |
+| Cookie / Bearer 有效 | 该会话对应的用户 |
+| 账号被停用 | `403 ACCOUNT_SUSPENDED` |
+| 非成员访问某工作区 | `404 WORKSPACE_NOT_FOUND`（不区分「不存在」与「无权」） |
 
-接认证时只替换这一个函数（改成解 JWT + 校验成员关系），业务路由、服务层、RLS 注入都不用动。
+**开发账号**（`APP_ENV=development` 启动时自动创建，密码被改过会自动重置）：
+
+```
+dev@xing.dev / xing-dev-2026
+```
+
+本地没有 SMTP，验证/重置邮件会打到日志，并能在 `GET /api/v1/dev/mailbox` 里看到。
+
+设计与取舍见 [`docs/AUTH_DESIGN.md`](docs/AUTH_DESIGN.md)。
 
 **租户来自路径，不来自 header**：所有业务接口都是 `/api/v1/workspaces/{workspace_id}/...`。这样「header 说是 A、路径是 B」这类越权问题在结构上就不存在。
 

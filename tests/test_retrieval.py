@@ -16,7 +16,7 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -26,7 +26,6 @@ from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
 from xing.knowledge.tokenize import tsv_source
-from xing.main import app
 from xing.retrieval import fusion
 from xing.retrieval.service import search_by_vector
 
@@ -43,13 +42,6 @@ async def _dispose_worker_engine():
 @pytest.fixture
 async def session() -> AsyncSession:
     async with WorkerSession() as instance:
-        yield instance
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
         yield instance
 
 

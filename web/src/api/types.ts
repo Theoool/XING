@@ -26,6 +26,47 @@ export interface Workspace {
   updated_at: string
 }
 
+/** 工作区 + 我在其中的角色与权限。
+ *
+ * 权限是服务端下发的（不是前端按 role 再算一遍）：两边各存一张表迟早会漂移，
+ * 而漂移的表现是「按钮能点，点了 403」。
+ */
+export interface WorkspaceMembership extends Workspace {
+  role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER'
+  permissions: string[]
+}
+
+export interface AuthUser {
+  id: string
+  email: string
+  display_name: string
+  avatar_url: string | null
+  email_verified_at: string | null
+  status: string
+  created_at: string
+}
+
+export interface Me {
+  user: AuthUser
+  workspaces: WorkspaceMembership[]
+}
+
+export interface AuthSession {
+  id: string
+  auth_method: 'password' | 'github'
+  user_agent: string | null
+  ip: string | null
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  current: boolean
+}
+
+export interface AuthProviders {
+  password: boolean
+  github: boolean
+}
+
 export interface SearchQuery {
   query?: string
   purpose?: string
@@ -700,6 +741,18 @@ export interface SegmentSnapshot {
   text: string
 }
 
+/** 正文里被选中、准备改写的一段。
+ *
+ * ``ordinal`` 是用户看到的「第几段」（跳过标题），``index`` 是切分器里的下标。
+ * 两个都要带：前者给人看，后者给服务端定位。
+ */
+export interface FocusSegment {
+  index: number
+  ordinal: number
+  hash: string
+  version: number
+}
+
 /** 从版本 metadata 里取段落快照。没有快照（旧版本）时返回空数组。 */
 export function segmentsOf(version: ContentVersion | null | undefined): SegmentSnapshot[] {
   const raw = version?.metadata?.segments
@@ -712,4 +765,33 @@ export function segmentsOf(version: ContentVersion | null | undefined): SegmentS
       typeof (row as SegmentSnapshot).hash === 'string' &&
       typeof (row as SegmentSnapshot).index === 'number',
   )
+}
+
+export interface Member {
+  user_id: string
+  email: string
+  display_name: string
+  avatar_url: string | null
+  role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER'
+  joined_at: string
+}
+
+export interface Invite {
+  id: string
+  email: string
+  role: string
+  created_at: string
+  expires_at: string
+}
+
+export interface InviteCreated {
+  invite: Invite
+  /** 只在创建时返回一次；库里只有 token 的哈希。 */
+  link: string
+}
+
+export interface InviteAccepted {
+  workspace_id: string
+  role: string
+  outcome: string
 }

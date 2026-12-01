@@ -23,11 +23,28 @@ export class ApiError extends Error {
 
 type Body = unknown
 
+/** 401 的统一出口。
+ *
+ * 认证靠 HttpOnly Cookie，前端拿不到 token，也就不可能「自己判断是否登录」。
+ * 唯一可靠的信号是服务端返回 401 —— 由这里统一通知 auth store，避免每个页面
+ * 各写一遍 catch。
+ *
+ * 登录/注册/找回密码这些接口的 401 是业务错误（密码错），不该触发跳转，
+ * 所以按路径前缀排除。
+ */
+let onUnauthorized: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${BASE}${path}`, {
       ...init,
+      // 会话是 Cookie：不带上它，每个请求都等于未登录。
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -59,9 +76,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       title?: string
       details?: unknown
     }
+    const code = problem.code ?? `HTTP_${response.status}`
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      onUnauthorized?.()
+    }
     throw new ApiError(
       response.status,
-      problem.code ?? `HTTP_${response.status}`,
+      code,
       problem.detail ?? problem.title ?? `请求失败（${response.status}）`,
       problem.details,
     )

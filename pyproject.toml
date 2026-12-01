@@ -26,6 +26,8 @@ dependencies = [
     "trafilatura>=2.4.0",
     "langchain-text-splitters>=1.2.0",
     "jieba",
+    "argon2-cffi>=25.1.0",
+    "aiosmtplib>=5.1.3",
 ]
 
 [dependency-groups]

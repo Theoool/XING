@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import CurrentUserId, StrategyWrite, WorkspaceDb
 from xing.schemas.strategy import (
     StrategyCreate,
     StrategyOut,
@@ -27,7 +27,11 @@ async def list_strategies(workspace_id: UUID, session: WorkspaceDb) -> list[Stra
 
 @router.post("/strategies", response_model=StrategyOut, status_code=201, summary="创建战略")
 async def create_strategy(
-    workspace_id: UUID, payload: StrategyCreate, session: WorkspaceDb, user_id: CurrentUserId
+    workspace_id: UUID,
+    payload: StrategyCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: StrategyWrite,
 ) -> StrategyOut:
     return await strategy_service.create_strategy(
         session,
@@ -53,7 +57,11 @@ async def get_strategy(workspace_id: UUID, strategy_id: UUID, session: Workspace
 
 @router.patch("/strategies/{strategy_id}", response_model=StrategyOut, summary="重命名战略")
 async def rename_strategy(
-    workspace_id: UUID, strategy_id: UUID, payload: StrategyUpdate, session: WorkspaceDb
+    workspace_id: UUID,
+    strategy_id: UUID,
+    payload: StrategyUpdate,
+    session: WorkspaceDb,
+    _perm: StrategyWrite,
 ) -> StrategyOut:
     """只改名字。配置必须走「新增版本」，否则历史版本会指向被改过的内容。"""
     return await strategy_service.rename_strategy(
@@ -90,6 +98,7 @@ async def add_strategy_version(
     payload: StrategyVersionCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: StrategyWrite,
 ) -> StrategyOut:
     return await strategy_service.add_version(
         session,
@@ -103,7 +112,7 @@ async def add_strategy_version(
 
 @router.post("/strategies/{strategy_id}/activate", response_model=StrategyOut, summary="激活战略")
 async def activate_strategy(
-    workspace_id: UUID, strategy_id: UUID, session: WorkspaceDb
+    workspace_id: UUID, strategy_id: UUID, session: WorkspaceDb, _perm: StrategyWrite
 ) -> StrategyOut:
     return await strategy_service.activate_strategy(
         session, workspace_id=workspace_id, strategy_id=strategy_id

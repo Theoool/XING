@@ -37,10 +37,25 @@ async def ping_redis() -> bool:
 
 
 async def close_redis() -> None:
+    """释放连接池。
+
+    先清掉模块级引用再关：pytest 每个用例换一个事件循环，连接池却挂在模块上。
+    如果先 ``aclose()`` 再清引用，旧 loop 已关闭时会抛 ``Event loop is closed``，
+    而引用还留在全局 —— 下一个用例继续拿到这条废连接。先断引用，关闭失败也不
+    影响后续用例（socket 随旧 loop 一起被回收）。
+    """
     global _pool, _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None
-    if _pool is not None:
-        await _pool.disconnect()
-        _pool = None
+    client, pool = _client, _pool
+    _client = None
+    _pool = None
+
+    if client is not None:
+        try:
+            await client.aclose()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("redis.close_skipped", error=str(exc))
+    if pool is not None:
+        try:
+            await pool.disconnect()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("redis.pool_close_skipped", error=str(exc))

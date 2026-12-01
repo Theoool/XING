@@ -17,7 +17,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.schemas.conversation import (
     BriefEdit,
@@ -36,6 +36,7 @@ from xing.services import conversation_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/conversations", tags=["conversations"])
 
+
 # 要删除 禁止自己新建
 @router.post(
     "",
@@ -48,7 +49,11 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/conversations", tags=["con
     ),
 )
 async def create_conversation(
-    workspace_id: UUID, payload: ConversationCreate, session: WorkspaceDb, user_id: CurrentUserId
+    workspace_id: UUID,
+    payload: ConversationCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> ConversationOut:
     return await conversation_service.create(
         session, workspace_id=workspace_id, user_id=user_id, payload=payload
@@ -93,6 +98,7 @@ async def update_conversation(
     conversation_id: UUID,
     payload: ConversationUpdate,
     session: WorkspaceDb,
+    _perm: ContentWrite,
 ) -> ConversationOut:
     if payload.status is not None:
         return await conversation_service.archive(
@@ -122,6 +128,7 @@ async def add_message(
     payload: MessageCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> list[MessageOut]:
     return await conversation_service.add_message(
         session,
@@ -148,6 +155,7 @@ async def enqueue_brief(
     payload: BriefGenerate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> TaskRef:
     return await conversation_service.enqueue_brief(
         session,
@@ -170,6 +178,7 @@ async def edit_brief(
     payload: BriefEdit,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> MessageOut:
     return await conversation_service.edit_brief(
         session,
@@ -196,6 +205,7 @@ async def enqueue_draft(
     payload: DraftRequest,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> TaskRef:
     return await conversation_service.enqueue_draft(
         session,
@@ -223,6 +233,7 @@ async def rewrite_segment(
     payload: SegmentRewriteRequest,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> TaskRef:
     if payload.segment_index != index:
         # 路径与包体两处都能指定下标时必须一致，否则「改第 3 段」会变成

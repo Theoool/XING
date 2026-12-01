@@ -4,11 +4,10 @@
  * 取证页是纯数据展示，最容易死的地方是运行时（字段缺失、表格越界、
  * 空数组上取 [0]），这些在构建阶段全是绿的。
  *
- * 用法：node scripts/shot.mjs <url> <out.png> [X-User-ID]
+ * 用法：node scripts/shot.mjs <url> <out.png> [session-token]
  *
- * 第三个参数是开发期的租户替身（后端 deps.py 支持 X-User-ID 覆盖）。
- * 脚本跑链路时建的工作区属于别的用户，浏览器默认的 dev 身份看不见它 ——
- * 那是 RLS 正常工作，不是 bug，所以验证渲染时得显式换成那个身份。
+ * 第三个参数是会话 token（登录接口下发的 xing_session）。认证接通后
+ * X-User-ID 已经不再被接受，截图需要真实会话，否则拿到的永远是登录页。
  */
 import { launch } from 'puppeteer-core'
 import { mkdirSync } from 'node:fs'
@@ -28,7 +27,13 @@ const browser = await launch({
 
 const page = await browser.newPage()
 await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 2 })
-if (asUser) await page.setExtraHTTPHeaders({ 'X-User-ID': asUser })
+if (asUser) {
+  // 同一个 token 两种携带方式都认。这里用 Cookie，最接近浏览器的真实行为。
+  await page.setCookie(
+    { name: 'xing_session', value: asUser, domain: 'localhost', path: '/' },
+    { name: 'xing_session', value: asUser, domain: '127.0.0.1', path: '/' },
+  )
+}
 
 const problems = []
 page.on('console', (msg) => {

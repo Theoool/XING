@@ -15,6 +15,7 @@ from xing import __version__
 from xing.api.router import api_router
 from xing.cache.redis import close_redis, init_redis
 from xing.core.config import settings
+from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import register_exception_handlers
 from xing.core.logging import setup_logging
 from xing.db.session import dispose_engine, ping_db
@@ -34,6 +35,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     await init_redis()
     await ping_db()
+
+    # 开发环境保证有一个可登录的固定账号（dev@xing.local）。
+    # 生产不创建 —— ensure_dev_identity 在非 dev 环境直接返回 None。
+    # 放在启动流程里而不是首个请求：否则「README 写了密码，登录却报账号不存在」，
+    # 而且这种失败只在第一次请求时出现，很容易被当成限流或密码错。
+    identity = await ensure_dev_identity()
+    if identity is not None:
+        log.info("dev_identity.ready", user_id=str(identity.user_id))
+
     log.info("app.ready")
 
     try:

@@ -39,9 +39,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.agents import runtime
+from xing.content import intent
+from xing.content import segments as segment_tools
 from xing.content.length import VALID_CONTENT_TYPES
 from xing.core.errors import ApiError
-from xing.models.content import Content
+from xing.models.content import Content, ContentVersion
 from xing.models.conversation import (
     ARCHIVED,
     ASSISTANT,
@@ -58,6 +60,7 @@ from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic
 from xing.prompts import compose, render
 from xing.schemas.brief import BriefDoc
+from xing.schemas.content import ContentRevise
 from xing.schemas.conversation import (
     BriefEdit,
     BriefGenerate,
@@ -71,7 +74,7 @@ from xing.schemas.conversation import (
     TaskRef,
 )
 from xing.schemas.task import TaskCreate
-from xing.services import task_service
+from xing.services import content_service, task_service
 
 log = structlog.get_logger(__name__)
 
@@ -260,16 +263,233 @@ async def add_message(
     await session.commit()
     await session.refresh(user_message)
 
-    reply = await _chat_reply(
+    reply = await _act_or_chat(
         session,
         conversation=conversation,
         user_id=user_id,
-        prompt=payload.content.strip(),
+        payload=payload,
     )
     session.add(reply)
     await session.commit()
     await session.refresh(reply)
     return [_message_out(user_message), _message_out(reply)]
+
+
+async def _act_or_chat(
+    session: AsyncSession,
+    *,
+    conversation: Conversation,
+    user_id: UUID,
+    payload: MessageCreate,
+) -> ConversationMessage:
+    """一句话要么落成动作，要么就是聊天。
+
+    这是「对话没反应」的修法：以前每一句都走同一个生成调用，所以「把第三段
+    改短」只会得到一段关于第三段的建议。现在先读意图 —— 读得出来就排任务
+    并把任务挂在这条消息上，前端据此显示「正在改第 3 段」；读不出来才聊天。
+
+    动作失败（比如那一段已经不存在）时**不抛错**：用户那条消息已经在库里了，
+    抛错会让整个请求失败、输入框被清空，而用户并不知道发生了什么。
+    失败以一条 NOTICE 返回，把原因摆在他面前。
+    """
+    prompt = payload.content.strip()
+    plan = _plan_of(payload) or intent.parse(prompt)
+    if plan is not None and conversation.content_id is not None:
+        try:
+            acted = await _run_action(
+                session,
+                conversation=conversation,
+                user_id=user_id,
+                plan=plan,
+                payload=payload,
+            )
+        except ApiError as exc:
+            return _notice(
+                conversation,
+                user_id=user_id,
+                text=f"这个改动没能排上：{exc.message}",
+                error=exc.code,
+            )
+        if acted is not None:
+            return acted
+
+    return await _chat_reply(
+        session,
+        conversation=conversation,
+        user_id=user_id,
+        prompt=prompt,
+    )
+
+
+def _plan_of(payload: MessageCreate) -> intent.Action | None:
+    """客户端已经指明了段落：不用再解析自然语言。
+
+    这条路径比正则可靠得多 —— 用户在正文里点的是第几个块，前端就是从
+    ``metadata.segments`` 里拿的同一个下标。让服务端再猜一次「第 3 段」指的是
+    哪一块，只会多一个出错的地方。
+    """
+    if payload.segment_index is None:
+        return None
+    return intent.Action(
+        kind=intent.REWRITE_SEGMENT,
+        instruction=payload.content.strip(),
+        explicit_index=payload.segment_index,
+    )
+
+
+async def _run_action(
+    session: AsyncSession,
+    *,
+    conversation: Conversation,
+    user_id: UUID,
+    plan: intent.Action,
+    payload: MessageCreate,
+) -> ConversationMessage | None:
+    content_id = conversation.content_id
+    if content_id is None:
+        return None
+
+    body, version_number = await _current_body(
+        session, workspace_id=conversation.workspace_id, content_id=content_id
+    )
+    segments = segment_tools.split(body)
+
+    if plan.kind == intent.REWRITE_SEGMENT:
+        target = _locate(segments, plan)
+        if target is None:
+            total = len(_body_segments(body))
+            asked = plan.segment_index or (plan.explicit_index or 0) + 1
+            return _notice(
+                conversation,
+                user_id=user_id,
+                text=f"这篇正文只有 {total} 段，没有第 {asked} 段。",
+                error="SEGMENT_OUT_OF_RANGE",
+            )
+        ordinal = _ordinal_of(segments, target.index)
+        ref = await enqueue_segment_rewrite(
+            session,
+            workspace_id=conversation.workspace_id,
+            user_id=user_id,
+            conversation_id=conversation.id,
+            payload=SegmentRewriteRequest(
+                # 客户端说「我看着 v3 点的」就按 v3 定位：worker 据此比对 hash。
+                base_version=payload.base_version or version_number,
+                segment_index=target.index,
+                segment_hash=payload.segment_hash or target.hash,
+                instruction=plan.instruction,
+            ),
+        )
+        action = {
+            "kind": plan.kind,
+            "segment_index": target.index,
+            "segment_ordinal": ordinal,
+            "base_version": payload.base_version or version_number,
+        }
+        text = plan.describe(ordinal)
+    else:
+        ref = await content_service.revise_content(
+            session,
+            workspace_id=conversation.workspace_id,
+            user_id=user_id,
+            content_id=content_id,
+            payload=ContentRevise(instruction=plan.instruction, base_version=version_number),
+            conversation_id=conversation.id,
+        )
+        action = {"kind": intent.REVISE_DOCUMENT, "base_version": version_number}
+        text = plan.describe()
+
+    return ConversationMessage(
+        workspace_id=conversation.workspace_id,
+        conversation_id=conversation.id,
+        role=ASSISTANT,
+        kind=TEXT,
+        content=text,
+        extra_metadata={"action": {**action, "task_id": str(ref.task_id)}},
+        task_id=ref.task_id,
+        created_by=user_id,
+    )
+
+
+def _notice(
+    conversation: Conversation, *, user_id: UUID, text: str, error: str
+) -> ConversationMessage:
+    return ConversationMessage(
+        workspace_id=conversation.workspace_id,
+        conversation_id=conversation.id,
+        role=ASSISTANT,
+        kind=NOTICE,
+        content=text,
+        extra_metadata={"error": error},
+        created_by=user_id,
+    )
+
+
+async def _current_body(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> tuple[str, int]:
+    """取当前版本的正文与版号。动作要按「用户正看着的那一版」定位。"""
+    row = (
+        await session.execute(
+            select(ContentVersion.body, ContentVersion.version_number)
+            .join(Content, Content.id == ContentVersion.content_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                ContentVersion.version_number == Content.current_version_number,
+            )
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "CONTENT_NOT_FOUND", "这篇文章还没有正文版本")
+    return str(row.body), int(row.version_number)
+
+
+def _body_segments(body: str) -> list[segment_tools.Segment]:
+    """用户口中的「段」不含标题和分隔线。
+
+    切分器把 ``# 标题`` 也算一段（它确实是一个独立的块），但没人会说「第一段
+    是标题」。所以数段时跳过 heading 与 rule —— 否则用户说「第二段」时会被
+    定位到第一段正文的末尾。
+    """
+    return [
+        segment
+        for segment in segment_tools.split(body)
+        if segment.kind not in (segment_tools.HEADING, segment_tools.RULE)
+    ]
+
+
+def _locate(
+    segments: list[segment_tools.Segment], plan: intent.Action
+) -> segment_tools.Segment | None:
+    """把动作落到一个具体的段上。
+
+    两条路：客户端给了切分下标（用户在正文里点的），或者用户自己说了「第 N 段」。
+    前者直接取，后者按正文序号取。两条路都拒绝标题与分隔线 —— 客户端不会派发
+    它们，但直连 API 可能传上来，改标题和改论证不是一个动作。
+    """
+    if plan.explicit_index is not None:
+        if not 0 <= plan.explicit_index < len(segments):
+            return None
+        segment = segments[plan.explicit_index]
+        return None if segment.kind in (segment_tools.HEADING, segment_tools.RULE) else segment
+
+    if plan.segment_index is not None:
+        body = [s for s in segments if s.kind not in (segment_tools.HEADING, segment_tools.RULE)]
+        if 1 <= plan.segment_index <= len(body):
+            return body[plan.segment_index - 1]
+    return None
+
+
+def _ordinal_of(segments: list[segment_tools.Segment], index: int) -> int | None:
+    """切分下标 → 用户看到的「第几段」。"""
+    seen = 0
+    for segment in segments:
+        if segment.kind in (segment_tools.HEADING, segment_tools.RULE):
+            continue
+        seen += 1
+        if segment.index == index:
+            return seen
+    return None
 
 
 async def _chat_reply(

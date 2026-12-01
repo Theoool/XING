@@ -113,8 +113,15 @@ async def _task(task_id: UUID) -> Task:
 
 
 async def _all_tasks(ws: UUID) -> list[Task]:
+    """按 id 排序而不是 created_at。
+
+    同一次排产里几条任务的 ``created_at`` 是同一个 ``now()``（同一事务），
+    按它排等于不排 —— Postgres 返回的物理顺序会让「先检后评」这条断言
+    随机失败。``uuidv7`` 是单调的，id 顺序就是创建顺序。
+    """
     async with WorkerSession() as session:
-        return list((await session.execute(select(Task).where(Task.workspace_id == ws))).scalars())
+        stmt = select(Task).where(Task.workspace_id == ws).order_by(Task.id)
+        return list((await session.execute(stmt)).scalars())
 
 
 async def _topics(ws: UUID) -> list[Topic]:

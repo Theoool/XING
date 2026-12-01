@@ -6,6 +6,15 @@ Alembic 的 autogenerate 依赖这里的导入来发现所有继承 Base 的模�
 """
 
 from xing.db.base import Base
+from xing.models.auth import (
+    AuthMethod,
+    AuthToken,
+    AuthTokenPurpose,
+    UserOAuthAccount,
+    UserSession,
+    UserStatus,
+    WorkspaceInvite,
+)
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -65,6 +74,9 @@ __all__ = [
     "Approval",
     "ApprovalStage",
     "ApprovalStatus",
+    "AuthMethod",
+    "AuthToken",
+    "AuthTokenPurpose",
     "AutonomyMode",
     "Base",
     "Content",
@@ -108,7 +120,11 @@ __all__ = [
     "TopicStatus",
     "TraceType",
     "User",
+    "UserOAuthAccount",
+    "UserSession",
+    "UserStatus",
     "Workspace",
+    "WorkspaceInvite",
     "WorkspaceMember",
     "WorkspaceRole",
     "WorkspaceStatus",

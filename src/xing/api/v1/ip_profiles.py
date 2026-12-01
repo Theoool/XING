@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import CurrentUserId, ProfileWrite, WorkspaceDb
 from xing.schemas.profile import (
     PillarCreate,
     PillarOut,
@@ -42,6 +42,7 @@ async def create_profile(
     payload: ProfileCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ProfileWrite,
 ) -> ProfileOut:
     """一个工作区一条。第二条返回 409 而不是覆盖 —— 覆盖会悄悄丢掉历史。"""
     return await ip_profile_service.create_profile(
@@ -74,6 +75,7 @@ async def patch_profile(
     payload: ProfilePatch,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ProfileWrite,
 ) -> ProfileOut:
     """只传要改的字段。服务端在行锁内把它合并进当前快照，写成一版新的。"""
     return await ip_profile_service.patch_profile(
@@ -114,6 +116,7 @@ async def add_profile_version(
     payload: ProfileVersionCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ProfileWrite,
 ) -> ProfileOut:
     return await ip_profile_service.add_version(
         session,
@@ -157,6 +160,7 @@ async def add_pillar(
     profile_id: UUID,
     payload: PillarCreate,
     session: WorkspaceDb,
+    _perm: ProfileWrite,
 ) -> PillarOut:
     return await ip_profile_service.add_pillar(
         session, workspace_id=workspace_id, profile_id=profile_id, payload=payload
@@ -174,6 +178,7 @@ async def update_pillar(
     pillar_id: UUID,
     payload: PillarUpdate,
     session: WorkspaceDb,
+    _perm: ProfileWrite,
 ) -> PillarOut:
     return await ip_profile_service.update_pillar(
         session,
@@ -194,6 +199,7 @@ async def archive_pillar(
     profile_id: UUID,
     pillar_id: UUID,
     session: WorkspaceDb,
+    _perm: ProfileWrite,
 ) -> Response:
     """语义是「不再推荐这个方向」，不是「从没存在过」。
 

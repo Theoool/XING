@@ -1,59 +1,155 @@
 """FastAPI 依赖：当前用户、带 RLS 上下文的会话。
 
-这是开发期最关键的一层。三件事都在这里收敛：
+四件事在这里收敛：
 
-1. 当前用户从哪来 —— get_current_user_id()。开发期返回固定 dev 用户，
-   将来换成「解 JWT + 查会话」即可，业务路由不用改。
+1. 当前用户从哪来 —— ``get_current_user()`` 读 Cookie 或 Bearer，查会话表。
 2. 租户从哪来 —— 路径里的 workspace_id，不接受 header。这样「header 与路径
    不一致」这类越权 bug 在结构上就不存在。
-3. RLS 上下文怎么注入 —— bind_rls() + SessionEvents.after_begin，
+3. RLS 上下文怎么注入 —— ``bind_rls()`` + ``SessionEvents.after_begin``，
    每次事务自动重设，commit 之后依然有效。
+4. 角色从哪来 —— ``WorkspaceContext`` 在同一次查询里带回 role。
+
+依赖缓存：``CurrentUserId`` 依赖 ``CurrentUser``，FastAPI 对同一请求内的同一
+依赖只求值一次，所以一次请求只查一次会话表，不会因为多个路由参数而重复查。
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header
+from fastapi import Depends, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
-from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
+from xing.models.core import User, WorkspaceMember
+from xing.services import auth_service
 
 
-async def get_current_user_id(
-    x_user_id: Annotated[UUID | None, Header(alias="X-User-ID")] = None,
-) -> UUID:
-    """当前用户。
+def token_from_request(request: Request) -> str | None:
+    """先看 Authorization，再看 Cookie。
 
-    开发期：返回固定 dev 用户；可用 X-User-ID 覆盖，仅用于验证租户隔离。
-    生产期：这里换成 Bearer token 解析，其余代码不变。
+    Bearer 优先是刻意的：小程序/移动端没有 Cookie，而浏览器带 Cookie 时
+    也可能同时带一个（过期的）Authorization 头 —— 显式头应当胜出。
     """
-    if not settings.is_dev:
-        # 生产环境没有认证就不能放行——否则整站等于公开的。
-        raise ApiError(
-            401,
-            "AUTH_REQUIRED",
-            "认证尚未启用；生产环境必须实现 get_current_user_id",
-        )
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        value = header[7:].strip()
+        if value:
+            return value
+    return request.cookies.get(settings.session_cookie_name)
 
-    if x_user_id is not None:
-        return x_user_id
 
-    identity = await ensure_dev_identity()
-    return identity.user_id
+async def get_current_user(request: Request) -> User:
+    """解析会话，返回用户。任何失败都是 401，不区分原因。"""
+    token = token_from_request(request)
+    if not token:
+        raise ApiError(401, "UNAUTHENTICATED", "请先登录")
+
+    # 认证查询用不绑 RLS 的会话：users / user_sessions 没有租户维度。
+    # 每个请求多一次连接借用，换来的是「认证在业务事务之外」，不会因为业务
+    # 回滚而影响会话续期。
+    async with SessionLocal() as db:
+        user_session, user = await auth_service.resolve_session(db, token)
+
+    request.state.user = user
+    request.state.session_id = user_session.id
+    request.state.session_token = token
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_current_user_id(user: CurrentUser) -> UUID:
+    return user.id
 
 
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 
 
-async def workspace_db(
+def current_session_id(request: Request) -> UUID:
+    """当前会话 id。由 ``get_current_user`` 写入 request.state。"""
+    value = getattr(request.state, "session_id", None)
+    if value is None:
+        raise ApiError(401, "UNAUTHENTICATED", "请先登录")
+    return value
+
+
+CurrentSessionId = Annotated[UUID, Depends(current_session_id)]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceContext:
+    """一个请求的租户 + 角色。
+
+    路由声明 ``ctx: WorkspaceCtx`` 就能同时拿到 workspace_id 与 role，
+    不需要再查一次成员表。
+    """
+
+    workspace_id: UUID
+    user_id: UUID
+    role: str
+
+    def is_member(self) -> bool:
+        return bool(self.role)
+
+
+async def get_workspace_context(
     workspace_id: UUID,
     user_id: CurrentUserId,
+) -> WorkspaceContext:
+    """解析路径里的工作区，并确认当前用户是成员。
+
+    这一步在 RLS 绑定之前发生（成员表没有 RLS），所以查询必须显式带 user_id。
+    非成员返回 404 而不是 403：不区分「不存在」与「无权访问」，避免探测。
+    """
+    async with SessionLocal() as db:
+        role = (
+            await db.execute(
+                select(WorkspaceMember.role).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id == user_id,
+                )
+            )
+        ).scalar_one_or_none()
+
+    if role is None:
+        raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+    return WorkspaceContext(workspace_id=workspace_id, user_id=user_id, role=role)
+
+
+WorkspaceCtx = Annotated[WorkspaceContext, Depends(get_workspace_context)]
+
+
+def require(permission: Perm) -> Callable[[WorkspaceContext], Awaitable[WorkspaceContext]]:
+    """生成一个「必须拥有某权限」的依赖。
+
+    写成依赖而不是在函数体里 ``if``，是为了让它出现在 OpenAPI 的依赖树里 ——
+    「这个接口需要什么权限」变成可扫描的元数据，而不是散落在每个函数第一行。
+    """
+
+    async def dependency(ctx: WorkspaceCtx) -> WorkspaceContext:
+        if not has_permission(ctx.role, permission):
+            raise ApiError(
+                403,
+                "FORBIDDEN",
+                f"当前角色（{ctx.role}）没有这个操作的权限",
+                details={"permission": str(permission), "role": ctx.role},
+            )
+        return ctx
+
+    return dependency
+
+
+async def workspace_db(
+    ctx: WorkspaceCtx,
 ) -> AsyncIterator[AsyncSession]:
     """绑定租户上下文的会话。所有业务路由都用它。
 
@@ -61,7 +157,7 @@ async def workspace_db(
     非成员访问时 RLS 会让读返回空、写抛 42501（映射成 403），不需要额外判权。
     """
     async with SessionLocal() as session:
-        await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+        await bind_rls(session, user_id=ctx.user_id, workspace_id=ctx.workspace_id)
         try:
             yield session
         except Exception:
@@ -70,4 +166,19 @@ async def workspace_db(
 
 
 WorkspaceDb = Annotated[AsyncSession, Depends(workspace_db)]
-WorkspaceId = Annotated[UUID, "路径中的工作区 ID（由 workspace_db 绑定 RLS）"]
+
+# ---------------------------------------------------------------- 权限别名
+#
+# 路由里写 ``_: ContentWrite`` 比 ``_: Annotated[WorkspaceContext,
+# Depends(require(Perm.CONTENT_WRITE))]`` 短得多，也更容易看出「这个接口要什么」。
+# 这些别名只做声明，不返回值（下划线参数），真正的校验发生在依赖里。
+ContentWrite = Annotated[WorkspaceContext, Depends(require(Perm.CONTENT_WRITE))]
+ContentApprove = Annotated[WorkspaceContext, Depends(require(Perm.CONTENT_APPROVE))]
+TopicWrite = Annotated[WorkspaceContext, Depends(require(Perm.TOPIC_WRITE))]
+EventWrite = Annotated[WorkspaceContext, Depends(require(Perm.EVENT_WRITE))]
+ProfileWrite = Annotated[WorkspaceContext, Depends(require(Perm.PROFILE_WRITE))]
+StrategyWrite = Annotated[WorkspaceContext, Depends(require(Perm.STRATEGY_WRITE))]
+KnowledgeWrite = Annotated[WorkspaceContext, Depends(require(Perm.KNOWLEDGE_WRITE))]
+MemberInvite = Annotated[WorkspaceContext, Depends(require(Perm.MEMBER_INVITE))]
+MemberManage = Annotated[WorkspaceContext, Depends(require(Perm.MEMBER_UPDATE_ROLE))]
+WorkspaceUpdate = Annotated[WorkspaceContext, Depends(require(Perm.WORKSPACE_UPDATE))]

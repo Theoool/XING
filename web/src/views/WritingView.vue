@@ -30,9 +30,10 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { contentsApi, conversationsApi, knowledgeApi, topicsApi } from '@/api'
 import { errorMessage } from '@/api/client'
-import type { Content, Conversation, KnowledgeItemBrief, Topic } from '@/api/types'
+import type { Content, Conversation, FocusSegment, KnowledgeItemBrief, Topic } from '@/api/types'
 import { ITEM_KIND_LABEL, TOPIC_STATUS_LABEL } from '@/api/types'
 import ContentDetail from '@/views/ContentDetail.vue'
+import ContentCompanion from '@/components/ContentCompanion.vue'
 import ConversationPanel from '@/components/ConversationPanel.vue'
 import { relativeTime } from '@/lib/format'
 import { useToastStore } from '@/stores/toast'
@@ -84,6 +85,27 @@ const focusTitle = computed(() => {
   if (hit) return hit.title
   return activeConversation.value?.title?.replace(/^改：/, '') ?? null
 })
+
+/** 正在看的这篇稿子。成稿模式下正文与副驾同屏，标题要传给副驾。 */
+const activeDoc = computed(() => contents.value.find((row) => row.id === docId.value) ?? null)
+
+/** 正文里选中的段落。它是正文与副驾之间唯一的共享状态 —— 也是「同屏」
+ *  相对于「跳去对话」的全部价值：用户不用复述「我说的是第几段」。 */
+const focusSegment = ref<FocusSegment | null>(null)
+
+/** 副驾改出新版本后递增，正文据此重读。 */
+const docRefreshNonce = ref(0)
+
+function onFocusSegment(segment: FocusSegment): void {
+  focusSegment.value = segment
+}
+
+/** 改完一段就清掉选中：留着会让下一句话又落回那一段。 */
+function onDocRewritten(): void {
+  focusSegment.value = null
+  docRefreshNonce.value += 1
+  void load()
+}
 
 const visibleContents = computed(() =>
   filter.value === 'ALL'
@@ -241,6 +263,10 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 watch(() => ws.currentId, load)
+// 换一篇稿子，之前选中的段落就没有意义了 —— 留着会把「第 3 段」指向新文章的第三段。
+watch(docId, () => {
+  focusSegment.value = null
+})
 // 从内容详情「用对话改这篇」跳过来时，会话可能是刚建的、不在列表里。
 watch(
   () => route.query.c,
@@ -506,9 +532,31 @@ onMounted(load)
       </div>
     </aside>
 
-    <!-- 右栏：成稿详情 / 对话面板。同一块地方，两种内容。 -->
-    <div v-if="docId" class="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <ContentDetail :key="docId" :id="docId" embedded />
+    <!-- 右栏：成稿模式下「正文 + 副驾」同屏；对话模式下整栏是对话。 -->
+    <div v-if="docId" class="flex min-h-0 min-w-0 flex-1">
+      <div class="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <ContentDetail
+          :id="docId"
+          :key="docId"
+          embedded
+          compact
+          :active-segment="focusSegment?.index ?? null"
+          :refresh-nonce="docRefreshNonce"
+          @focus-segment="onFocusSegment"
+        />
+      </div>
+      <aside
+        class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-paper-2/40 lg:flex"
+      >
+        <ContentCompanion
+          :ws-id="ws.currentId ?? ''"
+          :content-id="docId"
+          :title="activeDoc?.title ?? null"
+          :focus-segment="focusSegment"
+          @rewritten="onDocRewritten"
+          @clear-focus="focusSegment = null"
+        />
+      </aside>
     </div>
 
     <div v-else-if="activeConversationId" class="flex min-h-0 min-w-0 flex-1 flex-col">

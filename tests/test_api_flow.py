@@ -10,17 +10,16 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.cache import heartbeat
 from xing.core.config import settings
-from xing.main import app
 
 API = "/api/v1"
 
@@ -34,13 +33,6 @@ STRATEGY_V2 = {
     "content_directions": ["AI 工具", "独立开发者", "成本控制"],
     "target_audience": ["独立开发者", "小团队"],
 }
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
-        yield instance
 
 
 @pytest.fixture
@@ -198,7 +190,16 @@ async def test_business_chain(client: AsyncClient, workspace: dict) -> None:
     assert [row["status"] for row in approvals.json()] == ["APPROVED"]
 
 
-async def test_other_user_is_blocked_by_rls(client: AsyncClient, workspace: dict) -> None:
+async def test_other_user_is_blocked_by_rls(
+    client: AsyncClient, workspace: dict, auth_headers
+) -> None:
+    """非成员在**应用层**就被挡住，早于 RLS。
+
+    认证接通后，``get_workspace_context`` 会先确认成员关系，非成员直接 404。
+    这比「200 + 空列表」更好：空列表等于承认「这个工作区存在，只是你看不到」，
+    而 404 连存在性都不泄露。RLS 仍然是第二道防线（``make rlscheck`` 覆盖），
+    它挡的是「应用层漏判」这种情况。
+    """
     workspace_id = workspace["id"]
     await client.post(
         f"{API}/workspaces/{workspace_id}/contents", json={"title": "属于 dev 用户的内容"}
@@ -208,20 +209,20 @@ async def test_other_user_is_blocked_by_rls(client: AsyncClient, workspace: dict
         f"{API}/dev/users", json={"email": f"other-{uuid4()}@xing.test", "display_name": "Other"}
     )
     assert other.status_code == 201, other.text
-    headers = {"X-User-ID": other.json()["id"]}
+    headers = await auth_headers(UUID(other.json()["id"]))
 
-    # 读：RLS 过滤，返回空列表而不是 403（不泄露「是否存在」）
+    # 读：404，不区分「不存在」与「不是成员」
     listed = await client.get(f"{API}/workspaces/{workspace_id}/contents", headers=headers)
-    assert listed.status_code == 200
-    assert listed.json() == []
+    assert listed.status_code == 404
+    assert listed.json()["code"] == "WORKSPACE_NOT_FOUND"
 
-    # 写：WITH CHECK 拒绝，42501 映射为 403
+    # 写：同样 404（拦在进入路由之前，不会走到 RLS）
     denied = await client.post(
         f"{API}/workspaces/{workspace_id}/contents",
         json={"title": "试图写入别人的工作区"},
         headers=headers,
     )
-    assert denied.status_code == 403, denied.text
+    assert denied.status_code == 404, denied.text
     assert denied.headers["content-type"].startswith("application/problem+json")
 
 
@@ -306,7 +307,9 @@ async def test_task_cancel_persists_reason(client: AsyncClient, workspace: dict)
     assert again.json()["code"] == "TASK_NOT_CANCELLABLE"
 
 
-async def test_task_orm_keeps_rls_and_contract(client: AsyncClient, workspace: dict) -> None:
+async def test_task_orm_keeps_rls_and_contract(
+    client: AsyncClient, workspace: dict, auth_headers
+) -> None:
     """ORM 试点（task_service）的验收用例。
 
     三件事必须同时成立，否则这次试点算失败：
@@ -344,32 +347,25 @@ async def test_task_orm_keeps_rls_and_contract(client: AsyncClient, workspace: d
     other = await client.post(
         f"{API}/dev/users", json={"email": f"orm-{uuid4()}@xing.test", "display_name": "ORM"}
     )
-    headers = {"X-User-ID": other.json()["id"]}
+    headers = await auth_headers(UUID(other.json()["id"]))
 
-    # 读：RLS 过滤成空列表
-    hidden = await client.get(f"{API}/workspaces/{workspace_id}/tasks", headers=headers)
-    assert hidden.status_code == 200
-    assert hidden.json() == []
-
-    # 单条：查不到
-    assert (
-        await client.get(f"{API}/workspaces/{workspace_id}/tasks/{task['id']}", headers=headers)
-    ).status_code == 404
-
-    # 写：WITH CHECK 拒绝
-    denied = await client.post(
-        f"{API}/workspaces/{workspace_id}/tasks",
-        json={"task_type": "STEAL"},
-        headers=headers,
-    )
-    assert denied.status_code == 403, denied.text
-    assert denied.json()["code"] == "WORKSPACE_FORBIDDEN"
-
-    # 改：不能绕过 RLS 取消别人的任务
-    hijack = await client.post(
-        f"{API}/workspaces/{workspace_id}/tasks/{task['id']}/cancel", headers=headers
-    )
-    assert hijack.status_code == 404
+    # 非成员在应用层就被挡住：读、单条、写、改全部 404。
+    # 比「200 + 空列表」更严格 —— 空列表等于承认这个工作区存在。
+    blocked = [
+        await client.get(f"{API}/workspaces/{workspace_id}/tasks", headers=headers),
+        await client.get(f"{API}/workspaces/{workspace_id}/tasks/{task['id']}", headers=headers),
+        await client.post(
+            f"{API}/workspaces/{workspace_id}/tasks",
+            json={"task_type": "STEAL"},
+            headers=headers,
+        ),
+        await client.post(
+            f"{API}/workspaces/{workspace_id}/tasks/{task['id']}/cancel", headers=headers
+        ),
+    ]
+    for response in blocked:
+        assert response.status_code == 404, response.text
+        assert response.json()["code"] == "WORKSPACE_NOT_FOUND"
 
     # 仍然是 READY，说明上面那次 cancel 一个字段都没写到
     still = await client.get(f"{API}/workspaces/{workspace_id}/tasks/{task['id']}")

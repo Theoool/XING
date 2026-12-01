@@ -17,27 +17,19 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
-from xing.main import app
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import BRIEF, NOTICE
 from xing.models.task import Task
 from xing.worker import runner
 
 API = "/api/v1"
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
-        yield instance
 
 
 @pytest.fixture

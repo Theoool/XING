@@ -1,23 +1,36 @@
 <script setup lang="ts">
 import { ArrowRight, Loader2, RefreshCw, WifiOff } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
-import { RouterView } from 'vue-router'
+import { RouterView, useRoute } from 'vue-router'
 
+import { setUnauthorizedHandler } from '@/api/client'
 import AppSidebar from '@/components/AppSidebar.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import { router } from '@/router'
+import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const ws = useWorkspaceStore()
+const auth = useAuthStore()
 const toast = useToastStore()
+const route = useRoute()
+
+/** 登录页、邮件落地页、接受邀请：都发生在「有租户」之前，不套侧栏。 */
+const isPublic = computed(
+  () => route.meta.public === true || route.meta.noWorkspace === true,
+)
 
 const name = ref('')
 const creating = ref(false)
 
 /** 列表还没读回来之前既不是「有工作区」也不是「没有」，先给一个安静的等待态。 */
 const booting = computed(() => !ws.booted && !ws.error)
-const needsOnboarding = computed(() => ws.booted && ws.list.length === 0)
+/** 设置页讲的是账号，不属于任何工作区 —— 一个人被移出所有工作区时
+ *  仍然要能改密码、看设备，否则他会被引导页永久困住。 */
+const needsOnboarding = computed(
+  () => ws.booted && ws.list.length === 0 && route.meta.account !== true,
+)
 
 async function create(): Promise<void> {
   const value = name.value.trim()
@@ -42,6 +55,16 @@ async function retry(): Promise<void> {
 }
 
 onMounted(() => {
+  // 会话在服务端失效（被踢 / 改密 / 过期）时，下一个请求会 401。
+  // 这里统一处理：清本地状态 + 回登录页并记住原地址。
+  setUnauthorizedHandler(() => {
+    auth.clear()
+    const current = router.currentRoute.value
+    if (current.name !== 'login') {
+      void router.replace({ name: 'login', query: { next: current.fullPath } })
+    }
+  })
+
   void ws.ensureLoaded()
   router.afterEach((to) => {
     const title = to.meta.title as string | undefined
@@ -51,8 +74,13 @@ onMounted(() => {
 </script>
 
 <template>
+  <!-- 公开页：登录、验证邮箱、重置密码。不判断工作区，也不渲染侧栏。 -->
+  <div v-if="isPublic" class="min-h-full">
+    <RouterView />
+  </div>
+
   <!-- 工作区列表读回来之前，不判定任何事：既不说「没有工作区」，也不渲染空壳主界面。 -->
-  <div v-if="booting" class="grid min-h-full place-items-center px-6 py-16">
+  <div v-else-if="booting" class="grid min-h-full place-items-center px-6 py-16">
     <div class="flex items-center gap-2 text-[12.5px] text-muted">
       <Loader2 :size="13" class="animate-spin" /> 正在读取工作区…
     </div>

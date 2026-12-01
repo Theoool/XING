@@ -33,6 +33,23 @@ class User(Base):
     email: Mapped[str] = mapped_column(Text, nullable=False)
     display_name: Mapped[str] = mapped_column(Text, nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(Text)
+    # Argon2id PHC 字符串。NULL 表示「没有密码」：GitHub 注册的账号，
+    # 或开发库里几千个没有凭据的历史账号。登录时 NULL 走「忘记密码」而不是
+    # 拿空串去比对哈希。
+    password_hash: Mapped[str | None] = mapped_column(
+        Text,
+        comment="Argon2id PHC string. NULL = no password set (OAuth-only or legacy account).",
+    )
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("'ACTIVE'"),
+        comment=(
+            "ACTIVE = usable; SUSPENDED = login refused; DELETED = tombstone, address not reusable."
+        ),
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -45,6 +62,7 @@ class User(Base):
         # 大小写不敏感唯一：A@x.com 与 a@x.com 是同一个账号。
         # 0003 迁移把原来的 users_email_unique 换成了这个表达式索引。
         Index("users_email_lower_unique", text("lower(email)"), unique=True),
+        Index("idx_users_status", "status", postgresql_where=text("status <> 'ACTIVE'")),
     )
 
     def __repr__(self) -> str:

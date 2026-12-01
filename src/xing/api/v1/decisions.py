@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import CurrentUserId, WorkspaceDb
+from xing.api.deps import ContentApprove, ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.decision import DecisionCreate, DecisionOut, DecisionReview, DecisionType
 from xing.services import decision_service
 
@@ -20,6 +20,7 @@ async def create_decision(
     payload: DecisionCreate,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> DecisionOut:
     """strategy_version_id 由服务端按当前生效战略解析，请求体里没有这个字段。"""
     return await decision_service.create_decision(
@@ -53,6 +54,7 @@ async def approve_decision(
     payload: DecisionReview,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentApprove,
 ) -> DecisionOut:
     return await decision_service.review_decision(
         session,
@@ -71,6 +73,7 @@ async def reject_decision(
     payload: DecisionReview,
     session: WorkspaceDb,
     user_id: CurrentUserId,
+    _perm: ContentApprove,
 ) -> DecisionOut:
     return await decision_service.review_decision(
         session,

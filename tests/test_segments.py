@@ -15,7 +15,7 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -23,7 +23,6 @@ from sqlalchemy.pool import NullPool
 from xing.content import segments as segment_tools
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
-from xing.main import app
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import SEGMENT
 from xing.models.task import Task
@@ -41,13 +40,6 @@ SAMPLE = (
     "## 二、真正在涨的是三件事\n\n"
     "重试、长上下文、低效的 Prompt 设计。\n"
 )
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
-        yield instance
 
 
 @pytest.fixture
@@ -460,3 +452,173 @@ async def test_revise_twice_with_the_same_words_reuses_one_task(
         f"{API}/workspaces/{workspace['id']}/contents/{content_id}/revise", json=payload
     )
     assert first.json()["task_id"] == second.json()["task_id"]
+
+
+# --- 对话里的一句话 → 一个动作 ---------------------------------------------
+
+
+async def _revise_conversation(client: AsyncClient, workspace: dict, content_id: UUID) -> dict:
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations",
+        json={"content_id": str(content_id), "kind": "REVISE"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_saying_rewrite_the_second_paragraph_enqueues_that_segment(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """「把第二段改短」必须落到第 2 个正文段（下标 3，前两段是标题和小标题）。
+
+    这条用例的重点是**跳过标题**：切分器里 ``# 标题`` 也是一段，但没有人会说
+    「第一段是标题」。按 index 直接取会把用户指的段落错开整整两段。
+    """
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    conversation = await _revise_conversation(client, workspace, content_id)
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}/messages",
+        json={"content": "把第二段改短"},
+    )
+    assert response.status_code == 201, response.text
+    message = response.json()[-1]
+
+    action = message["metadata"]["action"]
+    assert action["kind"] == "REWRITE_SEGMENT"
+    assert action["segment_ordinal"] == 2
+    assert action["segment_index"] == 3
+    assert message["task_id"] == action["task_id"]
+
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))
+            )
+        ).one()
+    assert row.task_type == "rewrite_segment"
+    assert row.input["segment_index"] == 3
+    assert row.input["conversation_id"] == conversation["id"]
+    # 指令是原句，不是抽出来的「改短」：改写模型需要完整语境。
+    assert row.input["instruction"] == "把第二段改短"
+
+
+async def test_saying_rewrite_the_whole_thing_enqueues_a_document_revision(
+    client: AsyncClient, workspace: dict
+) -> None:
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    conversation = await _revise_conversation(client, workspace, content_id)
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}/messages",
+        json={"content": "整篇太长了，压缩一下"},
+    )
+    assert response.status_code == 201, response.text
+    message = response.json()[-1]
+
+    action = message["metadata"]["action"]
+    assert action["kind"] == "REVISE_DOCUMENT"
+
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))
+            )
+        ).one()
+    assert row.task_type == "rewrite_content"
+    # 从对话里发起的改写要带上会话，改完才有人能在对话里看到「已存为 v2」。
+    assert row.input["conversation_id"] == conversation["id"]
+
+
+async def test_a_question_about_the_second_paragraph_does_not_touch_the_draft(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """「你觉得第二段改短好吗？」是在问意见。动了稿子就是不可接受的误判。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    conversation = await _revise_conversation(client, workspace, content_id)
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}/messages",
+        json={"content": "你觉得第二段改短一点好吗？"},
+    )
+    assert response.status_code == 201, response.text
+    message = response.json()[-1]
+
+    assert "action" not in (message["metadata"] or {})
+    assert message["kind"] == "TEXT"
+
+    async with WorkerSession() as session:
+        count = await session.scalar(
+            select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
+        )
+    assert count == 0
+
+
+async def test_asking_for_a_paragraph_that_does_not_exist_says_so_and_creates_nothing(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """说「第 99 段」时不能静默排一个会失败的任务 —— 当场告诉他只有几段。"""
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    conversation = await _revise_conversation(client, workspace, content_id)
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}/messages",
+        json={"content": "把第99段删掉"},
+    )
+    assert response.status_code == 201, response.text
+    message = response.json()[-1]
+
+    assert message["kind"] == "NOTICE"
+    assert "只有 4 段" in message["content"]
+
+    async with WorkerSession() as session:
+        count = await session.scalar(
+            select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
+        )
+    assert count == 0
+
+
+async def test_a_message_with_an_explicit_segment_uses_that_coordinate(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """正文里点中某一段时，前端把切分下标一起带上来。
+
+    这条路不解析自然语言：用户在界面上点的是哪个块，就是哪个块。所以哪怕
+    这句话里一个「段」字都没有（「换成成本视角」），也必须落到那一段。
+    """
+    ws = UUID(workspace["id"])
+    content_id, _ = await _seed_content(ws)
+    conversation = await _revise_conversation(client, workspace, content_id)
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/conversations/{conversation['id']}/messages",
+        json={
+            "content": "换成成本视角，句子拆短",
+            "segment_index": 3,
+            "segment_hash": segment_tools.split(SAMPLE)[3].hash,
+            "base_version": 1,
+        },
+    )
+    assert response.status_code == 201, response.text
+    messages = response.json()
+    # 用户那句必须留在对话里：改完之后要能看见自己提的什么要求。
+    assert messages[0]["role"] == "user"
+    assert messages[0]["content"] == "换成成本视角，句子拆短"
+
+    action = messages[-1]["metadata"]["action"]
+    assert action["kind"] == "REWRITE_SEGMENT"
+    assert action["segment_index"] == 3
+    assert action["segment_ordinal"] == 2
+
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))
+            )
+        ).one()
+    assert row.task_type == "rewrite_segment"
+    assert row.input["segment_hash"] == segment_tools.split(SAMPLE)[3].hash

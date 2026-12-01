@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
 
-from xing.api.deps import WorkspaceDb
+from xing.api.deps import KnowledgeWrite, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.knowledge.parser import ParseFailed
 from xing.retrieval import service as retrieval
@@ -41,7 +41,10 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/knowledge", tags=["knowled
     description="返回预签名 PUT URL；浏览器直接上传到对象存储，字节不经过 API。",
 )
 async def presign_asset(
-    workspace_id: UUID, payload: AssetPresign, session: WorkspaceDb
+    workspace_id: UUID,
+    payload: AssetPresign,
+    session: WorkspaceDb,
+    _perm: KnowledgeWrite,
 ) -> AssetPresignOut:
     return await knowledge_service.presign(session, workspace_id=workspace_id, payload=payload)
 
@@ -55,7 +58,9 @@ async def presign_asset(
         "同一个文件第二次提交返回既有资产（duplicate=true），不会重复解析。"
     ),
 )
-async def commit_asset(workspace_id: UUID, asset_id: UUID, session: WorkspaceDb) -> AssetCommitOut:
+async def commit_asset(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb, _perm: KnowledgeWrite
+) -> AssetCommitOut:
     return await knowledge_service.commit(session, workspace_id=workspace_id, asset_id=asset_id)
 
 
@@ -74,7 +79,9 @@ async def list_assets(
     summary="删除文件",
     description="连带删除它解析出的条目与切片；对象存储里的字节一并清掉。",
 )
-async def delete_asset(workspace_id: UUID, asset_id: UUID, session: WorkspaceDb) -> Response:
+async def delete_asset(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb, _perm: KnowledgeWrite
+) -> Response:
     await knowledge_service.delete_asset(session, workspace_id=workspace_id, asset_id=asset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -86,7 +93,9 @@ async def delete_asset(workspace_id: UUID, asset_id: UUID, session: WorkspaceDb)
     summary="从网页导入",
     description="抓取正文存为资产，与上传文件走同一条解析链路。",
 )
-async def import_url(workspace_id: UUID, payload: UrlImport, session: WorkspaceDb) -> AssetOut:
+async def import_url(
+    workspace_id: UUID, payload: UrlImport, session: WorkspaceDb, _perm: KnowledgeWrite
+) -> AssetOut:
     try:
         return await knowledge_service.import_url(
             session, workspace_id=workspace_id, payload=payload
@@ -161,7 +170,11 @@ async def get_item(workspace_id: UUID, item_id: UUID, session: WorkspaceDb) -> I
     description="确认、改类型、改可见性。确认只能由人发起，且不可撤回。",
 )
 async def update_item(
-    workspace_id: UUID, item_id: UUID, payload: ItemUpdate, session: WorkspaceDb
+    workspace_id: UUID,
+    item_id: UUID,
+    payload: ItemUpdate,
+    session: WorkspaceDb,
+    _perm: KnowledgeWrite,
 ) -> ItemOut:
     return await knowledge_service.update_item(
         session, workspace_id=workspace_id, item_id=item_id, payload=payload

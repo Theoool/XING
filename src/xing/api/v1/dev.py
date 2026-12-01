@@ -7,14 +7,21 @@
 
 from __future__ import annotations
 
+import json
+
+import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from xing.cache.redis import get_redis
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal
 from xing.models.core import User
+from xing.services.mail import DEV_MAILBOX_KEY
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/dev", tags=["dev"])
 
@@ -55,3 +62,29 @@ async def create_dev_user(payload: DevUserCreate) -> DevUserOut:
         await session.commit()
         # flush 发生在 commit 内，uuidv7() 生成的主键此时已回填到对象上
         return DevUserOut(id=str(user.id), email=email, display_name=payload.display_name)
+
+
+class DevMailOut(BaseModel):
+    to: str
+    subject: str
+    text: str
+    provider: str
+
+
+@router.get("/mailbox", response_model=list[DevMailOut], summary="查看开发期发出的邮件")
+async def list_mailbox(limit: int = 20) -> list[DevMailOut]:
+    """``mail_provider=console`` 时，邮件正文（含验证/重置链接）在这里可查。
+
+    存在的理由：本地没有 SMTP，但「注册 → 点链接 → 验证成功」这条链路必须能
+    完整跑通，否则认证只能靠单元测试验证，真机问题要到生产才暴露。
+    """
+    if not settings.is_dev:
+        raise ApiError(404, "NOT_FOUND", "接口不存在")
+
+    try:
+        raw = await get_redis().lrange(DEV_MAILBOX_KEY, 0, max(0, min(limit, 50) - 1))
+    except Exception as exc:  # noqa: BLE001 - Redis 不可用时返回空箱而不是 500
+        log.warning("dev.mailbox_unavailable", error=str(exc))
+        return []
+
+    return [DevMailOut(**json.loads(item)) for item in raw]

@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from xing.api.v1 import (
+    auth,
     contents,
     conversations,
     decisions,
@@ -10,6 +11,7 @@ from xing.api.v1 import (
     events,
     ip_profiles,
     knowledge,
+    members,
     strategies,
     tasks,
     topics,
@@ -19,6 +21,7 @@ from xing.api.v1 import (
 router = APIRouter()
 
 for module in (
+    auth,
     workspaces,
     strategies,
     ip_profiles,
@@ -28,6 +31,7 @@ for module in (
     contents,
     conversations,
     knowledge,
+    members,
     tasks,
     dev,
 ):

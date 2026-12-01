@@ -19,12 +19,13 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { CornerDownLeft, Loader2, PenLine, Sparkles } from 'lucide-vue-next'
+import { CheckCircle2, CornerDownLeft, Loader2, PenLine, Sparkles, X } from 'lucide-vue-next'
 
 import { conversationsApi, tasksApi } from '@/api'
+import { errorMessage } from '@/api/client'
 import BriefCard from '@/components/BriefCard.vue'
 import { relativeTime } from '@/lib/format'
-import type { BriefDoc, ConversationDetail, ConversationMessage } from '@/api/types'
+import type { BriefDoc, ConversationDetail, ConversationMessage, FocusSegment } from '@/api/types'
 
 const props = defineProps<{
   wsId: string
@@ -36,11 +37,19 @@ const props = defineProps<{
   seedNonce?: number
   /** REVISE 会话的目标文章标题。面板顶部要回答「我现在改的是哪一篇」。 */
   focusTitle?: string | null
+  /** 正文里选中的段落。发送时走「只改这一段」，不走聊天。 */
+  focusSegment?: FocusSegment | null
+  /** 与正文同屏：正文就在旁边，不再需要「看正文」这个跳转。 */
+  sideBySide?: boolean
 }>()
 
 const emit = defineEmits<{
   /** 正文章写完了，父级可以跳转或刷新内容库。 */
   drafted: [contentId: string]
+  /** 正文被改出新版本，父级要重新读那一篇。 */
+  rewritten: []
+  /** 取消选中段落，回到普通聊天。 */
+  clearFocus: []
 }>()
 
 const detail = ref<ConversationDetail | null>(null)
@@ -48,8 +57,9 @@ const loading = ref(false)
 const sending = ref(false)
 const errorText = ref('')
 
-/** 正在跑的任务：kind 决定占位气泡上写什么。 */
-const pending = ref<{ taskId: string; kind: 'brief' | 'draft'; label: string } | null>(null)
+/** 正在跑的任务：kind 决定占位气泡上写什么，也决定完成时要通知父级做什么。 */
+type TaskKind = 'brief' | 'draft' | 'segment' | 'revise' | 'action'
+const pending = ref<{ taskId: string; kind: TaskKind; label: string } | null>(null)
 
 const draftContent = ref('')
 const briefInstruction = ref('')
@@ -62,6 +72,17 @@ const currentBrief = computed<BriefDoc | null>(() => detail.value?.current_brief
 
 /** 改稿会话的目标文章：有 content_id 才显示顶部条带。 */
 const revisingContentId = computed(() => detail.value?.conversation.content_id ?? null)
+
+/** 输入框提示随「在聊什么」变：选中段落时它问的是这一段。 */
+const inputPlaceholder = computed(() => {
+  if (props.focusSegment) {
+    return `第 ${props.focusSegment.ordinal} 段要怎么改…（Enter 发送，Shift+Enter 换行）`
+  }
+  if (revisingContentId.value) {
+    return '说说这篇要怎么改…（Enter 发送，Shift+Enter 换行）'
+  }
+  return '说说你想写什么…（Enter 发送，Shift+Enter 换行）'
+})
 
 /** 选题 / 知识材料带入的开场白：填进输入框，让用户自己按发送。 */
 watch(
@@ -85,10 +106,32 @@ async function load(quiet = false): Promise<void> {
     detail.value = await conversationsApi.get(props.wsId, props.conversationId)
     errorText.value = ''
     await scrollToBottom()
+    await resumeAction()
   } catch (err) {
     errorText.value = err instanceof Error ? err.message : '加载对话失败'
   } finally {
     loading.value = false
+  }
+}
+
+/** 刷新页面 / 从别处进到这个会话时，把还在跑的动作接回来。
+ *
+ * 没有这一步，用户昨天说了句「把第二段改短」、今天打开只看到一句「正在改」，
+ * 而后台其实早就改完了 —— 他会以为功能够坏。
+ */
+async function resumeAction(): Promise<void> {
+  if (pending.value) return
+  const last = [...messages.value].reverse().find((message) => actionOf(message)?.task_id)
+  if (!last) return
+  const action = actionOf(last)
+  if (!action) return
+  try {
+    const task = await tasksApi.get(props.wsId, String(action.task_id))
+    if (task.status === 'READY' || task.status === 'RUNNING' || task.status === 'RETRYING') {
+      watchTask(String(action.task_id), 'action', actionLabel(action))
+    }
+  } catch {
+    // 任务查不到（被清理 / 别的工作区）就不跟踪：这条消息本身还在，用户能读。
   }
 }
 
@@ -103,20 +146,55 @@ async function scrollToBottom(): Promise<void> {
 async function send(): Promise<void> {
   const text = draftContent.value.trim()
   if (!text || sending.value) return
+
+  // 正文里选了某一段：这句话就是「怎么改这一段」，不再当成聊天。
+  // 段落坐标随消息一起交给服务端 —— 它不需要再解析「第几段」，
+  // 而且这句话会作为一条普通的用户消息留在对话里，改完能看到自己说了什么。
+  const target = props.focusSegment
   sending.value = true
   draftContent.value = ''
   try {
-    const added = await conversationsApi.sendMessage(props.wsId, props.conversationId, text)
+    const added = await conversationsApi.sendMessage(
+      props.wsId,
+      props.conversationId,
+      text,
+      target
+        ? {
+            segmentIndex: target.index,
+            segmentHash: target.hash,
+            baseVersion: target.version,
+          }
+        : undefined,
+    )
+    if (target) emit('clearFocus')
     // 直接追加，不整表重载：重载会让用户刚写的那句闪一下再出现。
     if (detail.value) detail.value.messages.push(...added)
     await scrollToBottom()
+
+    // 服务端可能把这句话读成了动作（「把第二段改短」，或上面带了段落坐标）。
+    // 那就等它的任务 —— 否则界面会停在「说完了」，而实际上已经在改了。
+    const action = added.map(actionOf).find((row) => row !== null) ?? null
+    if (action?.task_id) {
+      watchTask(String(action.task_id), 'action', actionLabel(action))
+    }
   } catch (err) {
     // 发送失败把文字放回输入框 —— 用户刚写的字不该因为一次网络抖动消失
     draftContent.value = text
-    errorText.value = err instanceof Error ? err.message : '发送失败'
+    errorText.value = errorMessage(err)
   } finally {
     sending.value = false
   }
+}
+
+/** 消息里挂的动作描述。后端的 ``metadata`` 是自由 JSON，这里收窄成可读的形状。 */
+function actionOf(message: ConversationMessage): Record<string, unknown> | null {
+  const raw = message.metadata?.action
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+}
+
+function actionLabel(action: Record<string, unknown>): string {
+  const ordinal = action.segment_ordinal
+  return typeof ordinal === 'number' ? `正在改第 ${ordinal} 段…` : '正在按你说的改整篇…'
 }
 
 function onEnter(event: KeyboardEvent): void {
@@ -131,7 +209,7 @@ let timer: number | undefined
 let ticks = 0
 
 /** 1.5 秒一次轮询任务状态。超过 3 分钟就停 —— 那时该去任务流看，而不是干等。 */
-function watchTask(taskId: string, kind: 'brief' | 'draft', label: string): void {
+function watchTask(taskId: string, kind: TaskKind, label: string): void {
   pending.value = { taskId, kind, label }
   ticks = 0
   stopTimer()
@@ -158,6 +236,9 @@ async function tick(): Promise<void> {
       if (current.kind === 'draft') {
         const contentId = task.output?.content_id
         if (typeof contentId === 'string') emit('drafted', contentId)
+      } else if (current.kind !== 'brief') {
+        // 改写类任务产出了新版本：父级要重读正文，否则用户看见的还是旧稿。
+        emit('rewritten')
       }
     } else if (task.status === 'FAILED' || task.status === 'CANCELLED') {
       stopTimer()
@@ -251,6 +332,7 @@ onBeforeUnmount(stopTimer)
         {{ focusTitle || '这篇稿子' }}
       </span>
       <RouterLink
+        v-if="!sideBySide"
         :to="`/w/${wsId}/contents/${revisingContentId}`"
         class="shrink-0 text-[11px] text-accent hover:underline"
       >
@@ -308,6 +390,15 @@ onBeforeUnmount(stopTimer)
             {{ message.content }}
           </div>
 
+          <!-- 按段改完：一条落地回执，不是新段落全文（正文里已经有了） -->
+          <div
+            v-else-if="message.kind === 'SEGMENT'"
+            class="flex items-start gap-1.5 rounded-md border border-ok/25 bg-ok-soft/60 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-ink-2"
+          >
+            <CheckCircle2 :size="12" class="mt-0.5 shrink-0 text-ok" />
+            <span class="min-w-0 flex-1">{{ message.content }}</span>
+          </div>
+
           <!-- 普通回复 -->
           <div v-else class="max-w-[88%]">
             <p class="whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink-2">
@@ -334,7 +425,8 @@ onBeforeUnmount(stopTimer)
 
     <!-- 底部动作区 -->
     <footer class="border-t border-line bg-paper-2/60 px-4 py-3">
-      <div class="mb-2 flex flex-wrap items-center gap-2">
+      <!-- 选中段落时，简报按钮让位给「正在改哪一段」——这时用户要的不是新简报 -->
+      <div v-if="!focusSegment" class="mb-2 flex flex-wrap items-center gap-2">
         <button
           type="button"
           class="btn-ghost btn-sm"
@@ -352,7 +444,25 @@ onBeforeUnmount(stopTimer)
         <span v-else class="text-[11px] text-muted">改简报是改文档，不会动已写好的正文</span>
       </div>
 
-      <div v-if="showBriefInstruction" class="mb-2 flex gap-2">
+      <div v-if="focusSegment" class="mb-2 flex items-center gap-2">
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2 py-1 text-[11.5px] text-accent"
+        >
+          <PenLine :size="11" />
+          第 {{ focusSegment.ordinal }} 段
+          <button
+            type="button"
+            class="rounded-full p-0.5 hover:bg-accent/15"
+            title="取消选中，回到整篇聊天"
+            @click="emit('clearFocus')"
+          >
+            <X :size="10" />
+          </button>
+        </span>
+        <span class="min-w-0 flex-1 truncate text-[11px] text-muted">只改这一段，其余不动</span>
+      </div>
+
+      <div v-if="showBriefInstruction && !focusSegment" class="mb-2 flex gap-2">
         <input
           v-model="briefInstruction"
           class="field h-9 py-1 text-[13px]"
@@ -368,11 +478,7 @@ onBeforeUnmount(stopTimer)
         <textarea
           v-model="draftContent"
           class="field h-20 resize-none py-2 text-[13.5px]"
-          :placeholder="
-            revisingContentId
-              ? '说说这篇要怎么改…（Enter 发送，Shift+Enter 换行）'
-              : '说说你想写什么…（Enter 发送，Shift+Enter 换行）'
-          "
+          :placeholder="inputPlaceholder"
           maxlength="4000"
           @keydown.enter="onEnter"
         />
@@ -384,7 +490,7 @@ onBeforeUnmount(stopTimer)
         >
           <Loader2 v-if="sending" class="size-3.5 animate-spin" />
           <CornerDownLeft v-else class="size-3.5" />
-          发送
+          {{ focusSegment ? '改这段' : '发送' }}
         </button>
       </div>
     </footer>

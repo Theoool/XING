@@ -37,9 +37,39 @@ const props = defineProps<{
   segments: SegmentRow[]
   /** 当前版本号：作为 ``base_version`` 传给服务端。 */
   version: number
+  /** 副驾那边选中的段落下标。高亮它，让「我在改哪一段」有视觉落点。 */
+  activeIndex?: number | null
 }>()
 
-const emit = defineEmits<{ updated: [] }>()
+const emit = defineEmits<{
+  updated: []
+  /** 点中某一段。父级把它交给副驾，输入框就变成「改第 N 段」。 */
+  focus: [{ index: number; ordinal: number; hash: string; version: number }]
+}>()
+
+/** 用户口中的「第几段」：跳过标题与分隔线。标题是块，但不是一段话。 */
+const ordinals = computed(() => {
+  const map = new Map<number, number>()
+  let seen = 0
+  for (const segment of props.segments) {
+    if (segment.kind === 'heading' || segment.kind === 'rule') continue
+    seen += 1
+    map.set(segment.index, seen)
+  }
+  return map
+})
+
+function onSegmentClick(segment: SegmentRow): void {
+  const ordinal = ordinals.value.get(segment.index)
+  if (ordinal === undefined) return
+  emit('focus', {
+    index: segment.index,
+    ordinal,
+    hash: segment.hash,
+    version: props.version,
+  })
+}
+
 
 /** 正在改写的段落下标。 */
 const rewriting = ref<number | null>(null)
@@ -134,7 +164,12 @@ async function waitFor(taskId: string): Promise<void> {
       v-for="(segment, i) in segments"
       :key="segment.index"
       :data-segment="segment.index"
-      class="group relative -mx-3 rounded-md px-3 py-1 transition-colors hover:bg-[#f2efe7]"
+      class="group relative -mx-3 rounded-md px-3 py-1 transition-colors"
+      :class="[
+        ordinals.has(segment.index) ? 'cursor-pointer hover:bg-[#f2efe7]' : '',
+        activeIndex === segment.index ? 'bg-accent-soft/50 ring-1 ring-accent/30' : '',
+      ]"
+      @click="onSegmentClick(segment)"
     >
       <!-- 左侧操作：悬停才出现，不占版面 -->
       <div
@@ -144,8 +179,8 @@ async function waitFor(taskId: string): Promise<void> {
           type="button"
           class="rounded-md border border-line bg-paper-2 p-1 text-muted shadow-sm hover:text-accent"
           :disabled="rewriting !== null"
-          :title="`重写第 ${segment.index + 1} 段`"
-          @click="startPrompt(segment.index)"
+          :title="`就地重写第 ${ordinals.get(segment.index) ?? segment.index + 1} 段`"
+          @click.stop="startPrompt(segment.index)"
         >
           <Pencil class="size-3" />
         </button>

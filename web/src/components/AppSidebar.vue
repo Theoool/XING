@@ -9,16 +9,21 @@ import {
   IdCard,
   Library,
   Loader2,
+  LogOut,
   Plus,
+  Settings,
+  Users,
 } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
+import { useAuthStore } from '@/stores/auth'
 import { useChainStore } from '@/stores/chain'
 import { useToastStore } from '@/stores/toast'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const ws = useWorkspaceStore()
+const auth = useAuthStore()
 const chain = useChainStore()
 const toast = useToastStore()
 const route = useRoute()
@@ -39,10 +44,22 @@ const nav = computed(() => {
     { key: 'knowledge', to: `${base}/knowledge`, label: '知识库', icon: Library, hint: '材料、条目与待确认' },
     { key: 'profile', to: `${base}/profile`, label: 'IP 档案', icon: IdCard, hint: '我是谁：定位、读者、语气' },
     { key: 'strategy', to: `${base}/strategy`, label: '内容战略', icon: Compass, hint: '方向、平台、频率与禁区' },
-  ]
+    { key: 'members', to: `${base}/members`, label: '成员', icon: Users, hint: '谁能写、谁能审' },
+  ].filter((item) => item.key !== 'members' || canInvite.value)
 })
 
+const canInvite = computed(() => auth.can(ws.currentId, 'member:invite'))
 const initial = computed(() => (ws.current?.name ?? 'X').slice(0, 1).toUpperCase())
+const userInitial = computed(
+  () => (auth.user?.display_name ?? auth.user?.email ?? '?').slice(0, 1).toUpperCase(),
+)
+
+/** 退出后必须重读工作区：列表属于上一个账号，不清就会短暂显示别人的租户。 */
+async function signOut(): Promise<void> {
+  await auth.logout()
+  await ws.refresh()
+  await router.replace({ name: 'login' })
+}
 
 function isActive(key: string): boolean {
   // 成稿详情属于写作台：它是同一个工作台里的选中态，不是另一个页面。
@@ -191,7 +208,38 @@ async function createWorkspace(): Promise<void> {
         </div>
       </div>
 
-      <p class="mt-4 px-1 text-[10px] leading-relaxed text-[#5f574c]">
+      <!-- 账号是跨工作区的：它不属于任何一个租户，所以放在工作区选择器下面、
+           而不是塞进某个工作区的设置里。 -->
+      <div class="mt-3 flex items-center gap-2 border-t border-white/[0.07] pt-3">
+        <span
+          class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#2b241c] text-[10.5px] text-[#e8dfd0]"
+        >
+          {{ userInitial }}
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-[11.5px] text-[#d8cfc1]">
+            {{ auth.user?.display_name ?? '未登录' }}
+          </span>
+          <span class="block truncate text-[10px] text-[#6f665a]">{{ auth.user?.email }}</span>
+        </span>
+        <RouterLink
+          to="/settings"
+          class="shrink-0 rounded p-1 transition hover:bg-white/[0.06] hover:text-[#e8e1d5]"
+          :class="route.name === 'settings' ? 'text-accent' : 'text-[#7c7265]'"
+          title="账号设置"
+        >
+          <Settings :size="13" />
+        </RouterLink>
+        <button
+          class="shrink-0 rounded p-1 text-[#7c7265] transition hover:bg-white/[0.06] hover:text-[#e8e1d5]"
+          title="退出登录"
+          @click="signOut"
+        >
+          <LogOut :size="13" />
+        </button>
+      </div>
+
+      <p class="mt-3 px-1 text-[10px] leading-relaxed text-[#5f574c]">
         每次展开都会真实调用模型<br />并产生可核算的成本
       </p>
     </div>

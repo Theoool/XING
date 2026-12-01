@@ -135,6 +135,7 @@ async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
         version_number=version_number,
         index=index,
         text=response.text.strip(),
+        ordinal=_ordinal_of(parsed, index),
     )
     output = {
         "content_id": str(content_id),
@@ -232,6 +233,18 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
     await runtime.finish_run(run_id, output=output)
     log.info("agent.content_revised", content_id=str(content_id), version=version_number)
     return {**output, "run_id": str(run_id)}
+
+
+def _ordinal_of(segments: list[segment_tools.Segment], index: int) -> int | None:
+    """切分下标 → 用户口中的「第几段」：标题与分隔线不算。"""
+    seen = 0
+    for segment in segments:
+        if segment.kind in (segment_tools.HEADING, segment_tools.RULE):
+            continue
+        seen += 1
+        if segment.index == index:
+            return seen
+    return None
 
 
 def _split(*, body: str, content_id: UUID) -> list[segment_tools.Segment]:
@@ -386,16 +399,22 @@ async def _note_in_conversation(
     version_number: int,
     index: int | None,
     text: str,
+    ordinal: int | None = None,
 ) -> None:
     """对话里留一条记录。没关联会话时跳过 —— 编辑器里直接改也走这条路。
 
     ``index`` 为空表示整篇改写：此时不把整篇文章塞进对话（那会把消息流
     变成正文的第二份副本），只留一句「存成第几版」。
+
+    按段改也只留一句「已改第 N 段」。这条消息的用处是**让用户知道刚才那次
+    改动落地了、落在哪一版**，而不是再读一遍新段落 —— 新段落就在正文里，
+    对话里再贴一遍只会把消息流撑长，在窄栏里尤其难读。
     """
     conversation_id = _uuid(task.input.get("conversation_id"))
     if conversation_id is None:
         return
     whole = index is None
+    shown = ordinal if ordinal is not None else (None if index is None else index + 1)
     async with WorkerSession() as session:
         session.add(
             ConversationMessage(
@@ -406,13 +425,15 @@ async def _note_in_conversation(
                 content=(
                     f"已按你的要求整篇改了一版，存为 v{version_number}。"
                     if whole
-                    else str(text)[:2000]
+                    else f"已改第 {shown} 段，存为 v{version_number}。旧版留在版本历史里。"
                 ),
                 extra_metadata={
                     "content_id": str(content_id),
                     "version_number": version_number,
                     "segment_index": index,
+                    "segment_ordinal": None if whole else shown,
                     "scope": "document" if whole else "segment",
+                    "preview": str(text)[:280],
                     "task_id": str(task.id),
                 },
                 task_id=task.id,

@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -22,7 +22,6 @@ from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
 from xing.knowledge.handler import embed_knowledge
-from xing.main import app
 from xing.worker import queue, runner
 from xing.worker.context import TaskContext
 
@@ -41,13 +40,6 @@ async def _dispose_worker_engine():
     "Event loop is closed"（与 test_worker 同一个坑）。"""
     yield
     await dispose_worker()
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
-        yield instance
 
 
 @pytest.fixture

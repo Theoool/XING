@@ -1,9 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { workspacesApi } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { Workspace } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 
 const STORAGE_KEY = 'xing.workspace_id'
 
@@ -27,7 +27,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     loading.value = true
     error.value = ''
     try {
-      list.value = await workspacesApi.list()
+      // 工作区列表来自 /auth/me：登录态和租户列表是同一次请求的结果，
+      // 不会出现「列表拉到了但会话已失效」的中间态。
+      const auth = useAuthStore()
+      await auth.ensure()
+      if (auth.status !== 'authed') {
+        list.value = []
+        return
+      }
+      list.value = auth.workspaces
       // 兼容旧链接：?ws=<id> 只接受列表里的 id，不能让 URL 决定租户。
       const fromUrl = new URLSearchParams(window.location.search).get('ws')
       if (fromUrl && list.value.some((w) => w.id === fromUrl)) {
@@ -55,9 +63,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     await boot
   }
 
+  /** 登录 / 退出 / 换账号之后强制重读。
+   *
+   * 这几个动作会改变「我有哪些工作区」，而 ensureLoaded 是幂等的 ——
+   * 不复位 booted 的话，列表会一直停在上一个账号的租户上。
+   */
+  async function refresh(): Promise<void> {
+    booted.value = false
+    boot = null
+    await load()
+  }
+
   async function create(name: string): Promise<Workspace> {
-    const ws = await workspacesApi.create(name)
-    list.value = [ws, ...list.value]
+    const ws = await useAuthStore().createWorkspace(name)
+    // createWorkspace 已经刷新过 auth.workspaces，这里同步镜像即可。
+    list.value = useAuthStore().workspaces
     currentId.value = ws.id
     persist()
     return ws
@@ -89,6 +109,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     error,
     load,
     ensureLoaded,
+    refresh,
     create,
     select,
     has,

@@ -20,6 +20,35 @@ class Settings(BaseSettings):
     app_secret_key: str = "dev-only-change-me"
     log_level: str = "INFO"
 
+    # ---------------- 认证 ----------------
+    #
+    # 会话 cookie 的名字。改名等于把所有在线用户踢下线（旧 cookie 不再被读），
+    # 所以它是个需要谨慎对待的常量，不是随手可调的样式配置。
+    session_cookie_name: str = "xing_session"
+    #: 会话有效期（天）。滑动续期：剩余不足一半时自动延长。
+    session_ttl_days: int = 30
+    #: 勾了「记住我」才用满 TTL；否则登录只保留 12 小时。
+    session_ttl_short_hours: int = 12
+    #: 生产必须为 True。开发期是 http://localhost，Secure cookie 不会被浏览器保存。
+    session_cookie_secure: bool = False
+    #: 邮件里的链接前缀（前端地址，不是 API 地址）。
+    app_public_base_url: str = "http://localhost:5173"
+
+    # 邮件：console = 只打日志并进 /dev/mailbox；smtp = 真实投递。
+    mail_provider: str = "console"
+    mail_from: str = "XING <no-reply@xing.local>"
+    smtp_host: str = "localhost"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+
+    # GitHub OAuth App。留空 = 登录页不显示 GitHub 按钮。
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    #: 留空则按 app_public_base_url 推导；必须是 GitHub App 里登记的回调地址。
+    github_redirect_uri: str = ""
+
     # 容器内主机名为 db / redis；本机直跑时可用环境变量覆盖为 localhost
     #
     # 应用连接必须使用非超级用户、非表 owner、NOBYPASSRLS 的角色，
@@ -170,6 +199,17 @@ class Settings(BaseSettings):
         if not raw or raw == "*":
             return ["*"]
         return [item.strip() for item in raw.split(",") if item.strip()]
+
+    @property
+    def github_enabled(self) -> bool:
+        """没配 client 就不显示按钮 —— 前端据此决定登录页有没有第三方入口。"""
+        return bool(self.github_client_id and self.github_client_secret)
+
+    @property
+    def github_callback_url(self) -> str:
+        return self.github_redirect_uri or (
+            f"{self.app_public_base_url.rstrip('/')}/api/v1/auth/oauth/github/callback"
+        )
 
 
 @lru_cache(maxsize=1)

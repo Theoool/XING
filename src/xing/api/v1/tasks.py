@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import WorkspaceDb
+from xing.api.deps import ContentWrite, WorkspaceDb
 from xing.schemas.task import QueueStatus, TaskCreate, TaskOut
 from xing.schemas.trace import TaskTrace
 from xing.services import task_service, trace_service
@@ -30,7 +30,9 @@ async def queue_status(workspace_id: UUID, session: WorkspaceDb) -> QueueStatus:
 
 
 @router.post("", response_model=TaskOut, status_code=201, summary="创建任务")
-async def create_task(workspace_id: UUID, payload: TaskCreate, session: WorkspaceDb) -> TaskOut:
+async def create_task(
+    workspace_id: UUID, payload: TaskCreate, session: WorkspaceDb, _perm: ContentWrite
+) -> TaskOut:
     return await task_service.create_task(session, workspace_id=workspace_id, payload=payload)
 
 
@@ -66,6 +68,7 @@ async def cancel_task(
     workspace_id: UUID,
     task_id: UUID,
     session: WorkspaceDb,
+    _perm: ContentWrite,
     reason: Annotated[str | None, Query()] = None,
 ) -> TaskOut:
     return await task_service.cancel_task(

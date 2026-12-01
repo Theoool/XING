@@ -17,25 +17,17 @@
 from __future__ import annotations
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.main import app
 
 API = "/api/v1"
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as instance:
-        yield instance
 
 
 @pytest.fixture
@@ -193,7 +185,7 @@ async def test_pillars_lifecycle(client: AsyncClient, workspace: dict) -> None:
 
 
 async def test_other_user_sees_nothing_and_cannot_write(
-    client: AsyncClient, workspace: dict
+    client: AsyncClient, workspace: dict, auth_headers
 ) -> None:
     workspace_id = workspace["id"]
     await _create_profile(client, workspace_id)
@@ -202,22 +194,23 @@ async def test_other_user_sees_nothing_and_cannot_write(
         f"{API}/dev/users", json={"email": f"ip-other-{uuid4()}@xing.test", "display_name": "Other"}
     )
     assert other.status_code == 201, other.text
-    headers = {"X-User-ID": other.json()["id"]}
+    headers = await auth_headers(UUID(other.json()["id"]))
 
-    # 读：RLS 过滤成「没有档案」。不返回 403 —— 那等于承认这里有一条。
+    # 非成员在应用层就被挡住：不是「档案不存在」，而是连工作区都进不去。
+    # 这比 RLS 更早一层，且不泄露工作区是否存在。
     current = await client.get(
         f"{API}/workspaces/{workspace_id}/ip-profiles/current", headers=headers
     )
     assert current.status_code == 404
-    assert current.json()["code"] == "PROFILE_NOT_FOUND"
+    assert current.json()["code"] == "WORKSPACE_NOT_FOUND"
 
-    # 写：WITH CHECK 拒绝（42501 → 403）。
+    # 写：同样 404。
     denied = await client.post(
         f"{API}/workspaces/{workspace_id}/ip-profiles",
         json={"display_name": "蹭进别人的工作区"},
         headers=headers,
     )
-    assert denied.status_code == 403, denied.text
+    assert denied.status_code == 404, denied.text
 
 
 async def test_concurrent_patches_get_distinct_versions(

@@ -11,7 +11,7 @@
 
 | 项 | 内容 | 证据 |
 |---|---|---|
-| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 44 表 / 134 端点 / 373 passed |
+| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 46 表 / 143 端点 / 378 passed |
 | 用户与权限 | 邮箱密码 + GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接；四角色真正生效；全表 RLS | `docs/AUTH_DESIGN.md` |
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
@@ -23,6 +23,8 @@
 | `0024_atoms_source_asset` | 原子来源二选一（资料 / 自己写的内容）+ `evidence_quote` + 版本号；`knowledge_chunks.asset_id` 同步可空，检索改 `LEFT JOIN` | `alembic/versions/0024_atoms_source_asset.py`、`tests/test_atoms_source.py`（5 用例） |
 | 原子提取（2.3/2.4） | `extract_atoms` worker + `POST /contents/{id}/atoms/extract`；quote 去空白后机检、逐条丢弃计数、按内容整体替换保证幂等；`force=true` 可重抽同版本 | `src/xing/knowledge/extractor.py`、`src/xing/services/atom_service.py`、`tests/test_atoms_extract.py`（11 用例） |
 | 创作会话与信号（2.5/2.6） | `0025_creative_session`（状态机含 `SIGNALS_READY`、`evidences` 数组、范围冻结）+ 6 个接口 + `mine_signals` worker（引文锚到原子、类型门槛、相似度合并、重挖替换） | `src/xing/creative/signals.py`、`src/xing/services/creative_service.py`、`tests/test_creative_signals.py`（16 用例） |
+| W4 创意生成（2.6a–2.9） | `0026_creative_ideas` + `generate_ideas` worker；TENSION > GAP > EVOLUTION/POSITION > THEME；13 字段机检、引文对齐信号、`why_you` 必引原文、同源/跨会话去重 | `src/xing/creative/ideas.py`、`tests/test_creative_ideas.py` |
+| W5 闭环（2.10/2.11） | 采纳/拒绝/编辑三动作留痕（含 `created_by`）+ 评价历史接口；采纳 → 简报 → `conversations.kind=DRAFT` 排初稿；初稿落库回填 `creative_briefs.content_id` | `alembic/versions/0028_creative_brief_conversation.py`、`tests/test_creative_ideas.py::test_idea_feedback_and_brief_flow` |
 | MinIO 14 用例 | 不是外部依赖问题：预签名 host 用了 `S3_PUBLIC_ENDPOINT=localhost:9000`，容器内指向自己。测试进程置空回退到 `s3_endpoint` | `tests/conftest.py` |
 
 ---
@@ -52,7 +54,7 @@
 
 ### W4 创意生成
 
-> W3 已落地（见 §0）。**W4 的第一条不是写代码**，是把 2.6a 当成出题提示词的验收标准。
+> W3、W4 已落地（见 §0），保留条目作为验收索引。
 
 | # | 事项 | 验收 |
 |---|---|---|
@@ -65,8 +67,8 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 2.10 | 采纳 / 拒绝 / 修改 + 反馈落库 | 三个动作都有记录，能算采纳率 |
-| 2.11 | 采纳 → 简报（brief）→ 初稿，走现有 `conversations.kind=DRAFT` | 从创意点到初稿 ≤3 步，不跳页 |
+| 2.10 ✅ | 采纳 / 拒绝 / 修改 + 反馈落库 | 三个动作都有记录，能算采纳率 |
+| 2.11 ✅ | 采纳 → 简报（brief）→ 初稿，走现有 `conversations.kind=DRAFT` | 从创意点到初稿 ≤3 步，不跳页 |
 
 ### W6 托付能力（F6，别拖到最后一天）
 

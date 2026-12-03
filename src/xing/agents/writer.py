@@ -48,6 +48,7 @@ from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
+from xing.models.creative import CreativeBrief
 from xing.models.decision import Decision
 from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic
@@ -542,10 +543,25 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
                 )
             )
         ).scalar_one_or_none()
-        if conversation is None or conversation.content_id == content_id:
+        if conversation is None:
             return
-        conversation.content_id = content_id
-        await session.commit()
+        changed = False
+        if conversation.content_id != content_id:
+            conversation.content_id = content_id
+            changed = True
+        # 创意 → 简报 → 初稿的最后一环：简报行必须记得自己长成了哪篇稿。
+        # 只挂在会话上不够，用户从创意详情点「看产出」时会查不到。
+        brief = await session.scalar(
+            select(CreativeBrief).where(
+                CreativeBrief.conversation_id == conversation_id,
+                CreativeBrief.workspace_id == task.workspace_id,
+            )
+        )
+        if brief is not None and brief.content_id != content_id:
+            brief.content_id = content_id
+            changed = True
+        if changed:
+            await session.commit()
     log.info(
         "agent.conversation_linked",
         conversation_id=str(conversation_id),

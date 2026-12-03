@@ -18,7 +18,11 @@ from fastapi import APIRouter, Query
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.conversation import TaskRef
 from xing.schemas.creative import (
+    CreativeBriefOut,
+    CreativeFeedbackOut,
     IdeaOut,
+    IdeaReject,
+    IdeaUpdate,
     ScopeIn,
     ScopePreviewOut,
     SessionCreate,
@@ -149,4 +153,112 @@ async def list_ideas(
 ) -> list[IdeaOut]:
     return await creative_service.list_ideas(
         session, workspace_id=workspace_id, session_id=session_id, status=status
+    )
+
+
+@router.get("/ideas/{idea_id}", response_model=IdeaOut, summary="创意详情")
+async def get_idea(
+    workspace_id: UUID, idea_id: UUID, session: WorkspaceDb
+) -> IdeaOut:
+    return await creative_service.get_idea(
+        session, workspace_id=workspace_id, idea_id=idea_id
+    )
+
+
+@router.patch("/ideas/{idea_id}", response_model=IdeaOut, summary="编辑创意")
+async def update_idea(
+    workspace_id: UUID,
+    idea_id: UUID,
+    payload: IdeaUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> IdeaOut:
+    return await creative_service.update_idea(
+        session,
+        workspace_id=workspace_id,
+        idea_id=idea_id,
+        payload=payload,
+        user_id=user_id,
+    )
+
+
+@router.post("/ideas/{idea_id}/select", response_model=IdeaOut, summary="采纳创意")
+async def select_idea(
+    workspace_id: UUID,
+    idea_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> IdeaOut:
+    return await creative_service.select_idea(
+        session, workspace_id=workspace_id, idea_id=idea_id, user_id=user_id
+    )
+
+
+@router.post("/ideas/{idea_id}/reject", response_model=IdeaOut, summary="拒绝创意")
+async def reject_idea(
+    workspace_id: UUID,
+    idea_id: UUID,
+    payload: IdeaReject,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> IdeaOut:
+    return await creative_service.reject_idea(
+        session,
+        workspace_id=workspace_id,
+        idea_id=idea_id,
+        payload=payload,
+        user_id=user_id,
+    )
+
+
+@router.post(
+    "/ideas/{idea_id}/brief",
+    response_model=CreativeBriefOut,
+    status_code=201,
+    summary="从创意生成简报并排初稿",
+)
+async def create_brief(
+    workspace_id: UUID,
+    idea_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+    content_type: Annotated[str, Query(description="ARTICLE/VIDEO_SCRIPT 等")] = "ARTICLE",
+) -> CreativeBriefOut:
+    return await creative_service.create_brief(
+        session,
+        workspace_id=workspace_id,
+        idea_id=idea_id,
+        user_id=user_id,
+        content_type=content_type,
+    )
+
+
+@router.get(
+    "/ideas/{idea_id}/brief",
+    response_model=CreativeBriefOut,
+    summary="创意简报",
+)
+async def get_brief(
+    workspace_id: UUID, idea_id: UUID, session: WorkspaceDb
+) -> CreativeBriefOut:
+    return await creative_service.get_brief(
+        session, workspace_id=workspace_id, idea_id=idea_id
+    )
+
+
+
+@router.get(
+    "/ideas/{idea_id}/feedback",
+    response_model=list[CreativeFeedbackOut],
+    summary="创意评价历史",
+)
+async def list_feedback(
+    workspace_id: UUID, idea_id: UUID, session: WorkspaceDb
+) -> list[CreativeFeedbackOut]:
+    return await creative_service.list_feedback(
+        session, workspace_id=workspace_id, idea_id=idea_id
     )

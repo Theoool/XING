@@ -13,6 +13,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from xing.schemas.brief import BriefDoc
+
 #: 单次会话能读的资产上限。超过就报错而不是静默截断 —— 截断后用户以为
 #: 全读了，实际只读了一半，挖出来的信号少了也没人知道。
 MAX_SCOPE_ASSETS = 200
@@ -88,6 +90,62 @@ class IdeaEvidenceOut(BaseModel):
     asset_version: int
     quote: str
     title: str | None = None
+
+
+class IdeaUpdate(BaseModel):
+    """编辑创意。只允许改内容字段，不允许改 status/rank/分数。"""
+
+    title: str | None = Field(default=None, min_length=4, max_length=80)
+    one_liner: str | None = Field(default=None, min_length=8, max_length=120)
+    thesis: str | None = Field(default=None, min_length=20, max_length=400)
+    angle: str | None = Field(default=None, min_length=8, max_length=200)
+    why_now: str | None = Field(default=None, min_length=8, max_length=300)
+    why_you: str | None = Field(default=None, min_length=10, max_length=400)
+    audience: str | None = Field(default=None, min_length=2, max_length=120)
+    format: str | None = Field(default=None, min_length=2, max_length=60)
+    differentiation: str | None = Field(default=None, min_length=8, max_length=300)
+    risk: str | None = Field(default=None, min_length=6, max_length=300)
+    first_step: str | None = Field(default=None, min_length=6, max_length=300)
+    asset_gap: str | None = Field(default=None, max_length=300)
+
+
+class IdeaReject(BaseModel):
+    reason_code: Literal[
+        "NOT_MY_ANGLE",
+        "TOO_GENERIC",
+        "NO_EVIDENCE",
+        "ALREADY_WRITTEN",
+        "NOT_TIMELY",
+        "TOO_HARD",
+        "OTHER",
+    ]
+    reason_text: str | None = Field(default=None, max_length=1000)
+
+
+class CreativeBriefOut(BaseModel):
+    id: UUID
+    idea_id: UUID
+    content_id: UUID | None
+    conversation_id: UUID | None
+    brief_message_id: UUID | None
+    brief: BriefDoc
+    status: str
+    created_at: datetime
+
+
+class CreativeFeedbackOut(BaseModel):
+    """一次采纳 / 拒绝 / 编辑的留痕。历史只追加，不覆盖。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    idea_id: UUID
+    action: str
+    reason_code: str | None
+    reason_text: str | None
+    edited_fields: dict[str, Any]
+    created_by: UUID | None
+    created_at: datetime
 
 
 class IdeaOut(BaseModel):

@@ -773,8 +773,12 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 落到「哪两篇在同一主题上说了不同的话」时才允许成题，否则一律退化成标题复述。
 这一条已写进 `docs/TODO.md` 2.6a 当验收标准。
 
-**还没做的**：`creative_ideas` / `creative_briefs` / `creative_feedback`（W4）。
-没有它们，信号只能看，不能选、不能变成稿子。
+**已落地（W4/W5）**：`creative_ideas`（`0026`）、`creative_briefs` /
+`creative_feedback`（`0027`）；`0028` 把简报接到现有 `conversations.kind=DRAFT`，
+初稿落库后回填 `creative_briefs.content_id`。采纳 / 拒绝 / 编辑都留痕且带
+`created_by`，评价历史可查。
+
+**仍未做**：把近 30 天被拒创意注入下一次出题（F2-21，P1）。
 
 
 ---
@@ -865,10 +869,16 @@ status, created_at, updated_at
 #### `creative_briefs`
 
 ```text
-id, workspace_id, idea_id, content_id, brief jsonb, status, created_at
+id, workspace_id, idea_id, content_id,
+conversation_id, brief_message_id,
+brief jsonb, status, created_at
 ```
 
-`brief` 结构：`reader` / `thesis` / `argument_route[]` / `must_use_evidence[]` / `counter_views[]` / `expected_conclusion` / `length`
+`brief` 结构按 `schemas.brief.BriefDoc`：`working_title` / `goal` / `audience` /
+`audience_state` / `angle` / `thesis` / `keywords` / `title_options` / `hook` /
+`outline[]` / `story_beats` / `style` / `cta` / `risks` / `evidence_gaps`。
+`outline[]` 的每一节含 `heading` / `purpose` / `key_points` / `evidence_refs` /
+`est_chars`。
 
 #### `creative_feedback`
 
@@ -1199,15 +1209,15 @@ AI 行为约束三层：
 | F1-07 | 状态收敛 3 值 | §9.4 | — | TC-STATUS-01 | 已完成（0022） |
 | F1-08 | 原子挂到资产 | §10.3 | US-03 | TC-ATOM-01 | 已完成 |
 | F1-09 | 原子提取 Skill | §7.1 | US-03 | TC-ATOM-02 | 已完成 |
-| F2-01 | 创建会话 | §7.2 | US-03 | TC-SESS-01 | 待开发 |
-| F2-02 | 资产范围 | §7.2 | US-03 | TC-SESS-02 | 待开发 |
-| F2-05 | 主题信号 | §7.2 | US-03 | TC-SIG-01 | 待开发 |
-| F2-10 | 信号机检 | §7.2 | US-04 | TC-SIG-02 | 待开发 |
-| F2-12 | 创意生成 | §7.2 | US-04 | TC-IDEA-01 | 待开发 |
-| F2-15 | 类型分布 | §7.2 | US-04 | TC-IDEA-02 | 待开发 |
-| F2-20 | 拒绝原因 | §7.2 | US-05 | TC-IDEA-03 | 待开发 |
-| F3-01 | 简报 | §7.3 | US-05 | TC-BRIEF-01 | 待开发 |
-| F3-03 | 初稿 | §7.3 | US-05 | TC-DRAFT-01 | 待开发 |
+| F2-01 | 创建会话 | §7.2 | US-03 | TC-SESS-01 | 已完成 |
+| F2-02 | 资产范围 | §7.2 | US-03 | TC-SESS-02 | 已完成 |
+| F2-05 | 主题信号 | §7.2 | US-03 | TC-SIG-01 | 已完成 |
+| F2-10 | 信号机检 | §7.2 | US-04 | TC-SIG-02 | 已完成 |
+| F2-12 | 创意生成 | §7.2 | US-04 | TC-IDEA-01 | 已完成 |
+| F2-15 | 类型分布 | §7.2 | US-04 | TC-IDEA-02 | 已完成 |
+| F2-20 | 拒绝原因 | §7.2 | US-05 | TC-IDEA-03 | 已完成 |
+| F3-01 | 简报 | §7.3 | US-05 | TC-BRIEF-01 | 已完成 |
+| F3-03 | 初稿 | §7.3 | US-05 | TC-DRAFT-01 | 已完成 |
 | F6-02 | 整库导出 | §7.6 | US-08 | TC-EXP-01 | 待开发 |
 | F6-04 | 回收站 | §7.6 | US-09 | TC-EXP-02 | 待开发 |
 | F7-01 | 查询记录写入 | §7.7 | — | TC-QUERY-03/04 | S2 W1 |

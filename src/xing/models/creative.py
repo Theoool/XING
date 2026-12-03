@@ -488,6 +488,7 @@ class CreativeBrief(Base):
         ),
         Index("idx_creative_briefs_workspace", "workspace_id", sa_text("created_at DESC")),
         Index("idx_creative_briefs_content", "content_id"),
+        Index("idx_creative_briefs_conversation", "conversation_id"),
         {
             "comment": (
                 "The executable brief produced from a selected creative idea; one "
@@ -521,6 +522,22 @@ class CreativeBrief(Base):
             "contents.id",
             ondelete="SET NULL",
             name="creative_briefs_content_id_fkey",
+        ),
+    )
+    conversation_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "conversations.id",
+            ondelete="SET NULL",
+            name="creative_briefs_conversation_id_fkey",
+        ),
+    )
+    brief_message_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "conversation_messages.id",
+            ondelete="SET NULL",
+            name="creative_briefs_brief_message_id_fkey",
         ),
     )
     brief: Mapped[dict[str, Any]] = mapped_column(

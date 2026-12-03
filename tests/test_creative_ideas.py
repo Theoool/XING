@@ -6,11 +6,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
+from xing.agents import runtime, writer
 from xing.core.config import settings
 from xing.creative.ideas import (
     EvidenceDraft,
@@ -21,7 +21,14 @@ from xing.creative.ideas import (
     verify_ideas,
 )
 from xing.db.worker import WorkerSession
-from xing.models.creative import CreativeSession, CreativeSignal, SessionStatus
+from xing.models.conversation import Conversation, ConversationMessage
+from xing.models.creative import (
+    CreativeBrief,
+    CreativeFeedback,
+    CreativeSession,
+    CreativeSignal,
+    SessionStatus,
+)
 from xing.models.task import Task
 from xing.worker.context import TaskContext
 
@@ -207,3 +214,150 @@ async def test_generate_ideas_end_to_end(
     assert idea["basis"]["types"] == ["TENSION"]
     assert idea["evidence_refs"][0]["quote"] == Q1
     assert idea["source_asset_ids"] == [content["id"]]
+
+async def test_idea_feedback_and_brief_flow(
+    client: AsyncClient, workspace: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """采纳 / 拒绝 / 编辑都留痕；采纳后能一键生成简报并排初稿。"""
+
+    content = await _create_content(client, workspace["id"])
+    session = await _new_session(client, workspace["id"], content["id"])
+    await _seed_signal(workspace["id"], session["id"], content["id"])
+
+    async def fake_call_structured(run_id: UUID, **_: object) -> IdeaBatch:
+        return IdeaBatch(ideas=[_draft()])
+
+    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    queued = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas/generate"
+    )
+    assert queued.status_code == 202, queued.text
+    await generate_ideas(await _context(UUID(queued.json()["task_id"])))
+
+    listed = await client.get(
+        f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas"
+    )
+    idea = listed.json()[0]
+
+    edited = await client.patch(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}",
+        json={"title": "签字失效的责任转嫁视角"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["title"] == "签字失效的责任转嫁视角"
+
+    empty = await client.patch(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}",
+        json={},
+    )
+    assert empty.status_code == 422, empty.text
+
+    rejected = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/reject",
+        json={"reason_code": "TOO_GENERIC", "reason_text": "这个角度已经被写烂了"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "REJECTED"
+
+    # 先拒后选：PRD F2-19 要求同一创意可多次评价，历史不能被覆盖。
+    selected = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/select"
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["status"] == "SELECTED"
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    )
+    assert created.status_code == 201, created.text
+    brief = created.json()
+    assert brief["status"] == "READY"
+    assert brief["conversation_id"]
+    assert brief["brief_message_id"]
+    assert brief["brief"]["working_title"] == "签字失效的责任转嫁视角"
+    assert any(
+        Q1 in point
+        for section in brief["brief"]["outline"]
+        for point in section["key_points"]
+    )
+
+    # 重复生成返回同一份简报，不新建第二个会话。
+    again = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["id"] == brief["id"]
+    assert again.json()["conversation_id"] == brief["conversation_id"]
+
+    fetched = await client.get(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    )
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["id"] == brief["id"]
+
+    history = await client.get(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/feedback"
+    )
+    assert history.status_code == 200, history.text
+    events = history.json()
+    assert [row["action"] for row in events] == ["EDIT", "REJECT", "ACCEPT"]
+    assert all(row["created_by"] for row in events)
+
+    async with WorkerSession() as db:
+        feedback = (
+            await db.scalars(
+                select(CreativeFeedback).where(
+                    CreativeFeedback.idea_id == UUID(idea["id"])
+                )
+            )
+        ).all()
+        assert {row.action for row in feedback} == {"REJECT", "ACCEPT", "EDIT"}
+
+        # 采纳率 = ACCEPT / (ACCEPT + REJECT)，编辑不进入分母。
+        accepts = sum(1 for row in feedback if row.action == "ACCEPT")
+        rejects = sum(1 for row in feedback if row.action == "REJECT")
+        assert accepts / (accepts + rejects) == 0.5
+
+        row = await db.scalar(
+            select(CreativeBrief).where(CreativeBrief.idea_id == UUID(idea["id"]))
+        )
+        assert row is not None
+        assert row.conversation_id == UUID(brief["conversation_id"])
+
+        message = await db.get(ConversationMessage, UUID(brief["brief_message_id"]))
+        assert message is not None
+        assert message.kind == "BRIEF"
+        assert message.conversation_id == UUID(brief["conversation_id"])
+
+        task = await db.scalar(
+            select(Task).where(
+                Task.workspace_id == UUID(workspace["id"]),
+                Task.task_type == "write_content",
+            )
+        )
+        assert task is not None
+        assert task.input["conversation_id"] == brief["conversation_id"]
+        assert task.input["brief_message_id"] == brief["brief_message_id"]
+
+    # 跑一次 writer：初稿落库后，brief 和会话都要指回那篇稿子（F3-04）。
+    async with WorkerSession() as db:
+        write_task = await db.scalar(
+            select(Task).where(
+                Task.workspace_id == UUID(workspace["id"]),
+                Task.task_type == "write_content",
+            )
+        )
+        assert write_task is not None
+        context = TaskContext.from_task(write_task)
+    result = await writer.write_content(context)
+    draft_id = result["content_id"]
+
+    async with WorkerSession() as db:
+        linked = await db.scalar(
+            select(CreativeBrief).where(CreativeBrief.idea_id == UUID(idea["id"]))
+        )
+        assert linked is not None
+        assert str(linked.content_id) == draft_id
+        conversation = await db.get(Conversation, UUID(brief["conversation_id"]))
+        assert conversation is not None
+        assert str(conversation.content_id) == draft_id

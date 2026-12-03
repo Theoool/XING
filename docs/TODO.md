@@ -11,7 +11,7 @@
 
 | 项 | 内容 | 证据 |
 |---|---|---|
-| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 41 表 / 123 端点 / 346 passed |
+| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 41 表 / 123 端点 / 357 passed |
 | 用户与权限 | 邮箱密码 + GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接；四角色真正生效；全表 RLS | `docs/AUTH_DESIGN.md` |
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
@@ -20,7 +20,8 @@
 | `0023_query_records` | 查询台账（5 约束 + 4 索引 + RLS + 列级授权只允许改 `outcome`），双向可迁移，`alembic check` 无 diff | `alembic/versions/0023_query_records.py`、`src/xing/models/query_record.py` |
 | 查询埋点 | 三处：ASK `_retrieve`、`GET /knowledge/search`、`save_answer_as_asset` 回填结局；**只写不读** | `src/xing/services/query_record_service.py`、`tests/test_query_records.py`（29 用例） |
 | 待审可见 | `ContentOut.pending_approval`，列表批量查、详情单查；前端写作台标「待审」 | `src/xing/services/content_service.py`、`WritingView.vue` |
-| `0024_atoms_source_asset` | 原子来源二选一（资料 / 自己写的内容）+ `evidence_quote` + 版本号；`knowledge_chunks.asset_id` 同步可空，检索改 `LEFT JOIN` | `alembic/versions/0024_atoms_source_asset.py`、`tests/test_atoms_source.py`（4 用例） |
+| `0024_atoms_source_asset` | 原子来源二选一（资料 / 自己写的内容）+ `evidence_quote` + 版本号；`knowledge_chunks.asset_id` 同步可空，检索改 `LEFT JOIN` | `alembic/versions/0024_atoms_source_asset.py`、`tests/test_atoms_source.py`（5 用例） |
+| 原子提取（2.3/2.4） | `extract_atoms` worker + `POST /contents/{id}/atoms/extract`；quote 去空白后机检、逐条丢弃计数、按内容整体替换保证幂等；`force=true` 可重抽同版本 | `src/xing/knowledge/extractor.py`、`src/xing/services/atom_service.py`、`tests/test_atoms_extract.py`（11 用例） |
 | MinIO 14 用例 | 不是外部依赖问题：预签名 host 用了 `S3_PUBLIC_ENDPOINT=localhost:9000`，容器内指向自己。测试进程置空回退到 `s3_endpoint` | `tests/conftest.py` |
 
 ---
@@ -32,7 +33,7 @@
 | # | 事项 | 验收 | 依赖 |
 |---|---|---|---|
 | 1.1a | **待作者填 `docs/H1_VALIDATION.md` §6 打分表** | A（该写但没想到）≥2 → S2 按原方案推进；≤1 → 换自己的 10 篇旧文重跑 | 无 |
-| 1.6 | 「提交审批」没有写入方：`_decide` 只写 `APPROVED`/`REJECTED`，库里不存在 `PENDING` 审批 | `pending_approval` 这个提示目前恒为 false。要么加提交动作，要么在 §4.12 里把 PENDING 一并清掉 | 与 4.12 同一个决定 |
+| 1.6 | **人工创建的内容没有「提交待审」入口**：`reviewer._request_approval` 会给流水线产出的内容建 PENDING，手写内容只能直接 approve / reject | 手写内容的 `pending_approval` 恒为 false。要么补提交动作，要么在 §4.12 里明确「待审只属于机器产出」。**此前记为「库里不存在 PENDING」是错的**，已更正 | 与 4.12 同一个决定 |
 | 1.7 | 埋点跑满两周后统计 `intent_hash` 重复率（V1） | 得出一个数字；<10% 则 L1/L2 不做，只留台账与导出 | 已有数据积累 |
 
 > 1.1a 是唯一的外部依赖（需要你本人判断），其余都是可自行推进的。
@@ -47,13 +48,6 @@
 | # | 事项 | 验收 |
 |---|---|---|
 | 2.2 | 埋点跑满两周后统计：`intent_hash` 重复率 | 得出一个数字，用于决定 L1/L2 做不做（<10% 直接放弃）。**与 §1.7 是同一件事，别开两份** |
-
-### W2 原子提取
-
-| # | 事项 | 验收 |
-|---|---|---|
-| 2.3 | 原子提取 Skill + worker：从一篇资产抽出立场/事实/案例，每条带 quote | 抽 20 条原子，≥17 条 quote 能在原文精确命中（机检，不是人眼看） |
-| 2.4 | 提取幂等：同一资产重复跑不产生重复原子 | 跑三次，`knowledge_items` 数量不变 |
 
 ### W3 信号挖掘
 
@@ -85,7 +79,7 @@
 | 2.12 | 单篇导出：Markdown + front matter（标题/标签/来源/时间） | 导出的文件脱离本平台能读懂 |
 | 2.13 | 整库导出：ZIP（正文 + manifest + 引用关系） | 导 50 篇在本地打开，正文、标签、引用齐全 |
 | 2.14 | 回收站：删除进回收站，30 天可恢复 | 删→恢复→内容与版本完整 |
-| 2.15 | 全量回归 + 文档 | 346+ passed、0 failed（MinIO 已修） |
+| 2.15 | 全量回归 + 文档 | 357+ passed、0 failed（MinIO 已修） |
 
 ---
 

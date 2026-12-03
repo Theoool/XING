@@ -431,14 +431,12 @@ CREATE TABLE contents (
                                 'OTHER'
                             )),
 
+    -- 3 值：草案 / 定稿 / 归档。「待审」不占用主状态，由 approvals 表表达。
+    -- 收敛过程见 alembic/versions/0022_status_three.py。
     status                  text NOT NULL DEFAULT 'DRAFT'
                             CHECK (status IN (
                                 'DRAFT',
-                                'REVIEW',
-                                'APPROVED',
-                                'PRODUCING',
                                 'READY',
-                                'PUBLISHED',
                                 'ARCHIVED'
                             )),
 

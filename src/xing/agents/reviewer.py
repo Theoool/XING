@@ -6,9 +6,10 @@
    审计意义上的「Agent 当时怎么想」。
 2. 一条 ``approvals(stage=CONTENT, status=PENDING)`` —— 这是给人处理的待办。
 
-为什么不让 Agent 直接写 APPROVED：``guard_content_approval_status`` 触发器
-本来就禁止无审批记录时置 APPROVED，而「谁来审批」是产品定义，不是模型判断。
-Agent 越界写通过，出事时责任链就断了。
+内容状态**不由这里推进**。草案在审批通过前一直是 ``DRAFT``，通过后由
+``sync_content_status_from_approval`` 触发器写成 ``READY`` 并落署名时间。
+（0022 之后没有 ``REVIEW`` 这个状态：「待审」这件事只存在于 approvals 表里。
+早先这里会把 DRAFT 改成 REVIEW，那是把同一件事记在了两个地方。）
 
 幂等靠 ``approvals_one_pending_per_stage``（部分唯一索引）：同一内容同一阶段
 只允许一条 PENDING。重跑要么复用既有的那条，要么插一条新的 —— 两条路径都
@@ -23,7 +24,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.agents import runtime, schemas, upstream
@@ -35,7 +36,6 @@ from xing.models.content import (
     ApprovalStage,
     ApprovalStatus,
     Content,
-    ContentStatus,
     ContentVersion,
 )
 from xing.models.event import ExternalEvent
@@ -376,12 +376,6 @@ async def _request_approval(task: TaskContext, *, content_id: UUID) -> UUID:
                 f"待审记录状态已变化，未建立新的待审: {content_id}", code="APPROVAL_RACED"
             )
 
-        await session.execute(
-            update(Content)
-            .where(Content.id == content_id, Content.status == ContentStatus.DRAFT)
-            .values(status=ContentStatus.REVIEW)
-            .execution_options(synchronize_session=False)
-        )
         await session.commit()
         return approval_id
 

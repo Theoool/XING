@@ -58,7 +58,7 @@ const tab = ref<'docs' | 'sources'>('docs')
 const seedText = ref('')
 const seedNonce = ref(0)
 
-type FilterKey = 'ALL' | 'REVIEW' | 'APPROVED'
+type FilterKey = 'ALL' | 'DRAFT' | 'READY'
 const filter = ref<FilterKey>('ALL')
 
 /** 成稿详情走路径参数；会话走 query。两者同时只可能有一个成立。 */
@@ -115,14 +115,15 @@ const visibleContents = computed(() =>
 
 const counts = computed(() => ({
   all: contents.value.length,
-  review: contents.value.filter((row) => row.status === 'REVIEW').length,
-  approved: contents.value.filter((row) => row.status === 'APPROVED').length,
+  draft: contents.value.filter((row) => row.status === 'DRAFT').length,
+  ready: contents.value.filter((row) => row.status === 'READY').length,
 }))
 
+/** 只有两个有意义的分档：「还没定」和「已定稿」。归档不在这里出现。 */
 const filters = computed<Array<{ key: FilterKey; label: string; n: number }>>(() => [
   { key: 'ALL', label: '全部', n: counts.value.all },
-  { key: 'REVIEW', label: '待审', n: counts.value.review },
-  { key: 'APPROVED', label: '已通过', n: counts.value.approved },
+  { key: 'DRAFT', label: '草稿', n: counts.value.draft },
+  { key: 'READY', label: '已定稿', n: counts.value.ready },
 ])
 
 /** 只把「已经选过、可以写」的选题放进素材区：候选池是选题台的事。 */
@@ -256,10 +257,9 @@ async function onDrafted(contentId: string): Promise<void> {
 }
 
 const STATUS_LABEL: Record<string, string> = {
-  REVIEW: '待审',
-  APPROVED: '已通过',
-  REJECTED: '已驳回',
   DRAFT: '草稿',
+  READY: '已定稿',
+  ARCHIVED: '已归档',
 }
 
 watch(() => ws.currentId, load)
@@ -442,9 +442,7 @@ onMounted(load)
                 <span>·</span>
                 <span
                   :class="{
-                    'text-warn': row.status === 'REVIEW',
-                    'text-ok': row.status === 'APPROVED',
-                    'text-bad': row.status === 'REJECTED',
+                    'text-ok': row.status === 'READY',
                   }"
                 >
                   {{ STATUS_LABEL[row.status] ?? row.status }}

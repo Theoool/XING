@@ -175,15 +175,15 @@ async def test_business_chain(client: AsyncClient, workspace: dict) -> None:
         json={"comment": "可以发"},
     )
     assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "APPROVED"
+    assert approved.json()["status"] == "READY"
 
-    # 通过之后再改，必须退回 REVIEW —— 审批是针对某一版的
+    # 定稿之后再改，必须退回 DRAFT —— 定稿是针对某一版的
     reworked = await client.post(
         f"{API}/workspaces/{workspace_id}/contents/{content_id}/versions",
         json={"body": "发布前又改了一版"},
     )
     assert reworked.status_code == 201, reworked.text
-    assert reworked.json()["status"] == "REVIEW"
+    assert reworked.json()["status"] == "DRAFT"
 
     approvals = await client.get(f"{API}/workspaces/{workspace_id}/contents/{content_id}/approvals")
     assert approvals.status_code == 200

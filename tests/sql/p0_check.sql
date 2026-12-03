@@ -96,12 +96,12 @@ BEGIN
         RAISE NOTICE 'ok: P0-4 同一阶段只允许一条 PENDING';
     END;
 
-    -- 驳回后内容退回 REVIEW，且历史不被覆盖
+    -- 驳回后内容退回 DRAFT，且历史不被覆盖
     UPDATE approvals SET status = 'REJECTED', decided_at = now() WHERE id = v_a1;
 
     SELECT status INTO v_status FROM contents WHERE id = v_content;
-    IF v_status <> 'REVIEW' THEN
-        RAISE EXCEPTION 'P0-4 回归：驳回后 contents.status 应为 REVIEW，实际 %', v_status;
+    IF v_status <> 'DRAFT' THEN
+        RAISE EXCEPTION 'P0-4 回归：驳回后 contents.status 应为 DRAFT，实际 %', v_status;
     END IF;
 
     INSERT INTO approvals (workspace_id, content_id, stage, status, comment)
@@ -116,20 +116,20 @@ BEGIN
     UPDATE approvals SET status = 'APPROVED', decided_at = now() WHERE id = v_a2;
 
     SELECT status INTO v_status FROM contents WHERE id = v_content;
-    IF v_status <> 'APPROVED' THEN
-        RAISE EXCEPTION 'P0-4 回归：通过后 contents.status 应为 APPROVED，实际 %', v_status;
+    IF v_status <> 'READY' THEN
+        RAISE EXCEPTION 'P0-4 回归：通过后 contents.status 应为 READY，实际 %', v_status;
     END IF;
 
-    -- 没有审批记录时不许直接写 APPROVED
+    -- 没有定稿依据时不许直接写 READY（守卫要求 ready_at，见 0022）
     INSERT INTO contents (workspace_id, title, status, created_by)
     VALUES (v_ws, 'P0 content bypass', 'DRAFT', v_user)
     RETURNING id INTO v_content2;
 
     BEGIN
-        UPDATE contents SET status = 'APPROVED' WHERE id = v_content2;
-        RAISE EXCEPTION 'P0-4 回归：未经审批就把内容置为 APPROVED';
+        UPDATE contents SET status = 'READY' WHERE id = v_content2;
+        RAISE EXCEPTION 'P0-4 回归：没有 ready_at 就把内容置为 READY';
     EXCEPTION WHEN check_violation THEN
-        RAISE NOTICE 'ok: P0-4 contents.status=APPROVED 必须由审批驱动';
+        RAISE NOTICE 'ok: P0-4 contents.status=READY 必须带 ready_at';
     END;
 
     -- ---------------------------------------------------------------

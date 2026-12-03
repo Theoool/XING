@@ -321,10 +321,13 @@ async def add_version(
         )
     )
 
-    # 已通过审批的内容被改动后必须回到 REVIEW：审批是针对某一版做的，
-    # 换了版本，原来的通过就失效了。
-    if content.status == ContentStatus.APPROVED:
-        content.status = ContentStatus.REVIEW
+    # 已定稿的内容被改动后必须退回 DRAFT：定稿是针对某一版做的，换了版本，
+    # 原来的确认就失效了。署名一并作废 —— 否则列表里会出现「READY 但内容已改」
+    # 的自相矛盾状态（与 asset_service.add_version 的处理保持一致）。
+    if content.status == ContentStatus.READY:
+        content.status = ContentStatus.DRAFT
+        content.ready_at = None
+        content.ready_by = None
 
     content.current_version_number = next_version
     content.title = next_title
@@ -395,8 +398,8 @@ async def approve_content(
     comment: str | None,
 ) -> ContentOut:
     content = await _lock_content(session, workspace_id, content_id)
-    if content.status == ContentStatus.APPROVED:
-        raise ApiError(409, "CONTENT_ALREADY_APPROVED", "内容已通过审核")
+    if content.status == ContentStatus.READY:
+        raise ApiError(409, "CONTENT_ALREADY_READY", "内容已定稿")
 
     await _record_approval(
         session,

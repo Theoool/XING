@@ -106,9 +106,10 @@ class Content(Base):
         Uuid,
         ForeignKey("users.id", ondelete="SET NULL", name="contents_ready_by_fkey"),
     )
-    # DRAFT / REVIEW / APPROVED / PRODUCING / READY / PUBLISHED / ARCHIVED。
-    # 注意：这个值**由数据库触发器**在 approvals 变化时推导，服务层不直接写
-    # （唯一例外是 add_version 把 APPROVED 退回 REVIEW，见 content_service）。
+    #: DRAFT / READY / ARCHIVED。两条写入路径：
+    #:   审批驱动 —— approvals 变化时由触发器推导（服务层不直接写）
+    #:   手动署名 —— asset_service.mark_ready() 直接写，同时落 ready_at/ready_by
+    #: 「待审」不在这个字段里，看 approvals 有没有 PENDING 记录。
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'DRAFT'"))
     current_version_number: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("1")
@@ -274,12 +275,15 @@ class Approval(Base):
 
 
 class ContentStatus:
+    """内容主状态。只有三个值。
+
+    `REVIEW` / `APPROVED` / `PRODUCING` / `PUBLISHED` 已于 0022 迁移收敛掉：
+    - 「待审」由 `approvals` 的 PENDING 记录表达，不再是内容状态
+    - 「已通过」与「已就绪」合并为 READY，区别在谁按的确认（审批 / 署名）
+    """
+
     DRAFT = "DRAFT"
-    REVIEW = "REVIEW"
-    APPROVED = "APPROVED"
-    PRODUCING = "PRODUCING"
     READY = "READY"
-    PUBLISHED = "PUBLISHED"
     ARCHIVED = "ARCHIVED"
 
 

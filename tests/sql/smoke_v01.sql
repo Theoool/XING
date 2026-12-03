@@ -80,9 +80,9 @@ BEGIN
     VALUES
         (v_ws, v_content, 1, 'Smoke content', 'Body text', v_user);
 
-    -- 审批是 contents.status 的唯一写入口（P0-4）：
-    -- 直接 UPDATE contents SET status='APPROVED' 会被守卫触发器拒绝，
-    -- 必须由 approvals 的状态迁移驱动。
+    -- 审批是 contents.status 的唯一「推导」入口（P0-4 / 0022）：
+    -- 直接 UPDATE contents SET status='READY' 且不带 ready_at 会被守卫拒绝，
+    -- 必须由 approvals 的状态迁移驱动，或走 asset 的 mark_ready。
     INSERT INTO approvals (workspace_id, content_id, stage, status, comment)
     VALUES (v_ws, v_content, 'CONTENT', 'PENDING', 'first review')
     RETURNING id INTO v_approval;
@@ -97,7 +97,7 @@ BEGIN
      WHERE id = v_approval;
 
     SELECT status INTO v_cstatus FROM contents WHERE id = v_content;
-    IF v_cstatus <> 'APPROVED' THEN
+    IF v_cstatus <> 'READY' THEN
         RAISE EXCEPTION 'approval did not drive contents.status, got %', v_cstatus;
     END IF;
     RAISE NOTICE 'ok: approvals drives contents.status';

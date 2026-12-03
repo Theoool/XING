@@ -24,10 +24,14 @@ const label = computed(() => {
 /** 颜色只表达「需要你注意什么」：绿=完成，红=失败，黄=等待，灰=中性。 */
 const tone = computed(() => {
   const s = props.status
+  // 内容状态只有 3 个值，且 READY 的含义与任务不同：
+  // 内容的 READY 是「已定稿」（完成），任务的 READY 是「待领取」（还没开始）。
+  if (props.kind === 'content') {
+    return s === 'READY' ? 'ok' : 'muted'
+  }
   if (['SUCCEEDED', 'APPROVED', 'PUBLISHED', 'DONE'].includes(s)) return 'ok'
   if (['FAILED', 'REJECTED', 'CANCELLED'].includes(s)) return 'bad'
-  if (['RUNNING', 'RETRYING', 'REVIEW', 'SELECTED', 'RECOMMENDED', 'PRODUCING'].includes(s))
-    return 'accent'
+  if (['RUNNING', 'RETRYING', 'SELECTED', 'RECOMMENDED'].includes(s)) return 'accent'
   if (['READY', 'PENDING', 'DRAFT', 'CANDIDATE'].includes(s)) return 'muted'
   return 'muted'
 })

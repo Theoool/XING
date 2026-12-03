@@ -206,7 +206,7 @@ async function decide(action: 'approve' | 'reject'): Promise<void> {
         : await contentsApi.reject(workspaceId, content.value.id, comment.value || undefined)
     approvals.value = await contentsApi.approvals(workspaceId, content.value.id)
     comment.value = ''
-    toast.push(action === 'approve' ? '已通过审核' : '已驳回', 'success')
+    toast.push(action === 'approve' ? '已署名定稿' : '已退回草稿', 'success')
   } catch (err) {
     toast.push(errorMessage(err), 'error')
   } finally {
@@ -439,10 +439,10 @@ watch(() => props.refreshNonce, load)
             />
             <div class="mt-2.5 grid grid-cols-2 gap-2">
               <button class="btn-primary btn-sm" :disabled="acting" @click="decide('approve')">
-                <CheckCircle2 :size="12" /> 通过
+                <CheckCircle2 :size="12" /> 定稿
               </button>
               <button class="btn-ghost btn-sm" :disabled="acting" @click="decide('reject')">
-                <XCircle :size="12" /> 驳回
+                <XCircle :size="12" /> 退回
               </button>
             </div>
           </section>

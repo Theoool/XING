@@ -487,13 +487,10 @@ export const TASK_TYPE_LABEL: Record<string, string> = {
   research_topic: '调研',
 }
 
+/** 内容主状态只有 3 个值。「待审」不在状态里，看 approvals 有无 PENDING。 */
 export const CONTENT_STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿',
-  REVIEW: '待审核',
-  APPROVED: '已通过',
-  PRODUCING: '生成中',
-  READY: '就绪',
-  PUBLISHED: '已发布',
+  READY: '已定稿',
   ARCHIVED: '已归档',
 }
 

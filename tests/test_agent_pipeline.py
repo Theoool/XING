@@ -139,13 +139,14 @@ async def test_goal_produces_a_reviewable_draft_end_to_end(workspace):
         )
     assert len(contents) == 1
     content = contents[0]
-    assert content.status == ContentStatus.REVIEW, "审核完成后内容应进入待审"
+    assert content.status == ContentStatus.DRAFT, "审阅只建待办，不推进内容状态"
     assert str(content.source_task_id) == plan.output["write_task_id"]
 
     assert len(approvals) == 1
     assert approvals[0].status == ApprovalStatus.PENDING
     assert approvals[0].stage == "CONTENT"
-    assert content.status == ContentStatus.REVIEW
+    # 「待审」只存在于 approvals 表：内容仍是草案，等审批通过才由触发器写 READY
+    assert content.status == ContentStatus.DRAFT
 
     # ---- 成本树 ----
     async with WorkerSession() as session:

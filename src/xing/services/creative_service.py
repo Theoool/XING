@@ -27,12 +27,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.models.content import Content
-from xing.models.creative import CreativeSession, CreativeSignal, ScopeMode, SessionStatus
+from xing.models.creative import (
+    CreativeIdea,
+    CreativeSession,
+    CreativeSignal,
+    IdeaStatus,
+    ScopeMode,
+    SessionStatus,
+)
 from xing.models.taxonomy import ContentAssetTag
 from xing.schemas.conversation import TaskRef
 from xing.schemas.creative import (
     MAX_SCOPE_ASSETS,
     EvidenceOut,
+    IdeaEvidenceOut,
+    IdeaOut,
     ScopeIn,
     ScopePreviewOut,
     SessionCreate,
@@ -44,6 +53,7 @@ from xing.schemas.task import TaskCreate
 from xing.services import task_service
 
 TASK_TYPE = "mine_signals"
+IDEA_TASK_TYPE = "generate_ideas"
 _PRIORITY = 10
 
 
@@ -349,4 +359,166 @@ async def enqueue_mining(
     row.updated_at = datetime.now(UTC)
     await session.commit()
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
+
+
+async def enqueue_generation(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    session_id: UUID,
+    force: bool = False,
+) -> TaskRef:
+    """排一次出题。
+
+    ``from_status`` 随任务一起下发，不是多余的入参：出题失败时要把会话退回
+    「生成前那一态」，而 worker 拿到任务时状态已经是 ``GENERATING``。
+    从 ``IDEAS_READY`` 重生成失败却退回 ``SIGNALS_READY``，界面上原本好好的
+    一批创意会突然消失。
+    """
+    row = await _get_row(session, workspace_id, session_id)
+    if row.status == SessionStatus.GENERATING:
+        raise ApiError(409, "SESSION_GENERATING", "这次会话正在出题，等一下")
+    if row.status not in (SessionStatus.SIGNALS_READY, SessionStatus.IDEAS_READY):
+        raise ApiError(
+            409,
+            "SESSION_STATE_INVALID",
+            f"会话当前是 {row.status}，要先挖出信号才能出题",
+            details={"status": row.status},
+        )
+    if row.status == SessionStatus.IDEAS_READY and not force:
+        raise ApiError(
+            409,
+            "SESSION_ALREADY_GENERATED",
+            "这次会话已经出过创意；要重新生成请带 force=true（会替换未采纳的那批）",
+        )
+
+    signal_count = await session.scalar(
+        select(func.count())
+        .select_from(CreativeSignal)
+        .where(
+            CreativeSignal.session_id == session_id,
+            CreativeSignal.workspace_id == workspace_id,
+        )
+    )
+    if not signal_count:
+        raise ApiError(
+            409, "SESSION_NO_SIGNALS", "这次会话还没有信号，先挖掘一次再出题"
+        )
+
+    # 已经被人评价过的创意不能跟着「重新生成」一起删掉：采纳/拒绝是历史，
+    # 不是草稿。W5 之后这里会拦住「先选了一条，又想重出一批」的操作。
+    decided = await session.scalar(
+        select(func.count())
+        .select_from(CreativeIdea)
+        .where(
+            CreativeIdea.session_id == session_id,
+            CreativeIdea.status != IdeaStatus.PROPOSED,
+        )
+    )
+    if decided:
+        raise ApiError(
+            409,
+            "SESSION_IDEAS_DECIDED",
+            "这次会话里已经有被采纳或拒绝的创意，不能再整批重生成",
+        )
+
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        payload=TaskCreate(
+            task_type=IDEA_TASK_TYPE,
+            priority=_PRIORITY,
+            input={"session_id": str(session_id), "from_status": row.status},
+            dedup_key=await task_service.retry_aware_key(
+                session,
+                workspace_id=workspace_id,
+                base=f"ideas:{session_id}" + (":force" if force else ""),
+            ),
+            assigned_agent="idea_generator",
+        ),
+    )
+    row.status = SessionStatus.GENERATING
+    row.updated_at = datetime.now(UTC)
+    await session.commit()
+    return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
+
+
+async def list_ideas(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    session_id: UUID,
+    status: str | None = None,
+) -> list[IdeaOut]:
+    """按 rank 升序返回创意。rank 是入库时算好的，不在这里重排。"""
+    await _get_row(session, workspace_id, session_id)
+
+    stmt = select(CreativeIdea).where(
+        CreativeIdea.session_id == session_id,
+        CreativeIdea.workspace_id == workspace_id,
+    )
+    if status:
+        stmt = stmt.where(CreativeIdea.status == status)
+    rows = (await session.execute(stmt.order_by(CreativeIdea.rank))).scalars().all()
+
+    # 引用里的标题现查：标题会改，创意不该跟着变。
+    asset_ids = {UUID(item) for row in rows for item in (row.source_asset_ids or [])}
+    asset_ids.update(
+        UUID(str(item["asset_id"]))
+        for row in rows
+        for item in (row.evidence_refs or [])
+    )
+    titles: dict[UUID, str] = {}
+    if asset_ids:
+        titles = {
+            item[0]: item[1]
+            for item in (
+                await session.execute(
+                    select(Content.id, Content.title).where(
+                        Content.workspace_id == workspace_id,
+                        Content.id.in_(asset_ids),
+                    )
+                )
+            ).all()
+        }
+
+    return [
+        IdeaOut(
+            id=row.id,
+            session_id=row.session_id,
+            idea_type=row.idea_type,
+            rank=row.rank,
+            title=row.title,
+            one_liner=row.one_liner,
+            thesis=row.thesis,
+            angle=row.angle,
+            why_now=row.why_now,
+            why_you=row.why_you,
+            audience=row.audience,
+            format=row.format,
+            evidence_refs=[
+                IdeaEvidenceOut(
+                    signal_id=UUID(item["signal_id"]),
+                    asset_id=UUID(item["asset_id"]),
+                    asset_version=int(item["asset_version"]),
+                    quote=str(item["quote"]),
+                    title=titles.get(UUID(item["asset_id"])),
+                )
+                for item in (row.evidence_refs or [])
+            ],
+            source_asset_ids=[UUID(item) for item in (row.source_asset_ids or [])],
+            asset_gap=row.asset_gap,
+            differentiation=row.differentiation,
+            risk=row.risk,
+            first_step=row.first_step,
+            fit_score=row.fit_score,
+            novelty_score=row.novelty_score,
+            risk_score=row.risk_score,
+            effort_score=row.effort_score,
+            basis=row.basis or {},
+            status=row.status,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
 

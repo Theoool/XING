@@ -84,6 +84,9 @@ from xing.agents import writer as _writer  # noqa: E402,F401
 
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
 # 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。
+# 出题（generate_ideas）吃信号、产出 creative_ideas —— 它按「条」计价，
+# 与按「篇」计价的挖掘分开记，才知道「找题贵还是读材料贵」。
+from xing.creative import ideas as _creative_ideas  # noqa: E402,F401
 from xing.creative import signals as _creative_signals  # noqa: E402,F401
 
 # 原子提取是 Agent（要调模型），但归在知识域：产物是 knowledge_items。

@@ -33,22 +33,33 @@ def _batches(items: list[Chunk], size: int) -> Iterator[list[Chunk]]:
         yield items[start : start + size]
 
 
-async def embed_chunks(run_id: UUID, chunks: list[Chunk]) -> list[list[float]]:
-    """返回与 ``chunks`` 一一对应的向量列表。"""
-    if not chunks:
+async def embed_texts_batched(run_id: UUID, texts: list[str]) -> list[list[float]]:
+    """把任意一组文本分批向量化，返回顺序一致的向量。
+
+    分批是模型的硬限制（``settings.embedding_batch``），不是调优。原来这段
+    逻辑长在 ``embed_chunks`` 里，创意出题（``creative/ideas.py``）也要用 ——
+    复制一份意味着两个地方会各自漂移出一个更小的批次，而只有超限的那天才会
+    发现，且报的是供应商的 400。
+    """
+    if not texts:
         return []
 
     batch_size = max(1, settings.embedding_batch)
     vectors: list[list[float]] = []
-    for batch in _batches(chunks, batch_size):
+    for start in range(0, len(texts), batch_size):
         # 每批一次 ``llm_calls``：明细粒度对齐计费粒度，重试时才知道哪批白付了。
-        vectors.extend(await runtime.embed_texts(run_id, texts=[item.content for item in batch]))
+        vectors.extend(await runtime.embed_texts(run_id, texts=texts[start : start + batch_size]))
 
-    if len(vectors) != len(chunks):
+    if len(vectors) != len(texts):
         # runtime 逐批校验过条数，这里是「批次拼装」这一层的自检：
         # 出错意味着上面的 extend 逻辑有问题，不能让它带着错位写进库。
-        raise runtime.EmbedInvalid(f"向量总数 {len(vectors)} 与块数 {len(chunks)} 不一致")
+        raise runtime.EmbedInvalid(f"向量总数 {len(vectors)} 与文本数 {len(texts)} 不一致")
     return vectors
 
 
-__all__ = ["embed_chunks"]
+async def embed_chunks(run_id: UUID, chunks: list[Chunk]) -> list[list[float]]:
+    """返回与 ``chunks`` 一一对应的向量列表。"""
+    return await embed_texts_batched(run_id, [item.content for item in chunks])
+
+
+__all__ = ["embed_chunks", "embed_texts_batched"]

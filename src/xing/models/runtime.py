@@ -289,6 +289,9 @@ class LlmPurpose:
     #: 从一堆原子里挖信号。与 EXTRACT 分开是为了回答「洞察里有多少钱花在
     #: 抽原子、多少花在挖线索」—— 这两步的成本随资产数量增长的方式不同。
     SIGNAL = "signal"
+    #: 从信号里出题。与 SIGNAL 分开：出题按「条」计价，挖掘按「篇」计价，
+    #: 「一次会话里找题贵还是读材料贵」是 S2 唯一值得看的成本比。
+    IDEATE = "ideate"
     #: 向量化。它不产出文本，也不进「档位 → 模型」路由表：embedding 用
     #: ``settings.embedding_model``，与 chat 模型是两条通道（见 ``runtime.embed_texts``）。
     #: 单独一类是为了让「钱花在向量化上」在成本明细里可被单独看见。

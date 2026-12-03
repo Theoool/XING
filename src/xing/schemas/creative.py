@@ -78,3 +78,48 @@ class SessionDetailOut(SessionOut):
     """详情多给一份按类型的信号计数，前端据此决定显示哪几栏。"""
 
     signal_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class IdeaEvidenceOut(BaseModel):
+    """一条创意的引用。``signal_id`` 让界面能跳到那条信号，``title`` 是现查的。"""
+
+    signal_id: UUID
+    asset_id: UUID
+    asset_version: int
+    quote: str
+    title: str | None = None
+
+
+class IdeaOut(BaseModel):
+    """一条创意下注。13 个内容字段里 ``asset_gap`` 可以为空（材料够写时）。"""
+
+    id: UUID
+    session_id: UUID
+    idea_type: str
+    #: 按出题权重排的位次，1 最靠前。
+    rank: int
+    title: str
+    one_liner: str
+    thesis: str
+    angle: str
+    why_now: str
+    why_you: str
+    audience: str
+    format: str
+    evidence_refs: list[IdeaEvidenceOut]
+    source_asset_ids: list[UUID]
+    asset_gap: dict[str, Any] | None
+    differentiation: str
+    risk: str
+    first_step: str
+    #: 来源数加权算出的「站不站得住」。
+    fit_score: int
+    #: 与旧作的向量距离。是文本距离，不是观念新颖度 —— 它只回答
+    #: 「你说的还是上次那套话吗」。
+    novelty_score: int
+    risk_score: int
+    effort_score: int
+    #: {signal_ids, types}，由引文反推，用来解释「这条题为什么排在这里」。
+    basis: dict[str, Any]
+    status: str
+    created_at: datetime

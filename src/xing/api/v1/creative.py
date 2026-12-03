@@ -18,6 +18,7 @@ from fastapi import APIRouter, Query
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.conversation import TaskRef
 from xing.schemas.creative import (
+    IdeaOut,
     ScopeIn,
     ScopePreviewOut,
     SessionCreate,
@@ -112,4 +113,40 @@ async def list_signals(
         workspace_id=workspace_id,
         session_id=session_id,
         signal_type=signal_type,
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/ideas/generate",
+    response_model=TaskRef,
+    status_code=202,
+    summary="生成创意",
+)
+async def generate_ideas(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    force: Annotated[
+        bool, Query(description="已经出过一批、要整批替换未采纳的创意时置 true")
+    ] = False,
+) -> TaskRef:
+    return await creative_service.enqueue_generation(
+        session, workspace_id=workspace_id, session_id=session_id, force=force
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/ideas",
+    response_model=list[IdeaOut],
+    summary="创意列表",
+)
+async def list_ideas(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+    status: Annotated[str | None, Query(description="按状态筛选，如 PROPOSED")] = None,
+) -> list[IdeaOut]:
+    return await creative_service.list_ideas(
+        session, workspace_id=workspace_id, session_id=session_id, status=status
     )

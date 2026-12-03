@@ -27,13 +27,16 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Numeric,
+    SmallInteger,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy import (
@@ -116,6 +119,54 @@ SIGNAL_TYPE_LABEL: dict[str, str] = {
     "AUDIENCE_PAIN": "受众痛点",
     "QUESTION": "未回答的问题",
 }
+
+
+IdeaType = Literal["TOPIC", "ANGLE", "COMBINE", "CONTRAST", "FORMAT", "REVIVE", "AUDIENCE"]
+
+IDEA_TYPES: tuple[str, ...] = (
+    "TOPIC",
+    "ANGLE",
+    "COMBINE",
+    "CONTRAST",
+    "FORMAT",
+    "REVIVE",
+    "AUDIENCE",
+)
+
+IDEA_TYPE_LABEL: dict[str, str] = {
+    "TOPIC": "新题",
+    "ANGLE": "换角度",
+    "COMBINE": "拼接",
+    "CONTRAST": "自我反驳",
+    "FORMAT": "换形态",
+    "REVIVE": "旧题新变量",
+    "AUDIENCE": "落到人",
+}
+
+#: 出题权重（H1 结论，TODO 2.6a）。数字只用于排序和配额，不代表「价值」——
+#: 它表达的是**退化成标题复述的概率**：TENSION 来自原文的自相矛盾，几乎不可能
+#: 写成标题复述；THEME 反过来，不落到「哪两篇说了不同的话」就一定是复述。
+SIGNAL_WEIGHT: dict[str, int] = {
+    "TENSION": 5,
+    "GAP": 4,
+    "EVOLUTION": 3,
+    "POSITION": 3,
+    "AUDIENCE_PAIN": 3,
+    "QUESTION": 2,
+    "THEME": 1,
+}
+
+
+class IdeaStatus:
+    PROPOSED = "PROPOSED"
+    SELECTED = "SELECTED"
+    REJECTED = "REJECTED"
+    ARCHIVED = "ARCHIVED"
+
+
+#: 单次会话最多产出多少条。PRD F2-12 是 5–10，上限写在这里而不是提示词里：
+#: 提示词是请求，代码才是约束。
+MAX_IDEAS_PER_SESSION = 10
 
 
 class CreativeSession(Base):
@@ -263,13 +314,312 @@ class CreativeSignal(Base):
     )
 
 
+class CreativeIdea(Base):
+    """一条创意下注：可以写、且只有作者能写的那个判断。
+
+    ``basis`` 与 ``rank`` 是 PRD 字段表之外的两列，理由写在 ``0026`` 的
+    docstring 里：前者让「这条创意来自矛盾还是主题」可查，后者让出题权重
+    在界面上仍然成立。
+    """
+
+    __tablename__ = "creative_ideas"
+    __table_args__ = (
+        CheckConstraint(
+            "idea_type IN ('TOPIC','ANGLE','COMBINE','CONTRAST','FORMAT','REVIVE','AUDIENCE')",
+            name="creative_ideas_type_check",
+        ),
+        CheckConstraint(
+            "status IN ('PROPOSED','SELECTED','REJECTED','ARCHIVED')",
+            name="creative_ideas_status_check",
+        ),
+        CheckConstraint(
+            "fit_score BETWEEN 0 AND 100 AND novelty_score BETWEEN 0 AND 100 "
+            "AND risk_score BETWEEN 0 AND 100 AND effort_score BETWEEN 0 AND 100",
+            name="creative_ideas_score_check",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(evidence_refs) = 'array' "
+            "AND jsonb_array_length(evidence_refs) >= 1",
+            name="creative_ideas_evidence_check",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(source_asset_ids) = 'array' "
+            "AND jsonb_array_length(source_asset_ids) >= 1",
+            name="creative_ideas_sources_check",
+        ),
+        CheckConstraint(
+            "length(btrim(title)) > 0 AND length(btrim(one_liner)) > 0 "
+            "AND length(btrim(thesis)) > 0 AND length(btrim(angle)) > 0 "
+            "AND length(btrim(why_now)) > 0 AND length(btrim(why_you)) > 0 "
+            "AND length(btrim(audience)) > 0 AND length(btrim(format)) > 0 "
+            "AND length(btrim(differentiation)) > 0 AND length(btrim(risk)) > 0 "
+            "AND length(btrim(first_step)) > 0",
+            name="creative_ideas_text_check",
+        ),
+        Index("idx_creative_ideas_session_status", "session_id", "status", "rank"),
+        Index(
+            "idx_creative_ideas_workspace_created",
+            "workspace_id",
+            sa_text("created_at DESC"),
+        ),
+        Index(
+            "idx_creative_ideas_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        {
+            "comment": (
+                "A creative bet: a judgement the author can write next, with the "
+                "signal quotes behind it and a deterministic rank."
+            )
+        },
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=sa_text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "workspaces.id", ondelete="CASCADE", name="creative_ideas_workspace_id_fkey"
+        ),
+        nullable=False,
+    )
+    session_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "creative_sessions.id",
+            ondelete="CASCADE",
+            name="creative_ideas_session_id_fkey",
+        ),
+        nullable=False,
+    )
+    idea_type: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 1 是最该写的那条。出题权重（TENSION > GAP > … > THEME）落库，不现算。
+    rank: Mapped[int] = mapped_column(
+        SmallInteger,
+        nullable=False,
+        comment=(
+            "Position by signal weight (TENSION > GAP > ... > THEME), stored so the "
+            "board cannot reorder itself per endpoint."
+        ),
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    one_liner: Mapped[str] = mapped_column(Text, nullable=False)
+    thesis: Mapped[str] = mapped_column(Text, nullable=False)
+    angle: Mapped[str] = mapped_column(Text, nullable=False)
+    why_now: Mapped[str] = mapped_column(Text, nullable=False)
+    why_you: Mapped[str] = mapped_column(Text, nullable=False)
+    audience: Mapped[str] = mapped_column(Text, nullable=False)
+    format: Mapped[str] = mapped_column(Text, nullable=False)
+    #: [{signal_id, asset_id, asset_version, quote}]，至少一条，quote 是信号引文。
+    evidence_refs: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        comment=(
+            "[{signal_id, asset_id, asset_version, quote}]. Every quote must equal an "
+            "evidence quote of the cited signal."
+        ),
+    )
+    #: 由 evidence_refs 反推，不由模型声明。
+    source_asset_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=sa_text("'[]'::jsonb"),
+        comment="Derived from evidence_refs: assets named without a quote do not count.",
+    )
+    #: {"missing": "..."}；材料够写时为 NULL。
+    asset_gap: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    differentiation: Mapped[str] = mapped_column(Text, nullable=False)
+    risk: Mapped[str] = mapped_column(Text, nullable=False)
+    first_step: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 由来源数与引文数确定性算出（见 ``creative/ideas.py``）。
+    fit_score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    #: 由与旧作的向量距离算出，不让模型自评 —— 模型没有时间感知。
+    novelty_score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    #: 模型估计，只用于排序参考。
+    risk_score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    effort_score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    #: {"signal_ids": [...], "types": [...]}，由引文反推。
+    basis: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=sa_text("'{}'::jsonb"),
+        comment=(
+            "{signal_ids, types}, derived from evidence_refs rather than declared by "
+            "the model: self-reported sourcing is self-graded weighting."
+        ),
+    )
+    #: title + thesis。会话内与近 90 天跨会话去重都用它算距离。
+    embedding: Mapped[list[float]] = mapped_column(
+        Vector(1024),
+        nullable=False,
+        comment=(
+            "Title + thesis. Used for same-idea detection within a session and across "
+            "the last 90 days."
+        ),
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("'PROPOSED'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+
+
+class FeedbackAction:
+    ACCEPT = "ACCEPT"
+    REJECT = "REJECT"
+    EDIT = "EDIT"
+
+
+class CreativeBrief(Base):
+    """选中创意后的创作简报。一个创意只保留一份当前简报。"""
+
+    __tablename__ = "creative_briefs"
+    __table_args__ = (
+        UniqueConstraint(
+            "idea_id", name="creative_briefs_idea_id_key"
+        ),
+        CheckConstraint(
+            "status IN ('DRAFT','READY','ARCHIVED')",
+            name="creative_briefs_status_check",
+        ),
+        Index("idx_creative_briefs_workspace", "workspace_id", sa_text("created_at DESC")),
+        Index("idx_creative_briefs_content", "content_id"),
+        {
+            "comment": (
+                "The executable brief produced from a selected creative idea; one "
+                "current brief per idea."
+            )
+        },
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=sa_text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "workspaces.id",
+            ondelete="CASCADE",
+            name="creative_briefs_workspace_id_fkey",
+        ),
+        nullable=False,
+    )
+    idea_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "creative_ideas.id",
+            ondelete="CASCADE",
+            name="creative_briefs_idea_id_fkey",
+        ),
+        nullable=False,
+    )
+    content_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "contents.id",
+            ondelete="SET NULL",
+            name="creative_briefs_content_id_fkey",
+        ),
+    )
+    brief: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        comment=(
+            "reader / thesis / argument_route[] / must_use_evidence[] / "
+            "counter_views[] / expected_conclusion / length."
+        ),
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=sa_text("'DRAFT'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+
+
+class CreativeFeedback(Base):
+    """对创意的采纳/拒绝/编辑记录。append-only，当前状态另存 creative_ideas。"""
+
+    __tablename__ = "creative_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('ACCEPT','REJECT','EDIT')",
+            name="creative_feedback_action_check",
+        ),
+        Index(
+            "idx_creative_feedback_idea",
+            "idea_id",
+            sa_text("created_at DESC"),
+        ),
+        Index(
+            "idx_creative_feedback_workspace",
+            "workspace_id",
+            sa_text("created_at DESC"),
+        ),
+        {
+            "comment": (
+                "Append-only accept/reject/edit feedback; the current idea status is "
+                "stored on creative_ideas."
+            )
+        },
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=sa_text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "workspaces.id",
+            ondelete="CASCADE",
+            name="creative_feedback_workspace_id_fkey",
+        ),
+        nullable=False,
+    )
+    idea_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "creative_ideas.id",
+            ondelete="CASCADE",
+            name="creative_feedback_idea_id_fkey",
+        ),
+        nullable=False,
+    )
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(Text)
+    reason_text: Mapped[str | None] = mapped_column(Text)
+    edited_fields: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=sa_text("'{}'::jsonb"),
+        comment="Fields the user edited before accepting; empty when untouched.",
+    )
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="creative_feedback_created_by_fkey"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+
+
 __all__ = [
+    "CreativeIdea",
+    "FeedbackAction",
+    "CreativeFeedback",
+    "CreativeBrief",
     "CreativeSession",
     "CreativeSignal",
+    "IDEA_TYPES",
+    "IDEA_TYPE_LABEL",
+    "MAX_IDEAS_PER_SESSION",
     "MIN_SOURCES",
     "NEXT_STATUS",
     "SIGNAL_TYPES",
     "SIGNAL_TYPE_LABEL",
+    "SIGNAL_WEIGHT",
+    "IdeaStatus",
+    "IdeaType",
     "ScopeMode",
     "SessionStatus",
     "SignalType",

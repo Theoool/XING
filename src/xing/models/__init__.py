@@ -59,6 +59,7 @@ from xing.models.profile import (
     IpProfileVersion,
     PillarStatus,
 )
+from xing.models.query_record import INTENT_KINDS, ORIGIN_TYPES, OUTCOMES, QueryRecord
 from xing.models.runtime import (
     AgentRun,
     AgentRunStatus,
@@ -130,6 +131,10 @@ __all__ = [
     "ProductionStatus",
     "Publication",
     "PublicationStatus",
+    "QueryRecord",
+    "INTENT_KINDS",
+    "ORIGIN_TYPES",
+    "OUTCOMES",
     "RetrievalTrace",
     "SourceType",
     "Strategy",

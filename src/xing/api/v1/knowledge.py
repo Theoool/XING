@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
 
-from xing.api.deps import KnowledgeWrite, WorkspaceDb
+from xing.api.deps import KnowledgeWrite, WorkspaceCtx, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.knowledge.parser import ParseFailed
 from xing.retrieval import service as retrieval
@@ -28,7 +28,7 @@ from xing.schemas.knowledge import (
     SearchHit,
     UrlImport,
 )
-from xing.services import knowledge_service
+from xing.services import knowledge_service, query_record_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/knowledge", tags=["knowledge"])
 
@@ -118,6 +118,7 @@ async def import_url(
 async def search_knowledge(
     workspace_id: UUID,
     session: WorkspaceDb,
+    ctx: WorkspaceCtx,
     q: Annotated[str, Query(min_length=1, max_length=500, description="查询文本")],
     k: Annotated[int, Query(ge=1, le=50, description="返回条数")] = 8,
     kinds: Annotated[
@@ -129,7 +130,8 @@ async def search_knowledge(
         Query(ge=0, description="RRF 分数下限。两路都命中约 0.033，单路第一约 0.016"),
     ] = None,
 ) -> list[SearchHit]:
-    return await retrieval.search(
+    timer = query_record_service.Timer()
+    hits = await retrieval.search(
         session,
         workspace_id=workspace_id,
         query=q,
@@ -137,6 +139,51 @@ async def search_knowledge(
         kinds=[str(kind) for kind in kinds] if kinds else None,
         min_score=min_score,
     )
+
+    # 检索接口是「查询」最纯粹的形态：没有会话、没有后续动作，问完就走。
+    # 也正因为如此，它是唯一能干净反映「用户到底在问什么」的入口 —— 不留痕
+    # 就永远不知道重复率有多高（V1 的判据依赖这条数据）。
+    #
+    # GET 上写库看着别扭，但这是查询台账，不是业务状态：它记的是「刚刚发生了
+    # 一次查询」，与响应同时成立。写在响应之前、与读同一个事务，才不会出现
+    # 「返回了结果但没记账」。
+    scope = query_record_service.scope_of("WORKSPACE")
+    snapshot = await query_record_service.capture_snapshot(
+        session, workspace_id=workspace_id, scope=scope
+    )
+    await query_record_service.record(
+        session,
+        workspace_id=workspace_id,
+        origin_type=query_record_service.ORIGIN_SEARCH,
+        actor_id=ctx.user_id,
+        intent_text=q,
+        scope=scope,
+        plan={
+            "arms": ["VEC", "FTS"],
+            "k": k,
+            "kinds": [str(kind) for kind in kinds] if kinds else None,
+            "min_score": min_score,
+            # 知识库这一路是「同一张表两种臂」，不是跨源融合
+            "cross_source_fusion": False,
+        },
+        hits=[
+            query_record_service.hit_entry(
+                rank=index + 1,
+                chunk_id=hit.chunk_id,
+                source_type="KNOWLEDGE",
+                source_id=hit.item_id,
+                score=hit.score,
+                hit_path=hit.hit_path,
+            )
+            for index, hit in enumerate(hits)
+        ],
+        snapshot=snapshot,
+        latency_ms=timer.ms,
+    )
+    # workspace_db 不自动提交：不在这里 commit，记录会随会话关闭一起丢掉。
+    await session.commit()
+
+    return hits
 
 
 @router.get("/items", response_model=list[ItemBrief], summary="知识条目列表")

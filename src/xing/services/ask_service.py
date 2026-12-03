@@ -37,7 +37,7 @@ from xing.schemas.conversation import (
     ConversationOut,
     MessageOut,
 )
-from xing.services import asset_service
+from xing.services import asset_service, query_record_service
 
 log = structlog.get_logger(__name__)
 
@@ -167,8 +167,20 @@ async def _retrieve(
     workspace_id: UUID,
     conversation: Conversation,
     query: str,
+    actor_id: UUID | None = None,
     k: int = MAX_CONTEXT_HITS,
-) -> tuple[list[AskCitation], str]:
+) -> tuple[list[AskCitation], str, UUID | None]:
+    """检索并把这次「问」写进 ``query_records``。
+
+    返回第三个值是台账 id：``send_message`` 要把它挂到助手消息的 metadata 上，
+    等用户点「保存为资产」时才能回填 ``outcome=SAVED_AS_ASSET``。
+
+    **不变式**：``hits`` 必须等于实际喂给模型的那批分块。所以这里不是在检索
+    之后另算一遍命中集，而是在拼 ``citations`` / ``lines`` 的同一个循环里顺手
+    记一条 —— 两处各算一遍，迟早会不一致，而不一致不会报错，只会悄悄把用户
+    带到一段从未被验证过的上下文上。
+    """
+    timer = query_record_service.Timer()
     merged: list[tuple[float, str, Any]] = []
 
     if conversation.scope_type == "ASSET":
@@ -200,6 +212,7 @@ async def _retrieve(
 
     citations: list[AskCitation] = []
     lines: list[str] = []
+    hits: list[dict[str, Any]] = []
     seen: set[tuple[str, UUID]] = set()
     for score, source_type, raw_hit in merged:
         hit: Any = raw_hit
@@ -212,9 +225,12 @@ async def _retrieve(
         if source_type == "CONTENT":
             source_id = hit.content_id
             title = hit.title or "内容资产"
+            # ContentHit 只有两个布尔位，形状对齐 SearchHit 的三值枚举
+            hit_path = "BOTH" if (hit.in_vec and hit.in_fts) else ("VEC" if hit.in_vec else "FTS")
         else:
             source_id = hit.asset_id
             title = hit.item_title or hit.filename or "知识库"
+            hit_path = hit.hit_path
 
         n = len(citations) + 1
         citations.append(
@@ -228,11 +244,46 @@ async def _retrieve(
                 score=score,
             )
         )
+        hits.append(
+            query_record_service.hit_entry(
+                rank=n,
+                chunk_id=chunk_id,
+                source_type=source_type,
+                source_id=source_id,
+                score=score,
+                hit_path=hit_path,
+            )
+        )
         lines.append(f"[{n}] {title}\n{hit.content}")
         if len(citations) >= k:
             break
 
-    return citations, "\n\n".join(lines)
+    scope = query_record_service.scope_of(conversation.scope_type, conversation.scope_id)
+    snapshot = await query_record_service.capture_snapshot(
+        session, workspace_id=workspace_id, scope=scope
+    )
+    record_id = await query_record_service.record(
+        session,
+        workspace_id=workspace_id,
+        origin_type=query_record_service.ORIGIN_ASK,
+        origin_id=conversation.id,
+        actor_id=actor_id,
+        intent_text=query,
+        scope=scope,
+        plan={
+            "arms": ["VEC", "FTS"],
+            "k": k,
+            # ASSET 范围只有一路内容检索，没有跨源融合
+            "cross_source_fusion": conversation.scope_type != "ASSET",
+            "kinds": None,
+            "min_score": None,
+        },
+        hits=hits,
+        snapshot=snapshot,
+        latency_ms=timer.ms,
+    )
+
+    return citations, "\n\n".join(lines), record_id
 
 
 def _history_text(messages: list[ConversationMessage]) -> str:
@@ -268,8 +319,12 @@ async def send_message(
     )
     history = list(reversed(history_rows))
 
-    citations, context = await _retrieve(
-        session, workspace_id=workspace_id, conversation=conversation, query=content
+    citations, context, query_record_id = await _retrieve(
+        session,
+        workspace_id=workspace_id,
+        conversation=conversation,
+        query=content,
+        actor_id=user_id,
     )
 
     run_id: UUID | None = None
@@ -337,6 +392,9 @@ async def send_message(
         extra_metadata={
             "citations": [citation.model_dump(mode="json") for citation in citations],
             "scope_type": conversation.scope_type,
+            # 跨表引用用软关联，不给 conversation_messages 加列：这条 metadata
+            # 只在「保存为资产」那一步被读一次，为它做一次迁移不值得。
+            "query_record_id": str(query_record_id) if query_record_id else None,
         },
         created_by=user_id,
         run_id=run_id,
@@ -384,7 +442,7 @@ async def save_answer_as_asset(
         raise ApiError(409, "NOT_ASSISTANT_MESSAGE", "只能保存助手回答为资产")
 
     title = (message.content.strip().splitlines() or ["对话回答"])[0][:80]
-    return await asset_service.create_asset(
+    asset = await asset_service.create_asset(
         session,
         workspace_id=workspace_id,
         user_id=user_id,
@@ -398,6 +456,23 @@ async def save_answer_as_asset(
             source_ref=f"conversation:{conversation_id}",
         ),
     )
+
+    # 结局只有走到这里才知道：一次 ASK 在生成时只能是 HIT 或 EMPTY，
+    # 「这段回答最后被存成了资产」是用户后面按的。台账里那行要跟着变，
+    # 否则复用率与产出率两个统计都会偏低。
+    raw_record_id = (message.extra_metadata or {}).get("query_record_id")
+    if raw_record_id:
+        try:
+            await query_record_service.mark_outcome(
+                session, UUID(str(raw_record_id)), query_record_service.OUTCOME_SAVED
+            )
+            # create_asset 自己 commit 过一次，这行是第二个事务 —— 回填失败
+            # 不能影响「资产已经存好」这个事实，所以单独提交、单独吞异常。
+            await session.commit()
+        except (ValueError, TypeError):
+            log.warning("ask.query_record_id_invalid", raw=str(raw_record_id))
+
+    return asset
 
 
 __all__ = [

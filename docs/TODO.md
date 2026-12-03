@@ -11,7 +11,7 @@
 
 | 项 | 内容 | 证据 |
 |---|---|---|
-| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 41 表 / 123 端点 / 357 passed |
+| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 44 表 / 134 端点 / 373 passed |
 | 用户与权限 | 邮箱密码 + GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接；四角色真正生效；全表 RLS | `docs/AUTH_DESIGN.md` |
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
@@ -22,6 +22,7 @@
 | 待审可见 | `ContentOut.pending_approval`，列表批量查、详情单查；前端写作台标「待审」 | `src/xing/services/content_service.py`、`WritingView.vue` |
 | `0024_atoms_source_asset` | 原子来源二选一（资料 / 自己写的内容）+ `evidence_quote` + 版本号；`knowledge_chunks.asset_id` 同步可空，检索改 `LEFT JOIN` | `alembic/versions/0024_atoms_source_asset.py`、`tests/test_atoms_source.py`（5 用例） |
 | 原子提取（2.3/2.4） | `extract_atoms` worker + `POST /contents/{id}/atoms/extract`；quote 去空白后机检、逐条丢弃计数、按内容整体替换保证幂等；`force=true` 可重抽同版本 | `src/xing/knowledge/extractor.py`、`src/xing/services/atom_service.py`、`tests/test_atoms_extract.py`（11 用例） |
+| 创作会话与信号（2.5/2.6） | `0025_creative_session`（状态机含 `SIGNALS_READY`、`evidences` 数组、范围冻结）+ 6 个接口 + `mine_signals` worker（引文锚到原子、类型门槛、相似度合并、重挖替换） | `src/xing/creative/signals.py`、`src/xing/services/creative_service.py`、`tests/test_creative_signals.py`（16 用例） |
 | MinIO 14 用例 | 不是外部依赖问题：预签名 host 用了 `S3_PUBLIC_ENDPOINT=localhost:9000`，容器内指向自己。测试进程置空回退到 `s3_endpoint` | `tests/conftest.py` |
 
 ---
@@ -49,18 +50,13 @@
 |---|---|---|
 | 2.2 | 埋点跑满两周后统计：`intent_hash` 重复率 | 得出一个数字，用于决定 L1/L2 做不做（<10% 直接放弃）。**与 §1.7 是同一件事，别开两份** |
 
-### W3 信号挖掘
-
-| # | 事项 | 验收 |
-|---|---|---|
-| 2.5 | 创作会话（`conversations.kind` 现有 3 值，确认复用哪个，**不要新增值**） | 会话能绑定资产范围 |
-| 2.6 | 信号挖掘：THEME（反复出现的主题）/ GAP（说过但没展开）/ POSITION（立场变化） | 每条信号能回溯到 ≥1 条原子，点得进去 |
-| 2.6a | 出题权重 `TENSION > GAP > THEME`（H1 第一轮结论：THEME 单独成题会退化成标题复述） | THEME 必须落到「哪两篇在同一主题上说了不同的话」才允许成题；抽检 10 个创意，复述标题的比例 = 0 |
-
 ### W4 创意生成
 
+> W3 已落地（见 §0）。**W4 的第一条不是写代码**，是把 2.6a 当成出题提示词的验收标准。
+
 | # | 事项 | 验收 |
 |---|---|---|
+| 2.6a | 出题权重 `TENSION > GAP > THEME`（H1 结论：THEME 单独成题会退化成标题复述） | THEME 必须落到「哪两篇在同一主题上说了不同的话」才允许成题；抽检 10 个创意，复述标题的比例 = 0 |
 | 2.7 | 创意下注：7 类型 + 13 字段 + 三维打分 | 单次会话产出 ≤10 条，字段无空缺 |
 | 2.8 | 创意去重：向量距离 + 同源检测（两个创意引用同一批原子即一条） | 重复率 <10% |
 | 2.9 | 新颖度**用与旧作的向量距离算，不让模型打分**（模型没有时间感知） | 打分可复现：同一输入两次跑，分数差异 <0.02 |
@@ -79,7 +75,7 @@
 | 2.12 | 单篇导出：Markdown + front matter（标题/标签/来源/时间） | 导出的文件脱离本平台能读懂 |
 | 2.13 | 整库导出：ZIP（正文 + manifest + 引用关系） | 导 50 篇在本地打开，正文、标签、引用齐全 |
 | 2.14 | 回收站：删除进回收站，30 天可恢复 | 删→恢复→内容与版本完整 |
-| 2.15 | 全量回归 + 文档 | 357+ passed、0 failed（MinIO 已修） |
+| 2.15 | 全量回归 + 文档 | 373+ passed、0 failed（MinIO 已修） |
 
 ---
 
@@ -89,7 +85,7 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 3.1 | `0025_variant_group`：`contents` 加 `variant_group_id` / `detached_at` | 同源多版能归组，脱钩后不再联动 |
+| 3.1 | `0026_variant_group`：`contents` 加 `variant_group_id` / `detached_at` | 同源多版能归组，脱钩后不再联动 |
 | 3.2 | 四种形态模板：长文 → 帖子 / 脚本 / 清单 / 摘要 | 各出一版，不改母文 |
 | 3.3 | 事实一致性校验：数字/人名/时间与母文比对 | 抽 20 组，冲突检出率 ≥98% |
 | 3.4 | F7 短路 L1/L2（默认关，按工作区灰度） | 30 个人工用例全部不复用过期结果，才允许开 |
@@ -137,6 +133,8 @@
 | 4.11 | 宿主机 6379 被 `wslrelay` 占用，`test-local` 跑不了全量 | 换机器或停占用者后可用；README 已写明诊断路径 |
 | 4.12 | `approvals` 的 PRODUCTION / PUBLICATION 两阶段与 3 值模型的关系未梳理 | 明确是保留（驱动 productions/publications）还是清掉 |
 | 4.13 | `retrieval/content.py` 与 `service.py` 的 embedding 入口重复 | 收成一个，避免以后又出现「两处各算一次」 |
+| 4.14 | **`content_collections` 没有成员关系表**：集合能建、能命名，但内容挂不进去 | 创作会话的 `COLLECTION` 范围因此返回 409。要么补 `content_collection_items`，要么在界面上把「集合」降级为纯标签 |
+| 4.15 | **`docs/API.md` 停在 39 个端点**（实际 134，缺 assets / knowledge / ask / collections / creative 五组） | 要么按 OpenAPI 重新生成，要么在开头注明「仅覆盖前 9 组」并停止维护全文 |
 
 ---
 

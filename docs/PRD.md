@@ -399,8 +399,8 @@ S2 洞察接资产（本期）
 | ID | 需求 | 优先级 | 业务规则 | 验收 |
 |---|---|---|---|---|
 | F2-01 | 创建创作会话 | P0 | 必填：目标、受众、形式；可选：约束 | Given 缺目标 When 提交 Then 400 并指明字段 |
-| F2-02 | 选择资产范围 | P0 | 四种模式：全部/集合/标签/单篇；单会话 ≤200 篇 | Given 选 3 个标签 When 创建 Then 解析出的资产集合与预览一致；>200 篇时提示缩小范围 |
-| F2-03 | 会话状态机 | P0 | `DRAFT→MINING→GENERATING→IDEAS_READY→SELECTED→DRAFTED→ARCHIVED`，只前向 | Given 状态 GENERATING When 请求回退到 MINING Then 409 + 当前状态 |
+| F2-02 | 选择资产范围 | P0 | 全部/标签/单篇三种可用；集合待成员关系表（现在返回 409 而不是空集）；单会话 ≤200 篇 | Given 选 3 个标签 When 创建 Then 解析出的资产集合与预览一致；>200 篇时提示缩小范围 |
+| F2-03 | 会话状态机 | P0 | `DRAFT→MINING→SIGNALS_READY→GENERATING→IDEAS_READY→SELECTED→DRAFTED→ARCHIVED`，只前向（失败退回上一态） | Given 状态 GENERATING When 请求回退到 MINING Then 409 + 当前状态 |
 | F2-04 | 会话列表与回看 | P0 | 按更新时间倒序，显示创意数与采纳数 | 可打开历史会话并看到当时的创意 |
 
 #### 信号挖掘
@@ -412,7 +412,7 @@ S2 洞察接资产（本期）
 | F2-07 | 挖掘反复表达的立场（POSITION） | P0 | 需 ≥2 篇资产表达同一立场 | 可回溯到两篇原文片段 |
 | F2-08 | 挖掘观点矛盾与变化（TENSION/EVOLUTION） | P1 | 两侧都要有出处；变化需带时间序 | 给出"先这样说、后那样说"的两段原文 |
 | F2-09 | 挖掘受众痛点（AUDIENCE_PAIN） | P1 | 仅当资产含受众信息时产出 | 无受众信息时不产出，不臆造 |
-| F2-10 | 信号证据机检 | P0 | `evidence_quote` 必须是来源版本正文子串 | 伪造片段被丢弃，返回 `discarded_count` |
+| F2-10 | 信号证据机检 | P0 | `evidence_quote` 必须**等于本次范围内某条原子的引文**（原子引文已在提取时对齐正文，信任链传递） | 伪造片段使整条信号被丢弃，返回按原因分类的计数 |
 | F2-11 | 信号去重与置信度 | P0 | 同类型 + 文本相似度 ≥0.9 合并；置信度 ∈[0,1] | 重复信号不重复入库 |
 
 #### 创意生成
@@ -623,14 +623,19 @@ S2 洞察接资产（本期）
 | 状态 | 含义 | 允许操作 | 可迁移到 |
 |---|---|---|---|
 | `DRAFT` | 已创建，未开始 | 编辑参数、删除 | `MINING` |
-| `MINING` | 挖掘信号中 | 取消 | `GENERATING`（成功）/ `DRAFT`（失败或取消） |
-| `GENERATING` | 生成创意中 | 取消 | `IDEAS_READY`（成功）/ `MINING`（失败） |
+| `MINING` | 挖掘信号中 | 取消 | `SIGNALS_READY`（成功）/ `DRAFT`（失败或取消） |
+| `SIGNALS_READY` | 信号已出，创意未生成 | 查看信号、重挖（force） | `GENERATING` / `ARCHIVED` |
+| `GENERATING` | 生成创意中 | 取消 | `IDEAS_READY`（成功）/ `SIGNALS_READY`（失败） |
 | `IDEAS_READY` | 创意已出 | 采纳、拒绝、重新生成 | `SELECTED` / `GENERATING` |
 | `SELECTED` | 已采纳 ≥1 个 | 生成简报 | `DRAFTED` |
 | `DRAFTED` | 已出初稿 | 派生变体、归档 | `ARCHIVED` |
 | `ARCHIVED` | 归档 | 查看 | — |
 
 规则：只允许前向迁移，`ARCHIVED` 可从任意非终态进入；非法迁移返回 409。
+唯一的向后是**任务失败**：`MINING → DRAFT`、`GENERATING → SIGNALS_READY`。
+没有这条，一次失败会让会话永远停在「正在挖」—— 一个没有进度的进度条比报错更让人困惑。
+`SIGNALS_READY` 是落地时补的：挖掘与出题是两次异步任务（p95 <60s 与 <90s），
+原状态机缺一个「信号能看了、创意还没有」的停留点。
 
 ### 9.3 状态机：创意
 
@@ -749,6 +754,28 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 全部丢弃时任务 `SUCCEEDED` 但 `count=0`、`discarded=n`：失败会让队列一直重试
 （重试变不出真引文），谎报成功又不计数则会让「模型开始胡说」完全不可见。
 
+### 9.8 信号挖掘（已落地 · `mine_signals`）
+
+一次结构化调用，读的是原子、不是正文。产物是 `creative_signals`，每条带
+`evidences`（哪篇、哪一版、哪句原文）。
+
+| 决定 | 为什么 |
+|---|---|
+| 引文必须**等于**某条原子引文，不是「是正文子串」 | 信任链要能一步步点回去：信号 → 原子 → 正文。允许子串会让信号指向一段没被抽成原子的文字，界面上没有落点 |
+| 一条信号里只要有一句引文对不上，整条丢弃 | 混着真引文和编的句子比全编更难发现，因为它看起来是真的 |
+| 门槛按类型判：THEME / POSITION / TENSION / EVOLUTION 需 ≥2 篇出处 | 一个出处的「主题」只是那篇文章里的一句话；「两篇说了不同的话」才是主题 |
+| 同类型 + 文本相似度 ≥0.9 合并**出处** | 模型常把同一件事拆成三条说。合并而不是丢弃，因为第二个出处是证据 |
+| 置信度 = f(不同出处数)，不让模型自评 | 模型自述的置信度没有校准、不可复现；「两个出处比一个更值得看」是唯一能被人工流程检验的部分 |
+| 重挖 = 先删该会话全部信号再插 | 信号没有稳定业务主键（两次措辞不会逐字相同），只能整体替换；否则每重挖一次列表就长一倍 |
+| 失败退回 `DRAFT` | 只在状态仍是 `MINING` 时生效：写库成功之后失败不能退，否则「有信号但状态是草稿」自相矛盾 |
+
+**出题权重**（H1 结论，W4 必须遵守）：`TENSION > GAP > THEME`。THEME 只有在
+落到「哪两篇在同一主题上说了不同的话」时才允许成题，否则一律退化成标题复述。
+这一条已写进 `docs/TODO.md` 2.6a 当验收标准。
+
+**还没做的**：`creative_ideas` / `creative_briefs` / `creative_feedback`（W4）。
+没有它们，信号只能看，不能选、不能变成稿子。
+
 
 ---
 
@@ -790,20 +817,33 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 id, workspace_id, created_by,
 goal, audience, format, constraints jsonb,
 source_scope jsonb,        -- {mode: ALL|COLLECTION|TAG|ASSET, ids: []}
-status, active_idea_id,
+resolved_asset_ids jsonb,  -- 创建时冻结：挖掘只认这份清单
+status,                    -- DRAFT|MINING|SIGNALS_READY|GENERATING|IDEAS_READY|SELECTED|DRAFTED|ARCHIVED
 created_at, updated_at
 ```
 
-索引：`(workspace_id, status, updated_at DESC)`
+索引：`(workspace_id, updated_at DESC)`、`(workspace_id, status, updated_at DESC)`
+
+`active_idea_id` 延到 W4：创意表还不存在，先建外键只会留一个洞。
+`resolved_asset_ids` 是落地时加的 —— 只在创建时解析一次、挖掘时重新解析，
+中间新建一篇文章就会让「预览的 12 篇」和「实际读的 13 篇」分叉，且不报错。
 
 #### `creative_signals`
 
 ```text
-id, workspace_id, session_id, asset_id, asset_version,
-signal_type, text, evidence_quote, confidence, created_at
+id, workspace_id, session_id,
+signal_type, text,
+evidences jsonb,           -- [{asset_id, asset_version, quote}]，至少一条
+confidence, created_at
 ```
 
 `signal_type`：`THEME` / `POSITION` / `TENSION` / `GAP` / `EVOLUTION` / `AUDIENCE_PAIN` / `QUESTION`
+
+索引：`(session_id, signal_type)`、GIN `evidences jsonb_path_ops`。
+
+**`evidences` 是数组而不是单列 `asset_id`**：THEME 的定义就是「出现在 ≥2 篇」，
+矛盾要两边都有出处。单列装不下第二个出处，合并两条相似信号时还会丢掉一个 ——
+而「哪两篇在同一件事上说了不同的话」正是 H1 里唯一不退化成本文复述的出题方式。
 
 索引：`(session_id, signal_type)`、`(workspace_id, asset_id)`
 
@@ -870,12 +910,26 @@ created_at
 | `query_records` | 新建（含 RLS、3 个 B-tree + 1 个 GIN trigram） | `0023_query_records` |
 | `knowledge_items` | `asset_id` 改可空；新增 `source_asset_id` / `source_version_number` / `extraction_run_id` / `evidence_quote`；两条 CHECK：来源二选一、有来源必须有版本号 | `0024_atoms_source_asset`（已完成） |
 | `knowledge_chunks` | `asset_id` 改可空（内容原子的切片挂不上知识资产）；检索 SQL 改 `LEFT JOIN`，标题回退到内容标题 | 同上 |
-| `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | `0025_variant_group` |
-| `prompt_templates` / `skills` / `skill_runs` | 新建 | `0026_skill_registry` |
-| `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | `0027_trace_query_link`（S3） |
+| `creative_sessions` / `creative_signals` | 新建（含 RLS、2 + 2 索引、状态机与信号类型 CHECK） | `0025_creative_session`（已完成） |
+| `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | `0026_variant_group` |
+| `prompt_templates` / `skills` / `skill_runs` | 新建 | `0027_skill_registry` |
+| `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | `0028_trace_query_link`（S3） |
+| `creative_ideas` / `creative_briefs` / `creative_feedback` | 新建 | `0026`… 之前插入，编号在 W4 落地时确定 |
 
 **编号说明**：`0022` 已被状态收敛占用（2026-12-03 落地，`down_revision = 0021_taxonomy_collections`）。
-`query_records` 顺延为 `0023`，其余依次后移。这些迁移尚未生成代码，编号调整不产生额外成本。
+`query_records` 顺延为 `0023`，`atoms` 为 `0024`，`creative` 为 `0025`，其余依次后移。
+这些迁移尚未生成代码，编号调整不产生额外成本。
+
+**`0025` 落地时与本文档原稿的偏差**（都是「不这样写就会静默出错」的）：
+
+1. **`SIGNALS_READY`**：原状态机把挖掘与出题当成一次任务，实际是两次。
+2. **`evidences` 数组**：见 §10.2。
+3. **`resolved_asset_ids`**：见 §10.2。
+
+另有一处**当前不可用**而不是做错：`COLLECTION` 范围。库里有 `content_collections`，
+但没有任何成员关系表把内容挂进集合，选它只能得到空集。接口显式返回
+`409 SCOPE_MODE_UNAVAILABLE`，不返回空列表 —— 空列表看起来像「这个集合里没内容」，
+用户会去集合里找，找不到问题在哪。
 
 **`0024` 落地时比设计多了两处，都是「不加上就假成功」的：**
 
@@ -899,14 +953,14 @@ created_at
 |---|---|---|
 | 资产模型 | 已落地（`asset_type`/`asset_kind`/`parent_asset_id`） | 缺 `variant_group_id` |
 | 检索 | 单条 SQL 混合检索已完成 | 无 |
-| 会话 | `conversations.kind ∈ {DRAFT, REVISE, ASK}` | 无 `creative_*` 五表 |
+| 会话 | `creative_sessions` / `creative_signals` 已落地（`0025`），`conversations.kind` 仍 3 值不变 | 缺 `creative_ideas` / `creative_briefs` / `creative_feedback`（W4） |
 | 原子 | 来源二选一 + 引文 + 版本号（`0024`）；提取与幂等（`extract_atoms`） | 无切块与向量，暂不参与 ASK |
-| 状态 | 7 值 | 需收敛为 3 值（三处改） |
+| 状态 | `contents.status` 已收敛为 `DRAFT`/`READY`/`ARCHIVED`（`0022`） | 无 |
 | Skill 注册表 | 无 | 需新建三表 |
 | 导出 | 无 | 需新建 |
 | 热点 | `external_events` 表存在，仅调研用 | 需接采集与评分 |
-| 查询记录 | `retrieval_traces` 存在，但 `task_id` NOT NULL（`src/xing/models/trace.py:43`），全仓仅 `src/xing/agents/expander.py:701` 一处写入 | ASK 与 `GET /knowledge/search` **零留痕**；需新建 `query_records` |
-| 请求内重复 | 一次 ASK 对同一 query 调两次 `embed_query`（`src/xing/services/ask_service.py:184-190`） | 已有 `search_by_vector` 可传向量，零 schema 改动即可消除 |
+| 查询记录 | `query_records`（`0023`）已在 ASK、`GET /knowledge/search`、保存为资产三处埋点，**只写不读** | 缺复用（S3 的 L1/L2/L3），当前按设计刻意不做 |
+| 请求内重复 | 一次 ASK 只 embedding 一次（P-1） | 无 |
 | 查询复用 | 无 | 需意图归一化 + 快照校验 + 工作区开关 |
 
 ### 10.5 埋点事件

@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from xing.agents.provider import StubProvider
 from xing.core.config import settings
 
 API = "/api/v1"
@@ -141,3 +142,51 @@ async def test_ask_asset_scope(client: AsyncClient, workspace: dict) -> None:
     assert citations
     assert all(item["source_type"] == "CONTENT" for item in citations)
     assert all(item["source_id"] == asset_id for item in citations)
+
+
+async def test_ask_workspace_embeds_once(
+    client: AsyncClient, workspace: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """workspace 范围一次提问只应向量化一次。
+
+    两路检索（知识库 / 内容资产）各自内部调一次 ``embed_query`` 时，同一句话
+    会被算两遍 —— 两次结果逐位相同，纯属浪费。计数器挂在 ``StubProvider.embed``
+    这个唯一汇聚点上：``retrieval/content.py`` 用的是
+    ``from .service import embed_query`` 的模块级绑定，只 patch
+    ``service.embed_query`` 会漏掉它，改前也数不到 2 次。
+    """
+    workspace_id = workspace["id"]
+    # 导入本身会分块并向量化，先做完再装计数器，避免污染。
+    await _import_asset(client, workspace_id)
+
+    batches: list[list[str]] = []
+    original_embed = StubProvider.embed
+
+    async def counting_embed(
+        self, *, model: str, texts: list[str], dimensions: int
+    ) -> object:
+        batches.append(list(texts))
+        return await original_embed(self, model=model, texts=texts, dimensions=dimensions)
+
+    monkeypatch.setattr(StubProvider, "embed", counting_embed)
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/ask/conversations",
+        json={"scope_type": "WORKSPACE"},
+    )
+    assert created.status_code == 201, created.text
+    conversation_id = created.json()["id"]
+
+    question = "内容资产的核心是什么？"
+    sent = await client.post(
+        f"{API}/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages",
+        json={"content": question},
+    )
+    assert sent.status_code == 200, sent.text
+
+    embedded = [item for batch in batches for item in batch]
+    assert embedded == [question], (
+        f"workspace 范围一次提问应只向量化一次，实际 {len(embedded)} 次：{embedded}"
+    )
+    # 防止「没有检索所以没有 embedding」的假通过。
+    assert sent.json()["assistant_message"]["metadata"]["citations"]

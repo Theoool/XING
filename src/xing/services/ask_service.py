@@ -182,11 +182,14 @@ async def _retrieve(
         for rank, content_hit in enumerate(content_hits):
             merged.append((1.0 / (60 + rank + 1), "CONTENT", content_hit))
     else:
-        knowledge_hits = await retrieval.search(
-            session, workspace_id=workspace_id, query=query, k=k * 2
+        # 两路检索共用同一个向量：一次提问只向量化一次。embed_query 的结果与
+        # 「查哪张表」无关，分两次调用算出的数组逐位相同，纯属重复计算。
+        vector = await retrieval.embed_query(query)
+        knowledge_hits = await retrieval.search_by_vector(
+            session, workspace_id=workspace_id, query=query, vector=vector, k=k * 2
         )
-        content_hits = await content_retrieval.search_content(
-            session, workspace_id=workspace_id, query=query, k=k * 2
+        content_hits = await content_retrieval.search_content_by_vector(
+            session, workspace_id=workspace_id, query=query, vector=vector, k=k * 2
         )
         for rank, knowledge_hit in enumerate(knowledge_hits):
             merged.append((1.0 / (60 + rank + 1), "KNOWLEDGE", knowledge_hit))

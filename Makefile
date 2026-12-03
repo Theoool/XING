@@ -3,8 +3,8 @@ COMPOSE := docker compose
 .DEFAULT_GOAL := help
 
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
-        migrate approle dbsmoke rlscheck ormcheck revision downgrade test lint fmt typecheck \
-        tools health reset web web-install web-build
+        migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
+        lint fmt typecheck tools health reset web web-install web-build
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -72,8 +72,13 @@ revision: ## 生成迁移，用法：make revision m="add topics table"
 downgrade: ## 回滚一个版本
 	$(COMPOSE) exec api alembic downgrade -1
 
-test: ## 运行测试
+test: ## 运行测试（容器内，推荐）
 	$(COMPOSE) exec api pytest -q
+
+# 宿主机直跑：db/redis 仍用容器。实现放在 dev.sh（它负责挑 venv 的 python 并
+# 覆盖那三个连接串），这里只转发，避免两处逻辑漂移。
+test-local: ## 在宿主机跑测试（需先 make up）
+	./dev.sh test-local
 
 lint: ## 静态检查
 	$(COMPOSE) exec api ruff check src tests

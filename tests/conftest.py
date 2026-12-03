@@ -12,6 +12,15 @@ os.environ["LLM_PROVIDER"] = "stub"
 os.environ["LLM_MODEL"] = "stub-1"
 os.environ["SEARCH_PROVIDER"] = "stub"
 
+# 预签名 URL 的 host 必须是「跑测试的这个进程能连上的那个」。
+#
+# compose 给容器注入的是 ``S3_ENDPOINT=minio:9000`` + ``S3_PUBLIC_ENDPOINT=
+# localhost:9000``（对外地址给浏览器用）。而测试是在 api 容器里执行的，
+# ``localhost:9000`` 指向容器自己 —— 于是 14 个存储用例全部 ConnectError。
+# 置空后回退成 ``s3_endpoint``：容器内是 minio:9000，宿主机直跑是
+# localhost:9000，两边都自洽，而且签名用的 host 与请求的 host 是同一个。
+os.environ["S3_PUBLIC_ENDPOINT"] = ""
+
 # 跑测试时不要留着 `docker compose up` 起的那台 worker。
 #
 # 测试自己是消费者（claim_and_run），而队列是全租户共享的。常驻 worker 在线时

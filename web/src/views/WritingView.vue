@@ -447,6 +447,10 @@ onMounted(load)
                 >
                   {{ STATUS_LABEL[row.status] ?? row.status }}
                 </span>
+                <template v-if="row.pending_approval">
+                  <span>·</span>
+                  <span class="text-warn">待审</span>
+                </template>
                 <span>·</span>
                 <span>{{ relativeTime(row.updated_at) }}</span>
               </span>

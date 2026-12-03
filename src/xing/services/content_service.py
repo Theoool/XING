@@ -9,8 +9,8 @@
 会话是 ``expire_on_commit=False``，commit 不会让对象失效，
 不强制刷新的话你读到的还是审批前的 status，接口会返回过期的值。
 
-``add_version`` 是唯一例外：它主动把 APPROVED 退回 REVIEW，因为审批是针对
-某一版做的，换了版本原审批就失效了。
+``add_version`` 是唯一例外：它主动把 READY 退回 DRAFT，因为审批是针对
+某一版做的，换了版本原审批就失效了（0022 之后状态只剩 3 个值，见那条迁移）。
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _to_out(content: Content) -> ContentOut:
     return ContentOut.model_validate(content)
 
 
-def _to_summary(content: Content) -> ContentOut:
+def _to_summary(content: Content, *, pending: bool = False) -> ContentOut:
     """列表用：不带正文。
 
     ``current_version`` 显式给 None，而不是靠 loader option 把关系属性变成 None。
@@ -69,6 +69,7 @@ def _to_summary(content: Content) -> ContentOut:
         lock_version=content.lock_version,
         created_at=content.created_at,
         updated_at=content.updated_at,
+        pending_approval=pending,
         current_version=None,
     )
 
@@ -123,7 +124,23 @@ async def get_content(session: AsyncSession, *, workspace_id: UUID, content_id: 
 
     if content is None:
         raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
-    return _with_derived_segments(_to_out(content))
+
+    # 详情也要给这个布尔：只给列表的话，同一份内容在列表里显示「待审」、
+    # 点进去却没有，用户会以为自己看错了。
+    pending = await session.scalar(
+        select(func.count())
+        .select_from(Approval)
+        .where(
+            Approval.workspace_id == workspace_id,
+            Approval.content_id == content_id,
+            Approval.stage == ApprovalStage.CONTENT,
+            Approval.status == ApprovalStatus.PENDING,
+        )
+    )
+    out = _to_out(content)
+    if pending:
+        out = out.model_copy(update={"pending_approval": True})
+    return _with_derived_segments(out)
 
 
 def _with_derived_segments(out: ContentOut) -> ContentOut:
@@ -264,7 +281,30 @@ async def list_contents(
         stmt = stmt.where(Content.topic_id == topic_id)
 
     contents = (await session.execute(stmt)).scalars().all()
-    return [_to_summary(content) for content in contents]
+
+    # 「谁在等我审」是列表页最该出现的信息，但它不属于 ``status``。
+    # 一次批量查（而不是逐条 EXISTS）是为了列表页只多一次往返：
+    # N 条内容的多一次查询，与 1 条内容的多一次查询，代价完全不同。
+    pending_ids: set[UUID] = set()
+    if contents:
+        pending_ids = set(
+            (
+                await session.execute(
+                    select(Approval.content_id).where(
+                        Approval.workspace_id == workspace_id,
+                        Approval.content_id.in_([content.id for content in contents]),
+                        Approval.stage == ApprovalStage.CONTENT,
+                        Approval.status == ApprovalStatus.PENDING,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    return [
+        _to_summary(content, pending=content.id in pending_ids) for content in contents
+    ]
 
 
 async def add_version(

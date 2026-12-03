@@ -196,6 +196,8 @@ export interface Content {
   lock_version: number
   created_at: string
   updated_at: string
+  /** 有一条 CONTENT 阶段的 PENDING 审批在等人处理。不是状态值，是旁注。 */
+  pending_approval?: boolean
   current_version: ContentVersion | null
 }
 

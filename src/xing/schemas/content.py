@@ -69,6 +69,12 @@ class ContentOut(BaseModel):
     lock_version: int
     created_at: datetime
     updated_at: datetime
+    #: 有没有一条 `stage=CONTENT`、`status=PENDING` 的审批在等人处理。
+    #:
+    #: 它不是一个状态值，而是「别处有件事等你」的提示。放进 ``status`` 会让
+    #: 同一件事有两个字段记（这正是 0022 收敛掉的问题），所以用布尔旁注：
+    #: 列表里能一眼认出来，状态机本身不变。
+    pending_approval: bool = False
     current_version: ContentVersionOut | None = None
 
 

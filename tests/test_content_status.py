@@ -201,3 +201,50 @@ async def test_manual_ready_path_does_not_need_approval(
         assert approval_count == 0
     finally:
         await admin.dispose()
+
+
+async def test_pending_approval_is_visible_in_list(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """「有件事在等我」要能一眼看出来。
+
+    它**不是**状态值：``status`` 仍是 DRAFT，待审是 approvals 里的一条记录。
+    同一件事不在两处记，正是 0022 收敛要解决的问题；所以这里只加一个布尔旁注，
+    状态机不动。
+
+    注意：目前没有「提交审批」的写入路径（``_decide`` 只写 APPROVED/REJECTED），
+    所以这条 PENDING 只能直接插库构造。这也意味着真实环境里这个提示暂时不会
+    出现 —— 它先就位，等提交审批接上以后自动生效。
+    """
+    content = await _create_content(client, workspace["id"])
+
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    try:
+        async with admin.begin() as conn:
+            await conn.execute(
+                text(
+                    "insert into approvals (workspace_id, content_id, stage, status) "
+                    "values (:ws, :content, 'CONTENT', 'PENDING')"
+                ),
+                {"ws": workspace["id"], "content": content["id"]},
+            )
+    finally:
+        await admin.dispose()
+
+    listed = await client.get(f"{API}/workspaces/{workspace['id']}/contents")
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json() if item["id"] == content["id"])
+    assert row["status"] == "DRAFT", "待审不该改写主状态"
+    assert row["pending_approval"] is True
+
+    detail = await client.get(f"{API}/workspaces/{workspace['id']}/contents/{content['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["pending_approval"] is True
+
+    # 处理完之后提示消失，状态由触发器推到 READY
+    approved = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content['id']}/approve",
+        json={"comment": "可以发"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["pending_approval"] is False

@@ -228,7 +228,12 @@ async def _retrieve(
             # ContentHit 只有两个布尔位，形状对齐 SearchHit 的三值枚举
             hit_path = "BOTH" if (hit.in_vec and hit.in_fts) else ("VEC" if hit.in_vec else "FTS")
         else:
-            source_id = hit.asset_id
+            # 内容原子没有知识资产：引用指向来源内容本身。库里 CHECK 保证
+            # 两个来源至少有一个非空，这里仍然显式兜一下 —— AskCitation 的
+            # source_id 是必填 uuid，漏过去就是一个 500 而不是一条坏引用。
+            source_id = hit.asset_id or hit.source_asset_id
+            if source_id is None:
+                raise ApiError(500, "ATOM_SOURCE_MISSING", "知识条目既没有知识资产也没有来源内容")
             title = hit.item_title or hit.filename or "知识库"
             hit_path = hit.hit_path
 

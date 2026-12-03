@@ -67,10 +67,16 @@ class ItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    asset_id: UUID
+    #: 原子有两个来源：导入的知识资产（``asset_id``）或自己写的内容
+    #: （``source_asset_id``）。数据库保证至少一个非空，所以这里两个都可空。
+    asset_id: UUID | None
+    source_asset_id: UUID | None
+    source_version_number: int | None
     kind: ItemKind
     title: str | None
     body: str
+    #: 原文里的那一句。导入资料的条目 body 即原文，这里为 None。
+    evidence_quote: str | None
     confidence: float
     confirmed_by_user: bool
     visibility: Visibility
@@ -84,7 +90,8 @@ class ItemBrief(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    asset_id: UUID
+    asset_id: UUID | None
+    source_asset_id: UUID | None
     kind: ItemKind
     title: str | None
     excerpt: str
@@ -138,7 +145,11 @@ class SearchHit(BaseModel):
     item_id: UUID
     item_kind: ItemKind
     item_title: str | None
-    asset_id: UUID
+    #: 内容原子没有知识资产：``asset_id`` 为 None，来源在 ``source_asset_id``。
+    asset_id: UUID | None
+    source_asset_id: UUID | None
+    #: 显示名。来自资料的取文件名，来自内容的取内容标题；两者都缺时为空串，
+    #: 让「没有名字」表现为空串而不是 null —— 前端不必处理第三种情况。
     filename: str
 
 

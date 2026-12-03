@@ -23,6 +23,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Computed,
     Date,
     DateTime,
@@ -112,10 +113,35 @@ class KnowledgeItem(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE", name="knowledge_items_workspace_id_fkey"),
         nullable=False,
     )
-    asset_id: Mapped[UUID] = mapped_column(
+    #: 原子有两个可能的来源，二选一（CHECK 保证不能同时为空/同时有值）：
+    #: ``asset_id`` 是导入的资料，``source_asset_id`` 是自己写的内容。
+    asset_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("knowledge_assets.id", ondelete="CASCADE", name="knowledge_items_asset_id_fkey"),
-        nullable=False,
+        nullable=True,
+    )
+    #: 从 ``contents`` 抽出的原子指向这里。
+    source_asset_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("contents.id", ondelete="CASCADE", name="knowledge_items_source_asset_id_fkey"),
+        comment="Atom extracted from a content the user wrote. Exclusive with asset_id.",
+    )
+    #: 钉住不可变版本：不记版本号，改一次稿，引文就再也机检不了。
+    source_version_number: Mapped[int | None] = mapped_column(
+        Integer,
+        comment=(
+            "Immutable content_versions.version_number this atom quotes. Required with "
+            "source_asset_id."
+        ),
+    )
+    extraction_run_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        comment="Groups atoms from one extraction run. Plain uuid until skill_runs exists.",
+    )
+    #: 原文里的那一句。导入资料的条目 body 即原文，这一列为 NULL。
+    evidence_quote: Mapped[str | None] = mapped_column(
+        Text,
+        comment="Verbatim span from the source. NULL when body is already the source text.",
     )
     #: EXPERIENCE / KNOWLEDGE / OPINION / CASE / PRODUCT / BRAND。
     kind: Mapped[str] = mapped_column(
@@ -149,8 +175,19 @@ class KnowledgeItem(Base):
     )
 
     __table_args__ = (
+        # 恰好一个来源。两个都有值时，检索取的显示名（知识资产）和版本号
+        # （内容版本）会指向不同的东西 —— 来源必须唯一。
+        CheckConstraint(
+            "(asset_id IS NULL) <> (source_asset_id IS NULL)",
+            name="knowledge_items_source_check",
+        ),
+        CheckConstraint(
+            "source_asset_id IS NULL OR source_version_number IS NOT NULL",
+            name="knowledge_items_source_version_check",
+        ),
         Index("idx_knowledge_items_workspace_kind", "workspace_id", "kind"),
         Index("idx_knowledge_items_asset", "asset_id"),
+        Index("idx_knowledge_items_source_asset", "source_asset_id"),
         {
             "comment": (
                 "What was read out of an asset: one experience, opinion, case... "
@@ -174,12 +211,18 @@ class KnowledgeChunk(Base):
         ForeignKey("knowledge_items.id", ondelete="CASCADE", name="knowledge_chunks_item_id_fkey"),
         nullable=False,
     )
-    asset_id: Mapped[UUID] = mapped_column(
+    #: 内容原子的切片挂不上 ``knowledge_assets``，所以这一列必须可空：
+    #: 否则原子只能「写进库但永远检索不到」（检索里是 INNER JOIN）。
+    asset_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey(
             "knowledge_assets.id", ondelete="CASCADE", name="knowledge_chunks_asset_id_fkey"
         ),
-        nullable=False,
+        nullable=True,
+        comment=(
+            "NULL for chunks of atoms extracted from contents; the owning item carries "
+            "source_asset_id instead."
+        ),
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)

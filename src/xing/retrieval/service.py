@@ -109,11 +109,16 @@ _SQL = text(
     )
     SELECT m.id AS chunk_id, m.score, m.in_vec, m.in_fts,
            c.content, c.seq, c.item_id, c.asset_id, c.token_count,
-           i.kind AS item_kind, i.title AS item_title, a.filename
+           i.kind AS item_kind, i.title AS item_title, i.source_asset_id,
+           COALESCE(a.filename, ct.title, '') AS filename
       FROM merged m
       JOIN knowledge_chunks c ON c.id = m.id
       JOIN knowledge_items i ON i.id = c.item_id
-      JOIN knowledge_assets a ON a.id = c.asset_id
+      -- LEFT JOIN：从自己写的内容里抽出的原子没有知识资产。
+      -- 用 INNER JOIN 的话它们会被**静默丢掉** —— 检索看起来一切正常，
+      -- 只是永远搜不到，这是最难报错的一类失败。
+      LEFT JOIN knowledge_assets a ON a.id = c.asset_id
+      LEFT JOIN contents ct ON ct.id = i.source_asset_id
      WHERE m.score >= :min_score
      ORDER BY m.score DESC, m.id
      LIMIT :k
@@ -230,6 +235,7 @@ async def search_by_vector(
             item_kind=row.item_kind,
             item_title=row.item_title,
             asset_id=row.asset_id,
+            source_asset_id=row.source_asset_id,
             filename=row.filename,
         )
         for row in rows

@@ -684,7 +684,10 @@ export type KnowledgeItemKind =
 /** 列表条目只有开头：一份十万字的文档不该出现在列表响应里。 */
 export interface KnowledgeItemBrief {
   id: string
-  asset_id: string
+  /** 导入资料来的条目有值；自己写的内容里抽出的原子为 null。 */
+  asset_id: string | null
+  /** 内容原子的来源内容 id（与 asset_id 二选一）。 */
+  source_asset_id: string | null
   kind: KnowledgeItemKind
   title: string | null
   excerpt: string

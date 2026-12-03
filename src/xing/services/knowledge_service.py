@@ -375,6 +375,7 @@ async def list_items(
         ItemBrief(
             id=row.id,
             asset_id=row.asset_id,
+            source_asset_id=row.source_asset_id,
             kind=row.kind,  # type: ignore[arg-type]
             title=row.title,
             excerpt=_excerpt(row.body),

@@ -116,7 +116,11 @@ async def get_content(session: AsyncSession, *, workspace_id: UUID, content_id: 
     content = (
         await session.execute(
             select(Content)
-            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
@@ -195,7 +199,11 @@ async def revise_content(
     """
     content = (
         await session.execute(
-            select(Content).where(Content.id == content_id, Content.workspace_id == workspace_id)
+            select(Content).where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
         )
     ).scalar_one_or_none()
     if content is None:
@@ -250,7 +258,10 @@ async def list_contents(
         # lazyload 把默认的 joined eager load 降级，避免把 content_versions 拖进来；
         # 下面用 _to_summary 显式构造，不碰关系属性，所以不会触发懒加载。
         .options(lazyload(Content.current_version))
-        .where(Content.workspace_id == workspace_id)
+        .where(
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
         .order_by(Content.updated_at.desc())
         .limit(limit)
     )
@@ -312,7 +323,11 @@ async def add_version(
             select(Content)
             # 同 strategy：FOR UPDATE 不能作用在 LEFT JOIN 的可空侧
             .options(lazyload(Content.current_version))
-            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -361,7 +376,11 @@ async def _lock_content(session: AsyncSession, workspace_id: UUID, content_id: U
         await session.execute(
             select(Content)
             .options(lazyload(Content.current_version))
-            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
             .with_for_update()
         )
     ).scalar_one_or_none()

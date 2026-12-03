@@ -347,6 +347,7 @@ async def _load_atoms(
                     KnowledgeItem.workspace_id == workspace_id,
                     KnowledgeItem.source_asset_id.in_(asset_ids),
                     KnowledgeItem.evidence_quote.is_not(None),
+                    Content.deleted_at.is_(None),
                 )
                 .order_by(Content.updated_at.desc(), KnowledgeItem.created_at)
             )

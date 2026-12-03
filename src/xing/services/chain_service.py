@@ -266,7 +266,11 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
     content_id = (
         await session.execute(
             select(Content.id)
-            .where(Content.workspace_id == workspace_id, Content.topic_id == topic_id)
+            .where(
+                Content.workspace_id == workspace_id,
+                Content.topic_id == topic_id,
+                Content.deleted_at.is_(None),
+            )
             .order_by(Content.updated_at.desc())
             .limit(1)
         )

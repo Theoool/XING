@@ -82,6 +82,7 @@ async def _assert_parent(session: AsyncSession, workspace_id: UUID, parent_id: U
             select(Content.id).where(
                 Content.id == parent_id,
                 Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -168,7 +169,11 @@ async def get_asset(session: AsyncSession, *, workspace_id: UUID, content_id: UU
     content = (
         await session.execute(
             select(Content)
-            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
@@ -188,7 +193,10 @@ async def list_assets(
     q: str | None = None,
     limit: int = 50,
 ) -> list[AssetOut]:
-    stmt = select(Content).where(Content.workspace_id == workspace_id)
+    stmt = select(Content).where(
+        Content.workspace_id == workspace_id,
+        Content.deleted_at.is_(None),
+    )
     if asset_type:
         stmt = stmt.where(Content.asset_type == asset_type)
     if asset_kind:
@@ -219,7 +227,11 @@ async def _lock_asset(
         await session.execute(
             select(Content)
             .options(lazyload(Content.current_version))
-            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -400,6 +412,7 @@ async def list_variants(
                 .where(
                     Content.workspace_id == workspace_id,
                     Content.parent_asset_id == content_id,
+                    Content.deleted_at.is_(None),
                 )
                 .order_by(Content.updated_at.desc())
             )

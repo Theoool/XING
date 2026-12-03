@@ -6,6 +6,7 @@
     运维 × 1   每 5 秒把退避到期的 RETRYING 转成 READY；
                每 30 秒回收租约过期的 RUNNING；
                每 120 秒对账僵尸 run（任务已终态或超时，却还停在 RUNNING）
+               每小时清理超过 30 天的回收站资产
     心跳 × 1   每 5 秒往 Redis 写一次心跳
 
 为什么拆成 N 个消费协程：一个 LLM 应用 90% 的时间在等网络（一次 expand 30~40 秒）。
@@ -38,6 +39,7 @@ from xing.cache import heartbeat
 from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
+from xing.services import trash_service
 from xing.worker import queue, reaper, runner
 from xing.worker.db import WorkerSession, dispose
 from xing.worker.handlers import registered_types
@@ -48,6 +50,7 @@ POLL_INTERVAL = 1.0
 PROMOTE_INTERVAL = 5.0
 RECLAIM_INTERVAL = 30.0
 REAP_INTERVAL = 120.0
+TRASH_PURGE_INTERVAL = 3600.0
 MAINTENANCE_TICK = 1.0
 
 
@@ -71,6 +74,7 @@ async def _maintenance(stop: asyncio.Event) -> None:
     last_promote = 0.0
     last_reclaim = 0.0
     last_reap = 0.0
+    last_trash_purge = 0.0
 
     while not stop.is_set():
         now = time.monotonic()
@@ -96,6 +100,13 @@ async def _maintenance(stop: asyncio.Event) -> None:
             if reaped:
                 # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
                 log.warning("worker.reaped_orphan_runs", count=reaped)
+
+        if now - last_trash_purge >= TRASH_PURGE_INTERVAL:
+            last_trash_purge = now
+            async with WorkerSession() as session:
+                purged = await trash_service.purge_expired(session)
+            if purged:
+                log.info("worker.trash_purged", count=purged)
 
         await asyncio.sleep(MAINTENANCE_TICK)
 

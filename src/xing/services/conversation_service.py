@@ -105,7 +105,9 @@ async def create(
     if payload.content_id is not None:
         exists = await session.scalar(
             select(Content.id).where(
-                Content.id == payload.content_id, Content.workspace_id == workspace_id
+                Content.id == payload.content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
             )
         )
         if exists is None:
@@ -436,6 +438,7 @@ async def _current_body(
                 Content.id == content_id,
                 Content.workspace_id == workspace_id,
                 ContentVersion.version_number == Content.current_version_number,
+                Content.deleted_at.is_(None),
             )
         )
     ).first()

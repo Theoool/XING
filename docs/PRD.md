@@ -487,6 +487,10 @@ S2 洞察接资产（本期）
 | F6-09 | 数据完整性自检 | P1 | 每周校验资产-版本-分块一致性 | 不一致项告警并可修复 |
 | F6-10 | 备份与恢复演练 | P2 | 每季度一次恢复演练并留记录 | 演练报告可查 |
 
+**W6 落地说明**：单篇导出与整库导出同步执行，单次上限 200 篇；F6-06 的「超过 20 篇走异步」仍是 P1。回收站通过 `contents.deleted_at` 表达，不折进
+`status`，恢复后保留删除前的 DRAFT/READY/ARCHIVED；worker 维护循环每小时
+物理清理超过 30 天的记录，打开回收站时也会兜底清理一次。
+
 ### 7.7 F7 查询资产化（S2 埋点 / S3 短路）
 
 **为什么单独成一个模块**：用户要的不是"更聪明的记忆"，而是"问过的路记得住"。这一模块不产生新的内容，只把"查询"本身变成可复用的数据。它属于资产引擎的元数据层，但横跨检索、问答、写作三个入口，所以独立编号。
@@ -921,9 +925,13 @@ created_at
 | `knowledge_items` | `asset_id` 改可空；新增 `source_asset_id` / `source_version_number` / `extraction_run_id` / `evidence_quote`；两条 CHECK：来源二选一、有来源必须有版本号 | `0024_atoms_source_asset`（已完成） |
 | `knowledge_chunks` | `asset_id` 改可空（内容原子的切片挂不上知识资产）；检索 SQL 改 `LEFT JOIN`，标题回退到内容标题 | 同上 |
 | `creative_sessions` / `creative_signals` | 新建（含 RLS、2 + 2 索引、状态机与信号类型 CHECK） | `0025_creative_session`（已完成） |
-| `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | `0026_variant_group` |
-| `prompt_templates` / `skills` / `skill_runs` | 新建 | `0027_skill_registry` |
-| `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | `0028_trace_query_link`（S3） |
+| `creative_ideas` | 新建（7 类型 + 13 字段 + 四分数 + 状态机） | `0026_creative_ideas`（已完成） |
+| `creative_briefs` / `creative_feedback` | 新建（1:1 创意简报、追加式评价） | `0027_creative_briefs_feedback`（已完成） |
+| `creative_briefs` | 新增 `conversation_id` / `brief_message_id`，接现有 DRAFT 会话 | `0028_creative_brief_conversation`（已完成） |
+| `contents` | 新增 `deleted_at` / `deleted_by` + 活动/回收站部分索引；worker 获物理清理权限 | `0029_content_trash`（已完成） |
+| `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | S3 待定 |
+| `prompt_templates` / `skills` / `skill_runs` | 新建 | S3 待定 |
+| `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | S3 待定 |
 | `creative_ideas` / `creative_briefs` / `creative_feedback` | 新建 | `0026`… 之前插入，编号在 W4 落地时确定 |
 
 **编号说明**：`0022` 已被状态收敛占用（2026-12-03 落地，`down_revision = 0021_taxonomy_collections`）。
@@ -1218,8 +1226,9 @@ AI 行为约束三层：
 | F2-20 | 拒绝原因 | §7.2 | US-05 | TC-IDEA-03 | 已完成 |
 | F3-01 | 简报 | §7.3 | US-05 | TC-BRIEF-01 | 已完成 |
 | F3-03 | 初稿 | §7.3 | US-05 | TC-DRAFT-01 | 已完成 |
-| F6-02 | 整库导出 | §7.6 | US-08 | TC-EXP-01 | 待开发 |
-| F6-04 | 回收站 | §7.6 | US-09 | TC-EXP-02 | 待开发 |
+| F6-01 | 单篇导出 | §7.6 | US-08 | TC-EXP-00 | 已完成 |
+| F6-02 | 整库导出 | §7.6 | US-08 | TC-EXP-01 | 已完成 |
+| F6-04 | 回收站 | §7.6 | US-09 | TC-EXP-02 | 已完成 |
 | F7-01 | 查询记录写入 | §7.7 | — | TC-QUERY-03/04 | S2 W1 |
 | F7-04 | 快照与失效 | §7.7 | — | TC-QUERY-02/06 | S2 W1 |
 | F7-08 | 空结果不复用 | §7.7 | — | TC-QUERY-05 | S2 W1 |

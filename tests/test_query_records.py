@@ -266,11 +266,12 @@ async def test_search_records_snapshot(client: AsyncClient, workspace: dict) -> 
 
     row = (await _rows(workspace_id))[0]
     snapshot = row["snapshot"]
-    # 四个内容的键 + 两个知识的键：只盯 contents 会在知识库变化时给出假命中
+    # 五个内容的键 + 两个知识的键：只盯 contents 会在知识库变化时给出假命中
     assert set(snapshot) == {
         "max_updated_at",
         "chunk_count",
         "archived_count",
+        "deleted_count",
         "scope_hash",
         "knowledge_max_updated_at",
         "knowledge_chunk_count",

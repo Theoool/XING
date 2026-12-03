@@ -682,6 +682,7 @@ _NOVELTY_SQL = text(
          WHERE c.workspace_id = CAST(:ws AS uuid)
            AND c.version_number = ct.current_version_number
            AND ct.status <> 'ARCHIVED'
+           AND ct.deleted_at IS NULL
          GROUP BY c.content_id
     )
     SELECT 1 - MIN(dist) AS sim, count(*) AS contents FROM per_content

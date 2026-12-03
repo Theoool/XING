@@ -40,7 +40,11 @@ async def enqueue_extraction(
     """
     content = (
         await session.execute(
-            select(Content).where(Content.id == content_id, Content.workspace_id == workspace_id)
+            select(Content).where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
         )
     ).scalar_one_or_none()
     if content is None:

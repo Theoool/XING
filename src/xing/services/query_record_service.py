@@ -208,6 +208,8 @@ async def capture_snapshot(
     - ``chunk_count``：捕获新增/删除（只数可见的，归档的不算）
     - ``archived_count``：捕获归档 —— 归档会改变检索可见集，但不一定改
       ``updated_at``，所以必须单独数
+    - ``deleted_count``：捕获进回收站。软删除不删行，``max_updated_at``
+      也不一定变，必须单独数，否则未来短路会复用一篇已进回收站的结果
     - ``scope_hash``：范围本身变了（例如从整个工作区切到某一篇），快照自然不同
     - ``knowledge_max_updated_at`` / ``knowledge_chunk_count``：见文件头
     """
@@ -219,9 +221,14 @@ async def capture_snapshot(
             text(
                 """
                 SELECT max(ct.updated_at) AS max_updated_at,
-                       count(ch.id) FILTER (WHERE ct.status <> 'ARCHIVED') AS chunk_count,
-                       count(DISTINCT ct.id) FILTER (WHERE ct.status = 'ARCHIVED')
-                           AS archived_count
+                       count(ch.id) FILTER (
+                           WHERE ct.status <> 'ARCHIVED' AND ct.deleted_at IS NULL
+                       ) AS chunk_count,
+                       count(DISTINCT ct.id) FILTER (
+                           WHERE ct.status = 'ARCHIVED' AND ct.deleted_at IS NULL
+                       ) AS archived_count,
+                       count(DISTINCT ct.id) FILTER (WHERE ct.deleted_at IS NOT NULL)
+                           AS deleted_count
                   FROM contents ct
                   LEFT JOIN content_chunks ch
                     ON ch.content_id = ct.id
@@ -257,6 +264,7 @@ async def capture_snapshot(
         "max_updated_at": row.max_updated_at.isoformat() if row.max_updated_at else None,
         "chunk_count": int(row.chunk_count or 0),
         "archived_count": int(row.archived_count or 0),
+        "deleted_count": int(row.deleted_count or 0),
         "scope_hash": scope_hash(scope),
         "knowledge_max_updated_at": (
             knowledge.max_updated_at.isoformat() if knowledge.max_updated_at else None

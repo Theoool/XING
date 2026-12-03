@@ -135,7 +135,8 @@ class AssetEvent(Base):
         ),
         nullable=False,
     )
-    #: CREATED / VERSION_ADDED / READY / ARCHIVED / IMPORTED / CLASSIFIED / LINKED
+    #: CREATED / VERSION_ADDED / READY / ARCHIVED / IMPORTED / CLASSIFIED /
+    #: LINKED / EXPORTED / TRASHED / RESTORED_FROM_TRASH
     event_type: Mapped[str] = mapped_column(Text, nullable=False)
     actor_id: Mapped[UUID | None] = mapped_column(
         Uuid,

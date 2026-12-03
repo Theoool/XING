@@ -288,6 +288,7 @@ async def _load_snapshot(
                     ContentVersion.content_id == content_id,
                     ContentVersion.workspace_id == task.workspace_id,
                     ContentVersion.version_number == version_number,
+                    Content.deleted_at.is_(None),
                 )
             )
         ).first()

@@ -83,6 +83,7 @@ async def resolve_scope(
                     select(Content.id).where(
                         Content.workspace_id == workspace_id,
                         Content.status != "ARCHIVED",
+                        Content.deleted_at.is_(None),
                     )
                 )
             )
@@ -101,6 +102,7 @@ async def resolve_scope(
                     .where(
                         Content.workspace_id == workspace_id,
                         Content.status != "ARCHIVED",
+                        Content.deleted_at.is_(None),
                         ContentAssetTag.tag_id.in_(scope.ids),
                     )
                     .distinct()
@@ -119,6 +121,7 @@ async def resolve_scope(
                     select(Content.id).where(
                         Content.workspace_id == workspace_id,
                         Content.id.in_(scope.ids),
+                        Content.deleted_at.is_(None),
                     )
                 )
             )

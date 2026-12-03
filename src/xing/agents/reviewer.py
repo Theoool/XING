@@ -187,13 +187,16 @@ async def _load_content(task: TaskContext, content_id: UUID) -> Snapshot:
         row = (
             await session.execute(
                 select(Content).where(
-                    Content.id == content_id, Content.workspace_id == task.workspace_id
+                    Content.id == content_id,
+                    Content.workspace_id == task.workspace_id,
+                    Content.deleted_at.is_(None),
                 )
             )
         ).scalar_one_or_none()
         if row is None:
             raise NonRetryableError(
-                f"内容不属于该 workspace: {content_id}", code="CROSS_TENANT_REFERENCE"
+                f"内容不存在、不属于该 workspace 或已进回收站: {content_id}",
+                code="CROSS_TENANT_REFERENCE",
             )
 
         version = (

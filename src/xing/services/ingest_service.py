@@ -42,6 +42,7 @@ async def _assert_parent(session: AsyncSession, workspace_id: UUID, parent_id: U
             select(Content.id).where(
                 Content.id == parent_id,
                 Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
             )
         )
     ).scalar_one_or_none()

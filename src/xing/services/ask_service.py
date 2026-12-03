@@ -89,6 +89,7 @@ async def create_conversation(
             select(Content.status).where(
                 Content.id == payload.scope_id,
                 Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
             )
         )
         if status is None:
@@ -369,6 +370,7 @@ async def send_message(
             .where(
                 Content.workspace_id == workspace_id,
                 Content.status == "ARCHIVED",
+                Content.deleted_at.is_(None),
             )
         )
         if archived_count:

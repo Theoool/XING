@@ -44,6 +44,7 @@ _SQL = text(
          WHERE c.workspace_id = CAST(:ws AS uuid)
            AND c.version_number = ct.current_version_number
            AND ct.status <> 'ARCHIVED'
+           AND ct.deleted_at IS NULL
            AND (CAST(:asset_id AS uuid) IS NULL OR c.content_id = CAST(:asset_id AS uuid))
          ORDER BY dist, c.id
          LIMIT :pool
@@ -56,6 +57,7 @@ _SQL = text(
          WHERE c.workspace_id = CAST(:ws AS uuid)
            AND c.version_number = ct.current_version_number
            AND ct.status <> 'ARCHIVED'
+           AND ct.deleted_at IS NULL
            AND c.tsv @@ q
            AND (CAST(:asset_id AS uuid) IS NULL OR c.content_id = CAST(:asset_id AS uuid))
          ORDER BY rk DESC, c.id

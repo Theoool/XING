@@ -105,7 +105,7 @@ class QueryRecord(Base):
     )
     hit_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("0"))
 
-    #: {max_updated_at, chunk_count, archived_count, scope_hash,
+    #: {max_updated_at, chunk_count, archived_count, deleted_count, scope_hash,
     #:  knowledge_max_updated_at, knowledge_chunk_count}
     snapshot: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")

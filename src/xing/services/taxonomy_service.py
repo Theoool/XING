@@ -107,7 +107,9 @@ async def list_asset_tags(
 ) -> list[AssetTagOut]:
     exists = await session.scalar(
         select(Content.id).where(
-            Content.id == content_id, Content.workspace_id == workspace_id
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
         )
     )
     if exists is None:
@@ -146,7 +148,9 @@ async def set_asset_tags(
 ) -> list[AssetTagOut]:
     exists = await session.scalar(
         select(Content.id).where(
-            Content.id == content_id, Content.workspace_id == workspace_id
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
         )
     )
     if exists is None:

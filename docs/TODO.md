@@ -11,7 +11,7 @@
 
 | 项 | 内容 | 证据 |
 |---|---|---|
-| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 46 表 / 143 端点 / 378 passed |
+| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 46 表 / 148 端点 / 382 passed |
 | 用户与权限 | 邮箱密码 + GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接；四角色真正生效；全表 RLS | `docs/AUTH_DESIGN.md` |
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
@@ -24,6 +24,7 @@
 | 原子提取（2.3/2.4） | `extract_atoms` worker + `POST /contents/{id}/atoms/extract`；quote 去空白后机检、逐条丢弃计数、按内容整体替换保证幂等；`force=true` 可重抽同版本 | `src/xing/knowledge/extractor.py`、`src/xing/services/atom_service.py`、`tests/test_atoms_extract.py`（11 用例） |
 | 创作会话与信号（2.5/2.6） | `0025_creative_session`（状态机含 `SIGNALS_READY`、`evidences` 数组、范围冻结）+ 6 个接口 + `mine_signals` worker（引文锚到原子、类型门槛、相似度合并、重挖替换） | `src/xing/creative/signals.py`、`src/xing/services/creative_service.py`、`tests/test_creative_signals.py`（16 用例） |
 | W4 创意生成（2.6a–2.9） | `0026_creative_ideas` + `generate_ideas` worker；TENSION > GAP > EVOLUTION/POSITION > THEME；13 字段机检、引文对齐信号、`why_you` 必引原文、同源/跨会话去重 | `src/xing/creative/ideas.py`、`tests/test_creative_ideas.py` |
+| W6 托付能力（2.12–2.14） | 单篇 Markdown（YAML front matter：标签/来源/版本/关系）；整库 ZIP（`assets/*.md` + `manifest.json` + `relations.json`）；回收站软删除、恢复、30 天物理清理（worker 每小时 + 打开回收站时兜底）；导出动作写 `asset_events`，为导出使用率留数 | `alembic/versions/0029_content_trash.py`、`src/xing/services/export_service.py`、`src/xing/services/trash_service.py`、`tests/test_export_trash.py`（3 用例） |
 | W5 闭环（2.10/2.11） | 采纳/拒绝/编辑三动作留痕（含 `created_by`）+ 评价历史接口；采纳 → 简报 → `conversations.kind=DRAFT` 排初稿；初稿落库回填 `creative_briefs.content_id` | `alembic/versions/0028_creative_brief_conversation.py`、`tests/test_creative_ideas.py::test_idea_feedback_and_brief_flow` |
 | MinIO 14 用例 | 不是外部依赖问题：预签名 host 用了 `S3_PUBLIC_ENDPOINT=localhost:9000`，容器内指向自己。测试进程置空回退到 `s3_endpoint` | `tests/conftest.py` |
 
@@ -74,10 +75,10 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 2.12 | 单篇导出：Markdown + front matter（标题/标签/来源/时间） | 导出的文件脱离本平台能读懂 |
-| 2.13 | 整库导出：ZIP（正文 + manifest + 引用关系） | 导 50 篇在本地打开，正文、标签、引用齐全 |
-| 2.14 | 回收站：删除进回收站，30 天可恢复 | 删→恢复→内容与版本完整 |
-| 2.15 | 全量回归 + 文档 | 373+ passed、0 failed（MinIO 已修） |
+| 2.12 ✅ | 单篇导出：Markdown + front matter（标题/标签/来源/时间） | 导出的文件脱离本平台能读懂 |
+| 2.13 ✅ | 整库导出：ZIP（正文 + manifest + 引用关系） | 导 50 篇在本地打开，正文、标签、引用齐全 |
+| 2.14 ✅ | 回收站：删除进回收站，30 天可恢复 | 删→恢复→内容与版本完整 |
+| 2.15 ✅ | 全量回归 + 文档 | 382 passed、0 failed（MinIO 已修） |
 
 ---
 

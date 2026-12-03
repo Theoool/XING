@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, File, Query, Response, UploadFile
 
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.core.errors import ApiError
@@ -22,10 +23,17 @@ from xing.schemas.asset import (
     AssetUpdate,
     AssetUrlImport,
     AssetVariantCreate,
+    TrashedAssetOut,
 )
 from xing.schemas.content import ContentVersionCreate, ContentVersionOut
 from xing.schemas.taxonomy import AssetTagOut, AssetTagsSet
-from xing.services import asset_service, ingest_service, taxonomy_service
+from xing.services import (
+    asset_service,
+    export_service,
+    ingest_service,
+    taxonomy_service,
+    trash_service,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/assets", tags=["assets"])
 
@@ -129,8 +137,93 @@ async def import_file(
     )
 
 
+@router.get("/trash", response_model=list[TrashedAssetOut], summary="回收站列表")
+async def list_trash(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[TrashedAssetOut]:
+    return await trash_service.list_trash(
+        session, workspace_id=workspace_id, limit=limit
+    )
+
+
+@router.get("/export", summary="整库导出 ZIP")
+async def export_workspace(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+) -> Response:
+    filename, payload = await export_service.export_workspace_zip(
+        session, workspace_id=workspace_id, user_id=user_id
+    )
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+        },
+    )
+
+
 @router.get("/{asset_id}", response_model=AssetOut, summary="资产详情")
 async def get_asset(workspace_id: UUID, asset_id: UUID, session: WorkspaceDb) -> AssetOut:
+    return await asset_service.get_asset(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.get("/{asset_id}/export", summary="单篇导出 Markdown")
+async def export_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+) -> Response:
+    filename, markdown = await export_service.export_single(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
+    return Response(
+        content=markdown,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+        },
+    )
+
+
+@router.delete("/{asset_id}", response_model=TrashedAssetOut, summary="移入回收站")
+async def trash_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+    confirm: Annotated[bool, Query(description="必须显式传 true")] = False,
+) -> TrashedAssetOut:
+    if not confirm:
+        raise ApiError(400, "CONFIRM_REQUIRED", "删除需要二次确认：传 confirm=true")
+    content = await trash_service.trash_asset(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
+    return trash_service.to_trashed_out(content)
+
+
+@router.post(
+    "/{asset_id}/trash/restore",
+    response_model=AssetOut,
+    summary="从回收站恢复",
+)
+async def restore_from_trash(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    await trash_service.restore_asset(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
     return await asset_service.get_asset(
         session, workspace_id=workspace_id, content_id=asset_id
     )

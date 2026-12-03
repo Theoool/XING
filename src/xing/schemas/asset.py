@@ -104,6 +104,15 @@ class AssetOut(BaseModel):
     current_version: ContentVersionOut | None = None
 
 
+class TrashedAssetOut(AssetOut):
+    """回收站列表项。``days_left`` 为 0 时只等下一轮清理。"""
+
+    deleted_at: datetime
+    deleted_by: UUID | None
+    expires_at: datetime
+    days_left: int
+
+
 class AssetVariantCreate(BaseModel):
     """从母资产派生一个变体。body 为空时复制母资产当前版本。"""
 
@@ -135,4 +144,5 @@ __all__ = [
     "AssetType",
     "AssetUpdate",
     "AssetVisibility",
+    "TrashedAssetOut",
 ]

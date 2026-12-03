@@ -111,6 +111,21 @@ class Content(Base):
     #:   手动署名 —— asset_service.mark_ready() 直接写，同时落 ready_at/ready_by
     #: 「待审」不在这个字段里，看 approvals 有没有 PENDING 记录。
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'DRAFT'"))
+    #: 软删除。非空即进回收站，30 天后由维护任务物理删除。
+    #: 检索、列表、编辑都必须显式排除；不要把它折进 status ——
+    #: 恢复时还要还原删除前的 DRAFT/READY/ARCHIVED。
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment=(
+            "Soft-delete timestamp. NULL means active; non-null is in the "
+            "30-day trash."
+        ),
+    )
+    deleted_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="contents_deleted_by_fkey"),
+        comment="Who moved this asset to trash.",
+    )
     current_version_number: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("1")
     )
@@ -142,6 +157,18 @@ class Content(Base):
     __table_args__ = (
         Index("idx_contents_workspace_status", "workspace_id", "status"),
         Index("idx_contents_workspace_updated", "workspace_id", text("updated_at DESC")),
+        Index(
+            "idx_contents_active",
+            "workspace_id",
+            text("updated_at DESC"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "idx_contents_trash",
+            "workspace_id",
+            text("deleted_at DESC"),
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
         Index("idx_contents_workspace_asset_type", "workspace_id", "asset_type"),
         Index("idx_contents_workspace_asset_kind", "workspace_id", "asset_kind"),
         Index("idx_contents_parent_asset", "parent_asset_id"),

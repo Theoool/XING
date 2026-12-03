@@ -371,6 +371,7 @@ async def _find_existing(task: TaskContext) -> tuple[UUID, int] | None:
                 .where(
                     Content.workspace_id == task.workspace_id,
                     Content.source_task_id == task.id,
+                    Content.deleted_at.is_(None),
                 )
                 .limit(1)
             )

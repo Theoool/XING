@@ -189,7 +189,11 @@ async def _load_source(content_id: UUID, workspace_id: UUID) -> tuple[str, int, 
                     (ContentVersion.content_id == Content.id)
                     & (ContentVersion.version_number == Content.current_version_number),
                 )
-                .where(Content.id == content_id, Content.workspace_id == workspace_id)
+                .where(
+                    Content.id == content_id,
+                    Content.workspace_id == workspace_id,
+                    Content.deleted_at.is_(None),
+                )
             )
         ).first()
 

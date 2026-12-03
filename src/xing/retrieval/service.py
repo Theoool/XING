@@ -120,6 +120,7 @@ _SQL = text(
       LEFT JOIN knowledge_assets a ON a.id = c.asset_id
       LEFT JOIN contents ct ON ct.id = i.source_asset_id
      WHERE m.score >= :min_score
+       AND (i.source_asset_id IS NULL OR ct.deleted_at IS NULL)
      ORDER BY m.score DESC, m.id
      LIMIT :k
     """

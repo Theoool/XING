@@ -82,6 +82,9 @@ from xing.agents import rewriter as _rewriter  # noqa: E402,F401
 from xing.agents import scorer as _scorer  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
 
+# 原子提取是 Agent（要调模型），但归在知识域：产物是 knowledge_items。
+from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
+
 # 知识解析不是 Agent：它不调模型，只是把文件读成文本。放在 worker 侧注册
 # 是因为它是「一次几秒到几十秒的 I/O + CPU」，不能压在请求里。
 from xing.knowledge import handler as _knowledge_handler  # noqa: E402,F401

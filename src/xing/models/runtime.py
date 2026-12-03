@@ -283,6 +283,9 @@ class LlmPurpose:
     ANALYZE = "analyze"
     SELF_CHECK = "self_check"
     REPAIR = "repair"
+    #: 从一篇文章里抽原子。它也是「分析」，但单独一类才能回答
+    #: 「洞察那部分到底花了多少钱」—— 与选题打分混在一起就看不出来了。
+    EXTRACT = "extract"
     #: 向量化。它不产出文本，也不进「档位 → 模型」路由表：embedding 用
     #: ``settings.embedding_model``，与 chat 模型是两条通道（见 ``runtime.embed_texts``）。
     #: 单独一类是为了让「钱花在向量化上」在成本明细里可被单独看见。

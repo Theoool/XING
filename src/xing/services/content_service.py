@@ -33,7 +33,6 @@ from xing.models.content import (
     ContentStatus,
     ContentVersion,
 )
-from xing.models.task import Task, TaskStatus
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
@@ -226,7 +225,7 @@ async def revise_content(
                 "actor_id": str(user_id),
                 "conversation_id": str(conversation_id) if conversation_id else None,
             },
-            dedup_key=await _retry_aware_key(
+            dedup_key=await task_service.retry_aware_key(
                 session,
                 workspace_id=workspace_id,
                 base=f"revise:{content_id}:{base_version}:{digest}",
@@ -235,26 +234,6 @@ async def revise_content(
         ),
     )
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
-
-
-async def _retry_aware_key(session: AsyncSession, *, workspace_id: UUID, base: str) -> str:
-    """同一句话重试要能真的再跑一次。
-
-    ``dedup_key`` 是唯一索引，``create_task`` 撞键直接返回既有行且不看状态，
-    失败的那条会把后来的请求永久吃掉。所以只有「已有任务已经死了」才换键。
-    """
-    attempt = 0
-    candidate = base
-    while True:
-        status = await session.scalar(
-            select(Task.status).where(
-                Task.workspace_id == workspace_id, Task.dedup_key == candidate
-            )
-        )
-        if status is None or status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
-            return candidate
-        attempt += 1
-        candidate = f"{base}#r{attempt}"
 
 
 async def list_contents(

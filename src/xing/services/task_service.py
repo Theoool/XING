@@ -212,3 +212,26 @@ async def cancel_task(
     # 直接交给 Pydantic 会校验失败。refresh 一次把它换成真实时间。
     await session.refresh(task)
     return _to_out(task)
+
+
+async def retry_aware_key(session: AsyncSession, *, workspace_id: UUID, base: str) -> str:
+    """同一件事重试要能真的再跑一次。
+
+    ``dedup_key`` 是唯一索引，``create_task`` 撞键直接返回既有行**且不看状态**，
+    失败的那条会把后来的请求永久吃掉。所以只有「已有任务已经死了」才换键。
+
+    放在这里而不是各服务各写一份：这是 ``dedup_key`` 的语义问题，不是某个
+    业务的问题。写第二份的时候一定会有人漏掉 ``CANCELLED``。
+    """
+    attempt = 0
+    candidate = base
+    while True:
+        status = await session.scalar(
+            select(Task.status).where(
+                Task.workspace_id == workspace_id, Task.dedup_key == candidate
+            )
+        )
+        if status is None or status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+            return candidate
+        attempt += 1
+        candidate = f"{base}#r{attempt}"

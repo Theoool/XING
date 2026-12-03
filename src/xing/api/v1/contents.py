@@ -23,7 +23,7 @@ from xing.schemas.content import (
     ContentVersionOut,
 )
 from xing.schemas.conversation import TaskRef
-from xing.services import content_service
+from xing.services import atom_service, content_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/contents", tags=["contents"])
 
@@ -138,6 +138,31 @@ async def revise_content(
         user_id=user_id,
         content_id=content_id,
         payload=payload,
+    )
+
+
+@router.post(
+    "/{content_id}/atoms/extract",
+    response_model=TaskRef,
+    status_code=202,
+    summary="提取原子",
+    description=(
+        "排一个 ``extract_atoms`` 任务：从当前版本的正文里抽出立场/事实/案例，"
+        "每条带原文引用。quote 不是原文子串的会被丢弃并计数。"
+        "同一版本重复请求返回既有任务；改稿后是新的一次提取。"
+    ),
+)
+async def extract_atoms(
+    workspace_id: UUID,
+    content_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    force: Annotated[
+        bool, Query(description="同一版本已经抽过、但结果不能用时，强制再抽一次")
+    ] = False,
+) -> TaskRef:
+    return await atom_service.enqueue_extraction(
+        session, workspace_id=workspace_id, content_id=content_id, force=force
     )
 
 

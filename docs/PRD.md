@@ -386,7 +386,7 @@ S2 洞察接资产（本期）
 | F1-05 | 版本不可变 | P0 | 每次保存新增版本，旧版本可查 | 已完成 |
 | F1-06 | 标签与集合 | P0 | 单资产 ≤8 个标签；六维受控 | 已完成 |
 | F1-07 | 状态收敛为 3 值 | **P0** | `DRAFT` / `READY` / `ARCHIVED` | 见 §9.4，三处同时改，缺一即失败 |
-| F1-08 | 原子可挂到内容资产 | **P0** | `knowledge_items.asset_id` 改可空，新增 `source_asset_id`，CHECK 至少一个非空 | 迁移可升降；旧查询回归通过 |
+| F1-08 | 原子可挂到内容资产 | **P0** | `knowledge_items.asset_id` 改可空，新增 `source_asset_id`，CHECK 至少一个非空 | **已完成**（`0024_atoms_source_asset`）；迁移可升降、旧查询回归通过 |
 | F1-09 | 原子提取 Skill | **P0** | 只从正文抽，不补全；每条必带 quote；quote 非原文子串即丢弃 | 2000 字文章 ≥3 条有效原子；伪造 quote 被丢弃并计数 |
 | F1-10 | 原子人工确认 | P1 | 未确认原子不进入"事实"检索 | ASK 默认只引用已确认原子 |
 | F1-11 | 批量打标/移动/归档 | P2 | 逐条返回结果，幂等 | 延迟至 S5 后 |
@@ -844,7 +844,8 @@ created_at
 |---|---|---|
 | `contents` | 状态 CHECK 收敛为 3 值 + 两个触发器重写 | `0022_status_three`（已完成） |
 | `query_records` | 新建（含 RLS、3 个 B-tree + 1 个 GIN trigram） | `0023_query_records` |
-| `knowledge_items` | `asset_id` 改可空；新增 `source_asset_id` / `source_version_number` / `extraction_run_id`；CHECK 至少一个非空 | `0024_atoms_source_asset` |
+| `knowledge_items` | `asset_id` 改可空；新增 `source_asset_id` / `source_version_number` / `extraction_run_id` / `evidence_quote`；两条 CHECK：来源二选一、有来源必须有版本号 | `0024_atoms_source_asset`（已完成） |
+| `knowledge_chunks` | `asset_id` 改可空（内容原子的切片挂不上知识资产）；检索 SQL 改 `LEFT JOIN`，标题回退到内容标题 | 同上 |
 | `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | `0025_variant_group` |
 | `prompt_templates` / `skills` / `skill_runs` | 新建 | `0026_skill_registry` |
 | `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | `0027_trace_query_link`（S3） |
@@ -852,7 +853,21 @@ created_at
 **编号说明**：`0022` 已被状态收敛占用（2026-12-03 落地，`down_revision = 0021_taxonomy_collections`）。
 `query_records` 顺延为 `0023`，其余依次后移。这些迁移尚未生成代码，编号调整不产生额外成本。
 
+**`0024` 落地时比设计多了两处，都是「不加上就假成功」的：**
+
+1. **`evidence_quote`**。设计里原子只有 `body`，但 H1 的 24 条原子证明了压缩陈述与原文句子是两回事
+   （`body` =「日工时只降 2%，IM 涨 145%」，quote =「员工每日工时平均只减少了2%」）。
+   不留 quote 就只能「抽取时检一次」，之后既无法重检、界面上也点不回原句。
+2. **`knowledge_chunks.asset_id` 改可空 + 检索 SQL 改 `LEFT JOIN`**。原设计只动 `knowledge_items`，
+   但切片挂不上知识资产就写不进库；即使写进去，检索里的 `JOIN knowledge_assets` 是 INNER JOIN，
+   会**静默丢掉**这些行 —— 表现为「检索一切正常，就是搜不到」。这条比第 1 条更危险，
+   因为它不报错。
+
+`source_version_number` 在有 `source_asset_id` 时被 CHECK 强制必填：改一次稿就是新版本，
+不钉版本号的引文会悄悄指向一段可能已不存在的文字。
+
 迁移要求：每个可 downgrade；先加列/加表后改约束；改约束前检查数据分布；新表全部有 RLS。
+`0024` 的 downgrade 是有损的 —— 旧模型装不下「没有知识资产的原子」，只能先删再改回 NOT NULL。
 
 ### 10.4 与代码的差距
 
@@ -861,7 +876,7 @@ created_at
 | 资产模型 | 已落地（`asset_type`/`asset_kind`/`parent_asset_id`） | 缺 `variant_group_id` |
 | 检索 | 单条 SQL 混合检索已完成 | 无 |
 | 会话 | `conversations.kind ∈ {DRAFT, REVISE, ASK}` | 无 `creative_*` 五表 |
-| 原子 | `knowledge_items.asset_id` NOT NULL | 需改可空 + 加来源 |
+| 原子 | `asset_id` 可空 + `source_asset_id` / `source_version_number` / `evidence_quote`（`0024`） | 缺提取 Skill 与幂等（W2） |
 | 状态 | 7 值 | 需收敛为 3 值（三处改） |
 | Skill 注册表 | 无 | 需新建三表 |
 | 导出 | 无 | 需新建 |
@@ -1104,7 +1119,7 @@ AI 行为约束三层：
 | 需求 | 描述 | 章节 | 用户故事 | 测试用例 | 状态 |
 |---|---|---|---|---|---|
 | F1-07 | 状态收敛 3 值 | §9.4 | — | TC-STATUS-01 | 已完成（0022） |
-| F1-08 | 原子挂到资产 | §10.3 | US-03 | TC-ATOM-01 | 待开发 |
+| F1-08 | 原子挂到资产 | §10.3 | US-03 | TC-ATOM-01 | 已完成 |
 | F1-09 | 原子提取 Skill | §7.1 | US-03 | TC-ATOM-02 | 待开发 |
 | F2-01 | 创建会话 | §7.2 | US-03 | TC-SESS-01 | 待开发 |
 | F2-02 | 资产范围 | §7.2 | US-03 | TC-SESS-02 | 待开发 |

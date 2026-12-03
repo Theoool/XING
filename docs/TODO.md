@@ -11,7 +11,7 @@
 
 | 项 | 内容 | 证据 |
 |---|---|---|
-| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 41 表 / 123 端点 / 341 passed |
+| S1 资产引擎 | 导入（粘贴/文件/URL）、解析分块、混合检索（向量+全文+RRF）、ASK 带引用、版本/标签/集合 | 41 表 / 123 端点 / 346 passed |
 | 用户与权限 | 邮箱密码 + GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接；四角色真正生效；全表 RLS | `docs/AUTH_DESIGN.md` |
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
@@ -20,6 +20,7 @@
 | `0023_query_records` | 查询台账（5 约束 + 4 索引 + RLS + 列级授权只允许改 `outcome`），双向可迁移，`alembic check` 无 diff | `alembic/versions/0023_query_records.py`、`src/xing/models/query_record.py` |
 | 查询埋点 | 三处：ASK `_retrieve`、`GET /knowledge/search`、`save_answer_as_asset` 回填结局；**只写不读** | `src/xing/services/query_record_service.py`、`tests/test_query_records.py`（29 用例） |
 | 待审可见 | `ContentOut.pending_approval`，列表批量查、详情单查；前端写作台标「待审」 | `src/xing/services/content_service.py`、`WritingView.vue` |
+| `0024_atoms_source_asset` | 原子来源二选一（资料 / 自己写的内容）+ `evidence_quote` + 版本号；`knowledge_chunks.asset_id` 同步可空，检索改 `LEFT JOIN` | `alembic/versions/0024_atoms_source_asset.py`、`tests/test_atoms_source.py`（4 用例） |
 | MinIO 14 用例 | 不是外部依赖问题：预签名 host 用了 `S3_PUBLIC_ENDPOINT=localhost:9000`，容器内指向自己。测试进程置空回退到 `s3_endpoint` | `tests/conftest.py` |
 
 ---
@@ -45,7 +46,6 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 2.1 | `0024_atoms_source_asset`：`knowledge_items.asset_id` 改可空，新增 `source_asset_id` / `source_version_number` / `extraction_run_id`，CHECK 至少一个非空 | 存量数据不破；能插入「只挂源资产、不挂知识资产」的原子 |
 | 2.2 | 埋点跑满两周后统计：`intent_hash` 重复率 | 得出一个数字，用于决定 L1/L2 做不做（<10% 直接放弃）。**与 §1.7 是同一件事，别开两份** |
 
 ### W2 原子提取
@@ -85,7 +85,7 @@
 | 2.12 | 单篇导出：Markdown + front matter（标题/标签/来源/时间） | 导出的文件脱离本平台能读懂 |
 | 2.13 | 整库导出：ZIP（正文 + manifest + 引用关系） | 导 50 篇在本地打开，正文、标签、引用齐全 |
 | 2.14 | 回收站：删除进回收站，30 天可恢复 | 删→恢复→内容与版本完整 |
-| 2.15 | 全量回归 + 文档 | 341+ passed、0 failed（MinIO 已修） |
+| 2.15 | 全量回归 + 文档 | 346+ passed、0 failed（MinIO 已修） |
 
 ---
 

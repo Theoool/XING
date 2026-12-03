@@ -676,8 +676,12 @@ S2 洞察接资产（本期）
 review 阶段，删表会让 worker 抛 `NonRetryableError`。
 
 **已知取舍**：「待审」不再占用主状态，只存在于 `approvals` 的 PENDING 记录里。
-写作台筛选因此从「全部 / 待审 / 已通过」变成「全部 / 草稿 / 已定稿」，
-列表页暂不展示「有 PENDING 待办」这个维度 —— 这是洞察层的待补项。
+写作台筛选因此从「全部 / 待审 / 已通过」变成「全部 / 草稿 / 已定稿」。
+
+列表页用 `ContentOut.pending_approval` 这个布尔旁注展示「有件事在等你」——
+它是旁注不是状态值，状态机不动。**但目前没有写入方**：`_decide` 只写
+`APPROVED` / `REJECTED`，库里不存在 PENDING 审批，所以这个提示暂时恒为 false，
+要等「提交审批」这一动作补上才会真正出现（见 `docs/TODO.md` 1.6 与 4.12）。
 
 
 ### 9.5 状态机：异步任务
@@ -709,6 +713,18 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 - `EMPTY` 转 `HIT` 不需要更新原记录 —— 新查一次就是新记录，历史保留原样。
 - `REUSED` 必须带 `reuse_of` 指向被复用的记录，`reuse_of` 与被引用记录的 `outcome` 不能同时为 `EMPTY`。
 - 同一意图可以有多条记录（每次重查一条），**不做合并**，因为"重查了几次"本身就是信号。
+
+**落地情况（`0023_query_records`，只写不读）**：
+
+| 写入点 | `origin_type` | 说明 |
+|---|---|---|
+| `ask_service._retrieve` | `ASK` | 覆盖 ASSET / WORKSPACE 两个分支；`hits` 在拼 `citations` 的同一循环里生成，保证与实际喂给模型的那批逐条一致 |
+| `GET /knowledge/search` | `SEARCH` | 最纯粹的查询形态；GET 上写台账是可以接受的，因为它记的是"刚刚发生了一次查询"，与响应同时成立 |
+| `ask_service.save_answer_as_asset` | — | 只做回填：`HIT`/`EMPTY` → `SAVED_AS_ASSET`。**结局只有走到这一步才知道**，所以不在 `send_message` 里写 |
+
+约束落在库里，不只写在代码里：`reuse_of` 非空则 `outcome` 必须为 `REUSED`；
+`xing_app` 只被授予 `UPDATE (outcome)`，**想"顺手修一条台账"会被数据库拒绝**。
+
 
 ---
 

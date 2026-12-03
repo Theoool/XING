@@ -340,11 +340,15 @@ WITH CHECK (workspace_id = app.current_workspace_id() AND app.is_workspace_membe
   "max_updated_at": "2026-12-03T06:12:44.193Z",
   "chunk_count": 812,
   "archived_count": 3,
-  "scope_hash": "sha256(scope)"
+  "scope_hash": "sha256(scope)",
+  "knowledge_max_updated_at": "2026-12-02T11:03:07.812Z",
+  "knowledge_chunk_count": 51
 }
 ```
 
 采集成本：两条聚合查询（`max(updated_at)` + `count`），可合并成一条。必须在**检索的同一事务**里取，否则会出现"先检索、后取快照、期间资产被改"的窗口。
+
+> **落地修正（0023）**：实现时多了两个 `knowledge_*` 键。原因：WORKSPACE 范围的 ASK 同时检索 `knowledge_chunks`，只盯 `contents` 会在知识库变化时给出**假命中** —— 返回一段数据状态已经变了的结果，而且不会报错。JSONB 加键不改表结构；在启用复用之前它只是两列多存的数字，启用之后它是正确性的前提。
 
 ### 7.2 失效判定
 

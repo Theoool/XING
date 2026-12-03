@@ -82,6 +82,10 @@ from xing.agents import rewriter as _rewriter  # noqa: E402,F401
 from xing.agents import scorer as _scorer  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
 
+# 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
+# 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。
+from xing.creative import signals as _creative_signals  # noqa: E402,F401
+
 # 原子提取是 Agent（要调模型），但归在知识域：产物是 knowledge_items。
 from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
 

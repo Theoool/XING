@@ -37,6 +37,13 @@ from xing.models.core import (
     WorkspaceRole,
     WorkspaceStatus,
 )
+from xing.models.creative import (
+    CreativeSession,
+    CreativeSignal,
+    ScopeMode,
+    SessionStatus,
+    SignalType,
+)
 from xing.models.decision import (
     Decision,
     DecisionStatus,
@@ -109,6 +116,8 @@ __all__ = [
     "ContentVersion",
     "Conversation",
     "ConversationMessage",
+    "CreativeSession",
+    "CreativeSignal",
     "Decision",
     "DecisionStatus",
     "DecisionTrace",
@@ -136,6 +145,9 @@ __all__ = [
     "ORIGIN_TYPES",
     "OUTCOMES",
     "RetrievalTrace",
+    "ScopeMode",
+    "SessionStatus",
+    "SignalType",
     "SourceType",
     "Strategy",
     "StrategyStatus",

@@ -1,0 +1,115 @@
+"""创作会话接口。
+
+权限沿用 ``content:write``，不新增 ``creative:*``：角色表是按域划分的，
+洞察属于内容生产的一部分，单独开一个权限会让「能写稿但不能找选题」这种
+没人需要的组合出现在设置页里。
+
+挖掘是异步的（p95 <60s，PRD §11.3），所以返回 202 + task_id；信号列表在
+任务完成前后都可以查，完成任务前是空数组。
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Query
+
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
+from xing.schemas.conversation import TaskRef
+from xing.schemas.creative import (
+    ScopeIn,
+    ScopePreviewOut,
+    SessionCreate,
+    SessionDetailOut,
+    SessionOut,
+    SignalOut,
+)
+from xing.services import creative_service
+
+router = APIRouter(prefix="/workspaces/{workspace_id}/creative", tags=["creative"])
+
+
+@router.post("/scope/preview", response_model=ScopePreviewOut, summary="预览资产范围")
+async def preview_scope(
+    workspace_id: UUID,
+    payload: ScopeIn,
+    session: WorkspaceDb,
+) -> ScopePreviewOut:
+    return await creative_service.preview_scope(
+        session, workspace_id=workspace_id, scope=payload
+    )
+
+
+@router.post("/sessions", response_model=SessionOut, status_code=201, summary="创建创作会话")
+async def create_session(
+    workspace_id: UUID,
+    payload: SessionCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> SessionOut:
+    return await creative_service.create_session(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.get("/sessions", response_model=list[SessionOut], summary="会话列表")
+async def list_sessions(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[SessionOut]:
+    return await creative_service.list_sessions(
+        session, workspace_id=workspace_id, limit=limit
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetailOut, summary="会话详情")
+async def get_session(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+) -> SessionDetailOut:
+    return await creative_service.get_session(
+        session, workspace_id=workspace_id, session_id=session_id
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/mine",
+    response_model=TaskRef,
+    status_code=202,
+    summary="挖掘信号",
+)
+async def mine(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    force: Annotated[
+        bool, Query(description="已经挖过、要整体替换现有信号时置 true")
+    ] = False,
+) -> TaskRef:
+    return await creative_service.enqueue_mining(
+        session, workspace_id=workspace_id, session_id=session_id, force=force
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/signals",
+    response_model=list[SignalOut],
+    summary="信号列表",
+)
+async def list_signals(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+    signal_type: Annotated[str | None, Query(description="按类型筛选")] = None,
+) -> list[SignalOut]:
+    return await creative_service.list_signals(
+        session,
+        workspace_id=workspace_id,
+        session_id=session_id,
+        signal_type=signal_type,
+    )

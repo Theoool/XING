@@ -269,6 +269,13 @@ export interface Collection {
   updated_at: string
 }
 
+export interface AssetVariantCreate {
+  title?: string | null
+  asset_type: string
+  body?: string | null
+  collection_id?: string | null
+}
+
 export interface AssetImportOut {
   asset: Asset
   chunks: number

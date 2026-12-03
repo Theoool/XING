@@ -26,6 +26,8 @@ const allTags = ref<ContentTag[]>([])
 const assetTags = ref<AssetTag[]>([])
 const collectionFilter = ref('')
 const tagPick = ref('')
+const variants = ref<Asset[]>([])
+const creatingVariant = ref('')
 const form = ref<AssetCreate>({
   title: '',
   body: '',
@@ -55,6 +57,12 @@ const counts = computed(() => {
 })
 
 const selectedBody = computed(() => selected.value?.current_version?.body ?? '')
+
+const variantOptions = [
+  { type: 'ARTICLE', label: '文章版' },
+  { type: 'POST', label: '帖子版' },
+  { type: 'SCRIPT', label: '脚本版' },
+] as const
 
 const availableTags = computed(() =>
   allTags.value.filter((tag) => !assetTags.value.some((current) => current.id === tag.id)),
@@ -207,11 +215,37 @@ async function loadMeta(): Promise<void> {
 async function select(asset: Asset): Promise<void> {
   selected.value = asset
   tagPick.value = ''
+  variants.value = []
   if (!ws.currentId) return
   try {
-    assetTags.value = await taxonomyApi.assetTags(ws.currentId, asset.id)
+    const [tags, children] = await Promise.all([
+      taxonomyApi.assetTags(ws.currentId, asset.id),
+      assetsApi.variants(ws.currentId, asset.id),
+    ])
+    assetTags.value = tags
+    variants.value = children
   } catch {
     assetTags.value = []
+    variants.value = []
+  }
+}
+
+async function createVariant(type: 'ARTICLE' | 'POST' | 'SCRIPT'): Promise<void> {
+  if (!ws.currentId || !selected.value) return
+  creatingVariant.value = type
+  const label = variantOptions.find((item) => item.type === type)?.label ?? type
+  try {
+    const created = await assetsApi.createVariant(ws.currentId, selected.value.id, {
+      title: `${selected.value.title} · ${label}`,
+      asset_type: type,
+    })
+    toast.push(`${label}已生成`, 'success')
+    await load()
+    await select(created)
+  } catch (err) {
+    toast.push(errorMessage(err), 'error')
+  } finally {
+    creatingVariant.value = ''
   }
 }
 
@@ -424,6 +458,33 @@ watch(
               <button class="btn-ghost btn-sm" :disabled="!tagPick" @click="addTag">添加</button>
               <button class="btn-ghost btn-sm" @click="createTag">+ 标签</button>
             </div>
+          </div>
+
+          <div class="mt-4 border-t border-line-soft pt-4">
+            <p class="eyebrow mb-2">变体</p>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="item in variantOptions"
+                :key="item.type"
+                class="btn-ghost btn-sm"
+                :disabled="Boolean(creatingVariant)"
+                @click="createVariant(item.type)"
+              >
+                <Loader2 v-if="creatingVariant === item.type" :size="12" class="animate-spin" />
+                {{ item.label }}
+              </button>
+            </div>
+            <div v-if="variants.length" class="mt-2 grid gap-1">
+              <button
+                v-for="variant in variants"
+                :key="variant.id"
+                class="rounded border border-line bg-white/50 px-2.5 py-1.5 text-left text-[11px] text-ink-2 hover:border-[#cfc6b6]"
+                @click="select(variant)"
+              >
+                {{ variant.title }} · {{ variant.asset_type }}
+              </button>
+            </div>
+            <p v-else class="mt-2 text-[10.5px] text-muted">还没有变体。</p>
           </div>
 
           <div class="mt-4 max-h-[420px] overflow-y-auto border-t border-line-soft pt-4 text-[12.5px] leading-[1.9] whitespace-pre-wrap text-ink-2">

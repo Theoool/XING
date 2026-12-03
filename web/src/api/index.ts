@@ -8,6 +8,7 @@ import type {
   Asset,
   AssetCreate,
   AssetTag,
+  AssetVariantCreate,
   Collection,
   ContentTag,
   AssetImportOut,
@@ -266,6 +267,10 @@ export const assetsApi = {
     http.post<Asset>(`/workspaces/${ws}/assets/${id}/archive`),
   restore: (ws: string, id: string) =>
     http.post<Asset>(`/workspaces/${ws}/assets/${id}/restore`),
+  variants: (ws: string, id: string) =>
+    http.get<Asset[]>(`/workspaces/${ws}/assets/${id}/variants`),
+  createVariant: (ws: string, id: string, payload: AssetVariantCreate) =>
+    http.post<Asset>(`/workspaces/${ws}/assets/${id}/variants`, payload),
 }
 
 /** ASK 对话：问内容、引用、保存为资产。 */

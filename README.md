@@ -1,6 +1,6 @@
 # XING
 
-AIXING 的选题与内容生成系统：Python 后端 + Vue 前端。本地开发环境基于 Docker Compose 一键拉起，生产镜像与开发镜像共用同一份 Dockerfile。
+XING 创作平台：以个人内容资产为燃料的创作系统。Python 后端 + Vue 前端，产品定义见 [`docs/PRD.md`](docs/PRD.md)。本地开发环境基于 Docker Compose 一键拉起，生产镜像与开发镜像共用同一份 Dockerfile。
 
 ## 技术栈
 
@@ -299,16 +299,40 @@ docker compose exec db psql -U xing -d xing -c \
 ./dev.sh test        # pytest，含 RLS 上下文注入与 worker 并发回归
 ```
 
-本地不经 `dev.sh` 直接跑 `pytest` 时，`.env` 里需要这一行：
+本地不经 `dev.sh` 直接跑 `pytest` 时，用命令行覆盖连接串，**不要改 `.env`**：
 
 ```bash
-DATABASE_ADMIN_URL=postgresql+asyncpg://xing:xing_dev_pwd@localhost:5432/xing
+./dev.sh test-local     # 容器只提供 db/redis，pytest 跑在宿主机（自动挑 .venv 的 python）
+make test-local         # 等价入口（需要 make）
 ```
+
+等价的裸命令：
+
+```bash
+DATABASE_ADMIN_URL=postgresql+asyncpg://xing:xing_dev_pwd@localhost:5432/xing \
+  python -m pytest -q
+```
+
+为什么不能改 `.env`：`docker-compose.yml` 里写的是
+`DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-...@db:5432/...}`，而 `.env` 定义了这个
+变量，compose 会把它插值后注入容器。改成 `localhost` 之后，容器内的 `localhost`
+指向容器自己，迁移和测试会一起失败。命令行变量优先级高于 `.env`，只对这一次进程
+生效，容器内外都不受影响。
 
 测试的准备动作（把任务置为 `FAILED`、清理工作区）走这条连接。缺了它会退化成
 `xing_app`，`UPDATE` / `DELETE` 被 RLS 过滤成 0 行 —— 用例会以「重试没有生成
 新任务」这类**业务断言**失败的形式报出来，根因却在环境。容器内跑不受影响，
 compose 已经注入了 `db:5432` 的版本。
+
+`./dev.sh test-local` 会在跑 pytest 前做一次协议级自检，端口不通时直接指出是哪个
+服务，不必等几十个用例失败再回头猜。两种常见情况：
+
+- `PostgreSQL ... 连不上`：`xing-db` 没起，或 schema 没到 head（`./dev.sh migrate`）。
+- `Redis ... 端口可连但 PING 失败`：6379 被别的进程占了。Windows 上常见的是 WSL 的
+  `wslrelay` 抢占 `127.0.0.1:6379`，Docker 的映射只落在 `[::]:6379` 上，于是 TCP 能
+  建连、Redis 协议不通。查占用者用
+  `Get-NetTCPConnection -LocalPort 6379 -State Listen`；不想动占用者的，直接用容器内
+  的 `./dev.sh test`，结果一致。
 
 ### RLS 是怎么真正生效的
 

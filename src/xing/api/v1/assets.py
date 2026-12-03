@@ -1,0 +1,310 @@
+"""内容资产接口。
+
+路径：``/workspaces/{workspace_id}/assets``。
+它与旧 ``/contents`` 并存：旧接口继续服务写作链，新接口服务资产工作台。
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, File, Query, UploadFile
+
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
+from xing.core.errors import ApiError
+from xing.schemas.asset import (
+    AssetCreate,
+    AssetImport,
+    AssetImportOut,
+    AssetOut,
+    AssetReady,
+    AssetUpdate,
+    AssetUrlImport,
+    AssetVariantCreate,
+)
+from xing.schemas.content import ContentVersionCreate, ContentVersionOut
+from xing.schemas.taxonomy import AssetTagOut, AssetTagsSet
+from xing.services import asset_service, ingest_service, taxonomy_service
+
+router = APIRouter(prefix="/workspaces/{workspace_id}/assets", tags=["assets"])
+
+
+@router.post("", response_model=AssetOut, status_code=201, summary="创建资产")
+async def create_asset(
+    workspace_id: UUID,
+    payload: AssetCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.create_asset(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.get("", response_model=list[AssetOut], summary="资产列表")
+async def list_assets(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    asset_type: str | None = None,
+    asset_kind: str | None = None,
+    status: str | None = None,
+    collection_id: UUID | None = None,
+    q: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[AssetOut]:
+    return await asset_service.list_assets(
+        session,
+        workspace_id=workspace_id,
+        asset_type=asset_type,
+        asset_kind=asset_kind,
+        status=status,
+        collection_id=collection_id,
+        q=q,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/import",
+    response_model=AssetImportOut,
+    status_code=201,
+    summary="导入文本并建立索引",
+    description="P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。",
+)
+async def import_asset(
+    workspace_id: UUID,
+    payload: AssetImport,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetImportOut:
+    return await ingest_service.import_text(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.post(
+    "/import-url",
+    response_model=AssetImportOut,
+    status_code=201,
+    summary="从网页导入资产",
+)
+async def import_url(
+    workspace_id: UUID,
+    payload: AssetUrlImport,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetImportOut:
+    return await ingest_service.import_url(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.post(
+    "/import-file",
+    response_model=AssetImportOut,
+    status_code=201,
+    summary="上传文件并建立索引",
+)
+async def import_file(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+    file: Annotated[UploadFile, File()],
+) -> AssetImportOut:
+    data = await file.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise ApiError(413, "FILE_TOO_LARGE", "文件超过 20MB")
+    return await ingest_service.import_file(
+        session,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        filename=file.filename or "upload.bin",
+        mime=file.content_type or "application/octet-stream",
+        data=data,
+    )
+
+
+@router.get("/{asset_id}", response_model=AssetOut, summary="资产详情")
+async def get_asset(workspace_id: UUID, asset_id: UUID, session: WorkspaceDb) -> AssetOut:
+    return await asset_service.get_asset(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.patch("/{asset_id}", response_model=AssetOut, summary="更新资产元数据")
+async def update_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: AssetUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.update_asset(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.get(
+    "/{asset_id}/versions",
+    response_model=list[ContentVersionOut],
+    summary="资产版本历史",
+)
+async def list_versions(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
+) -> list[ContentVersionOut]:
+    return await asset_service.list_versions(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.post(
+    "/{asset_id}/versions",
+    response_model=AssetOut,
+    status_code=201,
+    summary="新增资产版本",
+)
+async def add_version(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: ContentVersionCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    extra: dict[str, object] | None = None
+    if payload.source:
+        if not payload.source.startswith("human:"):
+            raise ApiError(
+                422,
+                "BAD_VERSION_SOURCE",
+                "API 新增版本的 source 只接受 human: 前缀",
+            )
+        extra = {"source": payload.source, "changed_by_role": "human"}
+
+    return await asset_service.add_version(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        user_id=user_id,
+        body=payload.body,
+        title=payload.title,
+        change_summary=payload.change_summary,
+        extra_metadata=extra,
+    )
+
+
+@router.post(
+    "/{asset_id}/variants",
+    response_model=AssetOut,
+    status_code=201,
+    summary="从母资产生成变体",
+)
+async def create_variant(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: AssetVariantCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.create_variant(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.get(
+    "/{asset_id}/variants", response_model=list[AssetOut], summary="资产变体列表"
+)
+async def list_variants(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
+) -> list[AssetOut]:
+    return await asset_service.list_variants(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.get(
+    "/{asset_id}/tags", response_model=list[AssetTagOut], summary="资产标签"
+)
+async def list_asset_tags(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
+) -> list[AssetTagOut]:
+    return await taxonomy_service.list_asset_tags(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.put(
+    "/{asset_id}/tags", response_model=list[AssetTagOut], summary="设置资产标签"
+)
+async def set_asset_tags(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: AssetTagsSet,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> list[AssetTagOut]:
+    return await taxonomy_service.set_asset_tags(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        tag_ids=payload.tag_ids,
+    )
+
+
+@router.post("/{asset_id}/ready", response_model=AssetOut, summary="标记 READY（署名）")
+async def mark_ready(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: AssetReady,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.mark_ready(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        user_id=user_id,
+        note=payload.note,
+    )
+
+
+@router.post("/{asset_id}/restore", response_model=AssetOut, summary="恢复归档资产")
+async def restore_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.restore_asset(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
+
+
+@router.post("/{asset_id}/archive", response_model=AssetOut, summary="归档资产")
+async def archive_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.archive_asset(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )

@@ -8,8 +8,10 @@ import {
   PenLine,
   IdCard,
   Library,
+  Layers,
   Loader2,
   LogOut,
+  MessageSquare,
   Plus,
   Settings,
   Users,
@@ -38,6 +40,8 @@ const saving = ref(false)
 const nav = computed(() => {
   const base = ws.currentId ? `/w/${ws.currentId}` : ''
   return [
+    { key: 'ask', to: `${base}/ask`, label: '对话', icon: MessageSquare, hint: '问资产、看引用' },
+    { key: 'library', to: `${base}/library`, label: '内容库', icon: Layers, hint: '资产、分类与对话' },
     { key: 'studio', to: `${base}/studio`, label: '选题台', icon: Feather, hint: '种子 → 候选 → 深入' },
     { key: 'write', to: `${base}/write`, label: '写作台', icon: PenLine, hint: '对话 → 简报 → 成稿' },
     { key: 'tasks', to: `${base}/tasks`, label: '任务流', icon: Activity, hint: '每个 Agent 的执行记录' },

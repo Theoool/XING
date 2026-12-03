@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ArrowRight, Loader2, RefreshCw, WifiOff } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 
 import { setUnauthorizedHandler } from '@/api/client'
 import AppSidebar from '@/components/AppSidebar.vue'
 import ToastHost from '@/components/ToastHost.vue'
+import { bindPageHost, enterPage } from '@/lib/page-motion'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
@@ -23,6 +24,21 @@ const isPublic = computed(
 
 const name = ref('')
 const creating = ref(false)
+const pageHost = ref<HTMLElement | null>(null)
+
+/** 内容区交接给换页动效：退场由路由守卫驱动（要拦在提交之前），入场在这里。 */
+watch(pageHost, (el) => bindPageHost(el), { immediate: true })
+
+// 每次路由变化都在新视图挂载之后尝试入场。是否真的播，由 page-motion 判断：
+// 只有刚刚退场过才允许 —— 首屏、以及同一视图内换选中项都不该有入场。
+watch(
+  () => route.fullPath,
+  async () => {
+    await nextTick()
+    enterPage()
+  },
+  { flush: 'post' },
+)
 
 /** 列表还没读回来之前既不是「有工作区」也不是「没有」，先给一个安静的等待态。 */
 const booting = computed(() => !ws.booted && !ws.error)
@@ -150,7 +166,7 @@ onMounted(() => {
 
   <div v-else class="flex h-full">
     <AppSidebar />
-    <main class="min-w-0 flex-1 overflow-y-auto">
+    <main ref="pageHost" class="min-w-0 flex-1 overflow-y-auto">
       <!-- key 绑工作区：切租户必须重挂视图，否则屏幕上还是上一个租户的数据。 -->
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="ws.currentId ?? 'none'" />

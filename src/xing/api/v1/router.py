@@ -3,7 +3,10 @@
 from fastapi import APIRouter
 
 from xing.api.v1 import (
+    ask,
+    assets,
     auth,
+    collections,
     contents,
     conversations,
     decisions,
@@ -14,6 +17,7 @@ from xing.api.v1 import (
     members,
     strategies,
     tasks,
+    taxonomy,
     topics,
     workspaces,
 )
@@ -29,6 +33,10 @@ for module in (
     topics,
     decisions,
     contents,
+    assets,
+    ask,
+    collections,
+    taxonomy,
     conversations,
     knowledge,
     members,

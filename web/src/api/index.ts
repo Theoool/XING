@@ -4,6 +4,13 @@
 import { http } from './client'
 import type {
   Approval,
+  AskSendOut,
+  Asset,
+  AssetCreate,
+  AssetTag,
+  Collection,
+  ContentTag,
+  AssetImportOut,
   AuthProviders,
   AuthSession,
   BriefDoc,
@@ -210,6 +217,93 @@ export const tasksApi = {
 /** 队列状态：任务列表答不了「为什么它一直不动」，这条能。 */
 export const queueApi = {
   status: (ws: string) => http.get<QueueStatus>(`/workspaces/${ws}/queue/status`),
+}
+
+/** 资产工作台接口。与旧 contents API 并存，服务新的内容库页面。 */
+export const assetsApi = {
+  list: (
+    ws: string,
+    params: {
+      asset_type?: string
+      asset_kind?: string
+      status?: string
+      collection_id?: string
+      q?: string
+      limit?: number
+    } = {},
+  ) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') query.set(key, String(value))
+    }
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return http.get<Asset[]>(`/workspaces/${ws}/assets${suffix}`)
+  },
+  get: (ws: string, id: string) => http.get<Asset>(`/workspaces/${ws}/assets/${id}`),
+  create: (ws: string, payload: AssetCreate) =>
+    http.post<Asset>(`/workspaces/${ws}/assets`, payload),
+  importText: (ws: string, payload: AssetCreate & { text: string }) =>
+    http.post<AssetImportOut>(`/workspaces/${ws}/assets/import`, payload),
+  importUrl: (ws: string, url: string) =>
+    http.post<AssetImportOut>(`/workspaces/${ws}/assets/import-url`, { url }),
+  importFile: (ws: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.upload<AssetImportOut>(`/workspaces/${ws}/assets/import-file`, form)
+  },
+  update: (ws: string, id: string, payload: Partial<AssetCreate>) =>
+    http.patch<Asset>(`/workspaces/${ws}/assets/${id}`, payload),
+  addVersion: (ws: string, id: string, body: string, changeSummary?: string) =>
+    http.post<Asset>(`/workspaces/${ws}/assets/${id}/versions`, {
+      body,
+      change_summary: changeSummary ?? null,
+    }),
+  versions: (ws: string, id: string) =>
+    http.get<ContentVersion[]>(`/workspaces/${ws}/assets/${id}/versions`),
+  ready: (ws: string, id: string, note?: string) =>
+    http.post<Asset>(`/workspaces/${ws}/assets/${id}/ready`, { note: note ?? null }),
+  archive: (ws: string, id: string) =>
+    http.post<Asset>(`/workspaces/${ws}/assets/${id}/archive`),
+  restore: (ws: string, id: string) =>
+    http.post<Asset>(`/workspaces/${ws}/assets/${id}/restore`),
+}
+
+/** ASK 对话：问内容、引用、保存为资产。 */
+/** 标签词表与资产标签。 */
+export const taxonomyApi = {
+  list: (ws: string, dimension?: string) => {
+    const suffix = dimension ? `?dimension=${encodeURIComponent(dimension)}` : ''
+    return http.get<ContentTag[]>(`/workspaces/${ws}/taxonomy/tags${suffix}`)
+  },
+  create: (ws: string, payload: { dimension: string; name: string; description?: string | null }) =>
+    http.post<ContentTag>(`/workspaces/${ws}/taxonomy/tags`, payload),
+  assetTags: (ws: string, assetId: string) =>
+    http.get<AssetTag[]>(`/workspaces/${ws}/assets/${assetId}/tags`),
+  setAssetTags: (ws: string, assetId: string, tagIds: string[]) =>
+    http.put<AssetTag[]>(`/workspaces/${ws}/assets/${assetId}/tags`, { tag_ids: tagIds }),
+}
+
+/** 集合。 */
+export const collectionsApi = {
+  list: (ws: string) => http.get<Collection[]>(`/workspaces/${ws}/collections`),
+  create: (ws: string, payload: { name: string; description?: string | null; kind?: string }) =>
+    http.post<Collection>(`/workspaces/${ws}/collections`, payload),
+}
+
+export const askApi = {
+  create: (
+    ws: string,
+    payload: { title?: string; scope_type: 'WORKSPACE' | 'ASSET'; scope_id?: string | null },
+  ) => http.post<Conversation>(`/workspaces/${ws}/ask/conversations`, payload),
+  list: (ws: string) => http.get<Conversation[]>(`/workspaces/${ws}/ask/conversations`),
+  get: (ws: string, id: string) =>
+    http.get<ConversationDetail>(`/workspaces/${ws}/ask/conversations/${id}`),
+  send: (ws: string, id: string, content: string) =>
+    http.post<AskSendOut>(`/workspaces/${ws}/ask/conversations/${id}/messages`, { content }),
+  saveAsAsset: (ws: string, conversationId: string, messageId: string) =>
+    http.post<Asset>(
+      `/workspaces/${ws}/ask/conversations/${conversationId}/messages/${messageId}/save-as-asset`,
+    ),
 }
 
 export const contentsApi = {

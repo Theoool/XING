@@ -1,5 +1,21 @@
 """Pydantic 模式。"""
 
+from xing.schemas.ask import (
+    AskCitation,
+    AskConversationCreate,
+    AskMessageCreate,
+    AskScopeType,
+    AskSendOut,
+)
+from xing.schemas.asset import (
+    AssetCreate,
+    AssetImport,
+    AssetImportOut,
+    AssetOut,
+    AssetReady,
+    AssetUpdate,
+    AssetVariantCreate,
+)
 from xing.schemas.common import Page
 from xing.schemas.content import (
     ApprovalOut,
@@ -20,11 +36,35 @@ from xing.schemas.strategy import (
     StrategyVersionOut,
 )
 from xing.schemas.task import TaskCreate, TaskOut
+from xing.schemas.taxonomy import (
+    AssetTagOut,
+    AssetTagsSet,
+    CollectionCreate,
+    CollectionKind,
+    CollectionOut,
+    CollectionUpdate,
+    TagCreate,
+    TagDimension,
+    TagOut,
+    TagUpdate,
+)
 from xing.schemas.topic import TopicOut, TopicRecommendation, TopicReject, TopicSelect
 from xing.schemas.workspace import WorkspaceCreate, WorkspaceOut, WorkspaceUpdate
 
 __all__ = [
     "ApprovalOut",
+    "AskCitation",
+    "AskConversationCreate",
+    "AskMessageCreate",
+    "AskScopeType",
+    "AskSendOut",
+    "AssetCreate",
+    "AssetImport",
+    "AssetImportOut",
+    "AssetOut",
+    "AssetReady",
+    "AssetUpdate",
+    "AssetVariantCreate",
     "ContentCreate",
     "ContentOut",
     "ContentReview",
@@ -45,6 +85,16 @@ __all__ = [
     "StrategyVersionListOut",
     "StrategyVersionOut",
     "TaskCreate",
+    "TagUpdate",
+    "TagOut",
+    "TagDimension",
+    "TagCreate",
+    "CollectionUpdate",
+    "CollectionOut",
+    "CollectionKind",
+    "CollectionCreate",
+    "AssetTagsSet",
+    "AssetTagOut",
     "TaskOut",
     "TopicOut",
     "TopicRecommendation",

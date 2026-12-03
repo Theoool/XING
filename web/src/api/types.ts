@@ -199,6 +199,81 @@ export interface Content {
   current_version: ContentVersion | null
 }
 
+/** 资产工作台的资产视图。它复用 content 主表，但字段比旧 Content 更完整。 */
+export interface Asset {
+  id: string
+  topic_id: string | null
+  decision_id: string | null
+  title: string
+  asset_type: string
+  asset_kind: string
+  summary: string | null
+  content_type: string
+  status: string
+  visibility: string
+  language: string
+  source_type: string
+  source_ref: string | null
+  parent_asset_id: string | null
+  collection_id: string | null
+  ready_at: string | null
+  ready_by: string | null
+  current_version_number: number
+  lock_version: number
+  created_at: string
+  updated_at: string
+  current_version: ContentVersion | null
+}
+
+export interface AssetCreate {
+  title: string
+  body?: string | null
+  asset_type?: string
+  asset_kind?: string
+  summary?: string | null
+  source_type?: string
+  source_ref?: string | null
+  parent_asset_id?: string | null
+  collection_id?: string | null
+  visibility?: string
+  language?: string
+}
+
+export interface ContentTag {
+  id: string
+  dimension: string
+  name: string
+  description: string | null
+  parent_id: string | null
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AssetTag {
+  id: string
+  dimension: string
+  name: string
+  description: string | null
+  confidence: number
+  source: string
+}
+
+export interface Collection {
+  id: string
+  name: string
+  description: string | null
+  kind: string
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AssetImportOut {
+  asset: Asset
+  chunks: number
+}
+
 export interface ExternalEvent {
   id: string
   source_type: string
@@ -650,7 +725,7 @@ export const ASSET_STATUS_LABEL: Record<KnowledgeAssetStatus, string> = {
  * 一等对象（BriefCard 直接渲染、可直接编辑），而不是埋在正文里的元数据。
  */
 
-export type ConversationKind = 'DRAFT' | 'REVISE'
+export type ConversationKind = 'DRAFT' | 'REVISE' | 'ASK'
 export type ConversationStatus = 'OPEN' | 'ARCHIVED'
 export type MessageRole = 'user' | 'assistant' | 'system'
 export type MessageKind = 'TEXT' | 'BRIEF' | 'SEGMENT' | 'NOTICE'
@@ -691,6 +766,8 @@ export interface Conversation {
   content_id: string | null
   topic_id: string | null
   kind: ConversationKind
+  scope_type: "WORKSPACE" | "ASSET" | null
+  scope_id: string | null
   title: string | null
   status: ConversationStatus
   current_brief_message_id: string | null
@@ -721,6 +798,21 @@ export interface ConversationDetail {
   messages: ConversationMessage[]
   has_more: boolean
   current_brief: BriefDoc | null
+}
+
+export interface AskCitation {
+  n: number
+  source_type: 'CONTENT' | 'KNOWLEDGE'
+  source_id: string
+  title: string
+  snippet: string
+  chunk_id: string
+  score: number
+}
+
+export interface AskSendOut {
+  user_message: ConversationMessage
+  assistant_message: ConversationMessage
 }
 
 /** 排产结果。前端拿 task_id 去订阅进度。 */

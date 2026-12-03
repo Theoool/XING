@@ -132,4 +132,42 @@ BEGIN
 END
 $$;
 
+
+-- 资产工作台（0019）：chunk 由 worker 写，应用只读；审计事件只追加。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'content_chunks'
+    ) THEN
+        GRANT SELECT, INSERT, DELETE ON content_chunks TO xing_app;
+        REVOKE UPDATE, TRUNCATE ON content_chunks FROM xing_app;
+        RAISE NOTICE 'content_chunks: P0 同步导入可写；worker 也保留写权限';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'asset_events'
+    ) THEN
+        GRANT SELECT, INSERT ON asset_events TO xing_app;
+        REVOKE UPDATE, DELETE, TRUNCATE ON asset_events FROM xing_app;
+        RAISE NOTICE 'asset_events: 只追加（不可改/删）';
+    END IF;
+END
+$$;
+
 \echo 'app role ready'
+
+-- P1 内容组织（0021）
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_collections') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON content_collections TO xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_tags') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON content_tags TO xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_asset_tags') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON content_asset_tags TO xing_app;
+    END IF;
+END
+$$;

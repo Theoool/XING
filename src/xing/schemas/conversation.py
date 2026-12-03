@@ -48,6 +48,8 @@ class ConversationOut(BaseModel):
     content_id: UUID | None
     topic_id: UUID | None
     kind: str
+    scope_type: str | None = None
+    scope_id: UUID | None = None
     title: str | None
     status: str
     current_brief_message_id: UUID | None

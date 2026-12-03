@@ -8,7 +8,7 @@ import {
   ShieldQuestion,
   X,
 } from 'lucide-vue-next'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { eventsApi } from '@/api'
@@ -16,12 +16,25 @@ import type { EvidenceRef, ExternalEvent, Topic } from '@/api/types'
 import ScoreMeter from '@/components/ScoreMeter.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { formatDate } from '@/lib/format'
+import {
+  boxOf,
+  CARD_RADIUS,
+  clamp,
+  DUR,
+  EASE_EMPHASIS,
+  inViewport,
+  reducedMotion,
+  transformOf,
+  type Box,
+} from '@/lib/motion'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{
   topic: Topic | null
   open: boolean
   busy?: boolean
+  /** 触发它的那张卡：抽屉从它的矩形长出来，收起时飞回它。 */
+  origin?: HTMLElement | null
 }>()
 
 const emit = defineEmits<{
@@ -85,7 +98,9 @@ const PURPOSE_LABEL: Record<string, string> = {
 watch(
   () => [props.open, props.topic?.id] as const,
   async ([open, id]) => {
-    document.body.style.overflow = open ? 'hidden' : ''
+    // 只在打开时锁滚动。还原放到 after-leave：收起动画还在飞的时候就把
+    // 滚动条放回来，页面会横向抖一下。
+    if (open) document.body.style.overflow = 'hidden'
     if (!open || !id) return
 
     resolved.value = []
@@ -107,20 +122,255 @@ watch(
   },
   { immediate: true },
 )
+
+// ── 连续过渡：卡片 → 抽屉 ────────────────────────────────────────
+// 运动主体就是这块 aside 本身：起点量被点卡片的矩形，终点量它自己的静止矩形，
+// 全程只用 transform 平移+缩放。不用快照交叉淡化，所以文字是真文本，
+// 放大过程中不会发虚；圆角按缩放比反向补偿，视觉半径从 10px 收到 0。
+//
+// 面板里的正文在位移过半（50%）后才淡入：先让人看清"卡片长成了面板"，
+// 再读内容。退场时反过来，前 30% 先把内容淡掉，留一块干净的面板往回缩。
+//
+// 注意：钩子里不能用模板 ref。v-if 卸载时 ref 会先被清空，leave 拿到的是
+// null —— 那会让兜底分支同步 done()，元素直接消失、动画一秒都不放。
+// 所以一律从钩子收到的根元素往下查。
+
+const heading = ref<HTMLElement | null>(null)
+
+let restBox: Box | null = null
+let fromEl: HTMLElement | null = null
+let animations: Animation[] = []
+
+function sheetOf(root: Element): HTMLElement | null {
+  return root instanceof HTMLElement ? root.querySelector<HTMLElement>('[data-sheet]') : null
+}
+
+function scrimOf(root: Element): HTMLElement | null {
+  return root instanceof HTMLElement ? root.querySelector<HTMLElement>('[data-scrim]') : null
+}
+
+/** aside 的直接子元素。退场时它们一起淡掉，只留面板在变形。 */
+function partsOf(sheet: HTMLElement): HTMLElement[] {
+  return Array.from(sheet.children).filter(
+    (node): node is HTMLElement => node instanceof HTMLElement,
+  )
+}
+
+function stopAnimations(): void {
+  for (const item of animations) item.cancel()
+  animations = []
+}
+
+/** 落点回到触发它的那颗按钮，而不是卡片本身：卡片不可聚焦。 */
+function restoreFocus(): void {
+  if (!fromEl || !fromEl.isConnected) return
+  const target = fromEl.querySelector<HTMLElement>('button') ?? fromEl
+  target.focus({ preventScroll: true })
+}
+
+function onEnter(el: Element, done: () => void): void {
+  const sheet = sheetOf(el)
+  if (!sheet) {
+    done()
+    return
+  }
+  stopAnimations()
+  sheet.style.transform = ''
+  sheet.style.borderRadius = ''
+  fromEl = props.origin ?? null
+  // 此刻还没上 transform，量到的就是末态几何。
+  restBox = boxOf(sheet)
+
+  const reduce = reducedMotion()
+  scrimOf(el)?.animate([{ opacity: 0 }, { opacity: 1 }], {
+    duration: reduce ? DUR.reduced : DUR.scrimIn,
+    easing: 'linear',
+    fill: 'both',
+  })
+
+  const target = fromEl?.isConnected ? boxOf(fromEl) : null
+  const canFly = Boolean(target) && restBox.w > 0 && inViewport(target as Box)
+
+  if (reduce || !canFly) {
+    // 减弱动态效果、或起点已被重绘/滚出屏幕：只淡入，不做位移。
+    const anim = sheet.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: reduce ? DUR.reduced : DUR.sheetIn,
+      easing: 'linear',
+      fill: 'both',
+    })
+    animations.push(anim)
+    anim.onfinish = () => {
+      done()
+      heading.value?.focus({ preventScroll: true })
+    }
+    return
+  }
+
+  const box = target as Box
+  const sx = clamp(box.w / restBox.w, 0.2, 1)
+  const sy = clamp(box.h / restBox.h, 0.1, 1)
+
+  const flight = sheet.animate(
+    [
+      {
+        // 原点必须是左上角：默认的居中会让首帧偏移半个尺寸差，看起来像
+        // "面板从卡片下方冒出来"而不是"卡片长成面板"。
+        transformOrigin: 'top left',
+        transform: `translate(${box.x - restBox.x}px, ${box.y - restBox.y}px) scale(${sx}, ${sy})`,
+        borderRadius: `${CARD_RADIUS / sx}px / ${CARD_RADIUS / sy}px`,
+      },
+      { transformOrigin: 'top left', transform: 'none', borderRadius: '0px / 0px' },
+    ],
+    { duration: DUR.sheetIn, easing: EASE_EMPHASIS, fill: 'both' },
+  )
+  animations.push(flight)
+
+  for (const part of partsOf(sheet)) {
+    const fade = part.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: DUR.sheetContent,
+      delay: Math.round(DUR.sheetIn * 0.5),
+      easing: 'linear',
+      fill: 'both',
+    })
+    animations.push(fade)
+  }
+
+  flight.onfinish = () => {
+    done()
+    heading.value?.focus({ preventScroll: true })
+  }
+}
+
+function onLeave(el: Element, done: () => void): void {
+  const sheet = sheetOf(el)
+  if (!sheet) {
+    done()
+    return
+  }
+  // 从当前帧接管：连点两次时抽屉可能正飞到一半，不能等它落位再往回走。
+  const current = transformOf(sheet)
+  // 先把上一段动画挪开（不取消），新的建好之后再收尾 —— 顺序反了会有一个
+  // 空帧：旧动画刚被取消、新动画还没接上，元素会闪回静止态。
+  const stale = animations
+  animations = []
+
+  // 量静止矩形：先摘掉内联 transform，量完立刻还原（同一任务内，不会闪）。
+  const inline = sheet.style.transform
+  sheet.style.transform = 'none'
+  restBox = boxOf(sheet)
+  sheet.style.transform = inline
+
+  const reduce = reducedMotion()
+  const target = fromEl?.isConnected ? boxOf(fromEl) : null
+  const canFly = Boolean(target) && restBox.w > 0 && inViewport(target as Box)
+  const duration = reduce ? DUR.reduced : canFly ? DUR.sheetOut : DUR.scrimOut
+
+  scrimOf(el)?.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration,
+    easing: 'linear',
+    fill: 'both',
+  })
+
+  if (reduce || !canFly) {
+    const anim = sheet.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration,
+      easing: 'linear',
+      fill: 'both',
+    })
+    animations.push(anim)
+    anim.onfinish = () => {
+      done()
+      restoreFocus()
+    }
+    for (const item of stale) item.cancel()
+    return
+  }
+
+  const box = target as Box
+  const sx = clamp(box.w / restBox.w, 0.2, 1)
+  const sy = clamp(box.h / restBox.h, 0.1, 1)
+
+  const flight = sheet.animate(
+    [
+      {
+        transformOrigin: 'top left',
+        transform: `translate(${current.x}px, ${current.y}px) scale(${current.scaleX}, ${current.scaleY})`,
+        borderRadius: '0px / 0px',
+      },
+      {
+        transformOrigin: 'top left',
+        transform: `translate(${box.x - restBox.x}px, ${box.y - restBox.y}px) scale(${sx}, ${sy})`,
+        borderRadius: `${CARD_RADIUS / sx}px / ${CARD_RADIUS / sy}px`,
+      },
+    ],
+    { duration: DUR.sheetOut, easing: EASE_EMPHASIS, fill: 'both' },
+  )
+  animations.push(flight)
+
+  for (const part of partsOf(sheet)) {
+    const fade = part.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 0, offset: 0.3 },
+        { opacity: 0, offset: 1 },
+      ],
+      { duration: DUR.sheetOut, easing: 'linear', fill: 'both' },
+    )
+    animations.push(fade)
+  }
+
+  flight.onfinish = () => {
+    done()
+    restoreFocus()
+  }
+
+  // 新动画已经在跑了，这时取消旧动画不会产生可见变化。
+  for (const item of stale) item.cancel()
+}
+
+function onAfterLeave(): void {
+  // 滚动的解禁放在动画真正结束后，否则收起途中页面会抖一下。
+  document.body.style.overflow = ''
+  stopAnimations()
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('close')
+  }
+}
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) window.addEventListener('keydown', onKeydown)
+    else window.removeEventListener('keydown', onKeydown)
+  },
+)
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
+  stopAnimations()
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition
-      enter-from-class="opacity-0"
-      enter-active-class="transition duration-200"
-      leave-to-class="opacity-0"
-      leave-active-class="transition duration-150"
-    >
+    <Transition :css="false" @enter="onEnter" @leave="onLeave" @after-leave="onAfterLeave">
       <div v-if="open && topic" class="fixed inset-0 z-90 flex justify-end">
-        <div class="absolute inset-0 bg-[#17130f]/35 backdrop-blur-[2px]" @click="emit('close')" />
+        <div
+          data-scrim
+          class="absolute inset-0 bg-[#17130f]/35 backdrop-blur-[2px]"
+          @click="emit('close')"
+        />
 
         <aside
+          data-sheet
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="topic-drawer-title"
           class="relative flex h-full w-full max-w-[560px] flex-col border-l border-line bg-paper shadow-[-24px_0_60px_rgba(23,19,15,0.16)]"
         >
           <header class="flex items-start gap-3 border-b border-line-soft px-6 py-5">
@@ -129,7 +379,14 @@ watch(
                 <p class="eyebrow">Candidate / 候选</p>
                 <StatusChip :status="topic.status" kind="topic" />
               </div>
-              <h2 class="display text-[20px] leading-snug font-semibold">{{ topic.title }}</h2>
+              <h2
+                id="topic-drawer-title"
+                ref="heading"
+                tabindex="-1"
+                class="display text-[20px] leading-snug font-semibold outline-none"
+              >
+                {{ topic.title }}
+              </h2>
             </div>
             <button class="btn-ghost btn-sm !px-2" @click="emit('close')">
               <X :size="15" />

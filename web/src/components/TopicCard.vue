@@ -15,8 +15,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [topic: Topic]
-  inspect: [topic: Topic]
+  /** 带上触发元素：抽屉要从这张卡的矩形长出来，而不是凭空出现在屏幕右侧。 */
+  inspect: [topic: Topic, origin: HTMLElement | null]
 }>()
+
+/** 取整张卡而不是那颗小按钮：连续过渡的起点必须是用户看到的那块面积。 */
+function inspect(event: MouseEvent): void {
+  const button = event.currentTarget as HTMLElement | null
+  emit('inspect', props.topic, button?.closest('article') ?? null)
+}
 
 const rank = computed(() => String(props.index + 1).padStart(2, '0'))
 const selected = computed(() => props.active || props.topic.status === 'SELECTED')
@@ -96,7 +103,7 @@ const weak = computed(() => opinion.value?.verdict === 'WEAK')
         {{ topic.brief?.audience ?? '未标注受众' }}
       </span>
       <div class="flex shrink-0 items-center gap-1">
-        <button class="btn-ghost btn-sm" @click="emit('inspect', topic)">
+        <button class="btn-ghost btn-sm" @click="inspect">
           <ScanSearch :size="12" /> 详情
         </button>
         <button

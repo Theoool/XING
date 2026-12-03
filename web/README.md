@@ -4,6 +4,10 @@ XING 的前端：把「种子 → 候选 → 评分 → 选定 → 深入 → �
 
 技术栈：Vue 3.5 + Vite 6 + TypeScript + Pinia + Vue Router + Tailwind CSS 4。
 
+界面的颜色、字号、间距、组件形态、动效时长与无障碍要求见
+**[`docs/DESIGN.md`](../docs/DESIGN.md)**。改样式前先读它：令牌都定义在
+`src/styles/main.css` 的 `@theme` 与 `src/lib/motion.ts` 里，不要另起一套。
+
 ## 跑起来
 
 ```bash

@@ -121,4 +121,41 @@ BEGIN
 END
 $$;
 
+
+-- 资产工作台（0019）：worker 可写 chunk；审计事件只追加。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'content_chunks'
+    ) THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON content_chunks TO xing_worker;
+        RAISE NOTICE 'content_chunks: worker 可写';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'asset_events'
+    ) THEN
+        GRANT SELECT, INSERT ON asset_events TO xing_worker;
+        REVOKE UPDATE, DELETE, TRUNCATE ON asset_events FROM xing_worker;
+        RAISE NOTICE 'asset_events: worker 只追加';
+    END IF;
+END
+$$;
+
 \echo 'worker role ready (BYPASSRLS; 仅运行期表权限)'
+
+-- P1 内容组织（0021）
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_collections') THEN
+        GRANT SELECT ON content_collections TO xing_worker;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_tags') THEN
+        GRANT SELECT ON content_tags TO xing_worker;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='content_asset_tags') THEN
+        GRANT SELECT, INSERT, DELETE ON content_asset_tags TO xing_worker;
+    END IF;
+END
+$$;

@@ -34,6 +34,7 @@ from xing.db.base import Base
 #: 避免各处手写 "DRAFT" 拼错。
 DRAFT = "DRAFT"
 REVISE = "REVISE"
+ASK = "ASK"
 
 OPEN = "OPEN"
 ARCHIVED = "ARCHIVED"
@@ -51,10 +52,26 @@ NOTICE = "NOTICE"
 class Conversation(Base):
     __tablename__ = "conversations"
     __table_args__ = (
-        CheckConstraint("kind IN ('DRAFT', 'REVISE')", name="conversations_kind_check"),
+        CheckConstraint("kind IN ('DRAFT', 'REVISE', 'ASK')", name="conversations_kind_check"),
         CheckConstraint("status IN ('OPEN', 'ARCHIVED')", name="conversations_status_check"),
+        CheckConstraint(
+            "scope_type IS NULL OR scope_type IN ('WORKSPACE', 'ASSET')",
+            name="conversations_scope_type_check",
+        ),
+        CheckConstraint(
+            "(scope_type IS NULL AND scope_id IS NULL) "
+            "OR (scope_type = 'WORKSPACE' AND scope_id IS NULL) "
+            "OR (scope_type = 'ASSET' AND scope_id IS NOT NULL)",
+            name="conversations_scope_check",
+        ),
         Index("idx_conversations_content", "content_id"),
         Index("idx_conversations_workspace_updated", "workspace_id", text("updated_at DESC")),
+        Index(
+            "idx_conversations_workspace_kind_updated",
+            "workspace_id",
+            "kind",
+            text("updated_at DESC"),
+        ),
         {
             "comment": (
                 "One writing conversation. kind=DRAFT starts from nothing; kind=REVISE "
@@ -83,6 +100,10 @@ class Conversation(Base):
         ForeignKey("topics.id", ondelete="SET NULL", name="conversations_topic_id_fkey"),
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'DRAFT'"))
+    #: ASK 会话的范围：WORKSPACE（问全部资产）或 ASSET（只问一篇资产）。
+    #: WRITING 会话保持 NULL。
+    scope_type: Mapped[str | None] = mapped_column(Text)
+    scope_id: Mapped[UUID | None] = mapped_column(Uuid)
     title: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'OPEN'"))
     #: 最新一份「已确认」简报的消息 id。刻意不带外键 —— 见迁移文档。
@@ -184,6 +205,7 @@ class ConversationMessage(Base):
 
 __all__ = [
     "ARCHIVED",
+    "ASK",
     "ASSISTANT",
     "BRIEF",
     "Conversation",

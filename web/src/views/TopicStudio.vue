@@ -29,6 +29,9 @@ const direction = ref('')
 const count = ref(6)
 const inspecting = ref<Topic | null>(null)
 const drawerOpen = ref(false)
+/** 触发抽屉的那张卡。收起时要飞回它 —— 列表可能已经滚动或重排，所以存元素
+ *  而不是存矩形：收起时再量一次，落点永远对得上。 */
+const originEl = ref<HTMLElement | null>(null)
 const strategyReady = ref(true)
 const strategyBusy = ref(false)
 
@@ -108,8 +111,11 @@ function pick(topic: Topic): void {
   void chain.choose(topic)
 }
 
-function inspect(topic: Topic): void {
+function inspect(topic: Topic, origin: HTMLElement | null = null): void {
   inspecting.value = topic
+  // 起点元素决定抽屉从哪儿长出来。拿不到（键盘触发、DOM 已被重绘）时
+  // 抽屉退化为淡入 —— 比"从一个错误的位置飞出来"更可信。
+  originEl.value = origin
   drawerOpen.value = true
 }
 </script>
@@ -319,6 +325,7 @@ function inspect(topic: Topic): void {
     :topic="inspecting"
     :open="drawerOpen"
     :busy="chain.busy"
+    :origin="originEl"
     @close="drawerOpen = false"
     @select="pick"
     @reject="

@@ -18,6 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -62,6 +63,49 @@ class Content(Base):
     content_type: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'VIDEO_SCRIPT'")
     )
+    #: 资产形式：ARTICLE / POST / SCRIPT / AUDIO / NOTE / SUMMARY / BRIEF / TEMPLATE / FAQ / VARIANT
+    asset_type: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'ARTICLE'")
+    )
+    #: 资产来源：SOURCE（原始导入）/ DERIVED（派生）/ COMPOSED（生成合成）
+    asset_kind: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'COMPOSED'")
+    )
+    summary: Mapped[str | None] = mapped_column(Text)
+    #: UPLOAD / URL / PASTE / GENERATED / CHAT / IMPORT
+    source_type: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'GENERATED'")
+    )
+    source_ref: Mapped[str | None] = mapped_column(Text)
+    parent_asset_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "contents.id",
+            ondelete="SET NULL",
+            name="contents_parent_asset_id_fkey",
+        ),
+        comment="Variant/derived-from pointer. Self-FK, set null on delete.",
+    )
+    collection_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "content_collections.id",
+            ondelete="SET NULL",
+            name="contents_collection_id_fkey",
+        ),
+    )
+    visibility: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'WORKSPACE'")
+    )
+    language: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'zh'")
+    )
+    #: READY 的签名与时间。READY 不是审批链，是「我认可这篇可对外」的署名。
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ready_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="contents_ready_by_fkey"),
+    )
     # DRAFT / REVIEW / APPROVED / PRODUCING / READY / PUBLISHED / ARCHIVED。
     # 注意：这个值**由数据库触发器**在 approvals 变化时推导，服务层不直接写
     # （唯一例外是 add_version 把 APPROVED 退回 REVIEW，见 content_service）。
@@ -97,8 +141,29 @@ class Content(Base):
     __table_args__ = (
         Index("idx_contents_workspace_status", "workspace_id", "status"),
         Index("idx_contents_workspace_updated", "workspace_id", text("updated_at DESC")),
+        Index("idx_contents_workspace_asset_type", "workspace_id", "asset_type"),
+        Index("idx_contents_workspace_asset_kind", "workspace_id", "asset_kind"),
+        Index("idx_contents_parent_asset", "parent_asset_id"),
+        Index("idx_contents_collection", "collection_id"),
         Index("idx_contents_topic", "topic_id"),
         Index("idx_contents_decision", "decision_id"),
+        CheckConstraint(
+            "asset_type IN ('ARTICLE','POST','SCRIPT','AUDIO','NOTE','SUMMARY',"
+            "'BRIEF','TEMPLATE','FAQ','VARIANT')",
+            name="contents_asset_type_check",
+        ),
+        CheckConstraint(
+            "asset_kind IN ('SOURCE','DERIVED','COMPOSED')",
+            name="contents_asset_kind_check",
+        ),
+        CheckConstraint(
+            "source_type IN ('UPLOAD','URL','PASTE','GENERATED','CHAT','IMPORT')",
+            name="contents_source_type_check",
+        ),
+        CheckConstraint(
+            "visibility IN ('PRIVATE','WORKSPACE','SHARED')",
+            name="contents_visibility_check",
+        ),
         # 一个生产任务只产出一篇内容；存在的另一层意义是让「这篇是谁产的」可反查。
         Index(
             "contents_source_task",
@@ -224,6 +289,40 @@ class ContentType:
     POST = "POST"
     AUDIO = "AUDIO"
     OTHER = "OTHER"
+
+
+class AssetType:
+    ARTICLE = "ARTICLE"
+    POST = "POST"
+    SCRIPT = "SCRIPT"
+    AUDIO = "AUDIO"
+    NOTE = "NOTE"
+    SUMMARY = "SUMMARY"
+    BRIEF = "BRIEF"
+    TEMPLATE = "TEMPLATE"
+    FAQ = "FAQ"
+    VARIANT = "VARIANT"
+
+
+class AssetKind:
+    SOURCE = "SOURCE"
+    DERIVED = "DERIVED"
+    COMPOSED = "COMPOSED"
+
+
+class AssetSourceType:
+    UPLOAD = "UPLOAD"
+    URL = "URL"
+    PASTE = "PASTE"
+    GENERATED = "GENERATED"
+    CHAT = "CHAT"
+    IMPORT = "IMPORT"
+
+
+class AssetVisibility:
+    PRIVATE = "PRIVATE"
+    WORKSPACE = "WORKSPACE"
+    SHARED = "SHARED"
 
 
 class ApprovalStage:

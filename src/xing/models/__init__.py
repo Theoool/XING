@@ -6,6 +6,7 @@ Alembic 的 autogenerate 依赖这里的导入来发现所有继承 Base 的模�
 """
 
 from xing.db.base import Base
+from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.auth import (
     AuthMethod,
     AuthToken,
@@ -19,6 +20,10 @@ from xing.models.content import (
     Approval,
     ApprovalStage,
     ApprovalStatus,
+    AssetKind,
+    AssetSourceType,
+    AssetType,
+    AssetVisibility,
     Content,
     ContentStatus,
     ContentType,
@@ -64,6 +69,13 @@ from xing.models.runtime import (
 )
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.task import Task, TaskStatus
+from xing.models.taxonomy import (
+    CollectionKind,
+    ContentAssetTag,
+    ContentCollection,
+    ContentTag,
+    TagDimension,
+)
 from xing.models.topic import Topic, TopicEvent, TopicEventRole, TopicStatus
 from xing.models.trace import RetrievalTrace
 
@@ -72,6 +84,12 @@ __all__ = [
     "AgentRun",
     "AgentRunStatus",
     "Approval",
+    "AssetVisibility",
+    "AssetType",
+    "AssetSourceType",
+    "AssetKind",
+    "ContentChunk",
+    "AssetEvent",
     "ApprovalStage",
     "ApprovalStatus",
     "AuthMethod",
@@ -80,6 +98,11 @@ __all__ = [
     "AutonomyMode",
     "Base",
     "Content",
+    "TagDimension",
+    "ContentTag",
+    "ContentCollection",
+    "ContentAssetTag",
+    "CollectionKind",
     "ContentStatus",
     "ContentType",
     "ContentVersion",

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
+import { leavePage, sameView } from '@/lib/page-motion'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -19,6 +20,18 @@ const routes: RouteRecordRaw[] = [
     redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/studio` }),
   },
   {
+    path: '/w/:wsId/ask',
+    name: 'ask',
+    component: () => import('@/views/ChatView.vue'),
+    meta: { title: '对话' },
+  },
+  {
+    path: '/w/:wsId/library',
+    name: 'library',
+    component: () => import('@/views/LibraryView.vue'),
+    meta: { title: '内容库' },
+  },
+  {
     path: '/w/:wsId/studio',
     name: 'studio',
     component: () => import('@/views/TopicStudio.vue'),
@@ -31,7 +44,10 @@ const routes: RouteRecordRaw[] = [
     path: '/w/:wsId/write',
     name: 'write',
     component: () => import('@/views/WritingView.vue'),
-    meta: { title: '写作台' },
+    // view 相同的两条路由等于同一页：写作台里点开成稿只是换选中项，
+    // 不该触发"换了一页"的进退场。写在这里而不是比较组件对象 ——
+    // 两条路由各自是独立的箭头函数，比对象永远不相等。
+    meta: { title: '写作台', view: 'writing' },
   },
   {
     // 内容库已并进写作台。旧地址保留为跳转，历史书签不会 404。
@@ -44,7 +60,7 @@ const routes: RouteRecordRaw[] = [
     path: '/w/:wsId/contents/:id',
     name: 'content',
     component: () => import('@/views/WritingView.vue'),
-    meta: { title: '内容详情' },
+    meta: { title: '内容详情', view: 'writing' },
   },
   {
     path: '/w/:wsId/tasks',
@@ -157,7 +173,7 @@ function withWorkspace(to: { path: string; fullPath: string }, wsId: string) {
   return `/w/${wsId}${suffix}`
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   const auth = useAuthStore()
   await auth.ensure()
 
@@ -196,6 +212,9 @@ router.beforeEach(async (to) => {
   const wsId = typeof param === 'string' ? param : null
   if (wsId && ws.has(wsId)) {
     ws.select(wsId)
+    // 退场必须发生在路由提交之前：一旦新视图挂载，旧节点就被移除了。
+    // 90ms 的等待换一个真实的离场，比"硬切 + 新页淡入"干净得多。
+    if (!sameView(to, from)) await leavePage()
     return true
   }
 

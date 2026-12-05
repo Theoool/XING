@@ -1,6 +1,6 @@
 # S3 多形态与创作能力层设计
 
-> 状态：S3.0 与 S3.1 已实现（`0030`–`0034`，含 `voice.profile`、`variant.post`），并补了 `0035_retrieval_tool`；S3.2 待开始
+> 状态：S3.0–S3.2 已实现（`0030`–`0036`，含 `voice.profile`、`variant.post`、note/script/summary）；S3.3 待开始
 > 前置：S2 已完成（W1–W6，382 passed）
 > 目标：在不变更前端的前提下，为「初稿 → 多形态变体」建立可扩展的 Skill / Tool 能力层，后续新增创作能力不需要改任务表、执行器或数据库结构
 

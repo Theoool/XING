@@ -273,14 +273,22 @@ async def _run_model_step(
         temperature=float(temperature) if temperature is not None else None,
         max_output_tokens=int(max_tokens) if max_tokens is not None else None,
     )
+
     try:
-        return _parse_json_object(response.text)
-    except (json.JSONDecodeError, ValueError) as exc:
-        # One repair attempt, still inside the same Skill step budget. The
-        # runtime does not silently accept prose because it looks plausible.
+        output = _parse_json_object(response.text)
+        validate(output, skill.output_schema)
+        return output
+    except (json.JSONDecodeError, ValueError, SchemaError) as exc:
+        # One repair attempt covers both malformed JSON and schema violations.
+        # The same step number and run budget are reused: repair is not a free
+        # extra step, and a second failure is terminal rather than a retry loop.
+        failure = f"{type(exc).__name__}: {exc}"
         repair_prompt = (
-            f"{prompt}\n\n上一次输出不是合法 JSON：{response.text[:2000]!r}\n"
-            f"错误：{exc}. 请只返回符合 schema 的 JSON。"
+            f"{prompt}\n\n"
+            f"PREVIOUS_OUTPUT:\n{response.text[:4000]}\n\n"
+            f"PREVIOUS_OUTPUT_FAILED_VALIDATION:\n{failure}\n\n"
+            "Return only a JSON object that strictly satisfies OUTPUT_SCHEMA. "
+            "If a field is too long, shorten it rather than dropping required fields."
         )
         repaired = await call_model(
             run_id,
@@ -294,9 +302,13 @@ async def _run_model_step(
             max_output_tokens=int(max_tokens) if max_tokens is not None else None,
         )
         try:
-            return _parse_json_object(repaired.text)
-        except (json.JSONDecodeError, ValueError) as repair_exc:
-            raise SkillOutputInvalid(f"模型两次都没有返回合法 JSON: {repair_exc}") from repair_exc
+            output = _parse_json_object(repaired.text)
+            validate(output, skill.output_schema)
+            return output
+        except (json.JSONDecodeError, ValueError, SchemaError) as repair_exc:
+            raise SkillOutputInvalid(
+                f"模型两次都没有返回符合 schema 的输出: {repair_exc}"
+            ) from repair_exc
 
 
 
@@ -314,6 +326,7 @@ def _resolve_refs(value: Any, input_data: dict[str, Any]) -> Any:
     if isinstance(value, list):
         return [_resolve_refs(item, input_data) for item in value]
     return value
+
 
 def _build_prompt(
     skill: ResolvedSkill, *, input_data: dict[str, Any], previous: dict[str, Any] | None

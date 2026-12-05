@@ -14,7 +14,13 @@ from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.capability import ToolCall
 from xing.models.task import Task
-from xing.skills.runtime import SkillInputInvalid, run_skill
+from xing.skills.runtime import (
+    ResolvedSkill,
+    SkillInputInvalid,
+    SkillOutputInvalid,
+    _run_model_step,
+    run_skill,
+)
 from xing.skills.tool_gateway import ToolDenied, call_tool
 from xing.worker.context import TaskContext
 from xing.worker.handlers import get_handler
@@ -316,3 +322,78 @@ async def test_variant_rejects_quote_not_in_source(client, monkeypatch):
     children = await client.get(f"{base}/assets/{parent_id}/variants")
     assert children.status_code == 200, children.text
     assert children.json() == []
+
+
+def _schema_skill() -> ResolvedSkill:
+    return ResolvedSkill(
+        id=uuid4(),
+        key="test.schema_repair",
+        version=1,
+        input_schema={},
+        output_schema={
+            "type": "object",
+            "properties": {"body": {"type": "string", "maxLength": 10}},
+            "required": ["body"],
+            "additionalProperties": False,
+        },
+        prompt_fragments={"generate": "Return a short body."},
+        tool_allowlist=[],
+        model_policy={"purpose": "generate", "temperature": 0},
+        budget={"max_output_tokens": 100},
+        definition={"stub_shape": {"body": "str"}},
+    )
+
+
+async def test_schema_violation_repairs_once(monkeypatch):
+    calls: list[str] = []
+
+    async def fake_call_model(*args, **kwargs):
+        body = "x" * 20 if not calls else "short"
+        calls.append(body)
+        return LlmResponse(
+            text=json.dumps({"body": body}),
+            input_tokens=10,
+            output_tokens=10,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    output = await _run_model_step(
+        run_id=uuid4(),
+        step_no=1,
+        skill=_schema_skill(),
+        step={},
+        input_data={},
+        previous=None,
+    )
+    assert output == {"body": "short"}
+    assert len(calls) == 2
+
+
+async def test_schema_violation_twice_is_terminal(monkeypatch):
+    calls: list[str] = []
+
+    async def fake_call_model(*args, **kwargs):
+        calls.append("x" * 20)
+        return LlmResponse(
+            text=json.dumps({"body": "x" * 20}),
+            input_tokens=10,
+            output_tokens=10,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    with pytest.raises(SkillOutputInvalid, match="符合 schema"):
+        await _run_model_step(
+            run_id=uuid4(),
+            step_no=1,
+            skill=_schema_skill(),
+            step={},
+            input_data={},
+            previous=None,
+        )
+    assert len(calls) == 2

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -17,6 +19,7 @@ from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection, ContentCollectionItem
 from xing.schemas.asset import (
+    AssetBriefUpdate,
     AssetCreate,
     AssetOut,
     AssetUpdate,
@@ -374,6 +377,59 @@ async def get_fact_check(
         version=version.version_number,
         fact_check=(version.extra_metadata or {}).get("fact_check"),
     )
+
+
+async def update_brief(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    payload: AssetBriefUpdate,
+) -> AssetOut:
+    content = await session.scalar(
+        select(Content)
+        .where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    latest = await session.scalar(
+        select(ContentVersion)
+        .where(
+            ContentVersion.content_id == content_id,
+            ContentVersion.workspace_id == workspace_id,
+        )
+        .order_by(ContentVersion.version_number.desc())
+        .limit(1)
+    )
+    if latest is None or latest.extra_metadata.get("brief") is None:
+        raise ApiError(409, "NOT_A_BRIEF", "这不是一份可编辑的 Brief 资产")
+    metadata = dict(latest.extra_metadata or {})
+    metadata["brief"] = payload.brief.model_dump(mode="json")
+    next_version = latest.version_number + 1
+    content.title = payload.brief.working_title[:300]
+    content.summary = payload.brief.thesis
+    content.current_version_number = next_version
+    content.lock_version += 1
+    content.updated_at = datetime.now(UTC)
+    session.add(
+        ContentVersion(
+            workspace_id=workspace_id,
+            content_id=content.id,
+            version_number=next_version,
+            title=content.title,
+            body=json.dumps(metadata["brief"], ensure_ascii=False, indent=2),
+            change_summary=payload.change_summary,
+            extra_metadata=metadata,
+            created_by=None,
+        )
+    )
+    await session.commit()
+    return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
 async def create_variant(

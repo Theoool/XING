@@ -9,6 +9,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 
+from xing.content import segments as segment_tools
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
@@ -155,6 +156,15 @@ async def write_article_draft(task: TaskContext) -> dict[str, Any]:
                     "facts_used": facts_used,
                     "self_check": output.get("self_check", {}),
                     "target_chars": task.input.get("target_chars"),
+                    "segments": [
+                        {
+                            "index": segment.index,
+                            "kind": segment.kind,
+                            "hash": segment.hash,
+                            "text": segment.text,
+                        }
+                        for segment in segment_tools.split(body)
+                    ],
                 },
                 created_by=user_id,
             )

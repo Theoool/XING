@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
 import { ArrowRight, Check, CircleAlert, FileText, Loader2, MessageSquare, Sparkles, WandSparkles } from 'lucide-vue-next'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import type { BriefDoc } from '@/api/types'
+import ArticleBody from '@/components/ArticleBody.vue'
+import BriefCard from '@/components/BriefCard.vue'
 import { waitForTask } from '@/entities/api/client'
 import {
-  createArticleBrief, createArticleDraft, createAssetVersion, createAskConversation, createCreativeSession,
-  enqueueIdeas, enqueueMine, generateVariant, getAsset, listAssets, listIdeas, listVariants, sendAskMessage,
+  createArticleBrief, createArticleDraft, createAskConversation, createCreativeSession,
+  enqueueIdeas, enqueueMine, generateVariant, getAsset, listAssets, listIdeas, listVariants, sendAskMessage, updateBriefAsset,
 } from '@/entities/api/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -41,6 +44,17 @@ const assistantText = ref('')
 const assistantAnswer = ref('')
 const assistantSending = ref(false)
 const assistantConversationId = ref('')
+const draftSegments = computed(() => {
+  const meta = (draftAsset.value?.current_version as Record<string, unknown> | undefined)?.metadata as Record<string, unknown> | undefined
+  const rows = meta?.segments
+  return Array.isArray(rows) ? rows as Array<{ index: number; kind: string; hash: string; text: string }> : []
+})
+const draftVersion = computed(() => Number((draftAsset.value?.current_version as Record<string, unknown> | undefined)?.version_number ?? draftAsset.value?.current_version_number ?? 1))
+const briefDoc = computed(() => {
+  const metadata = briefAsset.value?.current_version as Record<string, unknown> | undefined
+  const meta = metadata?.metadata as Record<string, unknown> | undefined
+  return (meta?.brief ?? null) as BriefDoc | null
+})
 
 const assetsQuery = useQuery({
   queryKey: computed(() => ['assets', wsId.value]),
@@ -109,9 +123,14 @@ async function generateDraft(): Promise<void> {
     error.value = err instanceof Error ? err.message : '初稿生成失败'
   } finally { working.value = false }
 }
-async function saveBrief(body: string): Promise<void> {
+async function refreshDraft(): Promise<void> {
+  if (!wsId.value || !draftAsset.value) return
+  draftAsset.value = await getAsset(wsId.value, String(draftAsset.value.id))
+}
+
+async function saveBriefDoc(brief: BriefDoc, summary: string): Promise<void> {
   if (!wsId.value || !briefAsset.value) return
-  briefAsset.value = await createAssetVersion(wsId.value, String(briefAsset.value.id), { body, change_summary: '编辑创作简报' })
+  briefAsset.value = await updateBriefAsset(wsId.value, String(briefAsset.value.id), brief as unknown as Record<string, unknown>, summary || '编辑创作简报')
 }
 async function sendAsk(): Promise<void> {
   const question = assistantText.value.trim()
@@ -149,6 +168,17 @@ async function makeVariant(): Promise<void> {
     error.value = err instanceof Error ? err.message : '变体生成失败'
   } finally { working.value = false }
 }
+onMounted(async () => {
+  if (!wsId.value) return
+  const briefId = String(route.query.brief ?? '')
+  const draftId = String(route.query.draft ?? '')
+  if (briefId) briefAsset.value = await getAsset(wsId.value, briefId)
+  if (draftId) {
+    draftAsset.value = await getAsset(wsId.value, draftId)
+    variants.value = await listVariants(wsId.value, draftId)
+  }
+})
+
 </script>
 
 <template>
@@ -209,12 +239,12 @@ async function makeVariant(): Promise<void> {
       </div>
 
       <div v-else-if="stage === 'brief'" class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div class="xing-surface p-6"><div class="mb-4 flex items-center justify-between"><div><p class="xing-eyebrow">03 / Brief</p><h2 class="mt-1 text-[20px] font-semibold">{{ briefAsset?.title ?? '创作简报' }}</h2></div><button class="xing-button xing-button-ghost" @click="setStage('ideas')">换一个创意</button></div><textarea class="xing-input min-h-[540px] resize-y font-mono text-[12px] leading-7" :value="bodyOf(briefAsset)" @change="saveBrief(($event.target as HTMLTextAreaElement).value)" /></div>
+        <div class="xing-surface p-6"><div class="mb-4 flex items-center justify-between"><div><p class="xing-eyebrow">03 / Brief</p><h2 class="mt-1 text-[20px] font-semibold">{{ briefAsset?.title ?? '创作简报' }}</h2></div><button class="xing-button xing-button-ghost" @click="setStage('ideas')">换一个创意</button></div><BriefCard v-if="briefDoc" :brief="briefDoc" can-draft :busy="working" @save="saveBriefDoc" @draft="generateDraft" /></div>
         <div class="xing-surface h-fit p-5"><p class="xing-eyebrow">下一步</p><p class="mt-3 text-[13px] leading-relaxed text-[var(--xing-muted)]">Brief 会保存为资产的新版本。确认结构后生成初稿。</p><button class="xing-button xing-button-accent mt-5 w-full" :disabled="working" @click="generateDraft"><Loader2 v-if="working" :size="14" class="animate-spin" /><Sparkles v-else :size="14" /> 生成初稿</button></div>
       </div>
 
       <div v-else-if="stage === 'draft'" class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div class="xing-surface p-6"><div class="mb-4 flex items-center justify-between"><div><p class="xing-eyebrow">04 / 初稿</p><h2 class="mt-1 text-[20px] font-semibold">{{ draftAsset?.title ?? '文章初稿' }}</h2></div><button class="xing-button xing-button-ghost" @click="setStage('brief')">返回 Brief</button></div><div class="min-h-[520px] whitespace-pre-wrap text-[15px] leading-8">{{ bodyOf(draftAsset) || '初稿生成后会出现在这里。' }}</div></div>
+        <div class="xing-surface p-6"><div class="mb-4 flex items-center justify-between"><div><p class="xing-eyebrow">04 / 初稿</p><h2 class="mt-1 text-[20px] font-semibold">{{ draftAsset?.title ?? '文章初稿' }}</h2></div><button class="xing-button xing-button-ghost" @click="setStage('brief')">返回 Brief</button></div><ArticleBody v-if="draftSegments.length" :ws-id="wsId" :content-id="String(draftAsset?.id ?? '')" :segments="draftSegments" :version="draftVersion" @updated="refreshDraft" /><div v-else class="min-h-[520px] whitespace-pre-wrap text-[15px] leading-8">{{ bodyOf(draftAsset) || '初稿生成后会出现在这里。' }}</div></div>
         <div class="xing-surface h-fit p-5"><p class="xing-eyebrow">变体</p><p class="mt-3 text-[13px] leading-relaxed text-[var(--xing-muted)]">保持事实基底不变，生成本次创作的平台变体。</p><select v-model="variantSkill" class="xing-input mt-4"><option value="variant.post">平台帖子</option><option value="variant.note">清单笔记</option><option value="variant.script">短视频脚本</option><option value="variant.summary">摘要</option></select><button class="xing-button xing-button-accent mt-4 w-full" :disabled="working" @click="makeVariant"><Loader2 v-if="working" :size="14" class="animate-spin" /><Sparkles v-else :size="14" /> 生成变体</button></div>
       </div>
 

@@ -15,6 +15,7 @@ from fastapi import APIRouter, File, Query, Response, UploadFile
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.schemas.asset import (
+    AssetBriefUpdate,
     AssetCreate,
     AssetImport,
     AssetImportOut,
@@ -351,6 +352,23 @@ async def list_variants(
     return await asset_service.list_variants(
         session, workspace_id=workspace_id, content_id=asset_id
     )
+@router.put(
+    "/{asset_id}/brief",
+    response_model=AssetOut,
+    summary="更新 Brief 资产（新增版本）",
+)
+async def update_brief(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: AssetBriefUpdate,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> AssetOut:
+    return await asset_service.update_brief(
+        session, workspace_id=workspace_id, content_id=asset_id, payload=payload
+    )
+
+
 @router.post(
     "/{asset_id}/variants/generate",
     response_model=TaskRef,

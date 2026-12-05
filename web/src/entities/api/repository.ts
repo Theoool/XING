@@ -9,7 +9,7 @@ export type Asset = {
   status: string
   current_version_number: number
   updated_at: string
-  current_version?: { body: string; metadata: Record<string, unknown> } | null
+  current_version?: { version_number?: number; body: string; metadata: Record<string, unknown> } | null
 }
 
 export type Task = {
@@ -192,4 +192,18 @@ export async function sendAskMessage(workspaceId: string, conversationId: string
       body: { content } as never,
     }),
   ) as Promise<{ assistant_message: { content: string; metadata?: Record<string, unknown> } }>
+}
+
+export async function updateBriefAsset(
+  workspaceId: string,
+  assetId: string,
+  brief: Record<string, unknown>,
+  changeSummary: string,
+) {
+  return unwrap(
+    await api.PUT('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+      body: { brief, change_summary: changeSummary } as never,
+    }),
+  ) as Promise<Asset>
 }

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from xing.schemas.brief import BriefDoc
 from xing.schemas.content import ContentVersionOut
 
 AssetType = Literal[
@@ -145,6 +146,11 @@ class FactCheckOut(BaseModel):
     fact_check: dict[str, Any] | None
 
 
+class AssetBriefUpdate(BaseModel):
+    brief: BriefDoc
+    change_summary: str = Field(min_length=1, max_length=300)
+
+
 class AssetUrlImport(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 
@@ -162,6 +168,7 @@ __all__ = [
     "FactCheckOut",
     "VariantGenerate",
     "VariantGroupOut",
+    "AssetBriefUpdate",
     "AssetVariantCreate",
     "AssetKind",
     "AssetOut",

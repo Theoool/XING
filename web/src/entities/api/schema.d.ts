@@ -1260,6 +1260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新 Brief 资产（新增版本） */
+        put: operations["update_brief_api_v1_workspaces__workspace_id__assets__asset_id__brief_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate": {
         parameters: {
             query?: never;
@@ -2534,6 +2551,12 @@ export interface components {
         AskSendOut: {
             user_message: components["schemas"]["MessageOut"];
             assistant_message: components["schemas"]["MessageOut"];
+        };
+        /** AssetBriefUpdate */
+        AssetBriefUpdate: {
+            brief: components["schemas"]["BriefDoc"];
+            /** Change Summary */
+            change_summary: string;
         };
         /** AssetCommitOut */
         AssetCommitOut: {
@@ -8432,6 +8455,42 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["xing__schemas__asset__AssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_brief_api_v1_workspaces__workspace_id__assets__asset_id__brief_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetBriefUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

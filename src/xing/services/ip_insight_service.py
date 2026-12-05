@@ -136,7 +136,7 @@ async def opinion_map(
                 KnowledgeItem.kind == "OPINION",
                 Content.deleted_at.is_(None),
             )
-            .order_by(Content.created_at.asc())
+            .order_by(Content.created_at.desc())
             .limit(limit)
         )
     ).all()

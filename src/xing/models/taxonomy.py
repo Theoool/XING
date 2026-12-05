@@ -77,6 +77,59 @@ class ContentCollection(Base):
     )
 
 
+class ContentCollectionItem(Base):
+    """Many-to-many membership between collections and assets.
+
+    ``contents.collection_id`` remains the legacy/default collection. The
+    membership table is additive so one asset can belong to multiple projects
+    without changing the old one-collection API contract.
+    """
+
+    __tablename__ = "content_collection_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "content_id",
+            name="content_collection_items_collection_content_key",
+        ),
+        Index("idx_content_collection_items_collection", "collection_id", "content_id"),
+        Index("idx_content_collection_items_content", "content_id"),
+        {"comment": "Additive collection membership; one asset can join many collections."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "workspaces.id",
+            ondelete="CASCADE",
+            name="content_collection_items_workspace_id_fkey",
+        ),
+        nullable=False,
+    )
+    collection_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "content_collections.id",
+            ondelete="CASCADE",
+            name="content_collection_items_collection_id_fkey",
+        ),
+        nullable=False,
+    )
+    content_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "contents.id",
+            ondelete="CASCADE",
+            name="content_collection_items_content_id_fkey",
+        ),
+        nullable=False,
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 class ContentTag(Base):
     __tablename__ = "content_tags"
 

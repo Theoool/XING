@@ -6,15 +6,10 @@
 「预览时 12 篇、挖的时候 13 篇」不会报错，只会让用户觉得系统在瞎猜 —— 而
 一次挖掘要花几十秒和几毛钱，猜错的代价不是零。
 
-## 为什么 COLLECTION 现在不可用
+## COLLECTION 范围
 
-库里有 ``content_collections``（系列/项目/客户/主题），但**没有任何成员关系表**
-把内容挂进集合。也就是说集合目前只是一个带名字的标签，选它只能得到空集。
-这里显式报 ``409 SCOPE_MODE_UNAVAILABLE`` 而不是返回空列表：空列表看起来像
-「这个集合里没有内容」，用户会去集合里找，找不到问题在哪。
-
-补成员关系是 S3 的事（``variant_group`` 已经排在 ``0026``），到时候把这里
-换成一条 join 即可。
+集合既支持旧 ``contents.collection_id``，也支持 ``content_collection_items``
+多对多成员关系；两者取并集，避免旧数据在升级后突然消失。
 """
 
 from __future__ import annotations
@@ -22,7 +17,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
@@ -38,7 +33,7 @@ from xing.models.creative import (
     ScopeMode,
     SessionStatus,
 )
-from xing.models.taxonomy import ContentAssetTag
+from xing.models.taxonomy import ContentAssetTag, ContentCollectionItem
 from xing.schemas.brief import BriefDoc, BriefSection
 from xing.schemas.conversation import BriefEdit, ConversationCreate, DraftRequest, TaskRef
 from xing.schemas.creative import (
@@ -70,13 +65,33 @@ async def resolve_scope(
 ) -> list[UUID]:
     """把范围声明解析成内容 id 列表。超过上限直接报错，不静默截断。"""
     if scope.mode == ScopeMode.COLLECTION:
-        raise ApiError(
-            409,
-            "SCOPE_MODE_UNAVAILABLE",
-            "集合还没有成员关系，暂时不能按集合选；请改用标签或单篇",
+        if not scope.ids:
+            raise ApiError(400, "SCOPE_IDS_REQUIRED", "按集合选择时至少要给一个集合")
+        member_ids = select(ContentCollectionItem.content_id).where(
+            ContentCollectionItem.workspace_id == workspace_id,
+            ContentCollectionItem.collection_id.in_(scope.ids),
         )
-
-    if scope.mode == ScopeMode.ALL:
+        rows = (
+            (
+                await session.execute(
+                    select(Content.id)
+                    .where(
+                        Content.workspace_id == workspace_id,
+                        Content.status != "ARCHIVED",
+                        Content.deleted_at.is_(None),
+                        or_(
+                            Content.collection_id.in_(scope.ids),
+                            Content.id.in_(member_ids),
+                        ),
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        asset_ids = list(rows)
+    elif scope.mode == ScopeMode.ALL:
         rows = (
             (
                 await session.execute(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from xing.api.deps import ContentWrite, WorkspaceDb
 from xing.schemas.asset import AssetOut
@@ -70,3 +70,44 @@ async def list_collection_assets(
     return await asset_service.list_assets(
         session, workspace_id=workspace_id, collection_id=collection_id, limit=100
     )
+
+@router.post(
+    "/{collection_id}/items/{content_id}",
+    status_code=204,
+    summary="加入集合",
+)
+async def add_collection_item(
+    workspace_id: UUID,
+    collection_id: UUID,
+    content_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> Response:
+    await collection_service.add_asset(
+        session,
+        workspace_id=workspace_id,
+        collection_id=collection_id,
+        content_id=content_id,
+    )
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{collection_id}/items/{content_id}",
+    status_code=204,
+    summary="移出集合",
+)
+async def remove_collection_item(
+    workspace_id: UUID,
+    collection_id: UUID,
+    content_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> Response:
+    await collection_service.remove_asset(
+        session,
+        workspace_id=workspace_id,
+        collection_id=collection_id,
+        content_id=content_id,
+    )
+    return Response(status_code=204)

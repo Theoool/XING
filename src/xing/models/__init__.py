@@ -97,6 +97,7 @@ from xing.models.taxonomy import (
     CollectionKind,
     ContentAssetTag,
     ContentCollection,
+    ContentCollectionItem,
     ContentTag,
     TagDimension,
 )
@@ -133,6 +134,7 @@ __all__ = [
     "TagDimension",
     "ContentTag",
     "ContentCollection",
+    "ContentCollectionItem",
     "ContentAssetTag",
     "CollectionKind",
     "ContentStatus",

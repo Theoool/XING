@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
-from xing.models.taxonomy import ContentCollection
+from xing.models.content import Content
+from xing.models.taxonomy import ContentCollection, ContentCollectionItem
 from xing.schemas.taxonomy import CollectionCreate, CollectionOut, CollectionUpdate
 
 
@@ -94,7 +96,56 @@ async def archive_collection(
     return _out(row)
 
 
+async def add_asset(
+    session: AsyncSession, *, workspace_id: UUID, collection_id: UUID, content_id: UUID
+) -> None:
+    collection = await session.scalar(
+        select(ContentCollection.id).where(
+            ContentCollection.id == collection_id,
+            ContentCollection.workspace_id == workspace_id,
+        )
+    )
+    if collection is None:
+        raise ApiError(404, "COLLECTION_NOT_FOUND", "集合不存在")
+    content = await session.scalar(
+        select(Content.id).where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+    )
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    await session.execute(
+        pg_insert(ContentCollectionItem)
+        .values(
+            workspace_id=workspace_id,
+            collection_id=collection_id,
+            content_id=content_id,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["collection_id", "content_id"],
+        )
+    )
+    await session.commit()
+
+
+async def remove_asset(
+    session: AsyncSession, *, workspace_id: UUID, collection_id: UUID, content_id: UUID
+) -> None:
+    await session.execute(
+        delete(ContentCollectionItem).where(
+            ContentCollectionItem.workspace_id == workspace_id,
+            ContentCollectionItem.collection_id == collection_id,
+            ContentCollectionItem.content_id == content_id,
+        )
+    )
+    await session.commit()
+
+
 __all__ = [
+    "add_asset",
+    "remove_asset",
     "archive_collection",
     "create_collection",
     "list_collections",

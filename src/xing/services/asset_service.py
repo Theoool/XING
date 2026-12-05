@@ -15,7 +15,7 @@ from sqlalchemy.orm import lazyload
 from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
-from xing.models.taxonomy import ContentCollection
+from xing.models.taxonomy import ContentCollection, ContentCollectionItem
 from xing.schemas.asset import (
     AssetCreate,
     AssetOut,
@@ -212,7 +212,13 @@ async def list_assets(
     if status:
         stmt = stmt.where(Content.status == status)
     if collection_id:
-        stmt = stmt.where(Content.collection_id == collection_id)
+        member_ids = select(ContentCollectionItem.content_id).where(
+            ContentCollectionItem.workspace_id == workspace_id,
+            ContentCollectionItem.collection_id == collection_id,
+        )
+        stmt = stmt.where(
+            or_(Content.collection_id == collection_id, Content.id.in_(member_ids))
+        )
     if q:
         needle = f"%{q.strip()}%"
         stmt = stmt.where(

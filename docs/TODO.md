@@ -147,7 +147,7 @@
 | 4.11 | 宿主机 6379 被 `wslrelay` 占用，`test-local` 跑不了全量 | 换机器或停占用者后可用；README 已写明诊断路径 |
 | 4.12 | `approvals` 的 PRODUCTION / PUBLICATION 两阶段与 3 值模型的关系未梳理 | 明确是保留（驱动 productions/publications）还是清掉 |
 | 4.13 | `retrieval/content.py` 与 `service.py` 的 embedding 入口重复 | 收成一个，避免以后又出现「两处各算一次」 |
-| 4.14 | **`content_collections` 没有成员关系表**：集合能建、能命名，但内容挂不进去 | 创作会话的 `COLLECTION` 范围因此返回 409。要么补 `content_collection_items`，要么在界面上把「集合」降级为纯标签 |
+| 4.14 ✅ | `0040_content_collection_items`：补齐集合成员关系；资产列表/集合列表兼容旧的 `contents.collection_id`；创作范围支持按集合取并集 | 一个资产可加入多个集合；旧数据仍然可见 |
 | 4.15 | **`docs/API.md` 停在 39 个端点**（实际 134，缺 assets / knowledge / ask / collections / creative 五组） | 要么按 OpenAPI 重新生成，要么在开头注明「仅覆盖前 9 组」并停止维护全文 |
 
 ---

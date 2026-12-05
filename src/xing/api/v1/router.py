@@ -16,6 +16,7 @@ from xing.api.v1 import (
     ip_profiles,
     knowledge,
     members,
+    skills,
     strategies,
     tasks,
     taxonomy,
@@ -42,6 +43,7 @@ for module in (
     creative,
     knowledge,
     members,
+    skills,
     tasks,
     dev,
 ):

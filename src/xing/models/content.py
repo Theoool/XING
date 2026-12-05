@@ -86,6 +86,18 @@ class Content(Base):
         ),
         comment="Variant/derived-from pointer. Self-FK, set null on delete.",
     )
+    #: Same factual base. The root may leave this null; the first generated
+    #: variant gets the root id as its group id. Detaching clears this but keeps
+    #: parent_asset_id as the historical source.
+    variant_group_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "contents.id",
+            ondelete="SET NULL",
+            name="contents_variant_group_id_fkey",
+        ),
+    )
+    detached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     collection_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey(
@@ -172,6 +184,11 @@ class Content(Base):
         Index("idx_contents_workspace_asset_type", "workspace_id", "asset_type"),
         Index("idx_contents_workspace_asset_kind", "workspace_id", "asset_kind"),
         Index("idx_contents_parent_asset", "parent_asset_id"),
+        Index(
+            "idx_contents_variant_group",
+            "variant_group_id",
+            postgresql_where=text("variant_group_id IS NOT NULL"),
+        ),
         Index("idx_contents_collection", "collection_id"),
         Index("idx_contents_topic", "topic_id"),
         Index("idx_contents_decision", "decision_id"),

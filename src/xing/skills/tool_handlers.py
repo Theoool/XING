@@ -1,0 +1,234 @@
+"""Code-side Tool handlers.
+
+The database ToolVersion.handler_key points at one of these keys. It never
+contains an import path supplied by a user, and the gateway never evaluates
+strings. Adding a Tool means adding code, a registry seed and tests.
+"""
+
+from __future__ import annotations
+
+import re
+import statistics
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import Any
+from uuid import UUID
+
+import jieba
+from sqlalchemy import select
+
+from xing.db.worker import WorkerSession
+from xing.models.content import Content, ContentVersion
+from xing.retrieval.service import search as retrieval_search
+
+ToolHandler = Callable[[UUID, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+_HANDLERS: dict[str, ToolHandler] = {}
+
+
+def tool_handler(handler_key: str) -> Callable[[ToolHandler], ToolHandler]:
+    def register(fn: ToolHandler) -> ToolHandler:
+        if handler_key in _HANDLERS:
+            raise RuntimeError(f"tool handler 已注册: {handler_key}")
+        _HANDLERS[handler_key] = fn
+        return fn
+
+    return register
+
+
+def get_tool_handler(handler_key: str) -> ToolHandler | None:
+    return _HANDLERS.get(handler_key)
+
+
+def registered_tool_handlers() -> list[str]:
+    return sorted(_HANDLERS)
+
+
+@tool_handler("xing.tools.format:markdown")
+async def format_markdown(_workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    text = str(payload["text"]).replace("\r\n", "\n").strip()
+    # Unwrap a single outer fenced block. Do not strip inner fences: they may be
+    # part of the content (code examples), and losing them changes the draft.
+    fenced = re.fullmatch(r"```(?:[^\n]*)\n(.*)\n```", text, flags=re.DOTALL)
+    if fenced:
+        text = fenced.group(1).strip()
+    return {"markdown": text}
+
+
+@tool_handler("xing.tools.content:read")
+async def read_content(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        asset_id = UUID(str(payload["asset_id"]))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("asset_id 不是合法 UUID") from exc
+
+    async with WorkerSession() as session:
+        content = await session.scalar(
+            select(Content).where(
+                Content.id == asset_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+        if content is None:
+            raise ValueError("内容不存在或不属于当前工作区")
+        version = await session.scalar(
+            select(ContentVersion)
+            .where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.workspace_id == workspace_id,
+            )
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+        if version is None:
+            raise ValueError("内容还没有正文版本")
+        return {
+            "id": str(content.id),
+            "title": content.title,
+            "asset_type": content.asset_type,
+            "version": version.version_number,
+            "body": version.body,
+            "metadata": version.extra_metadata or {},
+        }
+
+
+__all__ = [
+    "ToolHandler",
+    "get_tool_handler",
+    "registered_tool_handlers",
+    "tool_handler",
+]
+
+
+@tool_handler("xing.tools.style:measure")
+async def measure_style(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    asset_ids = payload.get("asset_ids", [])
+    if not isinstance(asset_ids, list) or not asset_ids:
+        raise ValueError("asset_ids 至少需要一篇内容")
+    ids = []
+    for raw in asset_ids:
+        try:
+            ids.append(UUID(str(raw)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("asset_ids 里有非法 UUID") from exc
+
+    bodies: list[str] = []
+    async with WorkerSession() as session:
+        for asset_id in ids:
+            content = await session.scalar(
+                select(Content).where(
+                    Content.id == asset_id,
+                    Content.workspace_id == workspace_id,
+                    Content.deleted_at.is_(None),
+                )
+            )
+            if content is None:
+                continue
+            version = await session.scalar(
+                select(ContentVersion)
+                .where(
+                    ContentVersion.content_id == content.id,
+                    ContentVersion.workspace_id == workspace_id,
+                )
+                .order_by(ContentVersion.version_number.desc())
+                .limit(1)
+            )
+            if version is not None and version.body.strip():
+                bodies.append(version.body)
+
+    if not bodies:
+        raise ValueError("没有可分析的正文字段")
+
+    text = "\n\n".join(bodies)
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
+    sentences = [
+        part.strip()
+        for part in re.split(r"(?<=[。！？!?；;])\s*|\n+", text)
+        if len(part.strip()) >= 2
+    ]
+    sentence_lengths = [len(item) for item in sentences] or [0]
+    avg_sentence = sum(sentence_lengths) / len(sentence_lengths)
+    std_sentence = statistics.pstdev(sentence_lengths) if len(sentence_lengths) > 1 else 0.0
+    questions = sum(item.endswith(("？", "?")) for item in sentences)
+    exclamations = sum(item.endswith(("！", "!")) for item in sentences)
+    first_person = len(re.findall(r"我|我们|I\b|my\b", text, flags=re.IGNORECASE))
+
+    stop = {
+        "的", "了", "是", "在", "和", "与", "就", "都", "而", "及", "或",
+        "一个", "我们", "你们", "他们", "这个", "那个", "可以", "不是", "没有",
+        "the", "and", "for", "with", "that", "this", "you", "are",
+    }
+    terms: Counter[str] = Counter()
+    for raw in jieba.cut(text, cut_all=False):
+        term = raw.strip()
+        if not term or term in stop:
+            continue
+        if not (re.search(r"[\u4e00-\u9fff]", term) or term.isascii()):
+            continue
+        if len(term) < 2:
+            continue
+        terms[term] += 1
+    top_terms = [{"term": term, "count": count} for term, count in terms.most_common(10)]
+
+    traits: list[str] = []
+    if avg_sentence >= 35:
+        traits.append("长句居多")
+    elif avg_sentence <= 18:
+        traits.append("短句密集")
+    if questions / max(1, len(sentences)) >= 0.15:
+        traits.append("常用提问推进")
+    if first_person / max(1, len(sentences)) >= 0.3:
+        traits.append("第一人称明显")
+    if exclamations / max(1, len(sentences)) >= 0.1:
+        traits.append("语气外放")
+    if not traits:
+        traits.append("句长和语气相对平衡")
+
+    sample_count = len(bodies)
+    return {
+        "sample_count": sample_count,
+        "confidence": round(min(1.0, sample_count / 5), 2),
+        "metrics": {
+            "char_count": len(text),
+            "sentence_count": len(sentences),
+            "avg_sentence_chars": round(avg_sentence, 2),
+            "sentence_length_std": round(std_sentence, 2),
+            "paragraph_count": len(paragraphs),
+            "avg_paragraph_chars": round(
+                sum(len(item) for item in paragraphs) / max(1, len(paragraphs)), 2
+            ),
+            "first_person_rate": round(first_person / max(1, len(sentences)), 3),
+            "question_rate": round(questions / max(1, len(sentences)), 3),
+            "exclamation_rate": round(exclamations / max(1, len(sentences)), 3),
+        },
+        "top_terms": top_terms,
+        "traits": traits,
+    }
+
+
+@tool_handler("xing.tools.retrieval:search")
+async def retrieval_tool(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    query = str(payload.get("query", "")).strip()
+    if not query:
+        raise ValueError("query 不能为空")
+    k = int(payload.get("k", 8))
+    async with WorkerSession() as session:
+        hits = await retrieval_search(
+            session,
+            workspace_id=workspace_id,
+            query=query,
+            k=k,
+        )
+    return {
+        "hits": [
+            {
+                "chunk_id": str(hit.chunk_id),
+                "score": round(float(hit.score), 6),
+                "content": hit.content,
+                "item_title": hit.item_title,
+                "source_asset_id": str(hit.source_asset_id) if hit.source_asset_id else None,
+            }
+            for hit in hits
+        ]
+    }

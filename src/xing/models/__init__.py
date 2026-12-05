@@ -16,6 +16,16 @@ from xing.models.auth import (
     UserStatus,
     WorkspaceInvite,
 )
+from xing.models.capability import (
+    Skill,
+    SkillRun,
+    SkillRunStatus,
+    SkillVersion,
+    Tool,
+    ToolCall,
+    ToolCallStatus,
+    ToolVersion,
+)
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -104,6 +114,14 @@ __all__ = [
     "AssetKind",
     "ContentChunk",
     "AssetEvent",
+    "Skill",
+    "SkillRun",
+    "SkillRunStatus",
+    "SkillVersion",
+    "Tool",
+    "ToolCall",
+    "ToolCallStatus",
+    "ToolVersion",
     "ApprovalStage",
     "ApprovalStatus",
     "AuthMethod",

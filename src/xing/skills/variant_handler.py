@@ -1,0 +1,192 @@
+"""Worker handler: run variant.post and persist the generated child asset."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from uuid import UUID
+
+import structlog
+from sqlalchemy import select
+
+from xing.db.worker import WorkerSession
+from xing.models.asset import AssetEvent
+from xing.models.content import Content, ContentStatus, ContentVersion
+from xing.models.taxonomy import ContentAssetTag
+from xing.skills.runtime import run_skill
+from xing.worker.context import TaskContext
+from xing.worker.handlers import handler
+
+log = structlog.get_logger(__name__)
+
+
+def _content_type_for(asset_type: str) -> str:
+    return {"SCRIPT": "VIDEO_SCRIPT", "AUDIO": "AUDIO", "POST": "POST"}.get(
+        asset_type, "ARTICLE"
+    )
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+@handler("write_variant")
+async def write_variant(task: TaskContext) -> dict[str, Any]:
+    raw_parent = task.input.get("source_asset_id")
+    raw_user = task.input.get("user_id")
+    if not raw_parent or not raw_user:
+        raise ValueError("write_variant 需要 source_asset_id 和 user_id")
+    parent_id = UUID(str(raw_parent))
+    user_id = UUID(str(raw_user))
+    skill_key = str(task.input.get("skill_key") or "variant.post")
+    asset_type = str(task.input.get("asset_type") or "POST")
+
+    result = await run_skill(
+        workspace_id=task.workspace_id,
+        skill_key=skill_key,
+        input_data={
+            key: value
+            for key, value in {
+                "source_asset_id": str(parent_id),
+                "instruction": task.input.get("instruction"),
+                "target_format": asset_type,
+                "audience": task.input.get("audience"),
+            }.items()
+            if value is not None
+        },
+        task_id=task.id,
+        goal=f"生成 {asset_type} 变体: {parent_id}",
+    )
+
+    output = result.output
+    title = str(output["title"])[:300]
+    body = str(output["body"])
+    facts_used = output.get("facts_used", [])
+    if not isinstance(facts_used, list) or not facts_used:
+        raise ValueError("变体没有引用任何母文事实")
+    async with WorkerSession() as session:
+        parent = await session.scalar(
+            select(Content).where(
+                Content.id == parent_id,
+                Content.workspace_id == task.workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+        if parent is None:
+            raise ValueError("母资产不存在或不属于当前工作区")
+        parent_version = await session.scalar(
+            select(ContentVersion)
+            .where(
+                ContentVersion.content_id == parent.id,
+                ContentVersion.workspace_id == task.workspace_id,
+            )
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+        if parent_version is None:
+            raise ValueError("母资产没有正文版本")
+        source_text = _compact(parent_version.body)
+        bad_quotes = [
+            str(item.get("quote", ""))
+            for item in facts_used
+            if not isinstance(item, dict)
+            or not str(item.get("quote", "")).strip()
+            or _compact(str(item.get("quote", ""))) not in source_text
+        ]
+        if bad_quotes:
+            raise ValueError(f"变体引文不能回指母文: {bad_quotes[:3]}")
+        group_id = parent.variant_group_id or parent.id
+        child = Content(
+            workspace_id=task.workspace_id,
+            title=title,
+            asset_type=asset_type,
+            asset_kind="DERIVED",
+            summary=parent.summary,
+            content_type=_content_type_for(asset_type),
+            status=ContentStatus.DRAFT,
+            visibility=parent.visibility,
+            language=parent.language,
+            source_type="GENERATED",
+            source_ref=f"variant_of:{parent.id}",
+            parent_asset_id=parent.id,
+            variant_group_id=group_id,
+            collection_id=(
+                UUID(str(task.input["collection_id"]))
+                if task.input.get("collection_id")
+                else parent.collection_id
+            ),
+            current_version_number=1,
+            lock_version=0,
+            created_by=user_id,
+        )
+        session.add(child)
+        await session.flush()
+        session.add(
+            ContentVersion(
+                workspace_id=task.workspace_id,
+                content_id=child.id,
+                version_number=1,
+                title=title,
+                body=body,
+                change_summary=f"Skill 变体 {skill_key}",
+                extra_metadata={
+                    "variant_of": str(parent.id),
+                    "skill_key": skill_key,
+                    "skill_run_id": str(result.id),
+                    "facts_used": output.get("facts_used", []),
+                    "self_check": output.get("self_check", {}),
+                    "platform_fields": output.get("platform_fields", {}),
+                },
+                created_by=user_id,
+            )
+        )
+        parent_tags = (
+            await session.execute(
+                select(ContentAssetTag).where(
+                    ContentAssetTag.workspace_id == task.workspace_id,
+                    ContentAssetTag.content_id == parent.id,
+                )
+            )
+        ).scalars().all()
+        session.add_all(
+            [
+                ContentAssetTag(
+                    workspace_id=task.workspace_id,
+                    content_id=child.id,
+                    tag_id=tag.tag_id,
+                    confidence=tag.confidence,
+                    source=tag.source,
+                )
+                for tag in parent_tags
+            ]
+        )
+        session.add(
+            AssetEvent(
+                workspace_id=task.workspace_id,
+                content_id=child.id,
+                event_type="VARIANT_CREATED",
+                payload={
+                    "parent_asset_id": str(parent.id),
+                    "variant_group_id": str(group_id),
+                    "asset_type": asset_type,
+                    "skill_key": skill_key,
+                    "skill_run_id": str(result.id),
+                },
+            )
+        )
+        await session.commit()
+        child_id = child.id
+
+    log.info(
+        "variant.created",
+        parent_id=str(parent_id),
+        child_id=str(child_id),
+        skill=skill_key,
+        skill_run_id=str(result.id),
+    )
+    return {
+        "content_id": str(child_id),
+        "parent_asset_id": str(parent_id),
+        "variant_group_id": str(group_id),
+        "skill_run_id": str(result.id),
+    }

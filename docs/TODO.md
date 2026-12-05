@@ -90,10 +90,12 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 3.0 | `0030_capability_registry`：`skills` / `skill_versions` / `tools` / `tool_versions` + 内置种子 | 新增形态只插数据，不改执行器 |
-| 3.0b | `0031_skill_execution`：`skill_runs` / `tool_calls` + Skill Runtime / Tool Gateway | 一次执行可查到 skill 版本、tool 输入输出、耗时、成本 |
-| 3.1 | `0032_variant_group`：`contents.variant_group_id` / `detached_at` | 同源多版能归组，脱钩后母文不变 |
-| 3.2 | `variant.post.v1`：长文 → 帖子，作为第一个真实 Skill | 发布 Skill 不复制 `write_content` handler |
+| 3.0 ✅ | `0030_capability_registry`：`skills` / `skill_versions` / `tools` / `tool_versions` + 内置种子；`tests/test_skills.py` 覆盖注册表读取与执行 | 新增形态只插数据，不改执行器 |
+| 3.0b ✅ | `0031_skill_execution`：`skill_runs` / `tool_calls` + Skill Runtime / Tool Gateway；支持 `run_skill` task 与 202 接口 | 一次执行可查到 skill 版本、tool 输入输出、耗时、成本 |
+| 3.0c ✅ | `0032_voice_profile_skill`：`style.measure` Tool + `voice.profile` Skill（确定性、无 LLM） | 2 篇资产可产出可复现的声音画像；少样本标低置信度 |
+| 3.1 ✅ | `0033_variant_group`：`contents.variant_group_id` / `detached_at`；旧复制接口补组号；新增脱钩与组详情 | 同源多版能归组，脱钩后母文不变 |
+| 3.2 ✅ | `0034_variant_post_skill`：`variant.post` + `write_variant` worker；`content.read` 工具；变体引文必须回指母文 | 生成链路走 Skill 注册表；不能凭模型自评放过伪造引文 |
+| 3.2b ✅ | `0035_retrieval_tool`：`retrieval.search` 工具，复用现有混合检索 | Brief / 事实核查可直接调用，不新写检索 |
 | 3.3 | 其余三形态 Skill：脚本 / 清单 / 摘要 | 各出一版，共享事实基底，不改母文 |
 | 3.4 | `fact.check` Tool + 版本 `metadata.fact_check` | 抽 20 组，冲突检出率 ≥98%；未校验必须显式标记 |
 | 3.5 | F7 短路 L1/L2（默认关，按工作区灰度；可后置） | 30 个人工用例全部不复用过期结果，才允许开 |

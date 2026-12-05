@@ -1,0 +1,318 @@
+"""S3.0 capability registry and Skill runtime contracts."""
+
+from __future__ import annotations
+
+import json
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from xing.agents.provider import LlmResponse
+from xing.core.dev_identity import ensure_dev_identity
+from xing.core.errors import NonRetryableError
+from xing.db.worker import WorkerSession
+from xing.models.capability import ToolCall
+from xing.models.task import Task
+from xing.skills.runtime import SkillInputInvalid, run_skill
+from xing.skills.tool_gateway import ToolDenied, call_tool
+from xing.worker.context import TaskContext
+from xing.worker.handlers import get_handler
+
+
+async def test_registry_lists_echo_and_tools(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    response = await client.get(f"{base}/skills")
+    assert response.status_code == 200, response.text
+    skills = response.json()
+    echo = next(item for item in skills if item["key"] == "skill.echo")
+    assert echo["current_version"] == 1
+    assert echo["version"]["output_schema"]["required"] == ["echo", "length"]
+    assert echo["version"]["tool_allowlist"] == []
+
+    detail = await client.get(f"{base}/skills/skill.echo")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["key"] == "skill.echo"
+
+    tools = await client.get(f"{base}/tools")
+    assert tools.status_code == 200, tools.text
+    keys = {item["key"] for item in tools.json()}
+    assert {"content.read", "format.markdown"} <= keys
+
+
+async def test_echo_skill_runs_and_is_auditable(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="skill.echo",
+        input_data={"text": "你好XING"},
+    )
+
+    assert set(result.output) == {"echo", "length"}
+    assert isinstance(result.output["length"], int)
+    assert result.step_count == 1
+    assert result.cost >= 0
+
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    response = await client.get(f"{base}/skill-runs/{result.id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["skill_key"] == "skill.echo"
+    assert body["status"] == "SUCCEEDED"
+    assert body["output"] == result.output
+    assert body["run_id"] == str(result.run_id)
+
+
+async def test_invalid_skill_input_is_rejected_before_run():
+    identity = await ensure_dev_identity()
+    assert identity is not None
+
+    with pytest.raises(SkillInputInvalid):
+        await run_skill(
+            workspace_id=identity.workspace_id,
+            skill_key="skill.echo",
+            input_data={},
+        )
+
+
+async def test_tool_allowlist_is_a_hard_gate():
+    with pytest.raises(ToolDenied):
+        await call_tool(
+            workspace_id=uuid4(),
+            run_id=uuid4(),
+            skill_run_id=uuid4(),
+            tool_key="format.markdown",
+            payload={"text": "hello"},
+            allowlist=[],
+        )
+
+
+async def test_format_markdown_records_a_tool_call():
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="skill.echo",
+        input_data={"text": "tool-call-fixture"},
+    )
+
+    output = await call_tool(
+        workspace_id=identity.workspace_id,
+        run_id=result.run_id,
+        skill_run_id=result.id,
+        tool_key="format.markdown",
+        payload={"text": "```markdown\n# 标题\n\n正文\n```"},
+        allowlist=["format.markdown"],
+    )
+    assert output == {"markdown": "# 标题\n\n正文"}
+
+    async with WorkerSession() as session:
+        row = await session.scalar(
+            select(ToolCall).where(ToolCall.skill_run_id == result.id)
+        )
+    assert row is not None
+    assert row.status == "SUCCEEDED"
+    assert row.output == {"markdown": "# 标题\n\n正文"}
+
+
+def test_skill_errors_are_non_retryable():
+    assert issubclass(SkillInputInvalid, NonRetryableError)
+
+
+async def test_voice_profile_measures_owned_assets(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    bodies = [
+        "我最近反复在想一个问题：为什么很多团队买了工具，写作效率还是没有变化？\n\n"
+        "问题不在工具，而在每次都要重新解释上下文。先把资产整理好，再让模型写；"
+        "否则它只能写一篇看起来正确、但不像你的文章。",
+        "我们做内容时最常见的错误，是把长文直接剪短。标题、开头、证据顺序都没有变，"
+        "读者一眼就知道这只是同一篇稿子换了尺寸。\n\n真正要重写的是第一屏和行动。",
+    ]
+    asset_ids: list[str] = []
+    for body in bodies:
+        response = await client.post(
+            f"{base}/contents",
+            json={"title": "风格样本", "body": body},
+        )
+        assert response.status_code == 201, response.text
+        asset_ids.append(response.json()["id"])
+
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="voice.profile",
+        input_data={"asset_ids": asset_ids},
+    )
+    assert result.output["sample_count"] == 2
+    assert result.output["confidence"] == 0.4
+    assert result.output["metrics"]["sentence_count"] >= 2
+    assert result.output["traits"]
+
+    audit = await client.get(f"{base}/skill-runs/{result.id}")
+    assert audit.status_code == 200, audit.text
+    payload = audit.json()
+    assert payload["status"] == "SUCCEEDED"
+    assert payload["tool_calls"][0]["tool_key"] == "style.measure"
+
+
+async def test_skill_run_endpoint_enqueues_worker_task(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    response = await client.post(
+        f"{base}/skills/skill.echo/runs",
+        json={"input": {"text": "queued"}},
+    )
+    assert response.status_code == 202, response.text
+    task_id = response.json()["task_id"]
+
+    task = await client.get(f"{base}/tasks/{task_id}")
+    assert task.status_code == 200, task.text
+    assert task.json()["task_type"] == "run_skill"
+    assert task.json()["input"]["skill_key"] == "skill.echo"
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    unknown = await client.post(
+        f"{base}/skills/not.a.skill/runs",
+        json={"input": {}},
+    )
+    assert unknown.status_code == 404
+
+
+async def test_variant_post_generates_child_and_can_detach(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    created = await client.post(
+        f"{base}/contents",
+        json={
+            "title": "签字权的真空",
+            "body": (
+                "签字不是技术判断，是责任转嫁。"
+                "团队把责任分散到流程里，谁都可以说这不是我的决定。"
+            ),
+        },
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "责任被流程稀释",
+                    "body": "签字不是技术判断，是责任转嫁。",
+                    "facts_used": [
+                        {
+                            "claim": "签字是责任转嫁",
+                            "quote": "签字不是技术判断，是责任转嫁。",
+                        }
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": "你们团队谁在签字？"},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=20,
+            output_tokens=30,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"skill_key": "variant.post", "instruction": "压到 300 字以内"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    assert task is not None
+    fn = get_handler("write_variant")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    assert result["parent_asset_id"] == parent_id
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    children = await client.get(f"{base}/assets/{parent_id}/variants")
+    assert children.status_code == 200, children.text
+    child = children.json()[0]
+    assert child["parent_asset_id"] == parent_id
+    assert child["variant_group_id"] == parent_id
+
+    group = await client.get(f"{base}/assets/{parent_id}/variant-group")
+    assert group.status_code == 200, group.text
+    assert group.json()["root"]["id"] == parent_id
+    assert len(group.json()["members"]) == 1
+
+    detached = await client.post(f"{base}/assets/{child['id']}/detach")
+    assert detached.status_code == 200, detached.text
+    assert detached.json()["variant_group_id"] is None
+    assert detached.json()["detached_at"] is not None
+
+    group_after = await client.get(f"{base}/assets/{parent_id}/variant-group")
+    assert group_after.status_code == 200, group_after.text
+    assert group_after.json()["members"] == []
+
+
+async def test_variant_rejects_quote_not_in_source(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "母文", "body": "签字不是技术判断，是责任转嫁。"},
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"skill_key": "variant.post"},
+    )
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "伪造引文",
+                    "body": "这是一段伪造内容。",
+                    "facts_used": [{"claim": "伪造", "quote": "原文没有这句话"}],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=20,
+            output_tokens=30,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_variant")
+    assert fn is not None
+    with pytest.raises(ValueError, match="引文不能回指母文"):
+        await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    children = await client.get(f"{base}/assets/{parent_id}/variants")
+    assert children.status_code == 200, children.text
+    assert children.json() == []

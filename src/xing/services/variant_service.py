@@ -1,0 +1,103 @@
+"""Variant-group operations and Skill-driven variant enqueueing."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.core.errors import ApiError
+from xing.models.content import Content
+from xing.schemas.asset import AssetOut, VariantGenerate, VariantGroupOut
+from xing.schemas.conversation import TaskRef
+from xing.schemas.task import TaskCreate
+from xing.services import asset_service, skill_service, task_service
+
+
+async def enqueue_variant(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    user_id: UUID,
+    payload: VariantGenerate,
+) -> TaskRef:
+    await asset_service.get_asset(session, workspace_id=workspace_id, content_id=content_id)
+    await skill_service.get_skill(session, workspace_id=workspace_id, key=payload.skill_key)
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        payload=TaskCreate(
+            task_type="write_variant",
+            priority=10,
+            input={
+                "source_asset_id": str(content_id),
+                "user_id": str(user_id),
+                "asset_type": payload.asset_type,
+                "skill_key": payload.skill_key,
+                "instruction": payload.instruction,
+                "audience": payload.audience,
+                "collection_id": str(payload.collection_id) if payload.collection_id else None,
+            },
+        ),
+    )
+    return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
+
+
+async def detach_variant(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> AssetOut:
+    content = await session.scalar(
+        select(Content).where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+    )
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    if content.variant_group_id is None:
+        if content.detached_at is not None:
+            return await asset_service.get_asset(
+                session, workspace_id=workspace_id, content_id=content_id
+            )
+        raise ApiError(409, "NOT_A_VARIANT", "这篇资产不在任何变体组里")
+    content.variant_group_id = None
+    content.detached_at = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(content)
+    return AssetOut.model_validate(content)
+
+
+async def get_variant_group(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> VariantGroupOut:
+    content = await session.scalar(
+        select(Content).where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+    )
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    group_id = content.variant_group_id or content.id
+    rows = (
+        await session.execute(
+            select(Content)
+            .where(
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+                or_(Content.id == group_id, Content.variant_group_id == group_id),
+            )
+            .order_by(Content.created_at.asc())
+        )
+    ).scalars().all()
+    root = next((row for row in rows if row.id == group_id), content)
+    members = [AssetOut.model_validate(row) for row in rows if row.id != root.id]
+    return VariantGroupOut(root=AssetOut.model_validate(root), members=members)
+
+
+__all__ = ["detach_variant", "enqueue_variant", "get_variant_group"]

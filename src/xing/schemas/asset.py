@@ -94,6 +94,8 @@ class AssetOut(BaseModel):
     source_type: str
     source_ref: str | None
     parent_asset_id: UUID | None
+    variant_group_id: UUID | None = None
+    detached_at: datetime | None = None
     collection_id: UUID | None
     ready_at: datetime | None
     ready_by: UUID | None
@@ -122,6 +124,21 @@ class AssetVariantCreate(BaseModel):
     collection_id: UUID | None = None
 
 
+class VariantGenerate(BaseModel):
+    """Queue a Skill-driven variant generation, rather than copying the body."""
+
+    asset_type: AssetType = "POST"
+    skill_key: str = Field(default="variant.post", min_length=1, max_length=100)
+    instruction: str | None = Field(default=None, max_length=2000)
+    audience: str | None = Field(default=None, max_length=200)
+    collection_id: UUID | None = None
+
+
+class VariantGroupOut(BaseModel):
+    root: AssetOut
+    members: list[AssetOut] = Field(default_factory=list)
+
+
 class AssetUrlImport(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 
@@ -136,6 +153,8 @@ __all__ = [
     "AssetImport",
     "AssetImportOut",
     "AssetUrlImport",
+    "VariantGenerate",
+    "VariantGroupOut",
     "AssetVariantCreate",
     "AssetKind",
     "AssetOut",

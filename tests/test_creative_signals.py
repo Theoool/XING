@@ -219,7 +219,7 @@ async def _new_session(
 
 
 async def test_scope_preview_and_collection_gap(client: AsyncClient, workspace: dict) -> None:
-    """ALL 与 ASSET 可用；COLLECTION 显式报不可用，而不是装作「集合是空的」。"""
+    """ALL / ASSET 可用；空集合返回空范围，而不是报服务不可用。"""
     first = await _create_content(client, workspace["id"], "签字权的真空", BODY_A)
     second = await _create_content(client, workspace["id"], "背锅者的经济学", BODY_B)
 
@@ -240,8 +240,8 @@ async def test_scope_preview_and_collection_gap(client: AsyncClient, workspace: 
         f"{API}/workspaces/{workspace['id']}/creative/scope/preview",
         json={"mode": "COLLECTION", "ids": [str(uuid4())]},
     )
-    assert collection.status_code == 409
-    assert collection.json()["code"] == "SCOPE_MODE_UNAVAILABLE"
+    assert collection.status_code == 200
+    assert collection.json()["count"] == 0
 
 
 async def test_missing_asset_is_rejected(client: AsyncClient, workspace: dict) -> None:

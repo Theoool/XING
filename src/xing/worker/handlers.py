@@ -96,6 +96,7 @@ from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
 # 是因为它是「一次几秒到几十秒的 I/O + CPU」，不能压在请求里。
 from xing.knowledge import handler as _knowledge_handler  # noqa: E402,F401
 from xing.skills import brief_handler as _brief_handler  # noqa: E402,F401
+from xing.skills import draft_handler as _draft_handler  # noqa: E402,F401
 
 # S3 capability runtime: one task type runs a versioned Skill. The task input
 # names the Skill; the registry supplies steps, schemas, allowlist and budget.

@@ -63,6 +63,14 @@ class ArticleBriefCreate(BaseModel):
     instruction: str | None = Field(default=None, max_length=2000)
 
 
+class ArticleDraftCreate(BaseModel):
+    """Request an article draft from an existing BRIEF asset."""
+
+    brief_asset_id: UUID
+    instruction: str | None = Field(default=None, max_length=2000)
+    target_chars: int | None = Field(default=None, ge=800, le=20000)
+
+
 #: ``BriefDoc`` 的形状镜像，供 ``StubProvider`` 合成合法响应与契约测试比对。
 #:
 #: ``title_options`` 用 ``repeat:8:`` 而不是默认的 3 个元素：模型要求 8~12 条，
@@ -98,4 +106,4 @@ BRIEF_SHAPE: dict[str, Shape] = {
 }
 
 
-__all__ = ["ArticleBriefCreate", "BRIEF_SHAPE", "BriefDoc", "BriefSection"]
+__all__ = ["ArticleBriefCreate", "ArticleDraftCreate", "BRIEF_SHAPE", "BriefDoc", "BriefSection"]

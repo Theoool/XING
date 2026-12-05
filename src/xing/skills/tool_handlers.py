@@ -365,6 +365,61 @@ def _max_body_chars(payload: dict[str, Any]) -> int:
     return value
 
 
+
+@tool_handler("xing.tools.brief:evidence")
+async def read_brief_evidence(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        brief_id = UUID(str(payload["brief_asset_id"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("brief_asset_id 不是合法 UUID") from exc
+    async with WorkerSession() as session:
+        content = await session.scalar(
+            select(Content).where(
+                Content.id == brief_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+        if content is None:
+            raise ValueError("简报资产不存在或不属于当前工作区")
+        version = await session.scalar(
+            select(ContentVersion)
+            .where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.workspace_id == workspace_id,
+            )
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+        if version is None:
+            raise ValueError("简报资产还没有正文版本")
+        metadata = version.extra_metadata or {}
+        brief = metadata.get("brief")
+        raw_sources = metadata.get("source_asset_ids")
+        if not isinstance(brief, dict) or not isinstance(raw_sources, list) or not raw_sources:
+            raise ValueError("简报资产缺少 brief 或 source_asset_ids")
+        source_ids: list[UUID] = []
+        for raw in raw_sources:
+            try:
+                source_ids.append(UUID(str(raw)))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("简报的 source_asset_ids 含非法 UUID") from exc
+        sources = [
+            await _evidence_for_asset(
+                session,
+                workspace_id=workspace_id,
+                asset_id=asset_id,
+                max_body_chars=12000,
+            )
+            for asset_id in source_ids
+        ]
+    return {
+        "brief_asset_id": str(content.id),
+        "brief": brief,
+        "source_count": len(sources),
+        "sources": sources,
+    }
+
 def _compact_text(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 

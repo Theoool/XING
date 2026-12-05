@@ -397,3 +397,82 @@ async def test_schema_violation_twice_is_terminal(monkeypatch):
             previous=None,
         )
     assert len(calls) == 2
+
+
+async def test_variant_formats_have_machine_contracts(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    expected = {
+        "variant.post": ("POST", 2),
+        "variant.note": ("NOTE", 1),
+        "variant.script": ("SCRIPT", 1),
+        "variant.summary": ("SUMMARY", 1),
+    }
+    for key, (_, version) in expected.items():
+        response = await client.get(f"{base}/skills/{key}")
+        assert response.status_code == 200, response.text
+        skill = response.json()
+        assert skill["current_version"] == version
+        contract = skill["version"]
+        assert set(contract["definition"]["stub_shape"]) == set(
+            contract["output_schema"]["properties"]
+        )
+        assert "facts_used" in contract["output_schema"]["required"]
+
+    post = (await client.get(f"{base}/skills/variant.post")).json()
+    assert post["version"]["output_schema"]["properties"]["body"]["maxLength"] == 320
+    note = (await client.get(f"{base}/skills/variant.note")).json()
+    assert note["version"]["output_schema"]["properties"]["items"]["minItems"] == 3
+    script = (await client.get(f"{base}/skills/variant.script")).json()
+    assert script["version"]["output_schema"]["properties"]["scenes"]["minItems"] == 4
+    summary = (await client.get(f"{base}/skills/variant.summary")).json()
+    assert summary["version"]["output_schema"]["properties"]["body"]["maxLength"] == 220
+
+
+async def test_note_skill_runs_through_content_read(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "母文", "body": "签字不是技术判断，是责任转嫁。"},
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "三条笔记",
+                    "body": "责任被流程稀释。",
+                    "facts_used": [
+                        {"claim": "责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": "你们团队谁签字？"},
+                    "items": [
+                        {"text": "签字是责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"},
+                        {"text": "流程会稀释责任", "quote": "签字不是技术判断，是责任转嫁。"},
+                        {"text": "别把判断交给流程", "quote": "签字不是技术判断，是责任转嫁。"},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="variant.note",
+        input_data={"source_asset_id": parent_id},
+    )
+    assert result.output["title"] == "三条笔记"
+    assert len(result.output["items"]) == 3

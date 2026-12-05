@@ -136,6 +136,12 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
                     "facts_used": output.get("facts_used", []),
                     "self_check": output.get("self_check", {}),
                     "platform_fields": output.get("platform_fields", {}),
+                    "form_payload": {
+                        key: value
+                        for key, value in output.items()
+                        if key
+                        not in {"title", "body", "facts_used", "self_check", "platform_fields"}
+                    },
                 },
                 created_by=user_id,
             )

@@ -1,0 +1,238 @@
+# XING 现状架构（as-built）
+
+> 基线：2026-12-05，`main@e8efb99`
+> 方法：表数、端点数、任务类型、Skill/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准
+> 与旧文档的关系：`spec-1.0.md` 是 2026-11-28 的**建设计划**（基线 23 表），`gap-audit.md` 是当时的**差距审计**。本文只描述**已经跑在代码里的东西**。
+
+---
+
+## 0. 规模基线
+
+| 维度 | 实测值 | 说明 |
+|---|---|---|
+| 数据表 | **53**（52 业务 + `alembic_version`） | 全部带 `workspace_id`，全表 RLS（116 条策略） |
+| API | **126 路径 / 156 操作** | 105 个路径挂在 `/api/v1/workspaces/{workspace_id}` 下；租户在路径里 |
+| 任务类型 | **19** | 8 个选题/写作 Agent + 解析/向量/原子/信号/创意/变体 + `run_skill` |
+| Skill | **6** 个 key | `variant.post` 已到 v3；旧版本行不可变，历史 `skill_runs` 仍指旧版 |
+| Tool | **5** 个 key | `content.read`、`content.evidence`、`retrieval.search`、`style.measure`、`format.markdown` |
+| 迁移 | **38 个**，head `0036b_variant_evidence` | 每个都验证过 upgrade/downgrade 双向 |
+| 测试 | **399** 个用例收集 | 覆盖 API 全链路、任务租约、RLS、引文机检 |
+| 前端 | **16 个视图** | Vue 3 + TS + Vite，`web/src` |
+
+一句话：**两个入口（HTTP / worker）、一个服务层、五个纵切能力域，横切三件事（任务、LLM 记账、租户隔离）。**
+
+---
+
+## 1. 分层
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ 接入层  api/v1/*.py (19 个路由模块)                          │
+│   deps: 身份 / 工作区成员 / 角色 / 分页 / 限流 / 统一错误      │
+└───────────────────────────┬────────────────────────────────┘
+                            │  只做参数校验与编排，不写业务规则
+┌───────────────────────────▼────────────────────────────────┐
+│ 应用层  services/ (28 个模块)                                │
+│   content / knowledge / creative / variant / skill / task … │
+└──────┬──────────────────────────────────────┬──────────────┘
+       │ 同步读                             │ 投递任务（202）
+┌──────▼──────────────┐          ┌──────────▼───────────────┐
+│ 领域逻辑（纯函数）    │          │ 异步执行                  │
+│ retrieval/fusion     │          │ worker/handlers (19 类)   │
+│ creative/signals     │          │   ├─ agents/*  ← runtime  │
+│ creative/ideas       │          │   └─ skills/*  ← runtime  │
+│ knowledge/extractor  │          │      + tool_gateway       │
+│ skills/schema        │          └──────────┬───────────────┘
+└──────┬──────────────┘                     │
+┌──────▼─────────────────────────────────────▼───────────────┐
+│ 持久化  models/ (21 模块) → PostgreSQL 16 + pgvector          │
+│ 对象存储 storage/minio   缓存/心跳 cache/redis                 │
+└────────────────────────────────────────────────────────────┘
+```
+
+三条硬边界：
+
+1. **API 不直接调模型、不直接写 `knowledge_items`。** 需要重活一律投任务，接口返回 202 + `TaskRef`。
+2. **Agent 与 Skill 共用一套 Runtime 记账。** 两者都落 `agent_runs` / `llm_calls`，成本可合账。
+3. **纯函数与 IO 分离。** 融合、信号门槛、引文机检、Schema 校验都能脱离数据库单测 —— 这是 399 个用例能跑在 60 秒内的原因。
+
+---
+
+## 2. 五个纵切能力域
+
+| 域 | 代码 | 主要表 | 对外 |
+|---|---|---|---|
+| **底座**（身份 / 租户 / 任务 / 审批 / 版本） | `core/`、`db/`、`services/{auth,workspace,member,task,chain,decision}_service.py` | `users`、`workspaces`、`workspace_members`、`tasks`、`agent_runs`、`llm_calls`、`approvals` | `/auth/*`、`/workspaces/*`、`/tasks/*`、`/decisions/*` |
+| **知识** | `knowledge/`、`retrieval/`、`storage/`、`context/`、`search/` | `knowledge_assets`、`knowledge_chunks`、`knowledge_items`、`retrieval_traces`、`query_records` | `/knowledge/*`、`/ask/*`、`/assets/*` |
+| **内容生产** | `agents/{planner,expander,scorer,deepener,researcher,writer,reviewer,rewriter}.py`、`content/` | `contents`、`content_versions`、`content_chunks`、`topics`、`external_events` | `/topics/*`、`/contents/*` |
+| **创意（信任链）** | `creative/{signals,ideas}.py`、`agents/briefer.py` | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback` | `/creative/*`、`/conversations/*` |
+| **能力层** | `skills/{runtime,tool_gateway,tool_handlers,schema,variant_handler}.py` | `skills`、`skill_versions`、`tools`、`tool_versions`、`skill_runs`、`tool_calls` | `/skills/*`、`/assets/{id}/variants/*` |
+
+---
+
+## 3. 五条数据流
+
+### 3.1 知识摄取（异步、可重试）
+
+```
+上传/URL → storage.put → knowledge_assets(PENDING)
+   → parse_knowledge（PDF / DOCX / MD / TXT / HTML，URL 先抓页面再走 HTML 解析）
+   → chunk（带 token 数）
+   → embed_knowledge（每批一次 llm_calls）
+   → knowledge_chunks(READY) + HNSW 索引
+```
+
+状态机在 `knowledge_assets.status`；失败原因留在任务 `error` 里，重试不重付已完成的批次。
+
+### 3.2 检索问答
+
+```
+question → embed_query（**一次**，P-1 修过的点）
+   ├─ 向量臂：embedding <=> vec，ef_search 40
+   └─ 全文臂：trigram / tsvector
+        └─ RRF(k=60) 融合 → top-k → context/builder 按预算裁剪
+              → LLM 作答 → citations（必须回指 chunk）
+              → query_records 记账（只写不读）
+```
+
+`retrieval.search` Tool 直接复用这条链，Brief 与事实核查不再写第二套检索。
+
+### 3.3 内容生产链（原有骨架，未改）
+
+```
+goal → plan_content → expand_topics → score_topics → deepen_topic
+     → research_topic → write_content → review_content
+     → approvals(PENDING) → approve/reject
+```
+
+任务之间用 `tasks.depends_on` 组成 DAG；`reviewer` 负责建 PENDING 审批，这是「待审」的唯一写入方。
+
+### 3.4 创意链：正文 → 原子 → 信号 → 创意（本轮的主线）
+
+```
+content 正文
+  │  extract_atoms：quote 去空白后必须是正文子串，逐条丢弃计数
+  ▼
+knowledge_items（asset_id XOR source_asset_id，带 evidence_quote / 版本号）
+  │  mine_signals：quote 必须**完全等于**某条原子 quote
+  │  门槛：THEME/POSITION/TENSION/EVOLUTION ≥2 篇不同资产；相似度 ≥0.9 合并出处
+  ▼
+creative_signals（类型 + 出处数组 + 确定性置信度）
+  │  generate_ideas：TENSION > GAP > EVOLUTION/POSITION > THEME
+  │  13 字段机检；引文对齐信号；why_you 必引原文；同源/跨会话去重
+  ▼
+creative_ideas（rank 落库，不现算）→ feedback（采纳/拒绝/编辑）
+  → creative_briefs → conversations(kind=DRAFT) → 初稿落回 contents
+```
+
+**每一跳都能点回上一跳**，且都是机检而非模型自评。这是整个项目最核心的资产，也是 H1 验证（31 条 quote 全命中）验证过的那条链。
+
+### 3.5 能力层：Skill / Tool
+
+```
+POST /skills/{key}/runs → run_skill 任务
+   → resolve_skill（按 key + 版本，旧版本不可变）
+   → 逐步执行 steps：
+        type=tool → call_tool（allowlist 硬拦截 → 输入 schema 校验 → 落 tool_calls）
+        type=model → 预算预留 → 调模型 → 结算 → 落 llm_calls
+   → 输出 validate；不合规**修一次**，仍不合规才 SkillOutputInvalid
+   → skill_runs(status, 耗时, 成本)
+```
+
+变体是能力层的第一个真实消费者：`variant.post` v3 用 `content.evidence` 取「母文当前版本 + 原子账本」，原子覆盖不足时**确定性回退**到截断正文并标 `body_truncated`，不让模型自己选。写入仍走 `write_variant`：`facts_used` 的每条 quote 必须回指母文正文，输出里任何嵌套 `quote` 还必须先属于 `facts_used`。
+
+---
+
+## 4. 数据模型分域（52 张业务表）
+
+| 域 | 表 | 张数 |
+|---|---|---|
+| 身份与租户 | `users`、`user_oauth_accounts`、`user_sessions`、`auth_tokens`、`workspaces`、`workspace_members`、`workspace_invites` | 7 |
+| 战略与 IP | `strategies`、`strategy_versions`、`ip_profiles`、`ip_profile_versions`、`ip_content_pillars` | 5 |
+| 事件与选题 | `external_events`、`topics`、`topic_stances`、`topic_events`、`opinion_stances` | 5 |
+| 决策 | `decisions`、`decision_traces` | 2 |
+| 内容 | `contents`、`content_versions`、`content_chunks`、`content_tags`、`content_asset_tags`、`content_collections`、`approvals`、`asset_events`、`feedback` | 9 |
+| 任务与运行时 | `tasks`、`agent_runs`、`llm_calls`、`retrieval_traces`、`query_records` | 5 |
+| 知识 | `knowledge_assets`、`knowledge_chunks`、`knowledge_items` | 3 |
+| 创意与对话 | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback`、`conversations`、`conversation_messages` | 7 |
+| 能力层 | `skills`、`skill_versions`、`tools`、`tool_versions`、`skill_runs`、`tool_calls` | 6 |
+| 占位（只有 ORM，1.0 未启用） | `productions`、`publications`、`performance_snapshots` | 3 |
+
+设计模式在三处重复出现，是有意的：
+
+- **不可变版本 + 指针**：`strategy_versions`、`ip_profile_versions`、`content_versions`、`skill_versions`、`tool_versions`。改内容永远插新行，指针递增。
+- **JSONB 账本而非关系表**：`creative_signals.evidences`、`creative_ideas.basis`、`skill_runs.output`。这些东西只整块读写、不按字段查询，拆表只会增加 join。
+- **XOR 二选一**：`knowledge_items` 的 `asset_id` / `source_asset_id` 恰好一个非空，用 CHECK 表达而不是「至少一个」。
+
+---
+
+## 5. 任务系统与 worker
+
+`tasks` 表本身就是队列（无外部队列中间件）：
+
+| 机制 | 实现 |
+|---|---|
+| 领取 | `FOR UPDATE SKIP LOCKED` + `available_at <= now()` |
+| 租约 | `locked_by` / `lease_expires_at` / `lease_generation`（fencing token，防旧持有者写入） |
+| 重试 | `retry_count < max_retries`，指数退避写 `available_at` |
+| 去重 | `dedup_key`（如 `atoms:{content_id}:v{version}`），`force=true` 为逃生口 |
+| DAG | `depends_on`，前置未完成不领取 |
+| 回收 | 运维协程每 30 秒回收过期租约；每 120 秒对账僵尸 `agent_runs` |
+
+worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协程**。LLM 应用 90% 时间在等网络，串行消费会把吞吐绑死在进程数上，而 `SKIP LOCKED` 让多协程领取天然安全。
+
+---
+
+## 6. LLM 记账（横切）
+
+- `agent_runs`：一次逻辑执行（Agent 或 Skill），带 `max_steps` / `max_tokens` / `/ max_cost` 预算。
+- `llm_calls`：每次模型调用（含失败与回放命中），带 token、单价、金额。
+- **先占后花**：调用前条件 UPDATE 预留 `reserved_cost`（真实花费的上界），调用后结算。不会出现「明细回滚、账实脱节」。
+- **调用在事务外**：预留 / 结算 / 失败收尾三个独立事务，30 秒的模型调用不占连接、不阻塞租约回收。
+- 预算耗尽抛 `NonRetryableError` 子类，worker 据此决定重试还是终态。
+
+---
+
+## 7. 多租户与安全
+
+- 所有业务表带 `workspace_id`，**116 条 RLS 策略**；租户上下文由 `SET LOCAL` 注入，不靠应用层 `WHERE`。
+- 两个运行角色：`xing_app`（API，只增不改的列级授权，如 `query_records` 只允许改 `outcome`）、`xing_worker`（异步）；`xing` 仅用于迁移。
+- 认证：邮箱密码（Argon2）+ GitHub OAuth + 邮箱验证 + 找回密码 + 邀请链接。
+- 授权：路由不判角色，只判权限点（`authz.Perm`）；`OWNER/ADMIN/EDITOR/VIEWER` 只是权限集合的命名，改「谁能删稿」只改映射表。
+
+---
+
+## 8. 前端
+
+`web/`：Vue 3 + TypeScript + Vite，16 个视图（选题台、写作台、内容库/详情、知识库、任务监控、取证过程、战略、成员、设置、登录/邀请/验证…）。状态在 `stores/{auth,workspace,chain,toast}`；接口类型在 `web/src/api/types.ts`，与后端 schema 手工对齐（无代码生成）。
+
+---
+
+## 9. 部署
+
+`docker compose` 六个服务：`db`（Postgres 16 + pgvector）、`redis`（心跳/缓存）、`minio`（对象存储）、`api`（FastAPI）、`worker`、`adminer`。开发入口 `./dev.sh`（`up` / `test` / `test-local` / `logs`）。LLM / embedding / search 三个 provider 默认 `stub`，无 key 也能跑通全链；生产用环境变量切换。
+
+---
+
+## 10. 当前边界与已知缺口
+
+| # | 缺口 | 影响 |
+|---|---|---|
+| 1 | `fact.check`（S3.4）未做 | 变体没有事实核查，只有引文回指；伪造的事实若无原文依据仍可能通过 |
+| 2 | F7 短路（L1/L2 结果复用）未做 | 每次提问都全量检索；`query_records` 只写不读，还没有数据支撑要不要做 |
+| 3 | `content_collections` 没有成员表（TODO 4.14） | 集合目前靠 `contents.collection_id` 单属，不支持多集合 |
+| 4 | `docs/API.md` 停在 39 端点（TODO 4.15） | 对外文档严重滞后，真实是 126 路径 |
+| 5 | 手写内容没有「提交待审」入口（TODO 1.6） | 待审只属于机器产出，手写内容只能直接 approve/reject |
+| 6 | `productions` / `publications` / `performance_snapshots` 只有 ORM | 发布与效果回流未实现，闭环止于初稿 |
+| 7 | `TODO.md` §0 的规模数字是各阶段快照 | 「46 表 / 148 端点 / 382 passed」不代表当前，以本文 §0 为准 |
+| 8 | 本地领先 `origin/main` 5 个提交 | `074a103`、`e8efb99` 等尚未推送 |
+
+---
+
+## 11. 读代码的推荐顺序
+
+1. `src/xing/models/` —— 先看表，业务边界基本都在字段上（XOR、状态机、版本号）。
+2. `src/xing/services/creative_service.py` + `src/xing/creative/signals.py` —— 最完整的一条业务链，含范围冻结、门槛、幂等替换。
+3. `src/xing/skills/runtime.py` —— 能力层的执行语义（step、预算、修复、记账）。
+4. `src/xing/worker/main.py` —— 异步侧的全部机制（多协程、运维、心跳）。
+5. `src/xing/retrieval/service.py` + `fusion.py` —— 一条 SQL 同时算两臂与 RRF，注释解释了每个参数的取值理由。

@@ -249,3 +249,81 @@ export async function getStyleProfile(workspaceId: string, assetIds?: string[]) 
     }),
   ) as Promise<Record<string, unknown>>
 }
+
+export async function getFactCheck(workspaceId: string, assetId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+    }),
+  ) as Promise<{ asset_id: string; version: number; fact_check: Record<string, unknown> | null }>
+}
+
+export async function listAssetVersions(workspaceId: string, assetId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+    }),
+  ) as Promise<Array<Record<string, unknown>>>
+}
+
+export async function updateAssetMeta(
+  workspaceId: string,
+  assetId: string,
+  body: { title?: string; summary?: string | null },
+) {
+  return unwrap(
+    await api.PATCH('/api/v1/workspaces/{workspace_id}/assets/{asset_id}', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+      body: body as never,
+    }),
+  ) as Promise<Asset>
+}
+
+export async function listCollections(workspaceId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/collections', {
+      params: { path: { workspace_id: workspaceId } },
+    }),
+  ) as Promise<Array<{ id: string; name: string; kind: string }>>
+}
+
+export async function addAssetToCollection(workspaceId: string, collectionId: string, assetId: string) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}', {
+      params: { path: { workspace_id: workspaceId, collection_id: collectionId, content_id: assetId } },
+    }),
+  )
+}
+
+export async function removeAssetFromCollection(workspaceId: string, collectionId: string, assetId: string) {
+  return unwrap(
+    await api.DELETE('/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}', {
+      params: { path: { workspace_id: workspaceId, collection_id: collectionId, content_id: assetId } },
+    }),
+  )
+}
+
+export async function listAssetTags(workspaceId: string, assetId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+    }),
+  ) as Promise<Array<{ id: string; dimension: string; name: string }>>
+}
+
+export async function listTags(workspaceId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/taxonomy/tags', {
+      params: { path: { workspace_id: workspaceId } },
+    }),
+  ) as Promise<Array<{ id: string; dimension: string; name: string }>>
+}
+
+export async function setAssetTags(workspaceId: string, assetId: string, tagIds: string[]) {
+  return unwrap(
+    await api.PUT('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+      body: { tag_ids: tagIds } as never,
+    }),
+  ) as Promise<Array<{ id: string; dimension: string; name: string }>>
+}

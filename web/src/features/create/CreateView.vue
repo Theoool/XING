@@ -10,7 +10,7 @@ import BriefCard from '@/components/BriefCard.vue'
 import { waitForTask } from '@/entities/api/client'
 import {
   createArticleBrief, createArticleDraft, createAskConversation, createCreativeSession,
-  enqueueIdeas, enqueueMine, generateVariant, getAsset, listAssets, listIdeas, listVariants, sendAskMessage, updateBriefAsset,
+  enqueueIdeas, enqueueMine, generateVariant, getAsset, getFactCheck, listAssets, listIdeas, listVariants, sendAskMessage, updateBriefAsset,
 } from '@/entities/api/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -44,6 +44,12 @@ const assistantText = ref('')
 const assistantAnswer = ref('')
 const assistantSending = ref(false)
 const assistantConversationId = ref('')
+const draftFactCheckQuery = useQuery({
+  queryKey: computed(() => ['fact-check', wsId.value, draftAsset.value?.id]),
+  queryFn: () => getFactCheck(wsId.value, String(draftAsset.value?.id)),
+  enabled: computed(() => Boolean(wsId.value && draftAsset.value?.id)),
+})
+const draftFactCheck = computed(() => draftFactCheckQuery.data.value?.fact_check ?? null)
 const draftSegments = computed(() => {
   const meta = (draftAsset.value?.current_version as Record<string, unknown> | undefined)?.metadata as Record<string, unknown> | undefined
   const rows = meta?.segments
@@ -245,7 +251,7 @@ onMounted(async () => {
 
       <div v-else-if="stage === 'draft'" class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div class="xing-surface p-6"><div class="mb-4 flex items-center justify-between"><div><p class="xing-eyebrow">04 / 初稿</p><h2 class="mt-1 text-[20px] font-semibold">{{ draftAsset?.title ?? '文章初稿' }}</h2></div><button class="xing-button xing-button-ghost" @click="setStage('brief')">返回 Brief</button></div><ArticleBody v-if="draftSegments.length" :ws-id="wsId" :content-id="String(draftAsset?.id ?? '')" :segments="draftSegments" :version="draftVersion" @updated="refreshDraft" /><div v-else class="min-h-[520px] whitespace-pre-wrap text-[15px] leading-8">{{ bodyOf(draftAsset) || '初稿生成后会出现在这里。' }}</div></div>
-        <div class="xing-surface h-fit p-5"><p class="xing-eyebrow">变体</p><p class="mt-3 text-[13px] leading-relaxed text-[var(--xing-muted)]">保持事实基底不变，生成本次创作的平台变体。</p><select v-model="variantSkill" class="xing-input mt-4"><option value="variant.post">平台帖子</option><option value="variant.note">清单笔记</option><option value="variant.script">短视频脚本</option><option value="variant.summary">摘要</option></select><button class="xing-button xing-button-accent mt-4 w-full" :disabled="working" @click="makeVariant"><Loader2 v-if="working" :size="14" class="animate-spin" /><Sparkles v-else :size="14" /> 生成变体</button></div>
+        <div class="xing-surface h-fit p-5"><p class="xing-eyebrow">变体</p><p class="mt-3 text-[13px] leading-relaxed text-[var(--xing-muted)]">保持事实基底不变，生成本次创作的平台变体。</p><select v-model="variantSkill" class="xing-input mt-4"><option value="variant.post">平台帖子</option><option value="variant.note">清单笔记</option><option value="variant.script">短视频脚本</option><option value="variant.summary">摘要</option></select><button class="xing-button xing-button-accent mt-4 w-full" :disabled="working" @click="makeVariant"><Loader2 v-if="working" :size="14" class="animate-spin" /><Sparkles v-else :size="14" /> 生成变体</button><div v-if="draftFactCheck" class="mt-5 border-t border-[var(--xing-line)] pt-4"><p class="xing-eyebrow">事实检查</p><p class="mt-2 text-[12px]" :class="draftFactCheck.passed ? 'text-[var(--xing-success)]' : 'text-[var(--xing-danger)]'">{{ draftFactCheck.passed ? '未发现冲突' : '发现需要处理的事实冲突' }}</p><p v-if="Number((draftFactCheck.conflicts as unknown[])?.length ?? 0)" class="mt-2 text-[11px] text-[var(--xing-muted)]">冲突 {{ (draftFactCheck.conflicts as unknown[]).length }} 条 · 新事实 {{ (draftFactCheck.new_facts as unknown[])?.length ?? 0 }} 条</p><p v-if="draftFactCheck.unchecked" class="mt-1 text-[10.5px] leading-relaxed text-[#aaa79f]">未覆盖：{{ (draftFactCheck.unchecked as string[]).join(' / ') }}</p></div></div>
       </div>
 
       <div v-else>

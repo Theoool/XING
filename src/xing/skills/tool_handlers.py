@@ -17,6 +17,7 @@ from uuid import UUID
 
 import jieba
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.db.worker import WorkerSession
 from xing.factcheck.checker import check_facts, iter_output_text
@@ -243,40 +244,77 @@ async def read_evidence(workspace_id: UUID, payload: dict[str, Any]) -> dict[str
         asset_id = UUID(str(payload["asset_id"]))
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("asset_id 不是合法 UUID") from exc
-    max_body_chars = int(payload.get("max_body_chars", 12000))
-    if max_body_chars < 1000 or max_body_chars > 20000:
-        raise ValueError("max_body_chars 必须在 1000-20000 之间")
-
+    max_body_chars = _max_body_chars(payload)
     async with WorkerSession() as session:
-        content = await session.scalar(
-            select(Content).where(
-                Content.id == asset_id,
-                Content.workspace_id == workspace_id,
-                Content.deleted_at.is_(None),
+        return await _evidence_for_asset(
+            session,
+            workspace_id=workspace_id,
+            asset_id=asset_id,
+            max_body_chars=max_body_chars,
+        )
+
+
+@tool_handler("xing.tools.evidence:read_many")
+async def read_evidence_many(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    raw_ids = payload.get("asset_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise ValueError("asset_ids 至少需要一篇内容")
+    ids: list[UUID] = []
+    for raw in raw_ids:
+        try:
+            ids.append(UUID(str(raw)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("asset_ids 里有非法 UUID") from exc
+    max_body_chars = _max_body_chars(payload)
+    async with WorkerSession() as session:
+        sources = [
+            await _evidence_for_asset(
+                session,
+                workspace_id=workspace_id,
+                asset_id=asset_id,
+                max_body_chars=max_body_chars,
+            )
+            for asset_id in ids
+        ]
+    return {"source_count": len(sources), "sources": sources}
+
+
+async def _evidence_for_asset(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    asset_id: UUID,
+    max_body_chars: int,
+) -> dict[str, Any]:
+    content = await session.scalar(
+        select(Content).where(
+            Content.id == asset_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+    )
+    if content is None:
+        raise ValueError("内容不存在或不属于当前工作区")
+    version = await session.scalar(
+        select(ContentVersion)
+        .where(
+            ContentVersion.content_id == content.id,
+            ContentVersion.workspace_id == workspace_id,
+        )
+        .order_by(ContentVersion.version_number.desc())
+        .limit(1)
+    )
+    if version is None:
+        raise ValueError("内容还没有正文版本")
+    atom_rows = (
+        await session.execute(
+            select(KnowledgeItem).where(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.source_asset_id == content.id,
+                KnowledgeItem.source_version_number == version.version_number,
             )
         )
-        if content is None:
-            raise ValueError("内容不存在或不属于当前工作区")
-        version = await session.scalar(
-            select(ContentVersion)
-            .where(
-                ContentVersion.content_id == content.id,
-                ContentVersion.workspace_id == workspace_id,
-            )
-            .order_by(ContentVersion.version_number.desc())
-            .limit(1)
-        )
-        if version is None:
-            raise ValueError("内容还没有正文版本")
-        atom_rows = (
-            await session.execute(
-                select(KnowledgeItem).where(
-                    KnowledgeItem.workspace_id == workspace_id,
-                    KnowledgeItem.source_asset_id == content.id,
-                    KnowledgeItem.source_version_number == version.version_number,
-                )
-            )
-        ).scalars().all()
+    ).scalars().all()
 
     body = version.body or ""
     body_compact = _compact_text(body)
@@ -318,6 +356,13 @@ async def read_evidence(workspace_id: UUID, payload: dict[str, Any]) -> dict[str
         "coverage_ratio": round(coverage, 4),
         "atoms": atoms,
     }
+
+
+def _max_body_chars(payload: dict[str, Any]) -> int:
+    value = int(payload.get("max_body_chars", 12000))
+    if value < 1000 or value > 20000:
+        raise ValueError("max_body_chars 必须在 1000-20000 之间")
+    return value
 
 
 def _compact_text(text: str) -> str:

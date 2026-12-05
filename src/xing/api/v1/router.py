@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from xing.api.v1 import (
+    article_briefs,
     ask,
     assets,
     auth,
@@ -28,6 +29,7 @@ router = APIRouter()
 
 for module in (
     auth,
+    article_briefs,
     workspaces,
     strategies,
     ip_profiles,

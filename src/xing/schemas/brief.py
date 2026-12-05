@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -51,6 +52,17 @@ class BriefDoc(BaseModel):
     evidence_gaps: list[str] = Field(default_factory=list)
 
 
+class ArticleBriefCreate(BaseModel):
+    """Request a source-grounded article brief."""
+
+    topic: str = Field(min_length=1, max_length=500)
+    objective: str = Field(min_length=1, max_length=300)
+    audience: str = Field(min_length=1, max_length=300)
+    source_asset_ids: list[UUID] = Field(min_length=1, max_length=10)
+    channel: str | None = Field(default=None, max_length=100)
+    instruction: str | None = Field(default=None, max_length=2000)
+
+
 #: ``BriefDoc`` 的形状镜像，供 ``StubProvider`` 合成合法响应与契约测试比对。
 #:
 #: ``title_options`` 用 ``repeat:8:`` 而不是默认的 3 个元素：模型要求 8~12 条，
@@ -86,4 +98,4 @@ BRIEF_SHAPE: dict[str, Shape] = {
 }
 
 
-__all__ = ["BRIEF_SHAPE", "BriefDoc", "BriefSection"]
+__all__ = ["ArticleBriefCreate", "BRIEF_SHAPE", "BriefDoc", "BriefSection"]

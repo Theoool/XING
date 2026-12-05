@@ -725,3 +725,106 @@ async def test_variant_persists_fact_check_metadata(client, monkeypatch):
     endpoint = await client.get(f"{base}/assets/{result['content_id']}/fact-check")
     assert endpoint.status_code == 200, endpoint.text
     assert endpoint.json()["fact_check"]["conflicts"][0]["variant"] == "50%"
+
+
+async def test_article_brief_skill_contract(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    response = await client.get(f"{base}/skills/article.brief")
+    assert response.status_code == 200, response.text
+    skill = response.json()
+    assert skill["current_version"] == 1
+    assert skill["version"]["tool_allowlist"] == ["content.evidence_multi"]
+    assert skill["version"]["output_schema"]["properties"]["title_options"]["minItems"] == 8
+
+
+async def test_write_article_brief_persists_brief_asset(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    source_ids: list[str] = []
+    for body in ("签字不是技术判断，是责任转嫁。", "流程会稀释责任。"):
+        created = await client.post(
+            f"{base}/contents", json={"title": "简报来源", "body": body}
+        )
+        assert created.status_code == 201, created.text
+        source_ids.append(created.json()["id"])
+
+    queued = await client.post(
+        f"{base}/article-briefs",
+        json={
+            "topic": "为什么签字权会变成责任转嫁",
+            "objective": "解释问题",
+            "audience": "带团队的技术负责人",
+            "source_asset_ids": source_ids,
+        },
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    brief_payload = {
+        "working_title": "签字权的真空",
+        "goal": "解释签字为什么变成责任转嫁",
+        "audience": "带团队的技术负责人",
+        "audience_state": "他们见过签字，但没把签字当成责任设计问题。",
+        "angle": "把签字从流程动作重新定义为责任分配。",
+        "thesis": "签字不是技术判断，而是责任转嫁机制。",
+        "keywords": ["签字", "责任", "流程"],
+        "title_options": [f"标题 {index}" for index in range(1, 9)],
+        "hook": "为什么每个团队都在签字，却没人真正负责？",
+        "outline": [
+            {
+                "heading": "签字到底在确认什么",
+                "purpose": "让读者看到签字不是技术动作。",
+                "key_points": ["签字确认的是责任", "流程会稀释责任"],
+                "evidence_refs": [0],
+                "est_chars": 500,
+            },
+            {
+                "heading": "责任如何被流程稀释",
+                "purpose": "解释流程为什么让责任消失。",
+                "key_points": ["集体决策", "责任扩散"],
+                "evidence_refs": [1],
+                "est_chars": 600,
+            },
+            {
+                "heading": "怎么改",
+                "purpose": "给读者一个可执行的方向。",
+                "key_points": ["明确责任人", "记录判断依据"],
+                "evidence_refs": [0, 1],
+                "est_chars": 600,
+            },
+        ],
+        "story_beats": ["场景", "冲突", "判断"],
+        "style": "冷静、具体、以判断为主",
+        "cta": "检查你们团队的签字流程。",
+        "risks": ["不要把责任转嫁说成个人道德问题"],
+        "evidence_gaps": ["缺少真实团队案例"],
+    }
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(brief_payload, ensure_ascii=False),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_article_brief")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    asset = await client.get(f"{base}/assets/{result['content_id']}")
+    assert asset.status_code == 200, asset.text
+    payload = asset.json()
+    assert payload["asset_type"] == "BRIEF"
+    assert payload["title"] == "签字权的真空"
+    assert payload["current_version"]["metadata"]["brief"]["thesis"] == brief_payload["thesis"]
+    assert payload["current_version"]["metadata"]["source_asset_ids"] == source_ids

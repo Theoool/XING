@@ -95,6 +95,7 @@ from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
 # 知识解析不是 Agent：它不调模型，只是把文件读成文本。放在 worker 侧注册
 # 是因为它是「一次几秒到几十秒的 I/O + CPU」，不能压在请求里。
 from xing.knowledge import handler as _knowledge_handler  # noqa: E402,F401
+from xing.skills import brief_handler as _brief_handler  # noqa: E402,F401
 
 # S3 capability runtime: one task type runs a versioned Skill. The task input
 # names the Skill; the registry supplies steps, schemas, allowlist and budget.

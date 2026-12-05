@@ -100,6 +100,7 @@
 | 3.3c ✅ | `0036b_variant_evidence`：`content.evidence` Tool；`variant.post` v3 在原子覆盖足够时只给账本，否则回退正文 | 旧 `skill_runs` 仍指向 v1/v2；v3 才能使用 evidence |
 | 3.2b ✅ | `0035_retrieval_tool`：`retrieval.search` 工具，复用现有混合检索 | Brief / 事实核查可直接调用，不新写检索 |
 | 3.4 ✅ | `0037_fact_check`：`fact.check` Tool + `write_variant` 系统 guard；数字/日期/专名冲突、new_facts、unchecked 写入 `content_versions.metadata.fact_check` | 技术失败不阻断落库但标未校验；语义等价和来源真实性显式列为 unchecked |
+| 3.4b ✅ | `0038_article_brief`：`content.evidence_multi` + `article.brief`；多资产 evidence → BriefDoc → `BRIEF` 资产；`POST /article-briefs` | 简报是内容资产，不是一次性 skill_run；来源资产和简报 metadata 可追溯 |
 | 3.5 | F7 短路 L1/L2（默认关，按工作区灰度；可后置） | 30 个人工用例全部不复用过期结果，才允许开 |
 
 ### S4 热点追踪（3–4 周）

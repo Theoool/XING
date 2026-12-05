@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { BarChart3, Command, FileStack, FolderKanban, ListChecks, Plus, Settings2, Sparkles } from 'lucide-vue-next'
+import { useQuery } from '@tanstack/vue-query'
+import { BarChart3, Command, FileStack, FolderKanban, ListChecks, Plus, Search, Settings2, Sparkles } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
+import { listAssets } from '@/entities/api/repository'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -11,6 +13,13 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const palette = ref(false)
+const paletteQ = ref('')
+const paletteAssetsQuery = useQuery({
+  queryKey: computed(() => ['palette-assets', ws.currentId, paletteQ.value]),
+  queryFn: () => listAssets(ws.currentId ?? '', { q: paletteQ.value }),
+  enabled: computed(() => Boolean(palette.value && ws.currentId && paletteQ.value.trim())),
+})
+const paletteAssets = computed(() => (paletteAssetsQuery.data.value ?? []).slice(0, 6) as Array<Record<string, unknown>>)
 
 const base = computed(() => (ws.currentId ? `/w/${ws.currentId}` : ''))
 const nav = computed(() => [
@@ -106,7 +115,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div v-if="palette" class="fixed inset-0 z-50 grid place-items-start bg-black/25 px-4 pt-[18vh]" @click.self="palette = false">
       <div class="w-full max-w-[560px] overflow-hidden rounded-xl border border-[var(--xing-line)] bg-white shadow-2xl">
         <div class="flex items-center gap-2 border-b border-[var(--xing-line)] px-4 py-3 text-[12px] text-[var(--xing-muted)]">
-          <Command :size="14" /> 导航与操作
+          <Search :size="14" /><input v-model="paletteQ" class="min-w-0 flex-1 bg-transparent outline-none" placeholder="搜索资产，或输入命令" />
+          <kbd class="rounded border border-[var(--xing-line)] px-1.5 py-0.5 text-[10px]">ESC</kbd>
+        </div>
+        <div v-if="paletteAssets.length" class="border-b border-[var(--xing-line)] p-2">
+          <p class="px-2 pb-1 text-[10px] uppercase tracking-[0.12em] text-[var(--xing-muted)]">资产</p>
+          <button v-for="asset in paletteAssets" :key="String(asset.id)" class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-[#f5f3ee]" @click="go(`${base}/assets/${String(asset.id)}`)"><FolderKanban :size="14" /> <span class="flex-1 truncate">{{ asset.title }}</span><span class="text-[10px] text-[var(--xing-muted)]">{{ asset.asset_type }}</span></button>
         </div>
         <div class="p-2">
           <button class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] hover:bg-[#f5f3ee]" @click="go(`${base}/create`)"><Sparkles :size="15" /> 新建创作</button>

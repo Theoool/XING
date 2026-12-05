@@ -11,6 +11,7 @@ import re
 import statistics
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ import jieba
 from sqlalchemy import select
 
 from xing.db.worker import WorkerSession
+from xing.factcheck.checker import check_facts, iter_output_text
 from xing.models.content import Content, ContentVersion
 from xing.models.knowledge import KnowledgeItem
 from xing.retrieval.service import search as retrieval_search
@@ -320,3 +322,44 @@ async def read_evidence(workspace_id: UUID, payload: dict[str, Any]) -> dict[str
 
 def _compact_text(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
+
+
+@tool_handler("xing.tools.factcheck:run")
+async def fact_check_tool(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        asset_id = UUID(str(payload["source_asset_id"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("source_asset_id 不是合法 UUID") from exc
+    output = payload.get("output")
+    if not isinstance(output, dict):
+        raise ValueError("output 必须是对象")
+
+    async with WorkerSession() as session:
+        content = await session.scalar(
+            select(Content).where(
+                Content.id == asset_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+        if content is None:
+            raise ValueError("母文不存在或不属于当前工作区")
+        version = await session.scalar(
+            select(ContentVersion)
+            .where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.workspace_id == workspace_id,
+            )
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+        if version is None:
+            raise ValueError("母文还没有正文版本")
+
+    result = check_facts(
+        version.body or "",
+        iter_output_text(output),
+        source_version=version.version_number,
+    )
+    result["checked_at"] = datetime.now(UTC).isoformat()
+    return result

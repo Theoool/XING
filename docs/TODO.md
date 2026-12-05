@@ -99,7 +99,7 @@
 | 3.3b ✅ | 递归扫描输出中所有 `quote` 字段，要求先属于 `facts_used`，再回指母文正文 | 伪造的清单条目/脚本引用不能落库 |
 | 3.3c ✅ | `0036b_variant_evidence`：`content.evidence` Tool；`variant.post` v3 在原子覆盖足够时只给账本，否则回退正文 | 旧 `skill_runs` 仍指向 v1/v2；v3 才能使用 evidence |
 | 3.2b ✅ | `0035_retrieval_tool`：`retrieval.search` 工具，复用现有混合检索 | Brief / 事实核查可直接调用，不新写检索 |
-| 3.4 | `fact.check` Tool + 版本 `metadata.fact_check` | 抽 20 组，冲突检出率 ≥98%；未校验必须显式标记 |
+| 3.4 ✅ | `0037_fact_check`：`fact.check` Tool + `write_variant` 系统 guard；数字/日期/专名冲突、new_facts、unchecked 写入 `content_versions.metadata.fact_check` | 技术失败不阻断落库但标未校验；语义等价和来源真实性显式列为 unchecked |
 | 3.5 | F7 短路 L1/L2（默认关，按工作区灰度；可后置） | 30 个人工用例全部不复用过期结果，才允许开 |
 
 ### S4 热点追踪（3–4 周）

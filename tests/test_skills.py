@@ -13,6 +13,7 @@ from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.capability import ToolCall
+from xing.models.content import ContentVersion
 from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
 from xing.skills.runtime import (
@@ -661,3 +662,62 @@ async def test_content_evidence_falls_back_to_body(client, monkeypatch):
     assert result.output["title"] == "回退正文"
     assert '"evidence_mode": "BODY"' in captured["prompt"]
     assert "这是一段没有原子的正文。" in captured["prompt"]
+
+
+async def test_variant_persists_fact_check_metadata(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "增长母文", "body": "增长30%。"},
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"skill_key": "variant.post"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "增长变体",
+                    "body": "增长50%。",
+                    "facts_used": [{"claim": "增长", "quote": "增长30%。"}],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_variant")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    async with WorkerSession() as session:
+        version = await session.scalar(
+            select(ContentVersion)
+            .where(ContentVersion.content_id == result["content_id"])
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+    assert version is not None
+    fact_check = version.extra_metadata["fact_check"]
+    assert fact_check["checked"] is True
+    assert fact_check["passed"] is False
+    assert fact_check["conflicts"][0]["source"] == "30%"
+    assert fact_check["conflicts"][0]["variant"] == "50%"

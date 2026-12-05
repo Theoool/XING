@@ -14,6 +14,7 @@ from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentAssetTag
 from xing.skills.runtime import run_skill
+from xing.skills.tool_gateway import call_tool
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -125,6 +126,25 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         ]
         if unknown_quotes:
             raise ValueError(f"变体引文不在 facts_used 中: {unknown_quotes[:3]}")
+
+        # Fact check is a system-owned guard. It is recorded as a Tool call, but
+        # it is not left to the model to choose; a technical failure is marked
+        # unchecked and never blocks saving the variant.
+        try:
+            fact_check = await call_tool(
+                workspace_id=task.workspace_id,
+                run_id=result.run_id,
+                skill_run_id=result.id,
+                tool_key="fact.check",
+                payload={"source_asset_id": str(parent.id), "output": output},
+                allowlist=("fact.check",),
+            )
+        except Exception as exc:
+            fact_check = {
+                "checked": False,
+                "error": {"code": type(exc).__name__, "message": str(exc)[:1000]},
+            }
+
         group_id = parent.variant_group_id or parent.id
         child = Content(
             workspace_id=task.workspace_id,
@@ -166,6 +186,7 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
                     "facts_used": output.get("facts_used", []),
                     "self_check": output.get("self_check", {}),
                     "platform_fields": output.get("platform_fields", {}),
+                    "fact_check": fact_check,
                     "form_payload": {
                         key: value
                         for key, value in output.items()

@@ -26,6 +26,22 @@ def _content_type_for(asset_type: str) -> str:
     )
 
 
+def _collect_quotes(value: Any, path: str = "$") -> list[tuple[str, str]]:
+    """Return every value stored under a field literally named ``quote``."""
+    found: list[tuple[str, str]] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            child_path = f"{path}.{key}"
+            if key == "quote":
+                found.append((child_path, str(item)))
+            else:
+                found.extend(_collect_quotes(item, child_path))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found.extend(_collect_quotes(item, f"{path}[{index}]"))
+    return found
+
+
 def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
@@ -95,6 +111,20 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         ]
         if bad_quotes:
             raise ValueError(f"变体引文不能回指母文: {bad_quotes[:3]}")
+
+        fact_quotes = {
+            _compact(str(item.get("quote", "")))
+            for item in facts_used
+            if isinstance(item, dict) and str(item.get("quote", "")).strip()
+        }
+        nested_quotes = _collect_quotes(output)
+        unknown_quotes = [
+            f"{path}={quote!r}"
+            for path, quote in nested_quotes
+            if not quote.strip() or _compact(quote) not in fact_quotes
+        ]
+        if unknown_quotes:
+            raise ValueError(f"变体引文不在 facts_used 中: {unknown_quotes[:3]}")
         group_id = parent.variant_group_id or parent.id
         child = Content(
             workspace_id=task.workspace_id,

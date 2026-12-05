@@ -476,3 +476,60 @@ async def test_note_skill_runs_through_content_read(client, monkeypatch):
     )
     assert result.output["title"] == "三条笔记"
     assert len(result.output["items"]) == 3
+
+
+async def test_variant_rejects_nested_quote_not_in_facts_used(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "母文", "body": "签字不是技术判断，是责任转嫁。"},
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"skill_key": "variant.note", "asset_type": "NOTE"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "三条笔记",
+                    "body": "责任被流程稀释。",
+                    "facts_used": [
+                        {"claim": "责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": "你们团队谁签字？"},
+                    "items": [
+                        {"text": "伪造", "quote": "知识库里没有这句"},
+                        {"text": "伪造", "quote": "签字不是技术判断，是责任转嫁。"},
+                        {"text": "伪造", "quote": "签字不是技术判断，是责任转嫁。"},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=20,
+            output_tokens=30,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_variant")
+    assert fn is not None
+    with pytest.raises(ValueError, match="不在 facts_used"):
+        await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    children = await client.get(f"{base}/assets/{parent_id}/variants")
+    assert children.status_code == 200, children.text
+    assert children.json() == []

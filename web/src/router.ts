@@ -163,13 +163,52 @@ const routes: RouteRecordRaw[] = [
   },
 
   // 旧地址：守卫会在渲染前补上 /w/:wsId，这里只需要一条能匹配的规则。
+  //
+  // 这些无工作区地址必须落到真实路由，不能再 `redirect: '/create'`。
+  // 否则 `/create` 没有路由可以匹配，会落到最后的兜底重定向，
+  // 而兜底又指向 `/create`，Vue Router 会一直嵌套重定向直到栈溢出。
+  {
+    path: '/create',
+    name: 'legacy-create',
+    component: () => import('@/features/create/CreateView.vue'),
+    meta: { title: '创作' },
+  },
+  {
+    path: '/assets',
+    name: 'legacy-assets',
+    component: () => import('@/features/assets/AssetsView.vue'),
+    meta: { title: '资产' },
+  },
+  {
+    path: '/assets/:assetId',
+    name: 'legacy-asset',
+    component: () => import('@/features/assets/AssetsView.vue'),
+    meta: { title: '资产详情' },
+  },
+  {
+    path: '/insights',
+    name: 'legacy-insights',
+    component: () => import('@/features/insights/InsightsView.vue'),
+    meta: { title: '洞察' },
+  },
   { path: '/studio', name: 'legacy-studio', component: () => import('@/views/TopicStudio.vue') },
   { path: '/contents', redirect: '/assets' },
   {
     path: '/contents/:id',
     redirect: (to) => ({ path: `/assets/${String(to.params.id)}` }),
   },
-  { path: '/tasks', redirect: '/create' },
+  {
+    path: '/tasks',
+    name: 'legacy-tasks',
+    component: () => import('@/features/tasks/TasksView.vue'),
+    meta: { title: '任务' },
+  },
+  {
+    path: '/tasks/:taskId',
+    name: 'legacy-task',
+    component: () => import('@/features/tasks/TasksView.vue'),
+    meta: { title: '任务详情' },
+  },
 
   { path: '/:pathMatch(.*)*', redirect: '/create' },
 ]

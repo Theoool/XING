@@ -1,5 +1,13 @@
 # XING Web
 
+> **Creator Studio 2.0（进行中）**
+>
+> 新前端采用统一的 Create / Assets / Tasks 信息架构，服务端状态由 TanStack Query 管理，API 类型由 FastAPI OpenAPI 自动生成。旧 `/studio`、`/write`、`/library`、`/knowledge`、`/ask` 路由会重定向到新入口；Profile / Strategy 暂保留为兼容页。
+>
+> 新路由：`/w/:wsId/create`、`/w/:wsId/assets`、`/w/:wsId/tasks`。
+>
+> 生成 API 类型：`npm run api:generate`（需要后端运行在 `localhost:8000`）。
+
 XING 的前端：把「种子 → 候选 → 评分 → 选定 → 深入 → 成稿」这条链做成可以点的界面。
 
 技术栈：Vue 3.5 + Vite 6 + TypeScript + Pinia + Vue Router + Tailwind CSS 4。

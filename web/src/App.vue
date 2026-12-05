@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ArrowRight, Loader2, RefreshCw, WifiOff } from 'lucide-vue-next'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 
 import { setUnauthorizedHandler } from '@/api/client'
-import AppSidebar from '@/components/AppSidebar.vue'
+import AppShell from '@/app/AppShell.vue'
 import ToastHost from '@/components/ToastHost.vue'
-import { bindPageHost, enterPage } from '@/lib/page-motion'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
@@ -24,22 +23,6 @@ const isPublic = computed(
 
 const name = ref('')
 const creating = ref(false)
-const pageHost = ref<HTMLElement | null>(null)
-
-/** 内容区交接给换页动效：退场由路由守卫驱动（要拦在提交之前），入场在这里。 */
-watch(pageHost, (el) => bindPageHost(el), { immediate: true })
-
-// 每次路由变化都在新视图挂载之后尝试入场。是否真的播，由 page-motion 判断：
-// 只有刚刚退场过才允许 —— 首屏、以及同一视图内换选中项都不该有入场。
-watch(
-  () => route.fullPath,
-  async () => {
-    await nextTick()
-    enterPage()
-  },
-  { flush: 'post' },
-)
-
 /** 列表还没读回来之前既不是「有工作区」也不是「没有」，先给一个安静的等待态。 */
 const booting = computed(() => !ws.booted && !ws.error)
 /** 设置页讲的是账号，不属于任何工作区 —— 一个人被移出所有工作区时
@@ -56,7 +39,7 @@ async function create(): Promise<void> {
     const created = await ws.create(value)
     toast.push(`欢迎，${value}`, 'success')
     // 创建工作区 = 进入它的工作室。路由是租户的权威来源，所以这里必须导航。
-    await router.replace(`/w/${created.id}/studio`)
+    await router.replace(`/w/${created.id}/create`)
   } catch (err) {
     toast.push(err instanceof Error ? err.message : '创建失败', 'error')
   } finally {
@@ -67,7 +50,7 @@ async function create(): Promise<void> {
 /** 后端起来之后重试：列表读到了就补上工作区地址，否则守卫不会自己再跑一次。 */
 async function retry(): Promise<void> {
   await ws.load()
-  if (ws.currentId) await router.replace(`/w/${ws.currentId}/studio`)
+  if (ws.currentId) await router.replace(`/w/${ws.currentId}/create`)
 }
 
 onMounted(() => {
@@ -164,15 +147,12 @@ onMounted(() => {
     </div>
   </div>
 
-  <div v-else class="flex h-full">
-    <AppSidebar />
-    <main ref="pageHost" class="min-w-0 flex-1 overflow-y-auto">
-      <!-- key 绑工作区：切租户必须重挂视图，否则屏幕上还是上一个租户的数据。 -->
-      <RouterView v-slot="{ Component }">
-        <component :is="Component" :key="ws.currentId ?? 'none'" />
-      </RouterView>
-    </main>
-  </div>
+  <AppShell v-else>
+    <!-- key 绑工作区：切租户必须重挂视图，否则屏幕上还是上一个租户的数据。 -->
+    <RouterView v-slot="{ Component }">
+      <component :is="Component" :key="ws.currentId ?? 'none'" />
+    </RouterView>
+  </AppShell>
 
   <ToastHost />
 </template>

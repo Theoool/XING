@@ -14,59 +14,74 @@ import { useWorkspaceStore } from '@/stores/workspace'
  * 工作区的地址，所以历史书签仍然可用。
  */
 const routes: RouteRecordRaw[] = [
-  { path: '/', redirect: '/studio' },
+  { path: '/', redirect: '/create' },
   {
     path: '/w/:wsId',
-    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/studio` }),
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/create` }),
+  },
+  {
+    path: '/w/:wsId/create',
+    name: 'create',
+    component: () => import('@/features/create/CreateView.vue'),
+    meta: { title: '创作' },
+  },
+  {
+    path: '/w/:wsId/assets',
+    name: 'assets',
+    component: () => import('@/features/assets/AssetsView.vue'),
+    meta: { title: '资产' },
+  },
+  {
+    path: '/w/:wsId/assets/:assetId',
+    name: 'asset',
+    component: () => import('@/features/assets/AssetsView.vue'),
+    meta: { title: '资产详情' },
+  },
+  {
+    path: '/w/:wsId/tasks',
+    name: 'tasks',
+    component: () => import('@/features/tasks/TasksView.vue'),
+    meta: { title: '任务' },
+  },
+  {
+    path: '/w/:wsId/tasks/:taskId',
+    name: 'task',
+    component: () => import('@/features/tasks/TasksView.vue'),
+    meta: { title: '任务详情' },
   },
   {
     path: '/w/:wsId/ask',
-    name: 'ask',
-    component: () => import('@/views/ChatView.vue'),
-    meta: { title: '对话' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/create`, query: { ...to.query, assistant: 'open' } }),
   },
   {
     path: '/w/:wsId/library',
-    name: 'library',
-    component: () => import('@/views/LibraryView.vue'),
-    meta: { title: '内容库' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/assets` }),
   },
   {
     path: '/w/:wsId/studio',
-    name: 'studio',
-    component: () => import('@/views/TopicStudio.vue'),
-    meta: { title: '选题台' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/create`, query: { ...to.query, stage: 'ideas' } }),
   },
   {
     // 写作台同时装「正在写」和「已成稿」：左栏是会话 + 内容，右栏是对话面板
     // 或成稿详情。它不是内容库的上游页面，而是内容库的家 —— 写完就在同一屏
     // 里看结果，改稿不用先回列表再点进来。
     path: '/w/:wsId/write',
-    name: 'write',
-    component: () => import('@/views/WritingView.vue'),
-    // view 相同的两条路由等于同一页：写作台里点开成稿只是换选中项，
-    // 不该触发"换了一页"的进退场。写在这里而不是比较组件对象 ——
-    // 两条路由各自是独立的箭头函数，比对象永远不相等。
-    meta: { title: '写作台', view: 'writing' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/create`, query: { ...to.query, stage: 'draft' } }),
   },
   {
     // 内容库已并进写作台。旧地址保留为跳转，历史书签不会 404。
     path: '/w/:wsId/contents',
-    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/write` }),
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/assets` }),
   },
   {
     // 成稿仍占一个地址（可分享、可刷新），但渲染的是同一个工作台：
     // 左栏高亮这篇，右栏显示详情。
     path: '/w/:wsId/contents/:id',
-    name: 'content',
-    component: () => import('@/views/WritingView.vue'),
-    meta: { title: '内容详情', view: 'writing' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/assets/${String(to.params.id)}` }),
   },
   {
-    path: '/w/:wsId/tasks',
-    name: 'tasks',
-    component: () => import('@/views/TaskMonitor.vue'),
-    meta: { title: '任务流' },
+    path: '/w/:wsId/tasks-old',
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/tasks` }),
   },
   {
     // 档案是战略的上游：先有「我是谁」，才有「往哪写」。
@@ -87,9 +102,7 @@ const routes: RouteRecordRaw[] = [
     // 知识库是「只有你有的东西」：写作时被引用的材料都从这里来。
     // 与选题台并列，因为它是输入端，不是配置。
     path: '/w/:wsId/knowledge',
-    name: 'knowledge',
-    component: () => import('@/views/KnowledgeView.vue'),
-    meta: { title: '知识库' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/assets`, query: { ...to.query, tab: 'sources' } }),
   },
   {
     // 战略是整条流水线的输入：展开/评分的提示词、事件相关度的关键词都读它。
@@ -103,10 +116,7 @@ const routes: RouteRecordRaw[] = [
     // 取证：一个任务具体怎么搜、怎么想、怎么判定。按任务 id 而不是选题 id，
     // 因为它对「展开 / 深入 / 写作」都成立 —— 任何一步都能查它自己的过程。
     path: '/w/:wsId/trails/:taskId',
-    name: 'trail',
-    component: () => import('@/views/TraceView.vue'),
-    props: true,
-    meta: { title: '取证过程' },
+    redirect: (to) => ({ path: `/w/${String(to.params.wsId)}/tasks/${String(to.params.taskId)}` }),
   },
 
   // 认证页不套侧栏：还没登录时侧栏没有意义，它显示的工作区列表也是空的。
@@ -148,14 +158,14 @@ const routes: RouteRecordRaw[] = [
 
   // 旧地址：守卫会在渲染前补上 /w/:wsId，这里只需要一条能匹配的规则。
   { path: '/studio', name: 'legacy-studio', component: () => import('@/views/TopicStudio.vue') },
-  { path: '/contents', redirect: '/write' },
+  { path: '/contents', redirect: '/assets' },
   {
     path: '/contents/:id',
-    component: () => import('@/views/WritingView.vue'),
+    redirect: (to) => ({ path: `/assets/${String(to.params.id)}` }),
   },
-  { path: '/tasks', name: 'legacy-tasks', component: () => import('@/views/TaskMonitor.vue') },
+  { path: '/tasks', redirect: '/create' },
 
-  { path: '/:pathMatch(.*)*', redirect: '/studio' },
+  { path: '/:pathMatch(.*)*', redirect: '/create' },
 ]
 
 export const router = createRouter({
@@ -168,7 +178,7 @@ export const router = createRouter({
 function withWorkspace(to: { path: string; fullPath: string }, wsId: string) {
   // /w/<错的 id>/contents/x → /contents/x；旧路径原样保留（含 query）。
   const suffix = to.path.startsWith('/w/')
-    ? to.path.replace(/^\/w\/[^/]+/, '') || '/studio'
+    ? to.path.replace(/^\/w\/[^/]+/, '') || '/create'
     : to.fullPath
   return `/w/${wsId}${suffix}`
 }

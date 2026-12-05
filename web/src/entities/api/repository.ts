@@ -1,0 +1,195 @@
+import { api, unwrap } from './client'
+
+export type Asset = {
+  id: string
+  title: string
+  summary: string | null
+  asset_type: string
+  asset_kind: string
+  status: string
+  current_version_number: number
+  updated_at: string
+  current_version?: { body: string; metadata: Record<string, unknown> } | null
+}
+
+export type Task = {
+  id: string
+  task_type: string
+  status: string
+  input: Record<string, unknown>
+  output?: Record<string, unknown> | null
+  error?: { message?: string } | null
+  created_at: string
+}
+
+export async function listAssets(workspaceId: string, filters: { q?: string; asset_type?: string } = {}) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets', {
+      params: {
+        path: { workspace_id: workspaceId },
+        query: { limit: 100, q: filters.q, asset_type: filters.asset_type },
+      },
+    }),
+  ) as Promise<Asset[]>
+}
+
+export async function getAsset(workspaceId: string, assetId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets/{asset_id}', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+    }),
+  ) as Promise<Asset>
+}
+
+export async function createAssetVersion(
+  workspaceId: string,
+  assetId: string,
+  body: { body: string; title?: string; change_summary?: string },
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+      body: body as never,
+    }),
+  ) as Promise<Asset>
+}
+
+export async function createCreativeSession(workspaceId: string, payload: {
+  goal: string
+  audience: string
+  format: string
+  source_asset_ids: string[]
+}) {
+  const created = await unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/creative/sessions', {
+      params: { path: { workspace_id: workspaceId } },
+      body: {
+        goal: payload.goal,
+        audience: payload.audience,
+        format: payload.format,
+        constraints: {},
+        source_scope: { mode: 'ASSET', ids: payload.source_asset_ids },
+      } as never,
+    }),
+  ) as { id: string }
+  return created
+}
+
+export async function enqueueMine(workspaceId: string, sessionId: string) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/mine', {
+      params: { path: { workspace_id: workspaceId, session_id: sessionId } },
+      query: { force: false },
+    }),
+  ) as Promise<{ task_id: string }>
+}
+
+export async function enqueueIdeas(workspaceId: string, sessionId: string) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas/generate', {
+      params: { path: { workspace_id: workspaceId, session_id: sessionId } },
+      query: { force: false },
+    }),
+  ) as Promise<{ task_id: string }>
+}
+
+export async function listIdeas(workspaceId: string, sessionId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas', {
+      params: { path: { workspace_id: workspaceId, session_id: sessionId } },
+    }),
+  ) as Promise<Array<Record<string, unknown>>>
+}
+
+export async function createArticleBrief(workspaceId: string, payload: {
+  topic: string
+  objective: string
+  audience: string
+  source_asset_ids: string[]
+  instruction?: string
+}) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/article-briefs', {
+      params: { path: { workspace_id: workspaceId } },
+      body: payload as never,
+    }),
+  ) as Promise<{ task_id: string }>
+}
+
+export async function createArticleDraft(
+  workspaceId: string,
+  payload: { brief_asset_id: string; instruction?: string; target_chars?: number },
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/article-drafts', {
+      params: { path: { workspace_id: workspaceId } },
+      body: payload as never,
+    }),
+  ) as Promise<{ task_id: string }>
+}
+
+export async function generateVariant(workspaceId: string, assetId: string, payload: {
+  skill_key: string
+  asset_type: string
+  instruction?: string
+}) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+      body: payload as never,
+    }),
+  ) as Promise<{ task_id: string }>
+}
+
+export async function listVariants(workspaceId: string, assetId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants', {
+      params: { path: { workspace_id: workspaceId, asset_id: assetId } },
+    }),
+  ) as Promise<Asset[]>
+}
+
+export async function listTasks(workspaceId: string, limit = 50) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/tasks', {
+      params: { path: { workspace_id: workspaceId }, query: { limit } },
+    }),
+  ) as Promise<Task[]>
+}
+
+export async function getTask(workspaceId: string, taskId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/tasks/{task_id}', {
+      params: { path: { workspace_id: workspaceId, task_id: taskId } },
+    }),
+  ) as Promise<Task>
+}
+
+export async function cancelTask(workspaceId: string, taskId: string) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/tasks/{task_id}/cancel', {
+      params: { path: { workspace_id: workspaceId, task_id: taskId } },
+    }),
+  ) as Promise<Task>
+}
+
+export async function createAskConversation(
+  workspaceId: string,
+  payload: { scope_type: 'WORKSPACE' | 'ASSET'; scope_id?: string | null },
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/ask/conversations', {
+      params: { path: { workspace_id: workspaceId } },
+      body: { title: null, ...payload } as never,
+    }),
+  ) as Promise<{ id: string }>
+}
+
+export async function sendAskMessage(workspaceId: string, conversationId: string, content: string) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages', {
+      params: { path: { workspace_id: workspaceId, conversation_id: conversationId } },
+      body: { content } as never,
+    }),
+  ) as Promise<{ assistant_message: { content: string; metadata?: Record<string, unknown> } }>
+}

@@ -246,3 +246,82 @@
 .prose-xing strong {
   font-weight: 600;
 }
+
+/* ─── Creator Studio 2.0 tokens ───────────────────────────────── */
+:root {
+  --xing-canvas: #f7f6f2;
+  --xing-surface: #ffffff;
+  --xing-surface-muted: #efeee9;
+  --xing-ink: #161616;
+  --xing-muted: #6b6b66;
+  --xing-line: #e4e1d9;
+  --xing-accent: #d6482e;
+  --xing-accent-soft: #fbe9e3;
+  --xing-success: #287a55;
+  --xing-warning: #a86b12;
+  --xing-danger: #b2382c;
+  --xing-display: 'Newsreader', 'Source Han Serif SC', 'Songti SC', Georgia, serif;
+  --xing-sans: 'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+.xing-page {
+  @apply mx-auto w-full max-w-[1440px] px-7 py-8 lg:px-10;
+}
+
+.xing-eyebrow {
+  @apply text-[10.5px] font-semibold tracking-[0.16em] uppercase text-[var(--xing-muted)];
+}
+
+.xing-title {
+  font-family: var(--xing-display);
+  @apply text-[30px] leading-[1.12] tracking-[-0.01em] text-[var(--xing-ink)];
+}
+
+.xing-surface {
+  @apply rounded-xl border border-[var(--xing-line)] bg-[var(--xing-surface)];
+}
+
+.xing-muted {
+  @apply text-[13px] leading-relaxed text-[var(--xing-muted)];
+}
+
+.xing-button {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-[12.5px] font-medium transition disabled:pointer-events-none disabled:opacity-40;
+}
+
+.xing-button-primary {
+  @apply bg-[var(--xing-ink)] text-white hover:bg-[#2a2a2a];
+}
+
+.xing-button-accent {
+  @apply bg-[var(--xing-accent)] text-white hover:bg-[#bd3d25];
+}
+
+.xing-button-ghost {
+  @apply border border-[var(--xing-line)] bg-transparent text-[var(--xing-ink)] hover:bg-[var(--xing-surface-muted)];
+}
+
+.xing-input {
+  @apply w-full rounded-lg border border-[var(--xing-line)] bg-white px-3 py-2.5 text-[13px] text-[var(--xing-ink)] outline-none placeholder:text-[#aaa79f] focus:border-[#c9c4b9];
+}
+
+.xing-chip {
+  @apply inline-flex items-center gap-1 rounded-full border border-[var(--xing-line)] bg-white px-2.5 py-1 text-[11px] text-[var(--xing-muted)];
+}
+
+.prose-xing {
+  @apply text-[15px] leading-8 text-[var(--xing-ink)];
+}
+.prose-xing h1,
+.prose-xing h2,
+.prose-xing h3 {
+  font-family: var(--xing-display);
+  @apply mt-7 mb-3 font-semibold;
+}
+.prose-xing h1 { @apply text-[28px]; }
+.prose-xing h2 { @apply text-[22px]; }
+.prose-xing h3 { @apply text-[18px]; }
+.prose-xing p { @apply my-4; }
+.prose-xing ul { @apply my-4 list-disc pl-6; }
+.prose-xing ol { @apply my-4 list-decimal pl-6; }
+.prose-xing blockquote { @apply my-5 border-l-2 border-[var(--xing-accent)] pl-4 text-[var(--xing-muted)]; }

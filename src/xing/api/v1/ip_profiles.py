@@ -16,17 +16,20 @@ from fastapi import APIRouter, Query, Response, status
 
 from xing.api.deps import CurrentUserId, ProfileWrite, WorkspaceDb
 from xing.schemas.profile import (
+    OpinionPointOut,
     PillarCreate,
     PillarOut,
     PillarUpdate,
     ProfileCreate,
+    ProfileDeriveRequest,
     ProfileDetailOut,
     ProfileOut,
     ProfilePatch,
     ProfileVersionCreate,
     ProfileVersionListOut,
+    StyleProfileOut,
 )
-from xing.services import ip_profile_service
+from xing.services import ip_insight_service, ip_profile_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["ip-profiles"])
 
@@ -62,6 +65,54 @@ async def get_current_profile(workspace_id: UUID, session: WorkspaceDb) -> Profi
     )
     # 两个查询合成一个响应：界面只有一个加载点，不会先画「还没有支柱」再跳成对的。
     return ProfileDetailOut(**profile.model_dump(), pillars=pillars)
+
+
+@router.post(
+    "/ip-profiles/derive",
+    response_model=ProfileOut,
+    summary="从资产反推 IP 草稿",
+)
+async def derive_profile(
+    workspace_id: UUID,
+    payload: ProfileDeriveRequest,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ProfileWrite,
+) -> ProfileOut:
+    return await ip_insight_service.derive_profile(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.post(
+    "/ip-profiles/style-profile",
+    response_model=StyleProfileOut,
+    summary="生成写作风格档案",
+)
+async def style_profile(
+    workspace_id: UUID,
+    payload: ProfileDeriveRequest,
+    session: WorkspaceDb,
+    _perm: ProfileWrite,
+) -> StyleProfileOut:
+    return await ip_insight_service.style_profile(
+        session, workspace_id=workspace_id, requested=payload.asset_ids
+    )
+
+
+@router.get(
+    "/ip-profiles/opinion-map",
+    response_model=list[OpinionPointOut],
+    summary="观点地图",
+)
+async def opinion_map(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[OpinionPointOut]:
+    return await ip_insight_service.opinion_map(
+        session, workspace_id=workspace_id, limit=limit
+    )
 
 
 @router.patch(

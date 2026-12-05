@@ -15,6 +15,7 @@ COALESCE 的语义是刻意的：``title`` 覆盖（上游改标题要跟着改�
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +27,31 @@ from xing.api.pagination import decode_cursor, encode_cursor
 from xing.core.errors import ApiError
 from xing.models.event import ExternalEvent
 from xing.schemas.event import EventIngest, EventOut
+
+_BLOCKED_RAW_KEYS = {"body", "content", "text", "full_text", "html", "article", "markdown"}
+
+
+def _sanitize_raw_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep metadata only; never persist an upstream full article.
+
+    The API accepts an optional raw payload for replay/debug, but hot-topic
+    ingestion must not become a full-text mirror. Nested or oversized values
+    are dropped; short scalar metadata is retained.
+    """
+    if not payload:
+        return None
+    clean: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key.lower() in _BLOCKED_RAW_KEYS:
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            clean[key] = value[:500] if isinstance(value, str) else value
+        elif isinstance(value, list):
+            clean[key] = [str(item)[:200] for item in value[:10]]
+    encoded = json.dumps(clean, ensure_ascii=False)
+    if len(encoded) > 4000:
+        return {"truncated": True, "keys": sorted(clean)}
+    return clean
 
 
 async def ingest(
@@ -39,7 +65,7 @@ async def ingest(
         summary=payload.summary,
         url=payload.url,
         source_published_at=payload.source_published_at,
-        raw_payload=payload.raw_payload,
+        raw_payload=_sanitize_raw_payload(payload.raw_payload),
     )
 
     # on_conflict_do_update 的返回类型在类型存根里需要显式泛型参数，这里用 Any 化简

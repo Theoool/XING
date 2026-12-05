@@ -38,6 +38,22 @@ class EventOut(BaseModel):
     discovered_at: datetime
 
 
+class HotTopicOut(BaseModel):
+    event_id: UUID
+    title: str
+    summary: str | None
+    url: str | None
+    source_published_at: datetime | None
+    discovered_at: datetime
+    freshness_score: float
+    asset_match_score: float
+    final_score: float
+    suitable: bool
+    fit_reason: str
+    matched_asset_ids: list[UUID] = Field(default_factory=list)
+    matched_terms: list[str] = Field(default_factory=list)
+
+
 class EventIngestResult(BaseModel):
     """created=false 表示命中幂等键，更新了已有记录而不是新建。"""
 

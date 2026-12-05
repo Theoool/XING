@@ -165,6 +165,28 @@ class ProfileDetailOut(ProfileOut):
     pillars: list[PillarOut] = Field(default_factory=list)
 
 
+class StyleProfileOut(BaseModel):
+    asset_ids: list[UUID]
+    sample_count: int
+    confidence: float
+    metrics: dict[str, Any]
+    top_terms: list[dict[str, Any]]
+    traits: list[str]
+
+
+class OpinionPointOut(BaseModel):
+    content_id: UUID
+    title: str
+    observed_at: datetime
+    statement: str
+    quote: str
+
+
+class ProfileDeriveRequest(BaseModel):
+    asset_ids: list[UUID] | None = Field(default=None, max_length=20)
+    change_summary: str = Field(default="从资产反推的草稿", min_length=1, max_length=200)
+
+
 __all__ = [
     "PillarCreate",
     "PillarOut",
@@ -177,4 +199,7 @@ __all__ = [
     "ProfileVersionCreate",
     "ProfileVersionListOut",
     "ProfileVersionOut",
+    "StyleProfileOut",
+    "OpinionPointOut",
+    "ProfileDeriveRequest",
 ]

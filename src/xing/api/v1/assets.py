@@ -35,6 +35,7 @@ from xing.services import (
     asset_service,
     export_service,
     ingest_service,
+    reindex_service,
     taxonomy_service,
     trash_service,
     variant_service,
@@ -168,6 +169,23 @@ async def export_workspace(
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
         },
+    )
+
+
+@router.post(
+    "/{asset_id}/reindex",
+    response_model=TaskRef,
+    status_code=202,
+    summary="只重索当前资产",
+)
+async def reindex_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> TaskRef:
+    return await reindex_service.enqueue_reindex(
+        session, workspace_id=workspace_id, content_id=asset_id
     )
 
 

@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentVersion
+from xing.models.knowledge import KnowledgeItem
 from xing.retrieval.service import search as retrieval_search
 
 ToolHandler = Callable[[UUID, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -232,3 +233,90 @@ async def retrieval_tool(workspace_id: UUID, payload: dict[str, Any]) -> dict[st
             for hit in hits
         ]
     }
+
+
+@tool_handler("xing.tools.evidence:read")
+async def read_evidence(workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        asset_id = UUID(str(payload["asset_id"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("asset_id 不是合法 UUID") from exc
+    max_body_chars = int(payload.get("max_body_chars", 12000))
+    if max_body_chars < 1000 or max_body_chars > 20000:
+        raise ValueError("max_body_chars 必须在 1000-20000 之间")
+
+    async with WorkerSession() as session:
+        content = await session.scalar(
+            select(Content).where(
+                Content.id == asset_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+        if content is None:
+            raise ValueError("内容不存在或不属于当前工作区")
+        version = await session.scalar(
+            select(ContentVersion)
+            .where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.workspace_id == workspace_id,
+            )
+            .order_by(ContentVersion.version_number.desc())
+            .limit(1)
+        )
+        if version is None:
+            raise ValueError("内容还没有正文版本")
+        atom_rows = (
+            await session.execute(
+                select(KnowledgeItem).where(
+                    KnowledgeItem.workspace_id == workspace_id,
+                    KnowledgeItem.source_asset_id == content.id,
+                    KnowledgeItem.source_version_number == version.version_number,
+                )
+            )
+        ).scalars().all()
+
+    body = version.body or ""
+    body_compact = _compact_text(body)
+    atoms: list[dict[str, Any]] = []
+    covered_chars = 0
+    seen_quotes: set[str] = set()
+    for atom in atom_rows:
+        quote = str(atom.evidence_quote or "")
+        quote_key = _compact_text(quote)
+        if not quote_key or quote_key not in body_compact or quote_key in seen_quotes:
+            continue
+        seen_quotes.add(quote_key)
+        covered_chars += len(quote_key)
+        atoms.append(
+            {
+                "atom_id": str(atom.id),
+                "kind": atom.kind,
+                "statement": atom.body,
+                "quote": quote,
+            }
+        )
+
+    coverage = min(1.0, covered_chars / max(1, len(body_compact)))
+    use_atoms = len(atoms) >= 5 and coverage >= 0.5
+    body_out = ""
+    body_truncated = False
+    if not use_atoms:
+        body_out = body[:max_body_chars]
+        body_truncated = len(body) > max_body_chars
+
+    return {
+        "source_asset_id": str(content.id),
+        "source_version": version.version_number,
+        "title": content.title,
+        "evidence_mode": "ATOMS" if use_atoms else "BODY",
+        "body": body_out,
+        "body_truncated": body_truncated,
+        "atom_count": len(atoms),
+        "coverage_ratio": round(coverage, 4),
+        "atoms": atoms,
+    }
+
+
+def _compact_text(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")

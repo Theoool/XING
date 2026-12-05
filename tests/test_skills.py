@@ -13,6 +13,7 @@ from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.capability import ToolCall
+from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
 from xing.skills.runtime import (
     ResolvedSkill,
@@ -405,7 +406,7 @@ async def test_variant_formats_have_machine_contracts(client):
     base = f"/api/v1/workspaces/{identity.workspace_id}"
 
     expected = {
-        "variant.post": ("POST", 2),
+        "variant.post": ("POST", 3),
         "variant.note": ("NOTE", 1),
         "variant.script": ("SCRIPT", 1),
         "variant.summary": ("SUMMARY", 1),
@@ -533,3 +534,130 @@ async def test_variant_rejects_nested_quote_not_in_facts_used(client, monkeypatc
     children = await client.get(f"{base}/assets/{parent_id}/variants")
     assert children.status_code == 200, children.text
     assert children.json() == []
+
+
+async def _seed_content_atoms(workspace_id, content_id, body: str) -> None:
+    quotes = [
+        "签字不是技术判断，是责任转嫁。",
+        "流程会稀释责任。",
+        "真正要改的是决策权。",
+        "不要把判断交给流程。",
+        "最后一句话也要有依据。",
+    ]
+    assert all(quote in body for quote in quotes)
+    async with WorkerSession() as session:
+        session.add_all(
+            [
+                KnowledgeItem(
+                    workspace_id=workspace_id,
+                    source_asset_id=content_id,
+                    source_version_number=1,
+                    kind="OPINION",
+                    body=quote.rstrip("。"),
+                    evidence_quote=quote,
+                )
+                for quote in quotes
+            ]
+        )
+        await session.commit()
+
+
+async def test_content_evidence_prefers_atoms_and_post_v3_uses_it(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    body = (
+        "签字不是技术判断，是责任转嫁。流程会稀释责任。真正要改的是决策权。"
+        "不要把判断交给流程。最后一句话也要有依据。"
+    )
+    created = await client.post(f"{base}/contents", json={"title": "证据母文", "body": body})
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+    await _seed_content_atoms(identity.workspace_id, content_id, body)
+
+    captured: dict[str, str] = {}
+
+    async def fake_call_model(*args, **kwargs):
+        captured["prompt"] = kwargs["prompt"]
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "责任不是流程",
+                    "body": "责任转嫁不是技术判断。",
+                    "facts_used": [
+                        {
+                            "claim": "签字是责任转嫁",
+                            "quote": "签字不是技术判断，是责任转嫁。",
+                        }
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": "你们团队谁签字？"},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="variant.post",
+        input_data={"source_asset_id": content_id},
+    )
+    assert result.output["title"] == "责任不是流程"
+    assert '"evidence_mode": "ATOMS"' in captured["prompt"]
+    assert '"atom_count": 5' in captured["prompt"]
+
+    audit = await client.get(f"{base}/skill-runs/{result.id}")
+    assert audit.status_code == 200, audit.text
+    tool_key = audit.json()["tool_calls"][0]["tool_key"]
+    assert tool_key == "content.evidence"
+
+
+async def test_content_evidence_falls_back_to_body(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "无原子母文", "body": "这是一段没有原子的正文。"},
+    )
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+    captured: dict[str, str] = {}
+
+    async def fake_call_model(*args, **kwargs):
+        captured["prompt"] = kwargs["prompt"]
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "回退正文",
+                    "body": "正文回退。",
+                    "facts_used": [
+                        {"claim": "正文存在", "quote": "这是一段没有原子的正文。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="variant.post",
+        input_data={"source_asset_id": content_id},
+    )
+    assert result.output["title"] == "回退正文"
+    assert '"evidence_mode": "BODY"' in captured["prompt"]
+    assert "这是一段没有原子的正文。" in captured["prompt"]

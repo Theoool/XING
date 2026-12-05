@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Command, FileStack, FolderKanban, ListChecks, Plus, Settings2, Sparkles } from 'lucide-vue-next'
+import { BarChart3, Command, FileStack, FolderKanban, ListChecks, Plus, Settings2, Sparkles } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
@@ -16,6 +16,7 @@ const base = computed(() => (ws.currentId ? `/w/${ws.currentId}` : ''))
 const nav = computed(() => [
   { key: 'create', to: `${base.value}/create`, label: '创作', icon: Sparkles },
   { key: 'assets', to: `${base.value}/assets`, label: '资产', icon: FolderKanban },
+  { key: 'insights', to: `${base.value}/insights`, label: '洞察', icon: BarChart3 },
   { key: 'tasks', to: `${base.value}/tasks`, label: '任务', icon: ListChecks },
   { key: 'settings', to: '/settings', label: '设置', icon: Settings2, absolute: true },
 ])
@@ -27,6 +28,7 @@ const userInitial = computed(() =>
 function isActive(key: string): boolean {
   if (key === 'create') return route.path.includes('/create')
   if (key === 'assets') return route.path.includes('/assets')
+  if (key === 'insights') return route.path.includes('/insights')
   if (key === 'tasks') return route.path.includes('/tasks')
   return route.path === '/settings'
 }

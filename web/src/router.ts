@@ -38,6 +38,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '资产详情' },
   },
   {
+    path: '/w/:wsId/insights',
+    name: 'insights',
+    component: () => import('@/features/insights/InsightsView.vue'),
+    meta: { title: '洞察' },
+  },
+  {
     path: '/w/:wsId/tasks',
     name: 'tasks',
     component: () => import('@/features/tasks/TasksView.vue'),

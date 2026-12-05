@@ -207,3 +207,45 @@ export async function updateBriefAsset(
     }),
   ) as Promise<Asset>
 }
+
+export async function listHotTopics(workspaceId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/hot-topics', {
+      params: { path: { workspace_id: workspaceId }, query: { limit: 20 } },
+    }),
+  ) as Promise<Array<Record<string, unknown>>>
+}
+
+export async function getCurrentProfile(workspaceId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/ip-profiles/current', {
+      params: { path: { workspace_id: workspaceId } },
+    }),
+  ) as Promise<Record<string, unknown>>
+}
+
+export async function deriveProfile(workspaceId: string, assetIds?: string[]) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/ip-profiles/derive', {
+      params: { path: { workspace_id: workspaceId } },
+      body: { asset_ids: assetIds, change_summary: '从资产反推的草稿' } as never,
+    }),
+  ) as Promise<Record<string, unknown>>
+}
+
+export async function getOpinionMap(workspaceId: string) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map', {
+      params: { path: { workspace_id: workspaceId }, query: { limit: 100 } },
+    }),
+  ) as Promise<Array<Record<string, unknown>>>
+}
+
+export async function getStyleProfile(workspaceId: string, assetIds?: string[]) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/ip-profiles/style-profile', {
+      params: { path: { workspace_id: workspaceId } },
+      body: { asset_ids: assetIds } as never,
+    }),
+  ) as Promise<Record<string, unknown>>
+}

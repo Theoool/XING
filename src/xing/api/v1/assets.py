@@ -23,6 +23,7 @@ from xing.schemas.asset import (
     AssetUpdate,
     AssetUrlImport,
     AssetVariantCreate,
+    FactCheckOut,
     TrashedAssetOut,
     VariantGenerate,
     VariantGroupOut,
@@ -378,6 +379,19 @@ async def get_variant_group(
     workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
 ) -> VariantGroupOut:
     return await variant_service.get_variant_group(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.get(
+    "/{asset_id}/fact-check",
+    response_model=FactCheckOut,
+    summary="当前版本事实检查结果",
+)
+async def get_fact_check(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
+) -> FactCheckOut:
+    return await asset_service.get_fact_check(
         session, workspace_id=workspace_id, content_id=asset_id
     )
 

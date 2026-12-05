@@ -721,3 +721,7 @@ async def test_variant_persists_fact_check_metadata(client, monkeypatch):
     assert fact_check["passed"] is False
     assert fact_check["conflicts"][0]["source"] == "30%"
     assert fact_check["conflicts"][0]["variant"] == "50%"
+
+    endpoint = await client.get(f"{base}/assets/{result['content_id']}/fact-check")
+    assert endpoint.status_code == 200, endpoint.text
+    assert endpoint.json()["fact_check"]["conflicts"][0]["variant"] == "50%"

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -139,6 +139,12 @@ class VariantGroupOut(BaseModel):
     members: list[AssetOut] = Field(default_factory=list)
 
 
+class FactCheckOut(BaseModel):
+    asset_id: UUID
+    version: int
+    fact_check: dict[str, Any] | None
+
+
 class AssetUrlImport(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 
@@ -153,6 +159,7 @@ __all__ = [
     "AssetImport",
     "AssetImportOut",
     "AssetUrlImport",
+    "FactCheckOut",
     "VariantGenerate",
     "VariantGroupOut",
     "AssetVariantCreate",

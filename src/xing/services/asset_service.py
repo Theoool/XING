@@ -16,7 +16,13 @@ from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection
-from xing.schemas.asset import AssetCreate, AssetOut, AssetUpdate, AssetVariantCreate
+from xing.schemas.asset import (
+    AssetCreate,
+    AssetOut,
+    AssetUpdate,
+    AssetVariantCreate,
+    FactCheckOut,
+)
 from xing.schemas.content import ContentVersionOut
 
 
@@ -332,6 +338,36 @@ async def add_version(
     )
     await session.commit()
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
+
+
+async def get_fact_check(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> FactCheckOut:
+    content = await session.scalar(
+        select(Content).where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+        )
+    )
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    version = await session.scalar(
+        select(ContentVersion)
+        .where(
+            ContentVersion.content_id == content_id,
+            ContentVersion.workspace_id == workspace_id,
+        )
+        .order_by(ContentVersion.version_number.desc())
+        .limit(1)
+    )
+    if version is None:
+        raise ApiError(404, "ASSET_VERSION_NOT_FOUND", "资产还没有正文版本")
+    return FactCheckOut(
+        asset_id=content.id,
+        version=version.version_number,
+        fact_check=(version.extra_metadata or {}).get("fact_check"),
+    )
 
 
 async def create_variant(

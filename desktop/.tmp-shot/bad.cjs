@@ -1,0 +1,26 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const os = require('node:os')
+const exe = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+;(async () => {
+  const browser = await chromium.launch({ executablePath: exe, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+  await page.goto('http://localhost:4174/#/', { waitUntil: 'networkidle' })
+  await sleep(600)
+  const email = page.locator('input[type=email]')
+  if (await email.count()) {
+    await email.fill('designer@xing-demo.com')
+    await page.locator('input[type=password]').fill('XingDemo2026')
+    await page.getByRole('button', { name: /^登录$/ }).click()
+    await sleep(2500)
+  }
+  await page.goto('http://localhost:4174/#/studio/00000000-0000-7000-8000-000000000000', { waitUntil: 'networkidle' })
+  await sleep(1500)
+  console.log((await page.locator('.pane--center').innerText()).slice(0, 300))
+  const back = page.getByRole('button', { name: /回到最近的会话/ })
+  console.log('back button:', await back.count())
+  if (await back.count()) { await back.click(); await sleep(1500); console.log('after back:', page.url().split('#')[1], '| title:', (await page.locator('.doc__title').innerText().catch(()=>'')).slice(0,20)) }
+  await browser.close()
+})()

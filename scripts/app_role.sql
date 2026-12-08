@@ -171,3 +171,65 @@ BEGIN
     END IF;
 END
 $$;
+
+-- RSS / 新闻源监控（0042）
+-- 源由用户管理；运行记录是 worker 的观测数据，应用侧只读。
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='rss_sources') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON rss_sources TO xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='rss_fetch_runs') THEN
+        GRANT SELECT ON rss_fetch_runs TO xing_app;
+        REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON rss_fetch_runs FROM xing_app;
+    END IF;
+END
+$$;
+
+-- Activity ledger (0052)
+GRANT SELECT, INSERT ON activity_events TO xing_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON activity_events FROM xing_app;
+GRANT SELECT, INSERT, UPDATE ON daily_digests TO xing_app;
+GRANT SELECT, INSERT, UPDATE ON memory_items TO xing_app;
+REVOKE DELETE, TRUNCATE ON memory_items FROM xing_app;
+REVOKE DELETE, TRUNCATE ON daily_digests FROM xing_app;
+
+-- Insights / ACL / retry (0043–0047)
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='ip_insight_snapshots') THEN
+        GRANT SELECT ON ip_insight_snapshots TO xing_app;
+        REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ip_insight_snapshots FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='task_retries') THEN
+        GRANT SELECT, INSERT ON task_retries TO xing_app;
+        REVOKE UPDATE, DELETE, TRUNCATE ON task_retries FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='resource_acl') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON resource_acl TO xing_app;
+    END IF;
+END
+$$;
+
+-- Creator voice (0058). 档案由 worker 学习，应用侧只读指针与快照；
+-- 显式反馈允许 INSERT，但事件不允许改删（消费由 worker 负责）。
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='creator_voices') THEN
+        GRANT SELECT, INSERT, UPDATE ON creator_voices TO xing_app;
+        REVOKE DELETE, TRUNCATE ON creator_voices FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='creator_voice_versions') THEN
+        GRANT SELECT, INSERT ON creator_voice_versions TO xing_app;
+        REVOKE UPDATE, DELETE, TRUNCATE ON creator_voice_versions FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='style_exemplars') THEN
+        GRANT SELECT, INSERT ON style_exemplars TO xing_app;
+        REVOKE UPDATE, DELETE, TRUNCATE ON style_exemplars FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='style_feedback_events') THEN
+        GRANT SELECT, INSERT, UPDATE ON style_feedback_events TO xing_app;
+        REVOKE DELETE, TRUNCATE ON style_feedback_events FROM xing_app;
+    END IF;
+END
+$$;

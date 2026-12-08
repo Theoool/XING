@@ -98,10 +98,10 @@ async def _tasks(ws: UUID) -> list[Task]:
         )
 
 
-async def _drain(limit: int = 12) -> None:
-    """把队列跑空。每个子任务成功后会由触发器把下游推进到 READY。"""
+async def _drain(workspace_id, limit: int = 12) -> None:
+    """把本工作区的队列跑空，避免被开发环境的 RSS 任务干扰。"""
     for _ in range(limit):
-        outcome = await runner.claim_and_run(worker_id="w-pipeline")
+        outcome = await runner.claim_and_run(worker_id="w-pipeline", workspace_id=workspace_id)
         if outcome is None:
             return
         assert outcome.status in {"SUCCEEDED", "SKIPPED", "FAILED"}, outcome
@@ -113,7 +113,7 @@ async def test_goal_produces_a_reviewable_draft_end_to_end(workspace):
         ws, "plan_content", {"goal": "讲清楚为什么先做执行层", "budget": "2.0"}
     )
 
-    await _drain()
+    await _drain(ws)
 
     plan = await _task(plan_id)
     assert plan.status == TaskStatus.SUCCEEDED, plan.error
@@ -212,7 +212,7 @@ async def test_upstream_failure_cancels_dependents(workspace):
 
     assert (await _task(review_id)).status == TaskStatus.PENDING
 
-    await _drain()
+    await _drain(ws)
 
     upstream = await _task(write_id)
     assert upstream.status == TaskStatus.FAILED
@@ -227,7 +227,7 @@ async def test_upstream_failure_cancels_dependents(workspace):
 async def test_reaper_closes_orphaned_runs_without_touching_spend(workspace):
     ws, _ = workspace
     done_id = await _add_task(ws, "echo", {"sleep": 0})
-    await _drain()
+    await _drain(ws)
     assert (await _task(done_id)).status == TaskStatus.SUCCEEDED
 
     async with WorkerSession() as session:

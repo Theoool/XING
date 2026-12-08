@@ -67,9 +67,23 @@ class ExternalEvent(Base):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     raw_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: 从哪个 RSS 源采集来的。普通 ingest / 搜索结果为空。
+    #: 不复制源名与 URL，源信息仍只在 rss_sources 里有一份。
+    rss_source_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "rss_sources.id",
+            ondelete="SET NULL",
+            name="external_events_rss_source_id_fkey",
+        ),
+    )
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR, Computed(_SEARCH_VECTOR_SQL, persisted=True)
     )
+    #: 这条条目被导入成资产后的 id。为空表示还没导入。
+    #: 刻意不加外键：资产被彻底删除时这一列自然失效即可，条目本身是采集记录，
+    #: 不该跟着资产一起消失。
+    imported_content_id: Mapped[UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -91,6 +105,16 @@ class ExternalEvent(Base):
             "source_type",
             text("source_published_at DESC"),
         ),
+        # RSS 内容列表的取数路径：按源筛选、按发现时间倒序。
+        # 带 where 是因为这张表里绝大多数行不是 RSS（搜索结果、手工 ingest），
+        # 部分索引比全表索引小一个量级。
+        Index(
+            "idx_external_events_rss_feed",
+            "workspace_id",
+            "rss_source_id",
+            "discovered_at",
+            postgresql_where=text("rss_source_id IS NOT NULL"),
+        ),
         # 全文检索（search_vector）与模糊匹配（title 的 trigram）各一个 GIN
         Index(
             "idx_external_events_search",
@@ -105,6 +129,13 @@ class ExternalEvent(Base):
         ),
         # 「这题的材料里有多少是用户发言」按租户 + 类型扫，来源构成统计走它。
         Index("idx_external_events_kind", "workspace_id", "source_kind"),
+        Index(
+            "idx_external_events_rss_source",
+            "workspace_id",
+            "rss_source_id",
+            text("discovered_at DESC"),
+            postgresql_where=text("rss_source_id IS NOT NULL"),
+        ),
         {"comment": "External world events collected from news/search/social/etc."},
     )
 

@@ -1,0 +1,68 @@
+{
+  "name": "xing-desktop",
+  "productName": "XING 星",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XING 内容资产与创作工作台 · 桌面端",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:desktop": "concurrently -k \"vite\" \"wait-on tcp:5174 && cross-env XING_DEV_URL=http://localhost:5174 electron .\"",
+    "build": "vue-tsc --noEmit && vite build",
+    "build:only": "vite build",
+    "preview": "vite preview --port 4174",
+    "start": "electron .",
+    "pack": "npm run build:only && electron-builder --dir",
+    "dist": "npm run build:only && electron-builder",
+    "test:proxy": "node scripts/proxy-test.cjs",
+    "shot": "node scripts/shot.cjs"
+  },
+  "dependencies": {
+    "lucide-vue-next": "^0.475.0",
+    "pinia": "^3.0.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.1",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "playwright-core": "^1.65.2",
+    "typescript": "~5.7.3",
+    "vite": "^6.1.0",
+    "vue-tsc": "^2.2.0",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "cn.xing.desktop",
+    "productName": "XING",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}

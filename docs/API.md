@@ -240,13 +240,14 @@ workspace_id = app.current_workspace_id() AND app.is_workspace_member(workspace_
 | GET | `/workspaces/{workspace_id}/events` | 列表（键集分页） |
 | GET | `/workspaces/{workspace_id}/events/{event_id}` | 详情 |
 
-### 选题（7）
+### 选题（8）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/workspaces/{workspace_id}/topics/recommend` | 推荐（打分排序，幂等） |
 | GET | `/workspaces/{workspace_id}/topics` | 列表 |
 | GET | `/workspaces/{workspace_id}/topics/{topic_id}` | 详情 |
+| GET | `/workspaces/{workspace_id}/topics/{topic_id}/readiness` | 能不能选定、还差什么 |
 | GET | `/workspaces/{workspace_id}/topics/{topic_id}/chain` | 链路状态（七环派生） |
 | POST | `/workspaces/{workspace_id}/topics/{topic_id}/chain/retry` | 重跑失败环节 |
 | POST | `/workspaces/{workspace_id}/topics/{topic_id}/select` | 选定（自动写决策） |
@@ -850,6 +851,46 @@ GET /events?source_type=NEWS&q=AI
 | `seed_task_id` | uuid \| null | 产出这条选题的那次「展开」任务。有了它才能从选题点进 `/trail` 看取证过程；为空说明不是展开产出的（手工建 / 老数据），前端据此隐藏入口而不是给一个死链 |
 | `brief` | object \| null | 展开/深入产出：`angle`/`audience`/`thesis`/`why_now`/`stances`/`opinion`/`outline`/`evidence_refs`/`search` |
 
+### GET /workspaces/{workspace_id}/topics/{topic_id}/readiness
+
+「这条能不能选、还差什么」。和 `/chain` 分开：链路回答「走到哪」，这个回答「能不能点」。
+判定实现只有一处（`services/topic_gate.py`），所以 `/readiness`、`/chain` 的 `can_select`、
+`select` 的 409 永远同一个口径。
+
+```json
+{
+  "topic_id": "…",
+  "status": "CANDIDATE",
+  "can_select": false,
+  "reason": "OPINION_PENDING",
+  "reason_detail": "舆论检测还没跑完，现在选等于绕开闸门",
+  "missing": ["opinion", "brief"],
+  "missing_details": [
+    "舆论检测还没跑完，现在选等于绕开闸门",
+    "只有标题和摘要，还没有调研简报；选它是在赌"
+  ],
+  "verdict": null,
+  "stage": null,
+  "thesis": null,
+  "stance_count": 0,
+  "evidence_count": 0
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `can_select` | 能不能点「选定」。false 时按钮禁用 |
+| `reason` | 硬拦截原因码：`TOPIC_NOT_SELECTABLE` / `OPINION_PENDING` / `OPINION_FAILED` / `OPINION_UNGROUNDED` |
+| `reason_detail` | 原因的人话版本。前端直接用，不要另写一份文案表 |
+| `missing` | 还缺什么，硬拦截与软缺项合在一起：`status` / `opinion` / `brief` / `thesis` / `evidence` |
+| `missing_details` | 与 `missing` 一一对应的文案 |
+| `stage` | `EXPANDED` / `DEEPENED`；`null` = 还没做过调研（热点候选就是这个形状） |
+
+**注意**：`missing` 里同时有 `opinion` 和 `brief` 是正常状态 —— 一条热点候选既要补调研、
+又要过舆论检测。只有 `brief` 而 `can_select=true` 不会发生，因为展开阶段就会排舆论检测。
+
+**错误**：`404 TOPIC_NOT_FOUND`
+
 ### POST /workspaces/{workspace_id}/topics/{topic_id}/select
 
 选定选题，**并在同一事务里自动写一条 `TOPIC_SELECTION` 决策**（`status = APPROVED`，
@@ -925,6 +966,9 @@ GET /events?source_type=NEWS&q=AI
   "review": null,
   "can_select": false,
   "select_blocked_reason": "TOPIC_NOT_SELECTABLE",
+  "select_blocked_detail": "这个状态不能选定（已选定、已拒绝或已过期）",
+  "select_gaps": [],
+  "select_gap_details": [],
   "failed_step": "write",
   "workers_online": 1
 }
@@ -938,6 +982,8 @@ GET /events?source_type=NEWS&q=AI
 | `steps[].waiting_s` | `WAITING` 已等了多久（秒）。它是「排队」与「没人来领」的唯一区分线索，所以由后端算 |
 | `workers_online` | 存活 worker 数。`0` = 没有进程在消费队列，`WAITING` 不会自己变成 `RUNNING`；`null` = 读不到 |
 | `can_select` | 能否选定；false 时 `select_blocked_reason` 给出机器可读原因 |
+| `select_blocked_detail` | 原因的人话版本，与 `/readiness` 的 `reason_detail` 同源 |
+| `select_gaps` / `select_gap_details` | 能选但会写虚的缺项（`brief` / `thesis` / `evidence`）及文案 |
 | `review` | 审核任务的 `output`：`{verdict, score, issues}` |
 
 **错误**：`404 TOPIC_NOT_FOUND`

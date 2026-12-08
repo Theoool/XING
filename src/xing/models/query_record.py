@@ -70,7 +70,7 @@ class QueryRecord(Base):
         nullable=False,
     )
 
-    #: ASK / SEARCH / DRAFT / CREATIVE
+    #: ASK / SEARCH / DRAFT / CREATIVE / AGENT
     origin_type: Mapped[str] = mapped_column(Text, nullable=False)
     #: conversation_id / content_id / session_id。软关联，刻意不建外键 ——
     #: 会话被删了，「某天问过这个问题」这个事实仍然该留着。
@@ -145,6 +145,12 @@ class QueryRecord(Base):
         Index("idx_query_records_ws_created", "workspace_id", text("created_at DESC")),
         Index("idx_query_records_ws_hash", "workspace_id", "intent_hash", text("created_at DESC")),
         Index("idx_query_records_ws_kind", "workspace_id", "intent_kind", text("created_at DESC")),
+        Index(
+            "idx_query_records_workspace_outcome_created",
+            "workspace_id",
+            "outcome",
+            text("created_at DESC"),
+        ),
         # L2 的近似匹配走 trigram。写成 postgresql_ops 而不是手写 SQL，是为了让
         # 这份声明和迁移里建出来的索引完全一致 —— 否则 ``alembic check`` 每次都会
         # 提议「删掉一个模型里没有的索引」。

@@ -55,6 +55,8 @@ class ScopeMode:
     COLLECTION = "COLLECTION"
     TAG = "TAG"
     ASSET = "ASSET"
+    #: 选题调研产生的外部证据。没有内容资产时也能开始创作。
+    TOPIC = "TOPIC"
 
 
 class SessionStatus:
@@ -179,8 +181,12 @@ class CreativeSession(Base):
         ),
         CheckConstraint("length(btrim(goal)) > 0", name="creative_sessions_goal_check"),
         CheckConstraint(
+            "research_mode IN ('ASSET','TOPIC','HYBRID')",
+            name="creative_sessions_research_mode_check",
+        ),
+        CheckConstraint(
             "source_scope ? 'mode' AND source_scope->>'mode' "
-            "IN ('ALL','COLLECTION','TAG','ASSET')",
+            "IN ('ALL','COLLECTION','TAG','ASSET','TOPIC')",
             name="creative_sessions_scope_mode_check",
         ),
         Index(
@@ -214,6 +220,15 @@ class CreativeSession(Base):
         Uuid,
         ForeignKey("users.id", ondelete="RESTRICT", name="creative_sessions_created_by_fkey"),
         nullable=False,
+    )
+    #: 从某条选题调研直接进入创作。为空表示纯资产驱动。
+    topic_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("topics.id", ondelete="SET NULL", name="creative_sessions_topic_id_fkey"),
+    )
+    #: ASSET / TOPIC / HYBRID。TOPIC 模式不要求资产。
+    research_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=sa_text("'ASSET'")
     )
     #: 这次想解决什么。「帮我想选题」不算目标 —— 它不约束任何一条信号。
     goal: Mapped[str] = mapped_column(Text, nullable=False)
@@ -554,6 +569,10 @@ class CreativeBrief(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
     )
+    #: 最后一次改动的时间。模型生成时等于 created_at，人工改过之后才往后走。
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
 
 
 class CreativeFeedback(Base):
@@ -573,6 +592,12 @@ class CreativeFeedback(Base):
         Index(
             "idx_creative_feedback_workspace",
             "workspace_id",
+            sa_text("created_at DESC"),
+        ),
+        Index(
+            "idx_creative_feedback_workspace_action_created",
+            "workspace_id",
+            "action",
             sa_text("created_at DESC"),
         ),
         {

@@ -164,13 +164,19 @@ def compose_segment(
     instruction: str,
     brief: BriefDoc | None = None,
     segments: Sequence[str] = (),
+    profile: str = "",
 ) -> tuple[str, str]:
     """改写一段的 (system, prompt)。
 
     ``segments`` 只用来给模型「这一段在整篇的哪里」的感觉。刻意不传各节要点：
     给太细，模型会把相邻段的内容也写进来。
+
+    ``profile`` 是身份 + 风格三段。改写最容易把作者的语感改没 —— 用户要求的
+    是「改这一段」，不是「换个人写」，所以风格约束必须在场。
     """
     chunks: list[str] = []
+    if profile:
+        chunks.append(profile)
     outline = render.outline_for_segment(brief, segments)
     if outline:
         chunks.append(outline)

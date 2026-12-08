@@ -35,6 +35,8 @@ from xing.db.base import Base
 DRAFT = "DRAFT"
 REVISE = "REVISE"
 ASK = "ASK"
+#: 系统级 Agent 会话。复用同一套消息表，但走 orchestrator 而不是 ASK 检索。
+AGENT = "AGENT"
 
 OPEN = "OPEN"
 ARCHIVED = "ARCHIVED"

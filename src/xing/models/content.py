@@ -168,6 +168,12 @@ class Content(Base):
 
     __table_args__ = (
         Index("idx_contents_workspace_status", "workspace_id", "status"),
+        Index(
+            "idx_contents_workspace_status_updated",
+            "workspace_id",
+            "status",
+            text("updated_at DESC"),
+        ),
         Index("idx_contents_workspace_updated", "workspace_id", text("updated_at DESC")),
         Index(
             "idx_contents_active",

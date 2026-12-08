@@ -52,6 +52,15 @@ class Perm(StrEnum):
     KNOWLEDGE_READ = "knowledge:read"
     KNOWLEDGE_WRITE = "knowledge:write"
 
+    ANALYTICS_READ = "analytics:read"
+    ANALYTICS_COST = "analytics:cost"
+
+    ACTIVITY_READ = "activity:read"
+    DIGEST_READ = "digest:read"
+    MEMORY_READ = "memory:read"
+    MEMORY_WRITE = "memory:write"
+    AGENT_USE = "agent:use"
+
 
 _VIEWER = frozenset(
     {
@@ -61,6 +70,10 @@ _VIEWER = frozenset(
         Perm.PROFILE_READ,
         Perm.TOPIC_READ,
         Perm.KNOWLEDGE_READ,
+        Perm.ANALYTICS_READ,
+        Perm.ACTIVITY_READ,
+        Perm.DIGEST_READ,
+        Perm.MEMORY_READ,
     }
 )
 
@@ -71,6 +84,8 @@ _EDITOR = _VIEWER | {
     Perm.TOPIC_WRITE,
     Perm.EVENT_WRITE,
     Perm.KNOWLEDGE_WRITE,
+    Perm.MEMORY_WRITE,
+    Perm.AGENT_USE,
 }
 
 _ADMIN = _EDITOR | {
@@ -81,6 +96,7 @@ _ADMIN = _EDITOR | {
     Perm.CONTENT_APPROVE,
     Perm.CONTENT_PUBLISH,
     Perm.STRATEGY_WRITE,
+    Perm.ANALYTICS_COST,
 }
 
 _OWNER = _ADMIN | {Perm.WORKSPACE_DELETE}

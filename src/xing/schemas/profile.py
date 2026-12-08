@@ -76,10 +76,20 @@ class ProfilePatch(BaseModel):
         return given
 
 
+class ProfileEvidenceOut(BaseModel):
+    asset_id: UUID
+    asset_title: str | None = None
+    quote: str
+    note: str | None = None
+    observed_at: datetime | None = None
+
+
 class ProfileVersionCreate(BaseModel):
     """整体替换。给的是**完整**快照，不是增量。"""
 
     snapshot: ProfileFields
+    evidence: dict[str, list[ProfileEvidenceOut]] = Field(default_factory=dict)
+    evidence_gaps: list[str] = Field(default_factory=list)
     change_summary: str = Field(min_length=1, max_length=200)
 
 
@@ -89,6 +99,8 @@ class ProfileVersionOut(BaseModel):
     id: UUID
     version_number: int
     snapshot: dict[str, Any]
+    evidence: dict[str, list[ProfileEvidenceOut]] = Field(default_factory=dict)
+    evidence_gaps: list[str] = Field(default_factory=list)
     change_summary: str | None
     created_by: UUID
     created_at: datetime
@@ -116,6 +128,8 @@ class ProfileOut(ProfileFields):
     created_at: datetime
     updated_at: datetime
     current_version: ProfileVersionOut
+    evidence: dict[str, list[ProfileEvidenceOut]] = Field(default_factory=dict)
+    evidence_gaps: list[str] = Field(default_factory=list)
 
 
 # ---------------- 内容支柱 ----------------
@@ -184,6 +198,7 @@ class OpinionPointOut(BaseModel):
 
 class ProfileDeriveRequest(BaseModel):
     asset_ids: list[UUID] | None = Field(default=None, max_length=20)
+    instruction: str | None = Field(default=None, max_length=2000)
     change_summary: str = Field(default="从资产反推的草稿", min_length=1, max_length=200)
 
 
@@ -199,6 +214,7 @@ __all__ = [
     "ProfileVersionCreate",
     "ProfileVersionListOut",
     "ProfileVersionOut",
+    "ProfileEvidenceOut",
     "StyleProfileOut",
     "OpinionPointOut",
     "ProfileDeriveRequest",

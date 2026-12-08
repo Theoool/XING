@@ -600,6 +600,8 @@ async def enqueue_brief(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="generate_brief",
             input={
@@ -689,6 +691,8 @@ async def enqueue_draft(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="write_content",
             input={
@@ -734,6 +738,8 @@ async def enqueue_segment_rewrite(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="rewrite_segment",
             input={

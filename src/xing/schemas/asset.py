@@ -132,6 +132,7 @@ class VariantGenerate(BaseModel):
     skill_key: str = Field(default="variant.post", min_length=1, max_length=100)
     instruction: str | None = Field(default=None, max_length=2000)
     audience: str | None = Field(default=None, max_length=200)
+    params: dict[str, Any] = Field(default_factory=dict)
     collection_id: UUID | None = None
 
 

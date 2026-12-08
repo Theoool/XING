@@ -62,7 +62,9 @@ class ContentOut(BaseModel):
     id: UUID
     topic_id: UUID | None
     decision_id: UUID | None
+    source_task_id: UUID | None = None
     title: str
+    summary: str | None = None
     content_type: str
     status: str
     current_version_number: int
@@ -80,6 +82,10 @@ class ContentOut(BaseModel):
 
 class ContentReview(BaseModel):
     comment: str | None = None
+
+
+class TitleSelectIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
 
 
 class ContentRevise(BaseModel):

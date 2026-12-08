@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Query, Response, UploadFile
 
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.core.errors import ApiError
+from xing.schemas.acl import PermissionsOut, PermissionsUpdate
 from xing.schemas.asset import (
     AssetBriefUpdate,
     AssetCreate,
@@ -33,6 +34,7 @@ from xing.schemas.content import ContentVersionCreate, ContentVersionOut
 from xing.schemas.conversation import TaskRef
 from xing.schemas.taxonomy import AssetTagOut, AssetTagsSet
 from xing.services import (
+    acl_service,
     asset_service,
     export_service,
     ingest_service,
@@ -155,6 +157,23 @@ async def list_trash(
     )
 
 
+@router.post("/trash/empty", summary="清空回收站")
+async def empty_trash(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    confirm: Annotated[bool, Query(description="必须显式传 true")] = False,
+) -> dict[str, int]:
+    """清空回收站。
+
+    必须放在 ``/{asset_id}`` 之前：``trash`` 不是合法 UUID，路径参数版本
+    会把它当 id 解析并返回 422，用户看到的错误与真实原因完全无关。
+    """
+    if not confirm:
+        raise ApiError(400, "CONFIRM_REQUIRED", "清空回收站需要二次确认：传 confirm=true")
+    return {"purged": await trash_service.empty_trash(session, workspace_id=workspace_id)}
+
+
 @router.get("/export", summary="整库导出 ZIP")
 async def export_workspace(
     workspace_id: UUID,
@@ -216,6 +235,32 @@ async def export_asset(
     )
 
 
+@router.get("/{asset_id}/export/wechat", summary="单篇导出公众号 HTML")
+async def export_wechat_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    include_title: Annotated[bool, Query(alias="with_title")] = True,
+    include_summary: Annotated[bool, Query(alias="with_summary")] = True,
+) -> Response:
+    filename, html = await export_service.export_wechat_html(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        user_id=user_id,
+        include_title=include_title,
+        include_summary=include_summary,
+    )
+    return Response(
+        content=html,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+        },
+    )
+
+
 @router.delete("/{asset_id}", response_model=TrashedAssetOut, summary="移入回收站")
 async def trash_asset(
     workspace_id: UUID,
@@ -231,6 +276,23 @@ async def trash_asset(
         session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
     )
     return trash_service.to_trashed_out(content)
+
+
+@router.delete("/{asset_id}/purge", status_code=204, summary="彻底删除（不可恢复）")
+async def purge_asset(
+    workspace_id: UUID,
+    asset_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+    confirm: Annotated[bool, Query(description="必须显式传 true")] = False,
+) -> Response:
+    if not confirm:
+        raise ApiError(400, "CONFIRM_REQUIRED", "彻底删除不可恢复：传 confirm=true")
+    await trash_service.purge_asset(
+        session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
+    return Response(status_code=204)
 
 
 @router.post(
@@ -502,4 +564,40 @@ async def archive_asset(
 ) -> AssetOut:
     return await asset_service.archive_asset(
         session, workspace_id=workspace_id, content_id=asset_id, user_id=user_id
+    )
+
+
+
+@router.get(
+    "/{asset_id}/permissions",
+    response_model=PermissionsOut,
+    summary="资产权限",
+)
+async def get_asset_permissions(
+    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
+) -> PermissionsOut:
+    return await acl_service.get_content_permissions(
+        session, workspace_id=workspace_id, content_id=asset_id
+    )
+
+
+@router.put(
+    "/{asset_id}/permissions",
+    response_model=PermissionsOut,
+    summary="替换资产权限",
+)
+async def set_asset_permissions(
+    workspace_id: UUID,
+    asset_id: UUID,
+    payload: PermissionsUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> PermissionsOut:
+    return await acl_service.set_content_permissions(
+        session,
+        workspace_id=workspace_id,
+        content_id=asset_id,
+        actor_id=user_id,
+        payload=payload,
     )

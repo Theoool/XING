@@ -69,8 +69,10 @@ from xing.models.creative import (
     CreativeSignal,
     SessionStatus,
 )
+from xing.models.event import ExternalEvent
 from xing.models.knowledge import KnowledgeItem
 from xing.models.runtime import LlmPurpose
+from xing.models.topic import OpinionStance, TopicStance
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -170,6 +172,9 @@ class AtomRef:
     quote: str
     statement: str
     kind: str
+    title: str | None = None
+    url: str | None = None
+    source_type: str = "CONTENT"
 
 
 @dataclass
@@ -251,6 +256,9 @@ def verify_signals(
                         "asset_id": str(atom.asset_id),
                         "asset_version": atom.asset_version,
                         "quote": atom.quote,
+                        "title": atom.title,
+                        "url": atom.url,
+                        "source_type": atom.source_type,
                     }
                 )
 
@@ -294,7 +302,7 @@ def verify_signals(
 
 async def _load_session(
     session_id: UUID, workspace_id: UUID
-) -> tuple[dict[str, Any], str, list[UUID]]:
+) -> tuple[dict[str, Any], str, list[UUID], UUID | None]:
     async with WorkerSession() as session:
         row = (
             await session.execute(
@@ -309,9 +317,10 @@ async def _load_session(
         raise NonRetryableError("创作会话不存在", code="SESSION_NOT_FOUND")
 
     asset_ids = [UUID(item) for item in (row.resolved_asset_ids or [])]
-    if not asset_ids:
+    topic_id = row.topic_id
+    if not asset_ids and topic_id is None:
         raise NonRetryableError(
-            "这次会话没有选中任何资产，挖不出信号", code="SESSION_NO_ASSETS"
+            "这次会话既没有资产，也没有关联选题", code="SESSION_NO_SOURCES"
         )
 
     context = {
@@ -320,12 +329,14 @@ async def _load_session(
         "format": row.format,
         "constraints": row.constraints or {},
     }
-    return context, row.status, asset_ids
+    return context, row.status, asset_ids, topic_id
 
 
 async def _load_atoms(
     workspace_id: UUID, asset_ids: list[UUID]
 ) -> tuple[list[AtomRef], dict[UUID, str], list[UUID]]:
+    if not asset_ids:
+        return [], {}, []
     """取出范围内所有原子，按文章分组。返回 (原子, 标题, 实际覆盖的资产)。
 
     只取有 ``evidence_quote`` 的原子：0024 之前写入的原子没有引文，锚不住
@@ -373,6 +384,51 @@ async def _load_atoms(
             )
         )
 
+    return atoms, titles, covered
+
+
+async def _load_topic_evidence(
+    workspace_id: UUID, topic_id: UUID
+) -> tuple[list[AtomRef], dict[UUID, str], list[UUID]]:
+    """把选题调研抽出的外部立场当作证据。
+
+    ``asset_id`` 复用为“来源 UUID”：有内容资产时是 content id，没有资产时是
+    external_event id。``source_type`` 负责区分两者，前端据此决定跳原文还是外链。
+    """
+    async with WorkerSession() as session:
+        rows = (
+            await session.execute(
+                select(OpinionStance, ExternalEvent)
+                .join(TopicStance, TopicStance.stance_id == OpinionStance.id)
+                .join(ExternalEvent, ExternalEvent.id == OpinionStance.event_id)
+                .where(
+                    TopicStance.workspace_id == workspace_id,
+                    TopicStance.topic_id == topic_id,
+                    OpinionStance.workspace_id == workspace_id,
+                    ExternalEvent.workspace_id == workspace_id,
+                )
+            )
+        ).all()
+    atoms: list[AtomRef] = []
+    titles: dict[UUID, str] = {}
+    covered: list[UUID] = []
+    for stance, event in rows:
+        source_id = event.id
+        if source_id not in covered:
+            covered.append(source_id)
+        titles[source_id] = event.title or stance.label
+        atoms.append(
+            AtomRef(
+                asset_id=source_id,
+                asset_version=0,
+                quote=stance.quote,
+                statement=stance.claim,
+                kind=stance.camp,
+                title=event.title or stance.label,
+                url=event.url,
+                source_type="OPINION_STANCE",
+            )
+        )
     return atoms, titles, covered
 
 
@@ -475,6 +531,17 @@ async def _reset_to_draft(session_id: UUID) -> None:
         await session.commit()
 
 
+async def _resume_mining(session_id: UUID) -> None:
+    """自动重试时上一次的 except 已经把状态退回 DRAFT；任务还在就说明要续跑。"""
+    async with WorkerSession() as session:
+        await session.execute(
+            update(CreativeSession)
+            .where(CreativeSession.id == session_id)
+            .values(status=SessionStatus.MINING, updated_at=func.now())
+        )
+        await session.commit()
+
+
 @handler(TASK_TYPE)
 async def mine_signals(task: TaskContext) -> dict[str, Any]:
     raw_id = task.input.get("session_id")
@@ -482,21 +549,31 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError("mine_signals 需要 input.session_id", code="INVALID_INPUT")
     session_id = UUID(str(raw_id))
 
-    context, status, asset_ids = await _load_session(session_id, task.workspace_id)
+    context, status, asset_ids, topic_id = await _load_session(session_id, task.workspace_id)
     if status not in (SessionStatus.MINING, SessionStatus.SIGNALS_READY):
         # 排产时已经检查过，这里再拦一次是因为任务可能在队列里等很久，
         # 期间用户可能归档了会话。归档之后还写信号就是往历史里塞东西。
-        raise NonRetryableError(
-            f"会话当前状态是 {status}，不接受挖掘", code="SESSION_STATE_INVALID"
-        )
+        if status == SessionStatus.DRAFT and task.attempt > 1:
+            await _resume_mining(session_id)
+        else:
+            raise NonRetryableError(
+                f"会话当前状态是 {status}，不接受挖掘", code="SESSION_STATE_INVALID"
+            )
 
     atoms, titles, covered = await _load_atoms(task.workspace_id, asset_ids)
+    if topic_id is not None:
+        topic_atoms, topic_titles, topic_covered = await _load_topic_evidence(
+            task.workspace_id, topic_id
+        )
+        atoms.extend(topic_atoms)
+        titles.update(topic_titles)
+        covered.extend(item for item in topic_covered if item not in covered)
     if not atoms:
         # 没有原子不是失败：范围里的文章可能还没提取过。退回 DRAFT 并说清
         # 「先提取」，比一个空信号列表有用。
         await _reset_to_draft(session_id)
         raise NonRetryableError(
-            "范围内的内容还没有原子，先对它们执行原子提取", code="NO_ATOMS"
+            "没有可用证据：先导入资产并提取原子，或先完成一次选题调研", code="NO_EVIDENCE"
         )
 
     prompt, truncated = _build_prompt(context, atoms, titles)
@@ -526,6 +603,11 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
             max_output_tokens=3000,
         )
         kept, stats = verify_signals(atoms, batch.signals)
+        if not kept:
+            raise NonRetryableError(
+                "模型没有产出可核验的信号；请调整方向或补充材料后重试",
+                code="NO_VERIFIED_SIGNALS",
+            )
         await _store(workspace_id=task.workspace_id, session_id=session_id, signals=kept)
         await runtime.finish_run(
             run_id,

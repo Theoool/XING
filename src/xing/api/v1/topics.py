@@ -9,12 +9,13 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import CurrentUserId, TopicWrite, WorkspaceDb
 from xing.schemas.chain import ChainRetry, ChainStatus
 from xing.schemas.topic import (
     TopicOut,
+    TopicReadiness,
     TopicRecommendation,
     TopicReject,
     TopicSelect,
@@ -58,6 +59,20 @@ async def list_topics(
 @router.get("/{topic_id}", response_model=TopicOut, summary="选题详情")
 async def get_topic(workspace_id: UUID, topic_id: UUID, session: WorkspaceDb) -> TopicOut:
     return await topic_service.get_topic(session, workspace_id=workspace_id, topic_id=topic_id)
+
+
+@router.get(
+    "/{topic_id}/readiness",
+    response_model=TopicReadiness,
+    summary="能不能选定、还差什么",
+    description=(
+        "只回答决策问题：can_select 为假时 reason/code 说明拦在哪，"
+        "missing 列出缺的东西（opinion / brief / thesis / evidence）。"
+        "与 /chain 分开：那个回答「走到哪」，这个回答「能不能点」。"
+    ),
+)
+async def get_readiness(workspace_id: UUID, topic_id: UUID, session: WorkspaceDb) -> TopicReadiness:
+    return await topic_service.readiness(session, workspace_id=workspace_id, topic_id=topic_id)
 
 
 @router.get("/{topic_id}/chain", response_model=ChainStatus, summary="链路状态（七环）")
@@ -130,3 +145,14 @@ async def reject_topic(
         user_id=user_id,
         reason=payload.reason,
     )
+
+
+@router.delete("/{topic_id}", status_code=204, summary="删除选题")
+async def delete_topic(
+    workspace_id: UUID,
+    topic_id: UUID,
+    session: WorkspaceDb,
+    _: TopicWrite,
+) -> Response:
+    await topic_service.delete_topic(session, workspace_id=workspace_id, topic_id=topic_id)
+    return Response(status_code=204)

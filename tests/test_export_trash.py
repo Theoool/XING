@@ -269,3 +269,134 @@ async def test_workspace_zip_can_export_50_assets(
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["asset_count"] == 50
         assert len([name for name in archive.namelist() if name.startswith("assets/")]) == 50
+
+
+async def test_purge_requires_trash_first_and_removes_versions(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """彻底删除是两步：先移入回收站，再物理删除。
+
+    这条用例守的是「不能一步删掉在线资产」——直接物理删除没有后悔窗口，
+    而误触一次就不可逆。
+    """
+    workspace_id = workspace["id"]
+    asset = await _create_asset(client, workspace_id, title="待彻底删除")
+    await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/versions",
+        json={"body": "第二版正文"},
+    )
+
+    no_confirm = await client.delete(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/purge"
+    )
+    assert no_confirm.status_code == 400, no_confirm.text
+    assert no_confirm.json()["code"] == "CONFIRM_REQUIRED"
+
+    online = await client.delete(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/purge",
+        params={"confirm": "true"},
+    )
+    assert online.status_code == 409, online.text
+    assert online.json()["code"] == "ASSET_NOT_TRASHED"
+
+    await client.delete(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}",
+        params={"confirm": "true"},
+    )
+    purged = await client.delete(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/purge",
+        params={"confirm": "true"},
+    )
+    assert purged.status_code == 204, purged.text
+
+    async with WorkerSession() as session:
+        assert await session.get(Content, UUID(asset["id"])) is None
+        left = (
+            await session.scalars(
+                select(ContentVersion).where(ContentVersion.content_id == UUID(asset["id"]))
+            )
+        ).all()
+        assert left == []
+
+    trash = await client.get(f"{API}/workspaces/{workspace_id}/assets/trash")
+    assert trash.json() == []
+
+
+async def test_empty_trash_only_touches_current_workspace(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """清空回收站必须限定工作区。
+
+    漏掉 workspace_id 的一个空指针就会清掉整库，这是最难在事后补救的一类
+    错误，所以用两个工作区对撞来证明边界。
+    """
+    first_id = workspace["id"]
+    second = await client.post(f"{API}/workspaces", json={"name": f"empty-{uuid4()}"})
+    assert second.status_code == 201, second.text
+    second_id = second.json()["id"]
+
+    kept = await _create_asset(client, first_id, title="别的库里的资产")
+    rows = (
+        (first_id, "要清掉一"),
+        (first_id, "要清掉二"),
+        (second_id, "保留"),
+    )
+    for workspace_key, title in rows:
+        created = await _create_asset(client, workspace_key, title=title)
+        await client.delete(
+            f"{API}/workspaces/{workspace_key}/assets/{created['id']}",
+            params={"confirm": "true"},
+        )
+
+    no_confirm = await client.post(f"{API}/workspaces/{first_id}/assets/trash/empty")
+    assert no_confirm.status_code == 400, no_confirm.text
+
+    emptied = await client.post(
+        f"{API}/workspaces/{first_id}/assets/trash/empty", params={"confirm": "true"}
+    )
+    assert emptied.status_code == 200, emptied.text
+    assert emptied.json()["purged"] == 2
+
+    assert (await client.get(f"{API}/workspaces/{first_id}/assets/trash")).json() == []
+    other = await client.get(f"{API}/workspaces/{second_id}/assets/trash")
+    assert len(other.json()) == 1
+    assert (await client.get(f"{API}/workspaces/{first_id}/assets/{kept['id']}")).status_code == 200
+
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(text("delete from workspaces where id = :id"), {"id": second_id})
+    await admin.dispose()
+
+
+async def test_wechat_html_export_has_inline_styles(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    asset = await _create_asset(
+        client,
+        workspace_id,
+        title="公众号排版测试",
+        body=(
+            "## 先说结论\n\n"
+            "这是**加粗**和[链接](https://example.com)的一段。\n\n"
+            "- 第一条\n- 第二条\n\n"
+            "> 这是一段引用。\n\n"
+            "### 一个小标题\n\n"
+            "最后一段。"
+        ),
+    )
+
+    exported = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/export/wechat"
+    )
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["content-type"].startswith("text/html")
+    body = exported.text
+    assert 'data-xing-export="wechat-html"' in body
+    assert "<h1" in body and "公众号排版测试" in body
+    assert "<h2" in body and "先说结论" in body
+    assert "<strong>加粗</strong>" in body
+    assert "https://example.com" in body
+    assert "<ul" in body and "<li" in body
+    assert "<blockquote" in body
+    assert "font-size:16px" in body

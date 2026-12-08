@@ -40,7 +40,8 @@ from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.runtime import LlmPurpose
 from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
-from xing.services import content_service
+from xing.schemas.task import TaskCreate
+from xing.services import content_service, task_service, voice_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -99,6 +100,7 @@ async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
             instruction=instruction,
             brief=brief,
             segments=[segment.text for segment in parsed],
+            profile=await _style_block(task, content_type),
         )
         response = await runtime.call_model(
             run_id,
@@ -128,6 +130,13 @@ async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
         index=index,
         instruction=instruction,
         previous=version,
+    )
+    await _capture_rewrite_style(
+        task,
+        content_id=content_id,
+        actor_id=actor_id,
+        base_version=int(version.version_number),
+        new_version=version_number,
     )
     await _note_in_conversation(
         task,
@@ -194,6 +203,7 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
             body=version.body,
             instruction=instruction,
             brief=brief,
+            profile=await _style_block(task, content_type),
         )
         response = await runtime.call_model(
             run_id,
@@ -222,6 +232,13 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
         instruction=instruction,
         previous=version,
     )
+    await _capture_rewrite_style(
+        task,
+        content_id=content_id,
+        actor_id=actor_id,
+        base_version=int(version.version_number),
+        new_version=version_number,
+    )
     await _note_in_conversation(
         task,
         content_id=content_id,
@@ -233,6 +250,71 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
     await runtime.finish_run(run_id, output=output)
     log.info("agent.content_revised", content_id=str(content_id), version=version_number)
     return {**output, "run_id": str(run_id)}
+
+
+async def _style_block(task: TaskContext, content_type: str) -> str:
+    """改写时的作者档案 + 风格三段。取不到就空串，不阻断改写。"""
+    try:
+        async with WorkerSession() as session:
+            return (
+                await voice_service.style_section(
+                    session,
+                    workspace_id=task.workspace_id,
+                    content_type=content_type,
+                )
+                or ""
+            )
+    except Exception as exc:  # noqa: BLE001 —— 风格取不到不能挡住改写
+        log.warning(
+            "agent.rewrite_style_unavailable",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        return ""
+
+
+async def _capture_rewrite_style(
+    task: TaskContext,
+    *,
+    content_id: UUID,
+    actor_id: UUID,
+    base_version: int,
+    new_version: int,
+) -> None:
+    """把「按用户要求改写出来的这一版」记成一条弱信号。
+
+    ``origin=SELECTION`` 而不是 ``USER_REVISION``：文本是模型写的，用户只是
+    提出了方向并保留了结果。它先入库用于审计与以后的 GEPA，但 ``derive_voice``
+    只消费人亲手改的稿子 —— 否则模型会把自己的口吻当成作者的习惯学回去。
+
+    与 ``content_service._capture_style_feedback`` 一样，失败只记日志：
+    改写已经落库，学习是附带的。
+    """
+    try:
+        async with WorkerSession() as session:
+            await task_service.create_task(
+                session,
+                workspace_id=task.workspace_id,
+                created_by=actor_id,
+                payload=TaskCreate(
+                    task_type="capture_style_feedback",
+                    priority=30,
+                    input={
+                        "content_id": str(content_id),
+                        "base_version": base_version,
+                        "new_version": new_version,
+                        "origin": "SELECTION",
+                    },
+                    dedup_key=f"{content_id}:v{new_version}:rewrite-style",
+                ),
+            )
+    except Exception as exc:  # noqa: BLE001 —— 学习失败不能挡住改写
+        log.warning(
+            "agent.rewrite_style_skipped",
+            content_id=str(content_id),
+            version=new_version,
+            error=str(exc)[:200],
+        )
 
 
 def _ordinal_of(segments: list[segment_tools.Segment], index: int) -> int | None:

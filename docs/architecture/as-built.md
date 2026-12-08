@@ -253,3 +253,9 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 3. `src/xing/skills/runtime.py` —— 能力层的执行语义（step、预算、修复、记账）。
 4. `src/xing/worker/main.py` —— 异步侧的全部机制（多协程、运维、心跳）。
 5. `src/xing/retrieval/service.py` + `fusion.py` —— 一条 SQL 同时算两臂与 RRF，注释解释了每个参数的取值理由。
+
+---
+
+## 12. 记忆与 Agent
+
+P0–P7 的落地说明见 [`docs/MEMORY_AGENT_ARCHITECTURE.md`](../MEMORY_AGENT_ARCHITECTURE.md)：活动账本、每日摘要、时态记忆、上下文编译器、只读/写工具、Agent 循环与图谱投影。

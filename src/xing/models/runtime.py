@@ -72,6 +72,15 @@ class AgentRun(Base):
         Uuid,
         ForeignKey("tasks.id", ondelete="SET NULL", name="agent_runs_task_id_fkey"),
     )
+    #: 把一次执行挂回某轮对话。Agent 会话的 tool_calls 靠它串起来。
+    conversation_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "conversations.id",
+            ondelete="SET NULL",
+            name="agent_runs_conversation_id_fkey",
+        ),
+    )
     # 子 Agent（如 Review 核查）挂在父 run 下。RESTRICT 不是保守，是必须：
     # 级联删会把子 run 的审计一起带走，而审计的全部价值就在事后能查。
     parent_run_id: Mapped[UUID | None] = mapped_column(
@@ -137,6 +146,12 @@ class AgentRun(Base):
         Index("idx_agent_runs_workspace_started", "workspace_id", text("started_at DESC")),
         Index("idx_agent_runs_task", "task_id"),
         Index("idx_agent_runs_parent", "parent_run_id"),
+        Index(
+            "idx_agent_runs_conversation",
+            "conversation_id",
+            text("started_at DESC"),
+            postgresql_where=text("conversation_id IS NOT NULL"),
+        ),
         # 复合外键的被引用侧。只为满足「被引用列组必须唯一」这条语法要求，
         # 但它把「run 属于哪个租户」变成了可被 llm_calls 引用的既有事实。
         UniqueConstraint("id", "workspace_id", name="agent_runs_id_workspace_key"),

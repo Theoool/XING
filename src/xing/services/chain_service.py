@@ -26,6 +26,7 @@ from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicStatus
 from xing.schemas.chain import ChainReview, ChainStatus, ChainStep, RetryStep
 from xing.schemas.task import TaskCreate
+from xing.services import topic_gate
 from xing.services.task_service import create_task
 
 #: 七环的展示名。key 与 docs/TOPIC_PIPELINE.md §1 对齐。
@@ -60,9 +61,6 @@ _STEP_TASK_TYPE = {
     "review": "review_content",
 }
 _STEP_AGENT = {"deepen": "deepener", "write": "writer", "review": "reviewer"}
-
-#: 选定前置：舆论检测必须是这两个结论之一。UNGROUNDED 的题已经被置 REJECTED。
-_ALLOWED_VERDICTS = ("GROUNDED", "WEAK")
 
 #: 「上一步已完成、下一步还没有任务」这个空窗最长能容忍多久（秒）。
 #:
@@ -307,7 +305,7 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
     else:
         phase = "AWAITING_SELECTION"
 
-    can_select, blocked = _selectability(topic, states, verdict)
+    can_select, blocked, select_gaps = _selectability(topic, states, verdict)
     workers = await heartbeat.live()
 
     return ChainStatus(
@@ -319,6 +317,9 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
         review=review,
         can_select=can_select,
         select_blocked_reason=blocked,
+        select_blocked_detail=topic_gate.detail(blocked),
+        select_gaps=select_gaps,
+        select_gap_details=[d for d in (topic_gate.gap_detail(g) for g in select_gaps) if d],
         failed_step=failed_step,
         workers_online=None if workers is None else len(workers),
     )
@@ -326,21 +327,21 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
 
 def _selectability(
     topic: Topic, states: Mapping[str, str], verdict: str | None
-) -> tuple[bool, str | None]:
-    """选定的前置条件。
+) -> tuple[bool, str | None, list[str]]:
+    """选定的前置条件。判定本体在 ``topic_gate``，这里只负责喂状态。
 
-    舆论检测没跑完就不能选 —— 这是闸门，不是提示。前端可以据此禁用按钮，
-    但真正的保证在后面 ``select_topic`` 的 409 上：界面永远不是防线。
+    以前这份判断和 ``select_topic`` 各写一遍，结果就是界面放行、接口 409。
+    现在只有一处实现，``readiness`` 端点读的也是它。
+    第三个返回值是「还缺什么」，让界面能说人话而不是只显示一个原因码。
     """
-    if topic.status not in TopicStatus.SELECTABLE:
-        return False, "TOPIC_NOT_SELECTABLE"
-    if verdict is None:
-        if states.get("opinion") in ("FAILED", "CANCELLED"):
-            return False, "OPINION_FAILED"
-        return False, "OPINION_PENDING"
-    if verdict not in _ALLOWED_VERDICTS:
-        return False, "OPINION_UNGROUNDED"
-    return True, None
+    facts = topic_gate.brief_facts(topic.brief)
+    reason = topic_gate.hard_block(
+        status=topic.status,
+        verdict=verdict,
+        opinion_failed=states.get("opinion") in ("FAILED", "CANCELLED"),
+    )
+    gaps = topic_gate.soft_gaps(facts)
+    return reason is None, reason, topic_gate.missing_items(reason=reason, gaps=gaps)
 
 
 async def retry_step(
@@ -412,6 +413,7 @@ async def retry_step(
     await create_task(
         session,
         workspace_id=workspace_id,
+        created_by=user_id,
         payload=TaskCreate(
             task_type=_STEP_TASK_TYPE[step],
             input=payload,

@@ -6,6 +6,8 @@ Alembic 的 autogenerate 依赖这里的导入来发现所有继承 Base 的模�
 """
 
 from xing.db.base import Base
+from xing.models.acl import ResourceAcl
+from xing.models.activity import ActivityEvent
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.auth import (
     AuthMethod,
@@ -67,8 +69,11 @@ from xing.models.decision import (
     DecisionType,
     TraceType,
 )
+from xing.models.digest import DailyDigest
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.insight import IpInsightSnapshot
 from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
+from xing.models.memory import MemoryItem
 from xing.models.metrics import AgeBucket, Feedback, FeedbackType, PerformanceSnapshot
 from xing.models.production import (
     Production,
@@ -83,6 +88,7 @@ from xing.models.profile import (
     PillarStatus,
 )
 from xing.models.query_record import INTENT_KINDS, ORIGIN_TYPES, OUTCOMES, QueryRecord
+from xing.models.rss import RssFetchRun, RssSource
 from xing.models.runtime import (
     AgentRun,
     AgentRunStatus,
@@ -92,7 +98,7 @@ from xing.models.runtime import (
     LlmPurpose,
 )
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
-from xing.models.task import Task, TaskStatus
+from xing.models.task import Task, TaskRetry, TaskStatus
 from xing.models.taxonomy import (
     CollectionKind,
     ContentAssetTag,
@@ -103,6 +109,12 @@ from xing.models.taxonomy import (
 )
 from xing.models.topic import Topic, TopicEvent, TopicEventRole, TopicStatus
 from xing.models.trace import RetrievalTrace
+from xing.models.voice import (
+    CreatorVoice,
+    CreatorVoiceVersion,
+    StyleExemplar,
+    StyleFeedbackEvent,
+)
 
 __all__ = [
     "AgeBucket",
@@ -123,7 +135,10 @@ __all__ = [
     "ToolCall",
     "ToolCallStatus",
     "ToolVersion",
+    "ActivityEvent",
     "ApprovalStage",
+    "DailyDigest",
+    "MemoryItem",
     "ApprovalStatus",
     "AuthMethod",
     "AuthToken",
@@ -160,6 +175,7 @@ __all__ = [
     "IpContentPillar",
     "IpProfile",
     "IpProfileVersion",
+    "IpInsightSnapshot",
     "KnowledgeAsset",
     "KnowledgeChunk",
     "KnowledgeItem",
@@ -177,6 +193,9 @@ __all__ = [
     "ORIGIN_TYPES",
     "OUTCOMES",
     "RetrievalTrace",
+    "ResourceAcl",
+    "RssFetchRun",
+    "RssSource",
     "ScopeMode",
     "SessionStatus",
     "SignalType",
@@ -185,12 +204,17 @@ __all__ = [
     "StrategyStatus",
     "StrategyVersion",
     "Task",
+    "TaskRetry",
     "TaskStatus",
     "Topic",
     "TopicEvent",
     "TopicEventRole",
     "TopicStatus",
     "TraceType",
+    "CreatorVoice",
+    "CreatorVoiceVersion",
+    "StyleExemplar",
+    "StyleFeedbackEvent",
     "User",
     "UserOAuthAccount",
     "UserSession",

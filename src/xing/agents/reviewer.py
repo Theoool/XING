@@ -42,6 +42,7 @@ from xing.models.event import ExternalEvent
 from xing.models.runtime import LlmPurpose
 from xing.models.task import Task
 from xing.models.topic import TopicEvent
+from xing.services import voice_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -55,10 +56,13 @@ MAX_BODY_CHARS = 6000
 
 SYSTEM_PROMPT = """你是 XING 的内容审核 Agent。
 
-对照审核要点检查内容，从三个维度打分：事实准确性、合规风险、与目标的一致性。
+对照审核要点检查内容，从四个维度打分：事实准确性、合规风险、与目标的一致性、标题承诺兑现。
 - verdict：PASS 表示可以进入人工终审，FAIL 表示存在必须修改的问题。
 - score：0-100，60 以下一律 FAIL。
 - issues：逐条列出具体问题，没有就给空数组。不要评价文风偏好。
+
+标题承诺兑现：如果提供了标题候选，检查「推荐标题 + 它的 promise」是否被正文兑现。
+正文没有支撑、只靠标题过度承诺，就是 issue；title_promise_ok 置 false，并扣分。
 
 事实准确性按下面的口径判，不要"看起来合理"就放行：
 1. 正文里出现的具体数据、报告名、机构结论，必须在「事实基线」里有对应表述；
@@ -69,7 +73,8 @@ SYSTEM_PROMPT = """你是 XING 的内容审核 Agent。
 4. 基线带 [编号] 时，正文里标的编号必须是基线里存在的；引用的意思要与原文一致 ——
    把「预测」写成「已证实」、把个案写成普遍现象，都算失真。
 
-只输出 JSON：{"verdict": "PASS", "score": 85, "issues": []}
+只输出 JSON：{"verdict": "PASS", "score": 85, "issues": [], "
+ "title_promise_ok": true, "title_promise_note": ""}
 不要输出任何解释、不要 Markdown 代码块。
 """
 
@@ -120,13 +125,19 @@ async def review_content(task: TaskContext) -> dict[str, Any]:
                 snapshot,
                 str(task.input.get("focus") or ""),
                 await _load_facts(task),
+                await _load_title_candidates(task),
             ),
             schema=schemas.ReviewVerdict,
             shape=schemas.REVIEW_SHAPE,
             max_output_tokens=1000,
         )
+        verdict = _title_gate(verdict)
         # 机检在模型之后：字数是硬事实，模型判 PASS 也改不了它。
         verdict = _length_gate(verdict, snapshot)
+        # 第五维：风格。只做建议，不改 verdict/score —— 文档要求先离线校准，
+        # 在吻合率没被验证之前，它没有资格决定一篇稿子的生死。
+        style_report = await _style_gate(task, snapshot)
+        verdict = _style_note(verdict, style_report)
         approval_id = await _request_approval(task, content_id=snapshot.id)
         await runtime.finish_run(
             run_id,
@@ -136,6 +147,9 @@ async def review_content(task: TaskContext) -> dict[str, Any]:
                 "verdict": verdict.verdict,
                 "score": verdict.score,
                 "issues": verdict.issues,
+                "title_promise_ok": verdict.title_promise_ok,
+                "title_promise_note": verdict.title_promise_note,
+                "style": style_report,
                 "chars": len("".join(snapshot.body.split())),
             },
         )
@@ -160,6 +174,9 @@ async def review_content(task: TaskContext) -> dict[str, Any]:
         # 而接口对外暴露的是 task.output。少了它，界面只能看到 FAIL
         # 却不知道要改什么，人工返工就无从下手。
         "issues": verdict.issues,
+        "title_promise_ok": verdict.title_promise_ok,
+        "title_promise_note": verdict.title_promise_note,
+        "style": style_report,
         "chars": len("".join(snapshot.body.split())),
         "run_id": str(run_id),
     }
@@ -221,7 +238,9 @@ async def _load_content(task: TaskContext, content_id: UUID) -> Snapshot:
         )
 
 
-def _build_prompt(snapshot: Snapshot, focus: str, facts: str) -> str:
+def _build_prompt(
+    snapshot: Snapshot, focus: str, facts: str, title_candidates: str
+) -> str:
     truncated = snapshot.body[:MAX_BODY_CHARS]
     note = "" if len(snapshot.body) <= MAX_BODY_CHARS else "\n（正文过长，以下为前 6000 字）"
     return (
@@ -229,7 +248,92 @@ def _build_prompt(snapshot: Snapshot, focus: str, facts: str) -> str:
         f"类型：{snapshot.content_type}\n"
         f"审核要点：\n{focus or '（未提供，按通用标准审核）'}\n\n"
         f"事实基线（写作时可用的事实，正文不得超出它）：\n{facts or '（本次没有调研材料）'}\n\n"
+        f"标题候选与承诺：\n{title_candidates or '（本次没有标题候选）'}\n\n"
         f"正文{note}：\n{truncated}"
+    )
+
+
+async def _load_title_candidates(task: TaskContext) -> str:
+    raw = task.input.get("title_task_id")
+    if not raw:
+        return ""
+    try:
+        title_task_id = UUID(str(raw))
+    except ValueError:
+        return ""
+    async with WorkerSession() as session:
+        row = await session.get(Task, title_task_id)
+    if row is None or row.workspace_id != task.workspace_id or not row.output:
+        return ""
+    titles = row.output.get("titles") or []
+    recommended = row.output.get("recommended_title") or ""
+    lines = [f"推荐：{recommended}" if recommended else ""]
+    for index, item in enumerate(titles):
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            f"{index + 1}. [{item.get('style', '')}] {item.get('title', '')} "
+            f"（承诺：{item.get('promise', '')}；风险：{item.get('risk', '')}）"
+        )
+    return "\n".join(line for line in lines if line)
+
+
+async def _style_gate(task: TaskContext, snapshot: Snapshot) -> dict[str, Any] | None:
+    """拿当前稿跟作者自己的包络比。没有档案时直接返回 None，不做无意义的计算。"""
+    try:
+        async with WorkerSession() as session:
+            voice = await voice_service.get_voice(
+                session,
+                workspace_id=task.workspace_id,
+                kind="BODY",
+                content_type=snapshot.content_type,
+            )
+            if voice is None:
+                return None
+            return await voice_service.evaluate_text(
+                session,
+                workspace_id=task.workspace_id,
+                text=snapshot.body,
+                content_type=snapshot.content_type,
+            )
+    except Exception as exc:  # noqa: BLE001 —— 风格只是建议
+        log.warning(
+            "agent.review_style_unavailable",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        return None
+
+
+def _style_note(
+    verdict: schemas.ReviewVerdict, report: dict[str, Any] | None
+) -> schemas.ReviewVerdict:
+    """DRIFTED 时追加一条建议，不改分数与结论。"""
+    if not report or report.get("verdict") != "DRIFTED":
+        return verdict
+    percentile = report.get("percentile")
+    detail = ""
+    issues = report.get("issues") or []
+    if issues:
+        detail = str(issues[0].get("description") or "")
+    head = f"风格提示（建议，不影响结论）：落在作者自己的 {float(percentile or 0):.0%} 分位"
+    note = f"{head}。{detail}"[:500]
+    return verdict.model_copy(update={"issues": [*verdict.issues, note]})
+
+
+def _title_gate(verdict: schemas.ReviewVerdict) -> schemas.ReviewVerdict:
+    if verdict.title_promise_ok:
+        return verdict
+    issue = "标题承诺未被正文兑现"
+    if verdict.title_promise_note:
+        issue += f"：{verdict.title_promise_note}"
+    score = max(0, verdict.score - 15)
+    return verdict.model_copy(
+        update={
+            "verdict": "PASS" if score >= 60 else "FAIL",
+            "score": score,
+            "issues": [*verdict.issues, issue],
+        }
     )
 
 

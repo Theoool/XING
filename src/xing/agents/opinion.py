@@ -472,6 +472,8 @@ async def _enqueue_scoring(task: TaskContext, seed_task_id: UUID) -> UUID | None
         created = await create_task(
             session,
             workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
             payload=TaskCreate(
                 task_type="score_topics",
                 input={"seed_task_id": str(seed_task_id)},

@@ -68,7 +68,7 @@ class ToolCallOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    tool_id: UUID
+    tool_id: UUID | None = None
     tool_key: str
     tool_version: int
     status: str

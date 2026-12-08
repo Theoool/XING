@@ -112,6 +112,7 @@ class RunSpec:
     max_steps: int = 12
     max_tokens: int = 200_000
     max_cost: Decimal = Decimal("2.0")
+    conversation_id: UUID | None = None
 
 
 async def start_run(spec: RunSpec) -> UUID:
@@ -121,6 +122,7 @@ async def start_run(spec: RunSpec) -> UUID:
             workspace_id=spec.workspace_id,
             task_id=spec.task_id,
             parent_run_id=spec.parent_run_id,
+            conversation_id=spec.conversation_id,
             agent_name=spec.agent_name,
             attempt=spec.attempt,
             goal=spec.goal[:2000],
@@ -322,7 +324,11 @@ async def _call_once(
     # 记住这次响应挂在哪把回放键上：上层解析不过时要靠它把这条输出从缓存里摘掉。
     # 少了这两个字段，一份坏输出会被重试原样复读 —— 错误位置都一样，看起来像
     # 模型每次都错在同一处，其实是我们在复读。
-    response = replace(response, replay_key=replay_key, workspace_id=workspace_id)
+    # allow_replay=False 时不能写回放键：同一个 prompt 上一次已经占过这个键，
+    # 写入会撞 llm_calls_replay_key 唯一索引，整次调用被判成 DB 错误。
+    response = replace(
+        response, replay_key=replay_key if allow_replay else None, workspace_id=workspace_id
+    )
 
     # ---- 3. 结算（事务内）---------------------------------------------
     actual = cost_of(mdl, response.input_tokens, response.output_tokens)
@@ -335,7 +341,7 @@ async def _call_once(
             step_no=step_no,
             provider=prov.name,
             model=mdl,
-            replay_key=replay_key,
+            replay_key=replay_key if allow_replay else None,
             response=response,
             actual=actual,
             latency_ms=latency_ms,
@@ -431,8 +437,12 @@ async def call_structured[ModelT: BaseModel](
     schema: type[ModelT],
     shape: dict[str, Any] | None = None,
     max_output_tokens: int | None = None,
+    allow_replay: bool = True,
 ) -> ModelT:
     """要一个**能通过校验**的结构化输出。
+
+    ``allow_replay=False`` 用于「语义上不合法、但 JSON 合法」的调用方重试：
+    那种输出已经通过了解析，缓存里是好的，重放只会得到同一份被业务规则拒绝的答案。
 
     失败只给一次修复机会（``purpose='repair'``），因为修复用的是同一条
     预算与同一个 step：再多的自动重试也只是把「模型看不明白这个 schema」
@@ -466,7 +476,7 @@ async def call_structured[ModelT: BaseModel](
             escalate=escalate,
         )
 
-    response = await ask(prompt, purpose, allow_replay=True)
+    response = await ask(prompt, purpose, allow_replay=allow_replay)
     parsed, error = _try_parse(schema, response.text)
     if parsed is None and response.replayed:
         await forget_replay(response)

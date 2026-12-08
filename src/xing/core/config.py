@@ -147,11 +147,36 @@ class Settings(BaseSettings):
     #: 供应商长期 429 时要让任务落到 FAILED，而不是永远转圈。
     task_transient_grace: int = 5
 
+    # ---------------- RSS / 新闻源监控 ----------------
+    #: worker 内的到期扫描开关。调度本身是数据库里的 next_run_at +
+    #: SKIP LOCKED，不引入 APScheduler：进程存活与否由心跳暴露，任务是否
+    #: 真的入队由 rss_fetch_runs 暴露。
+    rss_scheduler_enabled: bool = True
+    rss_scheduler_interval_seconds: float = 30.0
+    rss_scheduler_batch: int = 20
+    #: 单次抓取超时与手动触发的冷却，防止用户连点把对方站点打爆。
+    rss_fetch_timeout_seconds: float = 20.0
+    rss_manual_cooldown_seconds: int = 60
+    #: 连续失败多少次自动暂停。0 = 不自动暂停。
+    rss_auto_pause_after_failures: int = 5
+    #: 本地开发可能要订阅内网 RSS（例如公司 wiki）。生产保持 False。
+    rss_allow_private_hosts: bool = False
+    rss_user_agent: str = "XING-RSSCollector/0.1 (+https://xing.local)"
     # 思考型模型（qwen3 系等）的思维链计入 completion_tokens，既花钱又占
     # max_output_tokens —— 给 800 上限时正文会被思考挤到截断。
     # None = 不发送该字段（OpenAI 等不支持此参数，发了会 400）；
     # False = 通过 extra_body 显式关闭思考。这是供应商相关开关，不是通用语义。
     llm_enable_thinking: bool | None = None
+
+    # ---------------- Digest / memory ----------------
+    digest_scheduler_enabled: bool = True
+    digest_scheduler_interval_seconds: float = 600.0
+    digest_timezone: str = "Asia/Shanghai"
+    memory_scheduler_enabled: bool = True
+    graphiti_enabled: bool = False
+    graphiti_url: str = ""
+    memory_extract_batch: int = 40
+    memory_min_importance: int = 2
 
     # ---------------- 检索 ----------------
     #

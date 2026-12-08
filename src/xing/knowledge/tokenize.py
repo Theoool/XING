@@ -190,6 +190,71 @@ def tokens_of(text: str) -> list[str]:
     return [token for token in jieba.cut_for_search(text) if _keep(token)]
 
 
+_IDIOM_TAGS = frozenset({"i", "l"})
+_IDIOM_MIN = 3
+_IDIOM_MAX = 8
+
+
+@lru_cache(maxsize=1)
+def _idiom_table() -> dict[int, frozenset[str]]:
+    """按长度分组的成语/习用语词表。
+
+    为什么不用 ``posseg.cut`` 直接扫全文：它每千字约 0.15 秒，一次重算
+    20 篇 × 12000 字要几十秒。这里只在首次调用时把 jieba 词典里
+    ``i``（成语）/``l``（习用语）的词取出来，之后用定长滑窗做集合查询，
+    12000 字约 10 毫秒。
+
+    代价是只认词典里的词，新造的四字短语不算。这是有意的：宁可少认，
+    也不要把任意四个连续汉字都算成成语 —— 那个指标会恒等于 1，等于没有。
+    """
+    import jieba.posseg as pseg
+
+    pseg.dt.initialize()
+    by_len: dict[int, set[str]] = {}
+    for word, tag in pseg.dt.word_tag_tab.items():
+        if tag not in _IDIOM_TAGS:
+            continue
+        if not (_IDIOM_MIN <= len(word) <= _IDIOM_MAX):
+            continue
+        if not all("\u4e00" <= ch <= "\u9fa5" for ch in word):
+            continue
+        by_len.setdefault(len(word), set()).add(word)
+    return {length: frozenset(words) for length, words in by_len.items()}
+
+
+def idiom_dict_version() -> str:
+    """成语词表口径。``measure._meta`` 用它锁版本，跨版本不比较。"""
+    return f"jieba-{jieba.__version__}:i,l"
+
+
+def idioms_of(text: str) -> list[str]:
+    """找出文本里的成语/习用语。重叠时优先长的，再按从左到右。"""
+    if not text:
+        return []
+    table = _idiom_table()
+    hits: list[tuple[int, str]] = []
+    for length, words in table.items():
+        if length > len(text):
+            continue
+        for index in range(len(text) - length + 1):
+            chunk = text[index : index + length]
+            if chunk in words:
+                hits.append((index, chunk))
+
+    # 最长优先，其次靠左；已被更长词占用的位置不再重复计数。
+    hits.sort(key=lambda item: (-len(item[1]), item[0]))
+    occupied = [False] * len(text)
+    picked: list[str] = []
+    for index, word in hits:
+        end = index + len(word)
+        if any(occupied[index:end]):
+            continue
+        for pos in range(index, end):
+            occupied[pos] = True
+        picked.append(word)
+    return picked
+
+
 def tsv_source(text: str) -> str:
     """入库侧：切好的词用空格连起来，交给 ``to_tsvector('simple', ...)``。
 
@@ -219,4 +284,11 @@ def to_tsquery(text: str) -> str | None:
     return " | ".join(picked)
 
 
-__all__ = ["MAX_QUERY_TOKENS", "tokens_of", "to_tsquery", "tsv_source"]
+__all__ = [
+    "MAX_QUERY_TOKENS",
+    "idiom_dict_version",
+    "idioms_of",
+    "tokens_of",
+    "to_tsquery",
+    "tsv_source",
+]

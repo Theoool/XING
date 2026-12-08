@@ -81,6 +81,14 @@ class IpProfile(Base):
         comment="tone / rhythm / preferred / banned. Shape is owned by the prompt "
         "builder, not the DB.",
     )
+    #: {field: [{asset_id, quote, note, observed_at}]}。服务端机检后才写入。
+    evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    #: 证据不足 2 条的字段名。保留字段本身，只把缺口显式告诉用户。
+    evidence_gaps: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
 
     #: 指向 ``ip_profile_versions.version_number`` 的指针，无外键守护。
     current_version_number: Mapped[int] = mapped_column(
@@ -163,6 +171,12 @@ class IpProfileVersion(Base):
         nullable=False,
         comment="Full-field snapshot. Storing JSON instead of columns: the field set "
         "grows (social accounts, experience), and nothing queries inside it by field.",
+    )
+    evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    evidence_gaps: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     change_summary: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[UUID] = mapped_column(

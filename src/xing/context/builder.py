@@ -4,6 +4,7 @@
 取舍」。所以这里做的是**裁剪**，不是查询：
 
     profile    我是谁。永远在场 —— 少了它，模型会写出一篇没有作者的通用文章。
+    style      我怎么说。习惯 + 硬约束 + 范文，来自 ``creator_voices``。
     pillars    我讲哪几条线。决定选题归属，按权重降序。
     knowledge  我自己的材料。按检索分数降序，这是唯一「可能一条都塞不进」的部分。
     evidence   外部事实。按发现时间降序。
@@ -25,7 +26,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 import structlog
@@ -37,6 +37,7 @@ from xing.models.event import ExternalEvent
 from xing.models.profile import IpContentPillar, IpProfile
 from xing.retrieval import service as retrieval
 from xing.schemas.knowledge import SearchHit
+from xing.services import voice_service
 
 log = structlog.get_logger(__name__)
 
@@ -44,11 +45,16 @@ log = structlog.get_logger(__name__)
 #: 2~4 块的切片，证据是 5~8 条标题+摘要。加起来约 4600 token，在主流模型的
 #: 有效上下文里占比很小，但足够让模型「知道在为谁写、手里有什么」。
 PROFILE_TOKENS = 800
+#: 风格段。约等于两段范文 + 十行判断；它排在 profile 之后、知识之前 ——
+#: 「怎么说」要在读材料之前就位，否则模型会先按通用语气想好句子再去套材料。
+STYLE_TOKENS = 900
 PILLAR_TOKENS = 300
 KNOWLEDGE_TOKENS = 2000
 EVIDENCE_TOKENS = 1500
 
-DEFAULT_BUDGET = PROFILE_TOKENS + PILLAR_TOKENS + KNOWLEDGE_TOKENS + EVIDENCE_TOKENS
+DEFAULT_BUDGET = (
+    PROFILE_TOKENS + STYLE_TOKENS + PILLAR_TOKENS + KNOWLEDGE_TOKENS + EVIDENCE_TOKENS
+)
 
 #: 证据默认取多少条。取多了会挤掉知识 —— 外部事实永远比自己的材料更容易
 #: 找到，不设上限的话知识那一段会系统性为空。
@@ -87,12 +93,16 @@ class WritingContext:
     budget: int
     used_tokens: int
     dropped: dict[str, int]
+    #: 风格段（习惯 / 硬约束 / 范文）。空串表示「还没学到档案」，
+    #: 不是「这个作者没有风格」——后者在系统里根本不可观测。
+    style: str = ""
 
     @property
     def is_empty(self) -> bool:
         """有没有任何材料。空上下文不该被当成「写作成功」。"""
-        return not (self.profile_text or self.pillars or self.knowledge or self.evidence)
-
+        return not (
+            self.profile_text or self.pillars or self.knowledge or self.evidence or self.style
+        )
 
 async def build(
     session: AsyncSession,
@@ -102,6 +112,7 @@ async def build(
     purpose: str = "draft",
     budget_tokens: int = DEFAULT_BUDGET,
     kinds: list[str] | None = None,
+    content_type: str = "GENERAL",
 ) -> WritingContext:
     """按预算组装上下文。
 
@@ -117,6 +128,15 @@ async def build(
     profile_text, used = await _profile_section(session, workspace_id, remaining)
     remaining -= used
     dropped["profile"] = 0  # profile 只截断不丢弃，见 _profile_section
+
+    style_text, used = await _style_section(
+        session,
+        workspace_id=workspace_id,
+        content_type=content_type,
+        cap=min(STYLE_TOKENS, remaining),
+    )
+    remaining -= used
+    dropped["style"] = 0
 
     pillars, used, pillar_dropped = await _pillar_section(
         session, workspace_id, min(PILLAR_TOKENS, remaining)
@@ -150,6 +170,7 @@ async def build(
         budget=budget,
         used_tokens=budget - remaining,
         dropped=dropped,
+        style=style_text,
     )
     log.info(
         "context.built",
@@ -160,6 +181,7 @@ async def build(
         pillars=len(context.pillars),
         knowledge=len(context.knowledge),
         evidence=len(context.evidence),
+        style=bool(style_text),
         dropped=dropped,
     )
     return context
@@ -204,22 +226,36 @@ def _profile_lines(profile: IpProfile) -> list[str]:
         ("简介", profile.bio),
     ]
     lines = [f"{label}：{value.strip()}" for label, value in pairs if value and value.strip()]
-    voice = _voice_line(profile.voice)
-    if voice:
-        lines.append(voice)
     return lines
 
 
-def _voice_line(voice: dict[str, Any] | None) -> str | None:
-    """把 voice 压成一行。空字典视为「没配置」，不输出。"""
-    if not voice:
-        return None
-    parts = [
-        f"{key}={'、'.join(map(str, value))}" if isinstance(value, list) else f"{key}={value}"
-        for key, value in voice.items()
-        if value
-    ]
-    return "语气：" + "；".join(parts) if parts else None
+async def _style_section(
+    session: AsyncSession, *, workspace_id: UUID, content_type: str, cap: int
+) -> tuple[str, int]:
+    """风格段。没有档案时返回空串，不抛异常。
+
+    为什么容忍「没有」：新工作区第一次写作时档案必然不存在，而一段不存在的
+    风格不该拦住一篇文章。真正的问题会在 ``/voice/preview`` 里被看见，不是在
+    写作失败里被看见。
+    """
+    if cap <= 0:
+        return "", 0
+    try:
+        text = await voice_service.style_section(
+            session, workspace_id=workspace_id, content_type=content_type
+        )
+    except Exception as exc:  # noqa: BLE001 —— 风格取不到不该让正文生不出来
+        log.warning(
+            "context.style_unavailable", workspace_id=str(workspace_id), error=str(exc)[:200]
+        )
+        return "", 0
+    if not text:
+        return "", 0
+    cost = estimate_tokens(text)
+    if cost > cap:
+        # 超预算不截断：截断会砍掉范文的尾巴，把长句教成短句。
+        return "", 0
+    return text, cost
 
 
 async def _pillar_section(
@@ -347,6 +383,7 @@ __all__ = [
     "KNOWLEDGE_TOKENS",
     "PILLAR_TOKENS",
     "PROFILE_TOKENS",
+    "STYLE_TOKENS",
     "EvidenceLine",
     "PillarLine",
     "WritingContext",

@@ -13,12 +13,13 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.conversation import TaskRef
 from xing.schemas.creative import (
     CreativeBriefOut,
+    CreativeBriefUpdate,
     CreativeFeedbackOut,
     IdeaOut,
     IdeaReject,
@@ -250,6 +251,28 @@ async def get_brief(
     )
 
 
+@router.patch(
+    "/ideas/{idea_id}/brief",
+    response_model=CreativeBriefOut,
+    summary="修改简报（留一个新版本）",
+)
+async def update_brief(
+    workspace_id: UUID,
+    idea_id: UUID,
+    payload: CreativeBriefUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> CreativeBriefOut:
+    return await creative_service.update_brief(
+        session,
+        workspace_id=workspace_id,
+        idea_id=idea_id,
+        user_id=user_id,
+        payload=payload,
+    )
+
+
 
 @router.get(
     "/ideas/{idea_id}/feedback",
@@ -262,3 +285,29 @@ async def list_feedback(
     return await creative_service.list_feedback(
         session, workspace_id=workspace_id, idea_id=idea_id
     )
+
+
+@router.delete("/sessions/{session_id}", status_code=204, summary="删除创作会话")
+async def delete_session(
+    workspace_id: UUID,
+    session_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> Response:
+    await creative_service.delete_session(
+        session, workspace_id=workspace_id, session_id=session_id
+    )
+    return Response(status_code=204)
+
+
+@router.delete("/ideas/{idea_id}", status_code=204, summary="删除创意")
+async def delete_idea(
+    workspace_id: UUID,
+    idea_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> Response:
+    await creative_service.delete_idea(
+        session, workspace_id=workspace_id, idea_id=idea_id
+    )
+    return Response(status_code=204)

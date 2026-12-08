@@ -172,6 +172,7 @@ async def enqueue_skill_run(
     session: AsyncSession,
     *,
     workspace_id: UUID,
+    user_id: UUID,
     key: str,
     payload: SkillRunCreate,
 ) -> TaskRef:
@@ -180,6 +181,7 @@ async def enqueue_skill_run(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+        created_by=user_id,
         payload=TaskCreate(
             task_type="run_skill",
             priority=10,

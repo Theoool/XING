@@ -37,7 +37,7 @@ from xing.schemas.conversation import (
     ConversationOut,
     MessageOut,
 )
-from xing.services import asset_service, query_record_service
+from xing.services import activity_service, asset_service, query_record_service
 
 log = structlog.get_logger(__name__)
 
@@ -410,6 +410,23 @@ async def send_message(
     conversation.updated_at = datetime.now(UTC)
     if not conversation.title:
         conversation.title = content[:30]
+    await session.flush()
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="ASK",
+        event_type="ask.asked",
+        importance=1,
+        entity_type="conversation_message",
+        entity_id=user_message.id,
+        payload={
+            "conversation_id": str(conversation_id),
+            "query_record_id": str(query_record_id) if query_record_id else None,
+            "hits": len(citations),
+        },
+        dedupe_key=f"ask:{user_message.id}",
+    )
     await session.commit()
     await session.refresh(user_message)
     await session.refresh(assistant_message)

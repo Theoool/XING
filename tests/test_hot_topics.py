@@ -7,6 +7,13 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.db.worker import WorkerSession
 from xing.models.asset import ContentChunk
@@ -16,10 +23,29 @@ from xing.worker.context import TaskContext
 from xing.worker.handlers import get_handler
 
 
-async def test_hot_topics_require_asset_intersection_and_decay(client):
-    identity = await ensure_dev_identity()
-    assert identity is not None
-    base = f"/api/v1/workspaces/{identity.workspace_id}"
+@pytest.fixture
+async def isolated_workspace(client):
+    """热点用例必须跑在干净的工作区里。
+
+    ``list_hot_topics`` 是「取最近 limit×3 条事件 → 按分排序 → 截断到 limit」。
+    开发工作区是共享且持久的，攒到几千条事件之后，30 天前那条的 freshness
+    只有 0.014，必然被别人的数据挤出前 100 —— 用例于是失败在「找不到条目」，
+    而它真正想验证的「衰减是否生效」根本没被执行到。
+    """
+    created = await client.post(f"/api/v1/workspaces", json={"name": f"hot-{uuid4()}"})
+    assert created.status_code == 201, created.text
+    workspace_id = created.json()["id"]
+    yield workspace_id
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("delete from workspaces where id = :id"), {"id": workspace_id}
+        )
+    await admin.dispose()
+
+
+async def test_hot_topics_require_asset_intersection_and_decay(client, isolated_workspace):
+    base = f"/api/v1/workspaces/{isolated_workspace}"
 
     content = await client.post(
         f"{base}/contents",

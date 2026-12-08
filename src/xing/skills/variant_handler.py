@@ -58,19 +58,14 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
     skill_key = str(task.input.get("skill_key") or "variant.post")
     asset_type = str(task.input.get("asset_type") or "POST")
 
+    raw_params = task.input.get("params")
+    params = dict(raw_params) if isinstance(raw_params, dict) else {}
+    params.pop("source_asset_id", None)
+    params.setdefault("target_format", asset_type)
     result = await run_skill(
         workspace_id=task.workspace_id,
         skill_key=skill_key,
-        input_data={
-            key: value
-            for key, value in {
-                "source_asset_id": str(parent_id),
-                "instruction": task.input.get("instruction"),
-                "target_format": asset_type,
-                "audience": task.input.get("audience"),
-            }.items()
-            if value is not None
-        },
+        input_data={"source_asset_id": str(parent_id), **params},
         task_id=task.id,
         goal=f"生成 {asset_type} 变体: {parent_id}",
     )

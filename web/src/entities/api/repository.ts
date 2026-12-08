@@ -327,3 +327,136 @@ export async function setAssetTags(workspaceId: string, assetId: string, tagIds:
     }),
   ) as Promise<Array<{ id: string; dimension: string; name: string }>>
 }
+
+// ---------------------------------------------------------------- 风格档案
+// voice 是版本化对象：GET 返回当前指针，POST rebuild 只排任务；PENDING
+// 反馈要人确认后才算「学进去」。这里的类型故意不跟 fingerprint 逐字段对齐，
+// 形状由后端 `_meta.schema` 决定，前端只按需读取展示字段。
+
+export type VoiceExemplar = { role: string; text: string; char_count: number }
+
+export type VoiceDetail = {
+  exists: boolean
+  kind: string
+  content_type: string
+  version_number: number
+  confidence: number
+  sample_count: number
+  fingerprint: Record<string, unknown>
+  rules: Record<string, unknown>
+  exemplars: VoiceExemplar[]
+  locked_fields: string[]
+  pending_feedback: number
+}
+
+export type VoicePreview = {
+  text: string | null
+  version_number: number
+  confidence: number
+}
+
+export type VoiceFeedbackEvent = {
+  id: string
+  origin: string
+  edit_type: string
+  scope: string
+  signal: string
+  before_text: string | null
+  after_text: string | null
+  confidence: number
+  status: string
+  created_at: string
+}
+
+export type VoiceEvaluateResult = {
+  verdict: 'IN_ENVELOPE' | 'DRIFTED' | 'UNKNOWN'
+  reason?: string | null
+  distance?: number | null
+  percentile?: number | null
+  envelope?: { p50: number | null; p90: number | null; docs: number | null } | null
+  issues: Array<{ type: string; severity: string; description: string }>
+  version_number?: number
+  reference_docs?: number
+}
+
+export async function getVoice(
+  workspaceId: string,
+  kind: 'BODY' | 'TITLE' = 'BODY',
+  contentType = 'GENERAL',
+) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/voice', {
+      params: {
+        path: { workspace_id: workspaceId },
+        query: { kind, content_type: contentType },
+      },
+    }),
+  ) as Promise<VoiceDetail>
+}
+
+export async function getVoicePreview(
+  workspaceId: string,
+  kind: 'BODY' | 'TITLE' = 'BODY',
+  contentType = 'GENERAL',
+) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/voice/preview', {
+      params: {
+        path: { workspace_id: workspaceId },
+        query: { kind, content_type: contentType },
+      },
+    }),
+  ) as Promise<VoicePreview>
+}
+
+export async function rebuildVoice(
+  workspaceId: string,
+  payload: { kind?: 'BODY' | 'TITLE'; content_type?: string } = {},
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/voice/rebuild', {
+      params: { path: { workspace_id: workspaceId } },
+      body: payload as never,
+    }),
+  ) as Promise<{ task_id: string; dedup_key: string | null }>
+}
+
+export async function listVoiceFeedback(
+  workspaceId: string,
+  status = 'PENDING',
+  limit = 50,
+) {
+  return unwrap(
+    await api.GET('/api/v1/workspaces/{workspace_id}/voice/feedback', {
+      params: {
+        path: { workspace_id: workspaceId },
+        query: { status, limit },
+      },
+    }),
+  ) as Promise<VoiceFeedbackEvent[]>
+}
+
+export async function resolveVoiceFeedback(
+  workspaceId: string,
+  eventId: string,
+  action: 'CONSUME' | 'REJECT',
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve', {
+      params: { path: { workspace_id: workspaceId, event_id: eventId } },
+      body: { action } as never,
+    }),
+  ) as Promise<VoiceFeedbackEvent>
+}
+
+export async function evaluateVoice(
+  workspaceId: string,
+  payload: { text?: string; content_id?: string; version_number?: number; content_type?: string },
+) {
+  return unwrap(
+    await api.POST('/api/v1/workspaces/{workspace_id}/voice/evaluate', {
+      params: { path: { workspace_id: workspaceId } },
+      body: payload as never,
+    }),
+  ) as unknown as Promise<VoiceEvaluateResult>
+}

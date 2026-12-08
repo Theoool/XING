@@ -11,9 +11,9 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from xing.schemas.brief import BriefDoc
+from xing.schemas.brief import BriefDoc, BriefSection
 
 #: 单次会话能读的资产上限。超过就报错而不是静默截断 —— 截断后用户以为
 #: 全读了，实际只读了一半，挖出来的信号少了也没人知道。
@@ -23,7 +23,7 @@ MAX_SCOPE_ASSETS = 200
 class ScopeIn(BaseModel):
     """资产范围。``ids`` 的含义随 ``mode`` 变：标签 id / 内容 id，``ALL`` 时忽略。"""
 
-    mode: Literal["ALL", "COLLECTION", "TAG", "ASSET"]
+    mode: Literal["ALL", "COLLECTION", "TAG", "ASSET", "TOPIC"]
     ids: list[UUID] = Field(default_factory=list)
 
 
@@ -41,7 +41,28 @@ class SessionCreate(BaseModel):
     audience: str = Field(min_length=1, max_length=200)
     format: str = Field(min_length=1, max_length=100)
     constraints: dict[str, Any] = Field(default_factory=dict)
-    source_scope: ScopeIn
+    #: 资产范围可选。TOPIC 模式没有内容资产，只能用选题的外部证据。
+    source_scope: ScopeIn | None = None
+    #: 从某条选题调研进入创作。
+    topic_id: UUID | None = None
+    #: ASSET / TOPIC / HYBRID；不传时按是否有 topic_id 推断。
+    research_mode: Literal["ASSET", "TOPIC", "HYBRID"] | None = None
+
+    @model_validator(mode="after")
+    def _resolve_mode(self) -> "SessionCreate":
+        if self.topic_id is not None and self.source_scope is None:
+            self.source_scope = ScopeIn(mode="TOPIC", ids=[self.topic_id])
+        if self.source_scope is None and self.topic_id is None:
+            raise ValueError("source_scope 与 topic_id 至少要有一个")
+        if self.source_scope is not None and self.source_scope.mode == "TOPIC" and self.topic_id is None:
+            raise ValueError("TOPIC 范围必须提供 topic_id")
+        if self.research_mode is None:
+            self.research_mode = (
+                "HYBRID" if self.topic_id is not None and self.source_scope and self.source_scope.mode != "TOPIC"
+                else "TOPIC" if self.topic_id is not None
+                else "ASSET"
+            )
+        return self
 
 
 class EvidenceOut(BaseModel):
@@ -50,6 +71,9 @@ class EvidenceOut(BaseModel):
     quote: str
     #: 现查的标题。标题会改，所以不存进 evidences。
     title: str | None = None
+    #: CONTENT = 用户内容资产；OPINION_STANCE = 选题调研的外部立场。
+    source_type: str = "CONTENT"
+    url: str | None = None
 
 
 class SignalOut(BaseModel):
@@ -70,6 +94,8 @@ class SessionOut(BaseModel):
     format: str
     status: str
     source_scope: dict[str, Any]
+    topic_id: UUID | None = None
+    research_mode: str = "ASSET"
     resolved_count: int
     signal_count: int
     created_at: datetime
@@ -90,6 +116,9 @@ class IdeaEvidenceOut(BaseModel):
     asset_version: int
     quote: str
     title: str | None = None
+    #: CONTENT / OPINION_STANCE
+    source_type: str = "CONTENT"
+    url: str | None = None
 
 
 class IdeaUpdate(BaseModel):
@@ -122,6 +151,36 @@ class IdeaReject(BaseModel):
     reason_text: str | None = Field(default=None, max_length=1000)
 
 
+class CreativeBriefUpdate(BaseModel):
+    """人工改简报。所有字段可选，只提交动过的那几个。
+
+    合并之后仍然要按 ``BriefDoc`` 整体校验：``outline`` 只剩两节、
+    ``title_options`` 只剩 3 条这类「改坏了」的提交必须在写库前挡住 ——
+    简报是初稿唯一的输入，它一旦不完整，下游写作者就会拿一份残缺的指令
+    去编内容，而那种错在成稿里是看不出来的。
+
+    ``change_summary`` 不参与校验，只写进消息的 ``metadata``，用来回答
+    「这一版是谁、为什么改的」。
+    """
+
+    working_title: str | None = Field(default=None, min_length=1, max_length=120)
+    goal: str | None = Field(default=None, min_length=1, max_length=300)
+    audience: str | None = Field(default=None, min_length=1, max_length=300)
+    audience_state: str | None = Field(default=None, min_length=1, max_length=600)
+    angle: str | None = Field(default=None, min_length=1, max_length=300)
+    thesis: str | None = Field(default=None, min_length=1, max_length=400)
+    keywords: list[str] | None = None
+    title_options: list[str] | None = None
+    hook: str | None = Field(default=None, min_length=1, max_length=600)
+    outline: list[BriefSection] | None = None
+    story_beats: list[str] | None = None
+    style: str | None = Field(default=None, min_length=1, max_length=300)
+    cta: str | None = Field(default=None, min_length=1, max_length=300)
+    risks: list[str] | None = None
+    evidence_gaps: list[str] | None = None
+    change_summary: str | None = Field(default=None, max_length=200)
+
+
 class CreativeBriefOut(BaseModel):
     id: UUID
     idea_id: UUID
@@ -131,6 +190,16 @@ class CreativeBriefOut(BaseModel):
     brief: BriefDoc
     status: str
     created_at: datetime
+    #: 最后一次改动的时间。人工改过之后它才会晚于 ``created_at``；
+    #: 界面据此显示「改过 N 次」而不是每次都以为这是模型刚给的初稿。
+    updated_at: datetime
+    #: 这份简报一共产生过几个版本（含模型给的那一版）。编辑留痕的条数，
+    #: 也是「返工次数」这个指标最直接的来源。
+    version: int = 1
+    #: 已有的初稿是不是按这份简报的**旧版本**写的。为真时界面必须提示
+    #: 「稿子还是上一版简报的产物」—— 改简报不等于改稿子，不说清楚就是
+    #: 一次静默的错。
+    draft_is_stale: bool = False
 
 
 class CreativeFeedbackOut(BaseModel):

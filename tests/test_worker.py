@@ -23,11 +23,12 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from xing.agents import runtime
 from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
 from xing.worker import handlers, queue, runner
@@ -448,6 +449,45 @@ async def test_rate_limit_does_not_consume_retry_budget(workspace_id, monkeypatc
     assert task.available_at > datetime.now(UTC) + timedelta(seconds=3)
 
 
+async def test_transient_retry_gets_distinct_attempt(workspace_id, monkeypatch):
+    """宽限重试也是新执行：第二次 start_run 不能撞 (task_id, attempt) 唯一键。"""
+
+    async def flaky(task):  # noqa: ANN001
+        run_id = await runtime.start_run(
+            runtime.RunSpec(
+                workspace_id=task.workspace_id,
+                agent_name="flaky_expander",
+                goal="flaky",
+                task_id=task.id,
+                attempt=task.attempt,
+                max_steps=1,
+            )
+        )
+        if task.attempt == 1:
+            exc = _RateLimited("429")
+            await runtime.close_run_safely(run_id, exc)
+            raise exc
+        await runtime.finish_run(run_id, output={"attempt": task.attempt})
+
+    monkeypatch.setitem(handlers._REGISTRY, "flaky_run", flaky)
+    task_id = await _add_task(workspace_id, task_type="flaky_run", max_retries=0)
+
+    first = await runner.claim_and_run(worker_id="w1", workspace_id=workspace_id)
+    assert first is not None and first.status == "RETRYING"
+
+    # 跳过退避，直接让 RETRYING 重新可领。
+    async with WorkerSession() as session:
+        await session.execute(
+            update(Task)
+            .where(Task.id == task_id)
+            .values(status=TaskStatus.READY, available_at=func.now())
+        )
+        await session.commit()
+
+    second = await runner.claim_and_run(worker_id="w1", workspace_id=workspace_id)
+    assert second is not None and second.status == "SUCCEEDED", second
+
+
 async def test_transient_grace_is_bounded(workspace_id, monkeypatch):
     """宽限不能无限：供应商长期 429 时任务必须能落到 FAILED。"""
 
@@ -539,3 +579,15 @@ async def test_serve_runs_lanes_in_parallel(workspace_id, monkeypatch):
     await serving
 
     assert state["peak"] == 4, f"并发泳道没有全部动起来（峰值 {state['peak']}）"
+
+
+def test_provider_400_is_permanent() -> None:
+    from xing.worker.failures import classify
+
+    class BadRequestError(Exception):
+        status_code = 400
+
+    disposition = classify(BadRequestError("Input text data may contain inappropriate content."))
+    assert disposition.permanent is True
+    assert disposition.transient is False
+

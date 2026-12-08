@@ -84,6 +84,8 @@ def _write_version(
     version_number: int,
     user_id: UUID,
     change_summary: str | None,
+    evidence: dict[str, Any] | None = None,
+    evidence_gaps: list[str] | None = None,
 ) -> None:
     """唯一写入口：插版本 + 物化主表 + 推进指针。
 
@@ -97,11 +99,15 @@ def _write_version(
             profile_id=profile.id,
             version_number=version_number,
             snapshot=snapshot,
+            evidence=evidence or {},
+            evidence_gaps=evidence_gaps or [],
             change_summary=change_summary,
             created_by=user_id,
         )
     )
     _materialize(profile, snapshot)
+    profile.evidence = evidence or {}
+    profile.evidence_gaps = evidence_gaps or []
     profile.current_version_number = version_number
     # Python 加法而不是 ``IpProfile.lock_version + 1`` 这个 SQL 表达式：
     # strategies 用表达式是为了躲开「读出来 +1 再写回」丢更新，但那边没有行锁。
@@ -137,6 +143,8 @@ async def create_profile(
     workspace_id: UUID,
     user_id: UUID,
     payload: ProfileCreate,
+    evidence: dict[str, Any] | None = None,
+    evidence_gaps: list[str] | None = None,
 ) -> ProfileOut:
     """建 Profile 并同时落 v1。
 
@@ -171,6 +179,8 @@ async def create_profile(
             version_number=1,
             user_id=user_id,
             change_summary=payload.change_summary,
+            evidence=evidence,
+            evidence_gaps=evidence_gaps,
         )
         await session.commit()
     except IntegrityError as exc:
@@ -254,6 +264,8 @@ async def list_versions(
             id=version.id,
             version_number=version.version_number,
             snapshot=version.snapshot,
+            evidence=version.evidence,
+            evidence_gaps=version.evidence_gaps,
             change_summary=version.change_summary,
             created_by=version.created_by,
             created_at=version.created_at,
@@ -281,6 +293,11 @@ async def add_version(
         version_number=profile.current_version_number + 1,
         user_id=user_id,
         change_summary=payload.change_summary,
+        evidence={
+            key: [item.model_dump(mode="json") for item in value]
+            for key, value in payload.evidence.items()
+        },
+        evidence_gaps=payload.evidence_gaps,
     )
     await session.commit()
     return await get_profile(session, workspace_id=workspace_id, profile_id=profile_id)
@@ -293,6 +310,8 @@ async def patch_profile(
     profile_id: UUID,
     user_id: UUID,
     payload: ProfilePatch,
+    evidence: dict[str, Any] | None = None,
+    evidence_gaps: list[str] | None = None,
 ) -> ProfileOut:
     """增量改：读当前快照 → 合并 → 写新版本，整段在行锁内。
 
@@ -315,12 +334,19 @@ async def patch_profile(
 
     profile = await _lock(session, workspace_id=workspace_id, profile_id=profile_id)
 
-    current = await session.scalar(
-        select(IpProfileVersion.snapshot).where(
-            IpProfileVersion.profile_id == profile_id,
-            IpProfileVersion.version_number == profile.current_version_number,
+    current_row = (
+        await session.execute(
+            select(
+                IpProfileVersion.snapshot,
+                IpProfileVersion.evidence,
+                IpProfileVersion.evidence_gaps,
+            ).where(
+                IpProfileVersion.profile_id == profile_id,
+                IpProfileVersion.version_number == profile.current_version_number,
+            )
         )
-    )
+    ).one_or_none()
+    current = current_row[0] if current_row is not None else None
     if current is None:
         # 指针指向一个不存在的版本。只可能是有人绕过服务层改过指针，
         # 或者迁移时数据没补全。合并一个「空基线」会静默丢掉所有旧字段。
@@ -329,6 +355,16 @@ async def patch_profile(
         )
 
     merged = {**current, **changes}
+    if evidence is None:
+        merged_evidence = dict(current_row[1] or {})
+        merged_gaps = set(current_row[2] or [])
+        for field in changes:
+            merged_evidence.pop(field, None)
+            if field not in merged_evidence:
+                merged_gaps.add(field)
+    else:
+        merged_evidence = evidence
+        merged_gaps = set(evidence_gaps or [])
 
     _write_version(
         session,
@@ -337,6 +373,8 @@ async def patch_profile(
         version_number=profile.current_version_number + 1,
         user_id=user_id,
         change_summary=payload.change_summary,
+        evidence=merged_evidence,
+        evidence_gaps=sorted(merged_gaps),
     )
     await session.commit()
     return await get_profile(session, workspace_id=workspace_id, profile_id=profile_id)

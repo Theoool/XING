@@ -154,6 +154,12 @@ class AssetEvent(Base):
     __table_args__ = (
         Index("idx_asset_events_content", "content_id", text("created_at DESC")),
         Index("idx_asset_events_workspace", "workspace_id", text("created_at DESC")),
+        Index(
+            "idx_asset_events_workspace_type_created",
+            "workspace_id",
+            "event_type",
+            text("created_at DESC"),
+        ),
         {"comment": ("Append-only audit events for content assets "
                      "(created, versioned, ready, archived).")},
     )

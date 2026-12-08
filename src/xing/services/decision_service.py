@@ -22,6 +22,7 @@ from xing.core.errors import ApiError
 from xing.models.decision import Decision, DecisionStatus, DecisionTrace
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.schemas.decision import DecisionCreate, DecisionOut
+from xing.services import activity_service
 
 
 def _to_out(decision: Decision) -> DecisionOut:
@@ -192,5 +193,20 @@ async def review_decision(
     if comment is not None:
         decision.rationale = comment
 
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="DECISION",
+        event_type="decision.approved" if approve else "decision.rejected",
+        importance=4,
+        entity_type="decision",
+        entity_id=decision_id,
+        payload={
+            "decision_type": decision.decision_type,
+            "selected_option": decision.selected_option,
+        },
+        dedupe_key=f"decision:{decision_id}:{decision.status}",
+    )
     await session.commit()
     return await get_decision(session, workspace_id=workspace_id, decision_id=decision_id)

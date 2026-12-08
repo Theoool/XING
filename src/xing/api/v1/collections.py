@@ -6,10 +6,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from xing.api.deps import ContentWrite, WorkspaceDb
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
+from xing.schemas.acl import PermissionsOut, PermissionsUpdate
 from xing.schemas.asset import AssetOut
 from xing.schemas.taxonomy import CollectionCreate, CollectionOut, CollectionUpdate
-from xing.services import asset_service, collection_service
+from xing.services import acl_service, asset_service, collection_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/collections", tags=["collections"])
 
@@ -28,10 +29,11 @@ async def create_collection(
     workspace_id: UUID,
     payload: CollectionCreate,
     session: WorkspaceDb,
+    user_id: CurrentUserId,
     _: ContentWrite,
 ) -> CollectionOut:
     return await collection_service.create_collection(
-        session, workspace_id=workspace_id, payload=payload
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
     )
 
 
@@ -63,6 +65,41 @@ async def archive_collection(
     )
 
 
+@router.get(
+    "/{collection_id}/permissions",
+    response_model=PermissionsOut,
+    summary="集合权限",
+)
+async def get_permissions(
+    workspace_id: UUID, collection_id: UUID, session: WorkspaceDb
+) -> PermissionsOut:
+    return await acl_service.get_collection_permissions(
+        session, workspace_id=workspace_id, collection_id=collection_id
+    )
+
+
+@router.put(
+    "/{collection_id}/permissions",
+    response_model=PermissionsOut,
+    summary="替换集合权限",
+)
+async def set_permissions(
+    workspace_id: UUID,
+    collection_id: UUID,
+    payload: PermissionsUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> PermissionsOut:
+    return await acl_service.set_collection_permissions(
+        session,
+        workspace_id=workspace_id,
+        collection_id=collection_id,
+        actor_id=user_id,
+        payload=payload,
+    )
+
+
 @router.get("/{collection_id}/assets", response_model=list[AssetOut], summary="集合内资产")
 async def list_collection_assets(
     workspace_id: UUID, collection_id: UUID, session: WorkspaceDb
@@ -70,6 +107,7 @@ async def list_collection_assets(
     return await asset_service.list_assets(
         session, workspace_id=workspace_id, collection_id=collection_id, limit=100
     )
+
 
 @router.post(
     "/{collection_id}/items/{content_id}",
@@ -109,5 +147,18 @@ async def remove_collection_item(
         workspace_id=workspace_id,
         collection_id=collection_id,
         content_id=content_id,
+    )
+    return Response(status_code=204)
+
+
+@router.delete("/{collection_id}", status_code=204, summary="删除集合")
+async def delete_collection(
+    workspace_id: UUID,
+    collection_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+) -> Response:
+    await collection_service.delete_collection(
+        session, workspace_id=workspace_id, collection_id=collection_id
     )
     return Response(status_code=204)

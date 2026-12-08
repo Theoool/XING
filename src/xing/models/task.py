@@ -50,6 +50,18 @@ class Task(Base):
 
     task_type: Mapped[str] = mapped_column(Text, nullable=False)
 
+    #: 发起人。Agent 投递的任务在后台执行时，靠它绑定用户级 RLS 上下文。
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL", name="tasks_created_by_fkey")
+    )
+    #: 由哪个 Agent 执行发起。用于「这次动作是谁决定的」追溯。
+    agent_run_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("agent_runs.id", ondelete="SET NULL", name="tasks_agent_run_id_fkey"),
+    )
+    #: 动作类别（create_draft / retry / publish ...）。自由文本，不设 CHECK。
+    action_kind: Mapped[str | None] = mapped_column(Text)
+
     # 状态取值由 CHECK(tasks_status_check) 约束，合法迁移由触发器
     # app.guard_task_status_transition 守卫（见 0005 迁移）。
     # CHECK 没有在这里声明 —— Alembic autogenerate 不比较 CHECK，
@@ -133,6 +145,11 @@ class Task(Base):
             postgresql_where=text("status = 'READY'"),
         ),
         Index("idx_tasks_depends_on", "depends_on", postgresql_using="gin"),
+        Index(
+            "idx_tasks_agent_run",
+            "agent_run_id",
+            postgresql_where=text("agent_run_id IS NOT NULL"),
+        ),
         # 部分唯一索引：绝大多数任务没有 dedup_key，不该进索引。
         Index(
             "tasks_dedup_key",
@@ -168,3 +185,37 @@ class TaskStatus:
 
     #: 可被 worker 领取的唯一状态。RETRYING 必须先转 READY。
     CLAIMABLE = (READY,)
+
+    RETRYABLE = (FAILED, CANCELLED)
+
+class TaskRetry(Base):
+    """Manual retry audit. Tasks are reset in place; this table preserves why."""
+
+    __tablename__ = "task_retries"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="task_retries_workspace_id_fkey"),
+        nullable=False,
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tasks.id", ondelete="CASCADE", name="task_retries_task_id_fkey"),
+        nullable=False,
+    )
+    attempt: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    previous_status: Mapped[str] = mapped_column(Text, nullable=False)
+    previous_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    requested_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="task_retries_requested_by_fkey"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        Index("idx_task_retries_task", "task_id", text("created_at DESC")),
+        Index("idx_task_retries_workspace", "workspace_id", text("created_at DESC")),
+    )

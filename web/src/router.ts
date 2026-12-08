@@ -44,6 +44,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '洞察' },
   },
   {
+    path: '/w/:wsId/voice',
+    name: 'voice',
+    component: () => import('@/features/voice/VoiceView.vue'),
+    meta: { title: '风格' },
+  },
+  {
     path: '/w/:wsId/tasks',
     name: 'tasks',
     component: () => import('@/features/tasks/TasksView.vue'),

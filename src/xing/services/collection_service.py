@@ -13,6 +13,7 @@ from xing.core.errors import ApiError
 from xing.models.content import Content
 from xing.models.taxonomy import ContentCollection, ContentCollectionItem
 from xing.schemas.taxonomy import CollectionCreate, CollectionOut, CollectionUpdate
+from xing.services import acl_service
 
 
 def _out(row: ContentCollection) -> CollectionOut:
@@ -22,6 +23,7 @@ def _out(row: ContentCollection) -> CollectionOut:
 async def list_collections(
     session: AsyncSession, *, workspace_id: UUID, include_archived: bool = False
 ) -> list[CollectionOut]:
+    # RLS filters private/shared collections; this service does not widen it.
     stmt = select(ContentCollection).where(
         ContentCollection.workspace_id == workspace_id
     )
@@ -33,7 +35,11 @@ async def list_collections(
 
 
 async def create_collection(
-    session: AsyncSession, *, workspace_id: UUID, payload: CollectionCreate
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    payload: CollectionCreate,
 ) -> CollectionOut:
     row = ContentCollection(
         workspace_id=workspace_id,
@@ -41,9 +47,12 @@ async def create_collection(
         description=payload.description,
         kind=payload.kind,
         status="ACTIVE",
+        visibility=payload.visibility,
+        created_by=user_id,
     )
     session.add(row)
     try:
+        await session.flush()
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -67,7 +76,18 @@ async def update_collection(
     )
     if row is None:
         raise ApiError(404, "COLLECTION_NOT_FOUND", "集合不存在")
+    acl_service.require(
+        await acl_service.can_manage_collection(session, collection_id),
+        action="修改",
+        resource="集合",
+    )
     changed = payload.model_dump(exclude_unset=True)
+    if "visibility" in changed and changed["visibility"] == "SHARED":
+        raise ApiError(
+            422,
+            "USE_PERMISSIONS_ENDPOINT",
+            "改为 SHARED 时请通过集合权限接口同时提交授权",
+        )
     for field, value in changed.items():
         setattr(row, field, value.strip() if isinstance(value, str) else value)
     try:
@@ -90,6 +110,11 @@ async def archive_collection(
     )
     if row is None:
         raise ApiError(404, "COLLECTION_NOT_FOUND", "集合不存在")
+    acl_service.require(
+        await acl_service.can_manage_collection(session, collection_id),
+        action="归档",
+        resource="集合",
+    )
     row.status = "ARCHIVED"
     await session.commit()
     await session.refresh(row)
@@ -116,6 +141,11 @@ async def add_asset(
     )
     if content is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    if not (
+        await acl_service.can_manage_collection(session, collection_id)
+        or await acl_service.can_write_content(session, content_id)
+    ):
+        raise ApiError(403, "RESOURCE_FORBIDDEN", "没有权限把资产加入这个集合")
     await session.execute(
         pg_insert(ContentCollectionItem)
         .values(
@@ -123,9 +153,7 @@ async def add_asset(
             collection_id=collection_id,
             content_id=content_id,
         )
-        .on_conflict_do_nothing(
-            index_elements=["collection_id", "content_id"],
-        )
+        .on_conflict_do_nothing(index_elements=["collection_id", "content_id"])
     )
     await session.commit()
 
@@ -133,6 +161,11 @@ async def add_asset(
 async def remove_asset(
     session: AsyncSession, *, workspace_id: UUID, collection_id: UUID, content_id: UUID
 ) -> None:
+    if not (
+        await acl_service.can_manage_collection(session, collection_id)
+        or await acl_service.can_write_content(session, content_id)
+    ):
+        raise ApiError(403, "RESOURCE_FORBIDDEN", "没有权限从集合移除资产")
     await session.execute(
         delete(ContentCollectionItem).where(
             ContentCollectionItem.workspace_id == workspace_id,
@@ -151,3 +184,29 @@ __all__ = [
     "list_collections",
     "update_collection",
 ]
+
+
+async def delete_collection(
+    session: AsyncSession, *, workspace_id: UUID, collection_id: UUID
+) -> None:
+    """删掉一个集合。
+
+    ``contents.collection_id`` 是 SET NULL，所以集合里的资产会留下来、
+    只是不再属于任何集合。这比「删集合连带删资产」正确：集合是整理方式，
+    不是所有权，用户删一个分组时并不想丢掉里面的内容。
+    """
+    row = await session.scalar(
+        select(ContentCollection).where(
+            ContentCollection.id == collection_id,
+            ContentCollection.workspace_id == workspace_id,
+        )
+    )
+    if row is None:
+        raise ApiError(404, "COLLECTION_NOT_FOUND", "集合不存在")
+    acl_service.require(
+        await acl_service.can_manage_collection(session, collection_id),
+        action="删除",
+        resource="集合",
+    )
+    await session.delete(row)
+    await session.commit()

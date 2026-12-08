@@ -19,6 +19,7 @@ import hashlib
 from typing import Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
@@ -33,6 +34,7 @@ from xing.models.content import (
     ContentStatus,
     ContentVersion,
 )
+from xing.models.task import Task
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
@@ -42,7 +44,9 @@ from xing.schemas.content import (
 )
 from xing.schemas.conversation import TaskRef
 from xing.schemas.task import TaskCreate
-from xing.services import task_service
+from xing.services import activity_service, task_service, voice_service
+
+log = structlog.get_logger(__name__)
 
 
 def _to_out(content: Content) -> ContentOut:
@@ -108,6 +112,18 @@ async def create_content(
             )
         )
 
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="CONTENT",
+        event_type="content.created",
+        importance=2,
+        entity_type="content",
+        entity_id=content.id,
+        payload={"title": content.title, "content_type": content.content_type},
+        dedupe_key=f"content:{content.id}:created",
+    )
     await session.commit()
     return await get_content(session, workspace_id=workspace_id, content_id=content.id)
 
@@ -178,6 +194,74 @@ def _with_derived_segments(out: ContentOut) -> ContentOut:
     return out
 
 
+async def get_title_candidates(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> dict[str, Any]:
+    content = await get_content(session, workspace_id=workspace_id, content_id=content_id)
+    if content.source_task_id is None:
+        return {"content_id": str(content_id), "titles": [], "recommended_title": content.title}
+    row = (
+        await session.execute(
+            select(Task)
+            .where(
+                Task.workspace_id == workspace_id,
+                Task.task_type == "generate_titles",
+                Task.input["upstream_task_id"].astext == str(content.source_task_id),
+            )
+            .order_by(Task.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    output = dict(row.output or {}) if row is not None else {}
+    titles = output.get("titles") or []
+    if not titles:
+        # 旧内容还没有标题环节：至少把当前标题作为可选项返回，页面不空。
+        titles = [
+            {
+                "title": content.title,
+                "style": "OPINION",
+                "promise": "原标题",
+                "risk": "",
+            }
+        ]
+    return {
+        "content_id": str(content_id),
+        "titles": titles,
+        "recommended_index": output.get("recommended_index", 0),
+        "recommended_title": output.get("recommended_title") or content.title,
+        "summary": output.get("summary") or content.summary or "",
+        "cover_copy": output.get("cover_copy") or "",
+        "degraded": output.get("degraded", row is None),
+        "task_id": str(row.id) if row is not None else None,
+    }
+
+
+async def select_title(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    title: str,
+    user_id: UUID,
+) -> ContentOut:
+    content = await _lock_content(session, workspace_id, content_id)
+    content.title = title.strip()[:120]
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="CONTENT",
+        event_type="content.title_selected",
+        importance=3,
+        entity_type="content",
+        entity_id=content_id,
+        payload={"title": content.title},
+        dedupe_key=f"content:{content_id}:title:{content.title}",
+    )
+    await session.commit()
+    return await get_content(session, workspace_id=workspace_id, content_id=content_id)
+
+
 async def revise_content(
     session: AsyncSession,
     *,
@@ -224,6 +308,8 @@ async def revise_content(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="rewrite_content",
             input={
@@ -367,8 +453,52 @@ async def add_version(
     content.title = next_title
     content.lock_version = Content.lock_version + 1
 
+    await _capture_style_feedback(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        created_by=user_id,
+        previous=next_version - 1,
+        current=next_version,
+        extra_metadata=extra_metadata or {},
+    )
+
     await session.commit()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
+
+
+async def _capture_style_feedback(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    created_by: UUID,
+    previous: int,
+    current: int,
+    extra_metadata: dict[str, Any],
+) -> None:
+    """人亲手改出一版正文时，排一次差异分析。
+
+    判据只有一条：**这一版不是机器写的**（``extra_metadata`` 里没有 ``agent``）。
+    上一版是谁写的不重要 —— 「模型稿 → 人改」是信号最强的一对，但「导入稿 →
+    人改」「自己的旧稿 → 新稿」同样是他的真实修改。只看「上一版是 AI」会漏掉
+    存量作者最常走的那条路。
+
+    反过来，机器写出的新版本一律不进学习：那是模型的口径，学它等于自我强化。
+    分类器会把补事实、调格式、增删段落挡在风格之外，这里不做二次判断。
+
+    任何异常都吞掉：保存正文是用户的主操作，学习是附带的。让一次统计失败
+    挡住一次保存，是把优先级搞反了。
+    """
+    await voice_service.enqueue_capture(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        created_by=created_by,
+        previous=previous,
+        current=current,
+        machine_authored=bool(extra_metadata.get("agent")),
+    )
 
 
 async def _lock_content(session: AsyncSession, workspace_id: UUID, content_id: UUID) -> Content:
@@ -447,7 +577,35 @@ async def approve_content(
         approve=True,
         comment=comment,
     )
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="APPROVAL",
+        event_type="approval.approved",
+        importance=4,
+        entity_type="content",
+        entity_id=content_id,
+        payload={"stage": "CONTENT", "comment": (comment or "")[:500]},
+        dedupe_key=f"content:{content_id}:approved:{user_id}",
+    )
     await session.commit()
+    # 审批通过后触发器把正文推到 READY，这篇就从「模型稿」变成「他签过字的稿」，
+    # 可以进风格样本了。失败不阻断审批结果。
+    try:
+        await voice_service.enqueue_rebuild(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            source="auto",
+        )
+    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
+        log.warning(
+            "content.voice_rebuild_skipped",
+            workspace_id=str(workspace_id),
+            content_id=str(content_id),
+            error=str(exc)[:200],
+        )
     # 提交后 contents.status 已由触发器改成 APPROVED，必须强制重查才能读到
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 
@@ -469,6 +627,18 @@ async def reject_content(
         user_id=user_id,
         approve=False,
         comment=comment,
+    )
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="APPROVAL",
+        event_type="approval.rejected",
+        importance=4,
+        entity_type="content",
+        entity_id=content_id,
+        payload={"stage": "CONTENT", "comment": (comment or "")[:500]},
+        dedupe_key=f"content:{content_id}:rejected:{user_id}",
     )
     await session.commit()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)

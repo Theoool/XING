@@ -603,6 +603,8 @@ async def _enqueue_generation(
         write = await create_task(
             session,
             workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
             payload=TaskCreate(
                 task_type="write_content",
                 input={**common, "title": topic.title, "brief": text},
@@ -612,12 +614,33 @@ async def _enqueue_generation(
                 dedup_key=f"{topic.id}:write",
             ),
         )
+        title = await create_task(
+            session,
+            workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
+            payload=TaskCreate(
+                task_type="generate_titles",
+                depends_on=[write.id],
+                input={
+                    **common,
+                    "upstream_task_id": str(write.id),
+                    "brief": text,
+                    "content_type": task.input.get("content_type"),
+                },
+                assigned_agent="title_editor",
+                priority=task.priority,
+                dedup_key=f"{topic.id}:titles",
+            ),
+        )
         review = await create_task(
             session,
             workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
             payload=TaskCreate(
                 task_type="review_content",
-                depends_on=[write.id],
+                depends_on=[write.id, title.id],
                 input={
                     **common,
                     "focus": (
@@ -625,13 +648,18 @@ async def _enqueue_generation(
                         "论点是否被反例拆掉却没有回应。"
                     ),
                     "upstream_task_id": str(write.id),
+                    "title_task_id": str(title.id),
                 },
                 assigned_agent="reviewer",
                 priority=task.priority,
                 dedup_key=f"{topic.id}:review",
             ),
         )
-    return {"write_task_id": str(write.id), "review_task_id": str(review.id)}
+    return {
+        "write_task_id": str(write.id),
+        "title_task_id": str(title.id),
+        "review_task_id": str(review.id),
+    }
 
 
 def render_brief(title: str, brief: dict[str, Any]) -> str:

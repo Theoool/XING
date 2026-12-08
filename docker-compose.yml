@@ -46,6 +46,16 @@ x-app-env: &app-env
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
   # 仅对思考型模型（qwen3 等）有意义。留空 = 不发送该字段。
   LLM_ENABLE_THINKING: ${LLM_ENABLE_THINKING:-}
+  # RSS / 新闻源监控。调度在 worker 维护协程里做：到期源 -> collect_rss 任务。
+  # 单源最小间隔 60 分钟由数据模型与接口双重约束，这里不放开。
+  RSS_SCHEDULER_ENABLED: ${RSS_SCHEDULER_ENABLED:-true}
+  RSS_SCHEDULER_INTERVAL_SECONDS: ${RSS_SCHEDULER_INTERVAL_SECONDS:-30}
+  RSS_SCHEDULER_BATCH: ${RSS_SCHEDULER_BATCH:-20}
+  RSS_FETCH_TIMEOUT_SECONDS: ${RSS_FETCH_TIMEOUT_SECONDS:-20}
+  RSS_MANUAL_COOLDOWN_SECONDS: ${RSS_MANUAL_COOLDOWN_SECONDS:-60}
+  RSS_AUTO_PAUSE_AFTER_FAILURES: ${RSS_AUTO_PAUSE_AFTER_FAILURES:-5}
+  RSS_ALLOW_PRIVATE_HOSTS: ${RSS_ALLOW_PRIVATE_HOSTS:-false}
+  RSS_USER_AGENT: ${RSS_USER_AGENT:-XING-RSSCollector/0.1 (+https://xing.local)}
   # 检索后端。stub = 确定性假结果（离线测试）；tavily = 显式搜索 API；
   # qwen = 模型端联网搜索（复用上面的 OPENAI_*，需 LLM_PROVIDER=openai）。
   #

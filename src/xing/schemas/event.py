@@ -36,6 +36,7 @@ class EventOut(BaseModel):
     url: str | None
     source_published_at: datetime | None
     discovered_at: datetime
+    rss_source_id: UUID | None = None
 
 
 class HotTopicOut(BaseModel):

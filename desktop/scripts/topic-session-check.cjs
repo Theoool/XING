@@ -1,0 +1,20 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const exe = path.join(process.env.LOCALAPPDATA, 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+const topic='01a24bf5-1923-74cd-9a64-b946aa36058d'
+;(async () => {
+  const b = await chromium.launch({ executablePath: exe, headless: true })
+  const p = await b.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors=[]; p.on('pageerror',e=>errors.push(e.message))
+  await p.goto('http://localhost:4174/#/', { waitUntil: 'networkidle' })
+  const login=p.getByRole('button',{name:/^登录/}); if(await login.count()){await p.fill('input[type=email]','designer@xing-demo.com');await p.fill('input[type=password]','XingDemo2026');await login.click();await p.waitForTimeout(1500)}
+  await p.goto(`http://localhost:4174/#/studio?new=1&topic=${topic}&goal=${encodeURIComponent('从选题开创作')}`,{waitUntil:'networkidle'}); await p.waitForTimeout(1500)
+  console.log('modal',await p.locator('.modal').count())
+  console.log('banner',await p.getByText(/从选题调研启动/).count())
+  console.log('start disabled',await p.getByRole('button',{name:/开始挖信号/}).isDisabled().catch(()=>'none'))
+  await p.screenshot({path:'.shots/topic-session-modal.png'})
+  await p.goto(`http://localhost:4174/#/topics/${topic}`,{waitUntil:'networkidle'}); await p.waitForTimeout(1500)
+  console.log('start writing disabled',await p.getByRole('button',{name:/从这条选题开创作/}).isDisabled().catch(()=>'none'))
+  console.log('errors',errors)
+  await b.close()
+})()

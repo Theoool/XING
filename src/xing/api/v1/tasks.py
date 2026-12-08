@@ -12,8 +12,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from xing.api.deps import ContentWrite, WorkspaceDb
-from xing.schemas.task import QueueStatus, TaskCreate, TaskOut
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
+from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut
 from xing.schemas.trace import TaskTrace
 from xing.services import task_service, trace_service
 
@@ -31,9 +31,15 @@ async def queue_status(workspace_id: UUID, session: WorkspaceDb) -> QueueStatus:
 
 @router.post("", response_model=TaskOut, status_code=201, summary="创建任务")
 async def create_task(
-    workspace_id: UUID, payload: TaskCreate, session: WorkspaceDb, _perm: ContentWrite
+    workspace_id: UUID,
+    payload: TaskCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ContentWrite,
 ) -> TaskOut:
-    return await task_service.create_task(session, workspace_id=workspace_id, payload=payload)
+    return await task_service.create_task(
+        session, workspace_id=workspace_id, payload=payload, created_by=user_id
+    )
 
 
 @router.get("", response_model=list[TaskOut], summary="任务列表")
@@ -41,10 +47,15 @@ async def list_tasks(
     workspace_id: UUID,
     session: WorkspaceDb,
     status: str | None = None,
+    task_type: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[TaskOut]:
     return await task_service.list_tasks(
-        session, workspace_id=workspace_id, status=status, limit=limit
+        session,
+        workspace_id=workspace_id,
+        status=status,
+        task_type=task_type,
+        limit=limit,
     )
 
 
@@ -73,4 +84,39 @@ async def cancel_task(
 ) -> TaskOut:
     return await task_service.cancel_task(
         session, workspace_id=workspace_id, task_id=task_id, reason=reason
+    )
+
+
+
+@router.post("/{task_id}/retry", response_model=TaskOut, summary="原地重试任务")
+async def retry_task(
+    workspace_id: UUID,
+    task_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ContentWrite,
+    reason: Annotated[str | None, Query(max_length=500)] = None,
+) -> TaskOut:
+    return await task_service.retry_task(
+        session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        user_id=user_id,
+        reason=reason,
+    )
+
+
+@router.get(
+    "/{task_id}/retries",
+    response_model=list[TaskRetryOut],
+    summary="任务重试历史",
+)
+async def list_task_retries(
+    workspace_id: UUID,
+    task_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[TaskRetryOut]:
+    return await task_service.list_task_retries(
+        session, workspace_id=workspace_id, task_id=task_id, limit=limit
     )

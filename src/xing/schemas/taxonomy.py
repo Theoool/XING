@@ -54,12 +54,14 @@ class CollectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
     kind: CollectionKind = "SERIES"
+    visibility: Literal["PRIVATE", "WORKSPACE", "SHARED"] = "WORKSPACE"
 
 
 class CollectionUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
     kind: CollectionKind | None = None
+    visibility: Literal["PRIVATE", "WORKSPACE", "SHARED"] | None = None
 
 
 class CollectionOut(BaseModel):
@@ -70,6 +72,8 @@ class CollectionOut(BaseModel):
     description: str | None
     kind: str
     status: str
+    visibility: str
+    created_by: UUID
     created_at: datetime
     updated_at: datetime
 

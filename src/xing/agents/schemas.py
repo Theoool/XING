@@ -63,6 +63,9 @@ class ReviewVerdict(BaseModel):
     verdict: Literal["PASS", "FAIL"]
     score: int = Field(ge=0, le=100)
     issues: list[str] = Field(default_factory=list)
+    #: 标题承诺是否被正文兑现。没有标题候选时默认为 True（不惩罚旧链路）。
+    title_promise_ok: bool = True
+    title_promise_note: str = Field(default="", max_length=300)
 
 
 class TopicCandidate(BaseModel):
@@ -239,11 +242,50 @@ class DeepenResult(BaseModel):
     evidence: list[EvidenceItem] = Field(min_length=1, max_length=12)
 
 
+
+class TitleCandidate(BaseModel):
+    """一个备选标题及其对读者的承诺。"""
+
+    title: str = Field(min_length=4, max_length=64)
+    style: Literal["OPINION", "NUMBER", "CONTRAST", "QUESTION", "HOWTO"]
+    promise: str = Field(min_length=2, max_length=160)
+    risk: str = Field(default="", max_length=160)
+
+
+class TitleCandidates(BaseModel):
+    """标题 + 摘要 + 封面文案，同一批正文上下文里一起生成。"""
+
+    titles: list[TitleCandidate] = Field(min_length=1, max_length=8)
+    recommended_index: int = Field(default=0, ge=0, le=7)
+    summary: str = Field(default="", max_length=300)
+    cover_copy: str = Field(default="", max_length=120)
+
+
+class VoiceRules(BaseModel):
+    """从指纹与反馈里归纳出的可执行表达规则。
+
+    刻意**不**收「有洞察力」「克制」这类形容词：它们是评价，不是指令，模型
+    无法据此改变下一句怎么写。每一项都要指向一个能被检查的东西。
+    """
+
+    tone: str = Field(default="", max_length=60)
+    habits: list[str] = Field(default_factory=list, max_length=6)
+    banned: list[str] = Field(default_factory=list, max_length=30)
+    avoid_patterns: list[str] = Field(default_factory=list, max_length=6)
+
+
 PLAN_SHAPE: dict[str, Shape] = {
     "content_title": "str",
     "research_brief": "str",
     "write_brief": "str",
     "review_focus": "str",
+}
+
+VOICE_RULES_SHAPE: dict[str, Shape] = {
+    "tone": "str",
+    "habits": ["str"],
+    "banned": ["str"],
+    "avoid_patterns": ["str"],
 }
 
 SEARCH_PLAN_SHAPE: dict[str, Shape] = {
@@ -275,6 +317,22 @@ REVIEW_SHAPE: dict[str, Shape] = {
     "verdict": "enum:PASS|FAIL",
     "score": "int",
     "issues": ["str"],
+    "title_promise_ok": "bool",
+    "title_promise_note": "str",
+}
+
+TITLE_SHAPE: dict[str, Shape] = {
+    "titles": [
+        {
+            "title": "str",
+            "style": "enum:OPINION|NUMBER|CONTRAST|QUESTION|HOWTO",
+            "promise": "str",
+            "risk": "str",
+        }
+    ],
+    "recommended_index": "int",
+    "summary": "str",
+    "cover_copy": "str",
 }
 
 TOPIC_CANDIDATES_SHAPE: dict[str, Shape] = {
@@ -352,6 +410,7 @@ CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
     (Plan, PLAN_SHAPE),
     (ResearchResult, RESEARCH_SHAPE),
     (ReviewVerdict, REVIEW_SHAPE),
+    (TitleCandidates, TITLE_SHAPE),
     (TopicCandidates, TOPIC_CANDIDATES_SHAPE),
     (TopicScores, TOPIC_SCORES_SHAPE),
     (SearchPlan, SEARCH_PLAN_SHAPE),
@@ -374,6 +433,7 @@ __all__ = [
     "PLAN_SHAPE",
     "RESEARCH_SHAPE",
     "REVIEW_SHAPE",
+    "TITLE_SHAPE",
     "SEARCH_PLAN_SHAPE",
     "STANCE_SET_SHAPE",
     "TOPIC_CANDIDATES_SHAPE",
@@ -400,4 +460,7 @@ __all__ = [
     "TopicCandidates",
     "TopicScore",
     "TopicScores",
+    "TitleCandidate",
+    "TitleCandidates",
+    "VoiceRules",
 ]

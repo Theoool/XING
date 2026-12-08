@@ -28,8 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.cache import heartbeat
 from xing.core.errors import ApiError
-from xing.models.task import Task, TaskStatus
-from xing.schemas.task import QueueStatus, TaskCreate, TaskOut
+from xing.models.runtime import AgentRun
+from xing.models.task import Task, TaskRetry, TaskStatus
+from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut
 
 #: 队列里「等人来领」与「正在跑」的分界。PENDING 是在等前置任务，
 #: 它没在等人，但也不在执行 —— 两条都不是「执行中」。
@@ -46,7 +47,15 @@ def _to_out(task: Task) -> TaskOut:
     return TaskOut.model_validate(task, from_attributes=True)
 
 
-async def create_task(session: AsyncSession, *, workspace_id: UUID, payload: TaskCreate) -> TaskOut:
+async def create_task(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: TaskCreate,
+    created_by: UUID | None = None,
+    agent_run_id: UUID | None = None,
+    action_kind: str | None = None,
+) -> TaskOut:
     """创建任务。带 ``dedup_key`` 时幂等 —— 同键第二次提交返回既有行。
 
     为什么幂等必须在这里而不是在调用方：``plan_content`` 会一次性插入 3-4 个
@@ -63,6 +72,9 @@ async def create_task(session: AsyncSession, *, workspace_id: UUID, payload: Tas
         "depends_on": payload.depends_on,
         "assigned_agent": payload.assigned_agent,
         "dedup_key": payload.dedup_key,
+        "created_by": created_by,
+        "agent_run_id": agent_run_id,
+        "action_kind": action_kind,
     }
 
     if payload.dedup_key is None:
@@ -117,7 +129,12 @@ async def get_task(session: AsyncSession, *, workspace_id: UUID, task_id: UUID) 
 
 
 async def list_tasks(
-    session: AsyncSession, *, workspace_id: UUID, status: str | None, limit: int
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    status: str | None,
+    task_type: str | None = None,
+    limit: int,
 ) -> list[TaskOut]:
     stmt = (
         select(Task)
@@ -128,6 +145,8 @@ async def list_tasks(
     # 以前是字符串拼 " and status = :status"，现在条件是按需叠加的表达式
     if status:
         stmt = stmt.where(Task.status == status)
+    if task_type:
+        stmt = stmt.where(Task.task_type == task_type)
 
     tasks = (await session.execute(stmt)).scalars().all()
     return [_to_out(task) for task in tasks]
@@ -235,3 +254,103 @@ async def retry_aware_key(session: AsyncSession, *, workspace_id: UUID, base: st
             return candidate
         attempt += 1
         candidate = f"{base}#r{attempt}"
+
+
+
+async def retry_task(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    task_id: UUID,
+    user_id: UUID,
+    reason: str | None = None,
+) -> TaskOut:
+    task = (
+        await session.execute(
+            select(Task)
+            .where(Task.id == task_id, Task.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise ApiError(404, "TASK_NOT_FOUND", "任务不存在")
+    if task.status not in TaskStatus.RETRYABLE:
+        raise ApiError(
+            409,
+            "TASK_NOT_RETRYABLE",
+            "只有失败或已取消的任务可以重试；成功任务请新建任务",
+            details={"status": task.status},
+        )
+
+    max_attempt = int(
+        await session.scalar(
+            select(func.max(AgentRun.attempt)).where(AgentRun.task_id == task.id)
+        )
+        or 0
+    )
+    next_retry_count = max(task.retry_count, max_attempt)
+    deps_ready = True
+    if task.depends_on:
+        pending_deps = int(
+            await session.scalar(
+                select(func.count()).select_from(Task).where(
+                    Task.id.in_(task.depends_on),
+                    Task.status != TaskStatus.SUCCEEDED,
+                )
+            )
+            or 0
+        )
+        deps_ready = pending_deps == 0
+
+    previous_status = task.status
+    previous_error = dict(task.error or {}) if task.error else None
+    if reason:
+        previous_error = {**(previous_error or {}), "retry_reason": reason[:500]}
+
+    session.add(
+        TaskRetry(
+            workspace_id=workspace_id,
+            task_id=task.id,
+            attempt=next_retry_count + 1,
+            previous_status=previous_status,
+            previous_error=previous_error,
+            requested_by=user_id,
+        )
+    )
+
+    task.status = TaskStatus.READY if deps_ready else TaskStatus.PENDING
+    task.retry_count = next_retry_count
+    task.max_retries = max(task.max_retries, next_retry_count + 1)
+    task.available_at = datetime.now(UTC)
+    task.locked_by = None
+    task.locked_at = None
+    task.lease_expires_at = None
+    task.lease_generation = (task.lease_generation or 0) + 1
+    task.completed_at = None
+    task.error = None
+    task.output = None
+    await session.commit()
+    await session.refresh(task)
+    return _to_out(task)
+
+
+async def list_task_retries(
+    session: AsyncSession, *, workspace_id: UUID, task_id: UUID, limit: int = 20
+) -> list[TaskRetryOut]:
+    exists = await session.scalar(
+        select(Task.id).where(Task.id == task_id, Task.workspace_id == workspace_id)
+    )
+    if exists is None:
+        raise ApiError(404, "TASK_NOT_FOUND", "任务不存在")
+    rows = (
+        await session.execute(
+            select(TaskRetry)
+            .where(
+                TaskRetry.workspace_id == workspace_id,
+                TaskRetry.task_id == task_id,
+            )
+            .order_by(TaskRetry.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return [TaskRetryOut.model_validate(row, from_attributes=True) for row in rows]

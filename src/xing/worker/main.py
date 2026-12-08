@@ -39,7 +39,7 @@ from xing.cache import heartbeat
 from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
-from xing.services import trash_service
+from xing.services import digest_service, rss_service, trash_service
 from xing.worker import queue, reaper, runner
 from xing.worker.db import WorkerSession, dispose
 from xing.worker.handlers import registered_types
@@ -51,6 +51,8 @@ PROMOTE_INTERVAL = 5.0
 RECLAIM_INTERVAL = 30.0
 REAP_INTERVAL = 120.0
 TRASH_PURGE_INTERVAL = 3600.0
+RSS_STALE_RUN_INTERVAL = 600.0
+DIGEST_TICK_INTERVAL = 60.0
 MAINTENANCE_TICK = 1.0
 
 
@@ -75,6 +77,9 @@ async def _maintenance(stop: asyncio.Event) -> None:
     last_reclaim = 0.0
     last_reap = 0.0
     last_trash_purge = 0.0
+    last_rss_tick = 0.0
+    last_rss_stale = 0.0
+    last_digest_tick = 0.0
 
     while not stop.is_set():
         now = time.monotonic()
@@ -100,6 +105,45 @@ async def _maintenance(stop: asyncio.Event) -> None:
             if reaped:
                 # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
                 log.warning("worker.reaped_orphan_runs", count=reaped)
+
+        if (
+            settings.digest_scheduler_enabled
+            and now - last_digest_tick >= DIGEST_TICK_INTERVAL
+        ):
+            last_digest_tick = now
+            try:
+                async with WorkerSession() as session:
+                    queued = await digest_service.enqueue_due(session)
+                if queued:
+                    log.info("worker.digest_scheduled", enqueued=queued)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("worker.digest_schedule_failed", error=str(exc))
+
+        if (
+            settings.rss_scheduler_enabled
+            and now - last_rss_tick >= settings.rss_scheduler_interval_seconds
+        ):
+            last_rss_tick = now
+            try:
+                async with WorkerSession() as session:
+                    due = await rss_service.enqueue_due(
+                        session, limit=settings.rss_scheduler_batch
+                    )
+                if due.enqueued:
+                    log.info(
+                        "worker.rss_scheduled",
+                        enqueued=due.enqueued,
+                        due=due.due,
+                    )
+            except Exception:  # noqa: BLE001 - 调度失败不能带崩整个 worker
+                log.exception("worker.rss_schedule_failed")
+
+        if now - last_rss_stale >= RSS_STALE_RUN_INTERVAL:
+            last_rss_stale = now
+            async with WorkerSession() as session:
+                stale = await rss_service.fail_stale_runs(session)
+            if stale:
+                log.warning("worker.rss_stale_runs", count=stale)
 
         if now - last_trash_purge >= TRASH_PURGE_INTERVAL:
             last_trash_purge = now

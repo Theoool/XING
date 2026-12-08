@@ -25,13 +25,29 @@ class TaskOut(BaseModel):
     task_type: str
     status: str
     priority: int
+    created_by: UUID | None = None
+    agent_run_id: UUID | None = None
+    action_kind: str | None = None
     input: dict[str, Any]
     output: dict[str, Any] | None
     error: dict[str, Any] | None
     depends_on: list[UUID]
     dedup_key: str | None
+    retry_count: int
+    max_retries: int
+    available_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    created_at: datetime
+
+
+class TaskRetryOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    attempt: int
+    previous_status: str
+    previous_error: dict[str, Any] | None
+    requested_by: UUID | None
     created_at: datetime
 
 

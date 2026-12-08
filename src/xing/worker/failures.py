@@ -122,6 +122,10 @@ def classify(exc: BaseException) -> Disposition:
         return Disposition(RATE_LIMIT, transient=True)
     if status is not None and 500 <= status < 600:
         return Disposition(PROVIDER_UNAVAILABLE, transient=True)
+    # 400/401/403/404/422 是请求本身的问题：重试只会重复同一段错误。
+    # 典型例子是供应商内容审核返回 400（data_inspection_failed）。
+    if status in (400, 401, 403, 404, 422):
+        return Disposition(f"PROVIDER_HTTP_{status}", permanent=True)
 
     text = _text(exc)
     if any(hint in text for hint in _RATE_LIMIT_HINTS):

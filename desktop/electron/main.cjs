@@ -1,0 +1,335 @@
+/* XING 桌面端主进程。
+ *
+ * 两个决定值得写下来：
+ *
+ * 1. 渲染层用 `http://127.0.0.1:<随机端口>` 加载，而不是 `file://`。
+ *    file:// 下 Cookie、fetch、ES module 都会被安全策略拦；而且后端用
+ *    HttpOnly Cookie 认证，必须有一个真实的 origin 才能登录。
+ *    于是主进程起一个只监听回环地址的静态服务器，同时把 /api 代理到后端 ——
+ *    渲染层看到的永远是同源，界面代码不需要知道 CORS 是什么。
+ *
+ * 2. 窗口自绘标题栏（frame: false）。桌面产品里系统标题栏会把「编辑部」
+ *    的气质打断，而自绘只多 30 行 IPC。macOS 保留红绿灯位置，用
+ *    trafficLightPosition 让它们落在自绘栏里。
+ */
+const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog } = require('electron')
+const http = require('node:http')
+const fs = require('node:fs')
+const fsp = require('node:fs/promises')
+const path = require('node:path')
+const { URL } = require('node:url')
+
+const { rewriteSetCookieHeader } = require('./net.cjs')
+
+const isDev = Boolean(process.env.XING_DEV_URL)
+const DEFAULT_API = process.env.XING_API_BASE || 'http://localhost:8000'
+
+/** 设置存 userData/settings.json。不用 electron-store，省一个依赖。 */
+const settingsPath = () => path.join(app.getPath('userData'), 'settings.json')
+
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+function writeSettings(patch) {
+  const next = { ...readSettings(), ...patch }
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true })
+  fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2))
+  return next
+}
+
+let apiBase = readSettings().apiBase || DEFAULT_API
+
+/* ── 静态服务器 + API 代理 ─────────────────────────────────────── */
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+  '.map': 'application/json',
+}
+
+function proxy(req, res, target) {
+  const url = new URL(req.url, target)
+  const headers = { ...req.headers, host: url.host }
+  const upstream = http.request(
+    {
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname + url.search,
+      method: req.method,
+      headers,
+    },
+    (up) => {
+      const out = { ...up.headers }
+      // 后端下发的是 localhost 域的 Cookie，代理后必须改写成当前 origin，
+      // 否则浏览器会把它丢掉 —— 表现为「登录成功但下一次请求 401」。
+      if (out['set-cookie']) out['set-cookie'] = rewriteSetCookieHeader(out['set-cookie'])
+      res.writeHead(up.statusCode || 502, out)
+      up.pipe(res)
+    },
+  )
+  upstream.on('error', (err) => {
+    res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+    res.end(
+      JSON.stringify({
+        code: 'UPSTREAM_UNAVAILABLE',
+        detail: `无法连接后端 ${target}：${err.message}`,
+        status: 502,
+      }),
+    )
+  })
+  req.pipe(upstream)
+}
+
+function startServer(root) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(async (req, res) => {
+      if (req.url.startsWith('/api/')) return proxy(req, res, apiBase)
+
+      const pathname = decodeURIComponent(req.url.split('?')[0])
+      let file = path.join(root, pathname === '/' ? 'index.html' : pathname)
+      // 目录穿越保护：解析后的路径必须仍在 dist 内。
+      if (!path.resolve(file).startsWith(path.resolve(root))) {
+        res.writeHead(403).end('Forbidden')
+        return
+      }
+      try {
+        let stat = await fsp.stat(file).catch(() => null)
+        if (!stat || stat.isDirectory()) {
+          file = path.join(root, 'index.html')
+          stat = await fsp.stat(file)
+        }
+        res.writeHead(200, {
+          'content-type': MIME[path.extname(file)] || 'application/octet-stream',
+          'cache-control': 'no-cache',
+          'content-length': stat.size,
+        })
+        fs.createReadStream(file).pipe(res)
+      } catch {
+        res.writeHead(404).end('Not found')
+      }
+    })
+    server.on('error', reject)
+    // 默认随机端口；XING_PORT 只用于本地排查（固定端口才好用 curl 验代理）。
+    server.listen(Number(process.env.XING_PORT) || 0, '127.0.0.1', () =>
+      resolve(server.address().port),
+    )
+  })
+}
+
+/* ── 窗口 ─────────────────────────────────────────────────────── */
+
+let win = null
+
+async function createWindow() {
+  const saved = readSettings().window
+  win = new BrowserWindow({
+    width: saved?.width ?? 1440,
+    height: saved?.height ?? 920,
+    x: saved?.x,
+    y: saved?.y,
+    minWidth: 1080,
+    minHeight: 680,
+    show: false,
+    frame: false,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    trafficLightPosition: { x: 14, y: 12 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#12100d' : '#f6f4ee',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+    },
+  })
+
+  win.once('ready-to-show', () => win.show())
+
+  // 设计走查用：XING_SHOT=<png 路径> 时渲染完截图并退出，不参与正常启动。
+  if (process.env.XING_SHOT) {
+    win.webContents.once('did-finish-load', async () => {
+      await new Promise((r) => setTimeout(r, 1500))
+      const image = await win.webContents.capturePage()
+      fs.writeFileSync(process.env.XING_SHOT, image.toPNG())
+      app.quit()
+    })
+  }
+
+  let target = process.env.XING_DEV_URL
+  if (!target) {
+    const port = await startServer(path.join(__dirname, '..', 'dist'))
+    target = `http://127.0.0.1:${port}/`
+  }
+  win.loadURL(target)
+
+  win.on('close', () => {
+    const b = win.getBounds()
+    writeSettings({ window: b })
+  })
+
+  // 外链一律走系统浏览器：桌面端内置浏览器会让人以为「这个站点只有这些页面」。
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http')) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  win.on('maximize', () => win.webContents.send('window:state', { maximized: true }))
+  win.on('unmaximize', () => win.webContents.send('window:state', { maximized: false }))
+}
+
+/* ── 菜单 ─────────────────────────────────────────────────────── */
+
+function buildMenu() {
+  const send = (channel) => () => win?.webContents.send(channel)
+  const template = [
+    ...(process.platform === 'darwin'
+      ? [{ role: 'appMenu' }]
+      : []),
+    {
+      label: '文件',
+      submenu: [
+        { label: '导入资产…', accelerator: 'CmdOrCtrl+I', click: send('menu:import') },
+        { label: '新建创作', accelerator: 'CmdOrCtrl+N', click: send('menu:new-session') },
+        { type: 'separator' },
+        { label: '导出整库', click: send('menu:export') },
+        { type: 'separator' },
+        { role: 'close', label: '关闭窗口' },
+      ],
+    },
+    { role: 'editMenu', label: '编辑' },
+    {
+      label: '视图',
+      submenu: [
+        { label: '命令面板', accelerator: 'CmdOrCtrl+K', click: send('menu:palette') },
+        { label: '切换主题', accelerator: 'CmdOrCtrl+Shift+L', click: send('menu:theme') },
+        { type: 'separator' },
+        { role: 'reload', label: '重新载入' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ],
+    },
+    {
+      label: '帮助',
+      submenu: [
+        { label: '接口状态', click: send('menu:diagnostics') },
+        {
+          label: '打开 API 文档',
+          click: () => shell.openExternal(`${apiBase}/docs`),
+        },
+      ],
+    },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+/* ── IPC ──────────────────────────────────────────────────────── */
+
+ipcMain.handle('app:info', () => ({
+  version: app.getVersion(),
+  platform: process.platform,
+  apiBase,
+  dev: isDev,
+  userData: app.getPath('userData'),
+}))
+
+ipcMain.handle('window:minimize', () => win?.minimize())
+ipcMain.handle('window:toggle-maximize', () => {
+  if (!win) return false
+  if (win.isMaximized()) win.unmaximize()
+  else win.maximize()
+  return win.isMaximized()
+})
+ipcMain.handle('window:close', () => win?.close())
+ipcMain.handle('window:is-maximized', () => Boolean(win?.isMaximized()))
+
+ipcMain.handle('shell:open-external', (_e, url) => {
+  if (typeof url === 'string' && /^https?:/.test(url)) shell.openExternal(url)
+})
+
+ipcMain.handle('settings:get', () => readSettings())
+
+ipcMain.handle('settings:set', (_e, patch) => {
+  const next = writeSettings(patch || {})
+  if (typeof patch?.apiBase === 'string' && patch.apiBase) apiBase = patch.apiBase
+  return next
+})
+
+ipcMain.handle('file:save', async (_e, payload) => {
+  const name = typeof payload?.name === 'string' ? path.basename(payload.name) : 'xing-export'
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: name,
+    filters: [
+      { name: 'Markdown', extensions: ['md'] },
+      { name: 'ZIP', extensions: ['zip'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  })
+  if (result.canceled || !result.filePath) return { saved: false }
+  const data = payload?.data
+  const bytes = data instanceof ArrayBuffer ? Buffer.from(new Uint8Array(data)) : Buffer.from(data ?? [])
+  await fsp.writeFile(result.filePath, bytes)
+  return { saved: true, path: result.filePath }
+})
+
+ipcMain.handle('dialog:open-files', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '文稿', extensions: ['md', 'markdown', 'txt', 'docx', 'pdf'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  })
+  if (result.canceled) return []
+  // 只回传元信息：正文解析在后端做，渲染层不该读文件系统。
+  return Promise.all(
+    result.filePaths.map(async (p) => {
+      const stat = await fsp.stat(p)
+      return { path: p, name: path.basename(p), size: stat.size }
+    }),
+  )
+})
+
+/* ── 生命周期 ─────────────────────────────────────────────────── */
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    }
+  })
+
+  app.whenReady().then(async () => {
+    buildMenu()
+    await createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

@@ -1,0 +1,16 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const exe = path.join(process.env.LOCALAPPDATA, 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+;(async () => {
+  const b = await chromium.launch({ executablePath: exe, headless: true })
+  const p = await b.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors=[]; p.on('pageerror',e=>errors.push(e.message))
+  await p.goto('http://localhost:4174/#/', { waitUntil: 'networkidle' })
+  const demo=p.getByRole('button',{name:/用演示数据看看/}); if(await demo.count()){await demo.click();await p.waitForTimeout(400)}
+  await p.goto('http://localhost:4174/#/studio',{waitUntil:'networkidle'}); await p.waitForTimeout(800)
+  await p.getByRole('button',{name:/信号 1/}).click(); await p.waitForTimeout(300)
+  console.log('signal cards', await p.locator('.signal-card').count())
+  console.log('errors', errors)
+  await p.screenshot({path:'.shots/signal-panel.png'})
+  await b.close()
+})()

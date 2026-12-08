@@ -29,6 +29,7 @@ import structlog
 
 from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
+from xing.services import activity_service
 from xing.worker import failures, queue
 from xing.worker.context import TaskContext
 from xing.worker.db import WorkerSession
@@ -179,6 +180,29 @@ async def run_task(
                 )
                 return Outcome("LEASE_LOST")
 
+            try:
+                await activity_service.record(
+                    session,
+                    workspace_id=task.workspace_id,
+                    actor_id=task.created_by,
+                    source="TASK",
+                    event_type="task.succeeded",
+                    importance=activity_service.task_importance(task_type),
+                    entity_type="task",
+                    entity_id=task.id,
+                    task_id=task.id,
+                    agent_run_id=task.agent_run_id,
+                    payload={
+                        "task_type": task_type,
+                        "status": TaskStatus.SUCCEEDED,
+                        "output_keys": sorted(output)[:12],
+                    },
+                    dedupe_key=f"task:{task.id}:succeeded:{generation}",
+                    commit=True,
+                )
+            except Exception:  # noqa: BLE001 - the ledger must not fail the task
+                log.warning("activity.task_succeeded_failed", task_id=str(task_id))
+
             log.info("worker.task_succeeded", task_id=str(task_id))
             return Outcome("SUCCEEDED")
     finally:
@@ -310,6 +334,35 @@ async def _fail(
     )
     if not ok:
         return Outcome("LEASE_LOST")
+
+    try:
+        task = await session.get(Task, task_id)
+        if task is not None:
+            await activity_service.record(
+                session,
+                workspace_id=task.workspace_id,
+                actor_id=task.created_by,
+                source="TASK",
+                event_type="task.failed",
+                importance=activity_service.task_importance(
+                    task.task_type, failed=True
+                ),
+                entity_type="task",
+                entity_id=task.id,
+                task_id=task.id,
+                agent_run_id=task.agent_run_id,
+                payload={
+                    "task_type": task.task_type,
+                    "status": TaskStatus.FAILED,
+                    "code": error.get("code"),
+                    "message": str(error.get("message", ""))[:500],
+                },
+                dedupe_key=f"task:{task.id}:failed:{generation}",
+                commit=True,
+            )
+    except Exception:  # noqa: BLE001 - the ledger must not mask the real failure
+        log.warning("activity.task_failed_failed", task_id=str(task_id))
+
     log.error("worker.task_failed", task_id=str(task_id), error=detail, code=error["code"])
     return Outcome("FAILED", detail)
 

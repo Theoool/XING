@@ -17,11 +17,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.models.content import Content
+from xing.models.conversation import ConversationMessage
 from xing.models.creative import (
     CreativeBrief,
     CreativeFeedback,
@@ -33,12 +35,15 @@ from xing.models.creative import (
     ScopeMode,
     SessionStatus,
 )
+from xing.models.task import Task, TaskStatus
 from xing.models.taxonomy import ContentAssetTag, ContentCollectionItem
+from xing.models.topic import Topic
 from xing.schemas.brief import BriefDoc, BriefSection
 from xing.schemas.conversation import BriefEdit, ConversationCreate, DraftRequest, TaskRef
 from xing.schemas.creative import (
     MAX_SCOPE_ASSETS,
     CreativeBriefOut,
+    CreativeBriefUpdate,
     CreativeFeedbackOut,
     EvidenceOut,
     IdeaEvidenceOut,
@@ -53,7 +58,7 @@ from xing.schemas.creative import (
     SignalOut,
 )
 from xing.schemas.task import TaskCreate
-from xing.services import conversation_service, task_service
+from xing.services import activity_service, conversation_service, task_service
 
 TASK_TYPE = "mine_signals"
 IDEA_TASK_TYPE = "generate_ideas"
@@ -64,6 +69,8 @@ async def resolve_scope(
     session: AsyncSession, *, workspace_id: UUID, scope: ScopeIn
 ) -> list[UUID]:
     """把范围声明解析成内容 id 列表。超过上限直接报错，不静默截断。"""
+    if scope.mode == ScopeMode.TOPIC:
+        return []
     if scope.mode == ScopeMode.COLLECTION:
         if not scope.ids:
             raise ApiError(400, "SCOPE_IDS_REQUIRED", "按集合选择时至少要给一个集合")
@@ -195,6 +202,8 @@ def _to_out(row: CreativeSession, signal_count: int) -> SessionOut:
         format=row.format,
         status=row.status,
         source_scope=row.source_scope,
+        topic_id=row.topic_id,
+        research_mode=row.research_mode,
         resolved_count=len(row.resolved_asset_ids or []),
         signal_count=signal_count,
         created_at=row.created_at,
@@ -209,17 +218,47 @@ async def create_session(
     user_id: UUID,
     payload: SessionCreate,
 ) -> SessionOut:
-    asset_ids = await resolve_scope(
-        session, workspace_id=workspace_id, scope=payload.source_scope
+    topic = None
+    if payload.topic_id is not None:
+        topic = await session.scalar(
+            select(Topic).where(
+                Topic.id == payload.topic_id,
+                Topic.workspace_id == workspace_id,
+            )
+        )
+        if topic is None:
+            raise ApiError(404, "TOPIC_NOT_FOUND", "选题不存在")
+        if topic.status in ("REJECTED", "EXPIRED"):
+            raise ApiError(409, "TOPIC_NOT_USABLE", "这条选题已被拒绝或过期")
+
+    asset_ids = (
+        await resolve_scope(session, workspace_id=workspace_id, scope=payload.source_scope)
+        if payload.source_scope is not None and payload.source_scope.mode != ScopeMode.TOPIC
+        else []
     )
+    if not asset_ids and payload.topic_id is None:
+        raise ApiError(409, "SESSION_NO_SOURCES", "至少需要一批资产或一条选题调研")
+
+    scope = payload.source_scope
+    if scope is None:
+        scope = ScopeIn(mode="TOPIC", ids=[payload.topic_id] if payload.topic_id else [])
     row = CreativeSession(
         workspace_id=workspace_id,
         created_by=user_id,
+        topic_id=payload.topic_id,
+        research_mode=payload.research_mode
+        or (
+            "HYBRID"
+            if asset_ids and payload.topic_id
+            else "TOPIC"
+            if payload.topic_id
+            else "ASSET"
+        ),
         goal=payload.goal.strip(),
         audience=payload.audience.strip(),
         format=payload.format.strip(),
         constraints=payload.constraints,
-        source_scope=payload.source_scope.model_dump(mode="json"),
+        source_scope=scope.model_dump(mode="json"),
         resolved_asset_ids=[str(item) for item in asset_ids],
         status=SessionStatus.DRAFT,
     )
@@ -324,7 +363,9 @@ async def list_signals(
                     asset_id=UUID(item["asset_id"]),
                     asset_version=int(item["asset_version"]),
                     quote=str(item["quote"]),
-                    title=titles.get(UUID(item["asset_id"])),
+                    title=item.get("title") or titles.get(UUID(item["asset_id"])),
+                    source_type=str(item.get("source_type") or "CONTENT"),
+                    url=item.get("url"),
                 )
                 for item in (row.evidences or [])
             ],
@@ -332,6 +373,26 @@ async def list_signals(
         )
         for row in rows
     ]
+
+
+async def _mark_running(session: AsyncSession, row: CreativeSession, status: str) -> str:
+    """先落状态、再建任务。
+
+    任务一经 commit 就是 READY，空闲 worker 会在毫秒级领取；如果状态翻转在后面，
+    worker 读到旧的 SIGNALS_READY/DRAFT 就会以 SESSION_STATE_INVALID 失败。
+    返回原状态，建任务失败时用来回滚。
+    """
+    previous = row.status
+    row.status = status
+    row.updated_at = datetime.now(UTC)
+    await session.commit()
+    return previous
+
+
+async def _restore_status(session: AsyncSession, row: CreativeSession, status: str) -> None:
+    row.status = status
+    row.updated_at = datetime.now(UTC)
+    await session.commit()
 
 
 async def enqueue_mining(
@@ -363,27 +424,30 @@ async def enqueue_mining(
             "SESSION_ALREADY_MINED",
             "这次会话已经挖过信号；要重挖请带 force=true（会替换现有信号）",
         )
-    if not (row.resolved_asset_ids or []):
-        raise ApiError(409, "SESSION_NO_ASSETS", "这次会话没有选中任何资产")
+    if not (row.resolved_asset_ids or []) and row.topic_id is None:
+        raise ApiError(409, "SESSION_NO_SOURCES", "这次会话既没有资产，也没有关联选题")
 
-    task = await task_service.create_task(
-        session,
-        workspace_id=workspace_id,
-        payload=TaskCreate(
-            task_type=TASK_TYPE,
-            priority=_PRIORITY,
-            input={"session_id": str(session_id)},
-            dedup_key=await task_service.retry_aware_key(
-                session,
-                workspace_id=workspace_id,
-                base=f"mine:{session_id}" + (":force" if force else ""),
+    previous = await _mark_running(session, row, SessionStatus.MINING)
+    try:
+        task = await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=row.created_by,
+            payload=TaskCreate(
+                task_type=TASK_TYPE,
+                priority=_PRIORITY,
+                input={"session_id": str(session_id)},
+                dedup_key=await task_service.retry_aware_key(
+                    session,
+                    workspace_id=workspace_id,
+                    base=f"mine:{session_id}" + (":force" if force else ""),
+                ),
+                assigned_agent="signal_miner",
             ),
-            assigned_agent="signal_miner",
-        ),
-    )
-    row.status = SessionStatus.MINING
-    row.updated_at = datetime.now(UTC)
-    await session.commit()
+        )
+    except BaseException:
+        await _restore_status(session, row, previous)
+        raise
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
 
 
@@ -448,24 +512,28 @@ async def enqueue_generation(
             "这次会话里已经有被采纳或拒绝的创意，不能再整批重生成",
         )
 
-    task = await task_service.create_task(
-        session,
-        workspace_id=workspace_id,
-        payload=TaskCreate(
-            task_type=IDEA_TASK_TYPE,
-            priority=_PRIORITY,
-            input={"session_id": str(session_id), "from_status": row.status},
-            dedup_key=await task_service.retry_aware_key(
-                session,
-                workspace_id=workspace_id,
-                base=f"ideas:{session_id}" + (":force" if force else ""),
+    previous = row.status
+    await _mark_running(session, row, SessionStatus.GENERATING)
+    try:
+        task = await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=row.created_by,
+            payload=TaskCreate(
+                task_type=IDEA_TASK_TYPE,
+                priority=_PRIORITY,
+                input={"session_id": str(session_id), "from_status": previous},
+                dedup_key=await task_service.retry_aware_key(
+                    session,
+                    workspace_id=workspace_id,
+                    base=f"ideas:{session_id}" + (":force" if force else ""),
+                ),
+                assigned_agent="idea_generator",
             ),
-            assigned_agent="idea_generator",
-        ),
-    )
-    row.status = SessionStatus.GENERATING
-    row.updated_at = datetime.now(UTC)
-    await session.commit()
+        )
+    except BaseException:
+        await _restore_status(session, row, previous)
+        raise
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
 
 
@@ -528,7 +596,9 @@ async def list_ideas(
                     asset_id=UUID(item["asset_id"]),
                     asset_version=int(item["asset_version"]),
                     quote=str(item["quote"]),
-                    title=titles.get(UUID(item["asset_id"])),
+                    title=item.get("title") or titles.get(UUID(item["asset_id"])),
+                    source_type=str(item.get("source_type") or "CONTENT"),
+                    url=item.get("url"),
                 )
                 for item in (row.evidence_refs or [])
             ],
@@ -658,6 +728,18 @@ async def select_idea(
         if session_row is not None:
             session_row.status = SessionStatus.SELECTED
             session_row.updated_at = datetime.now(UTC)
+        await activity_service.record(
+            session,
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            source="CREATIVE",
+            event_type="creative.accepted",
+            importance=4,
+            entity_type="creative_idea",
+            entity_id=idea_id,
+            payload={"session_id": str(row.session_id), "title": row.title},
+            dedupe_key=f"creative:{idea_id}:accepted",
+        )
         await session.commit()
     return await get_idea(session, workspace_id=workspace_id, idea_id=idea_id)
 
@@ -766,7 +848,7 @@ def _brief_from_idea(idea: CreativeIdea) -> BriefDoc:
     )
 
 
-def _brief_out(row: CreativeBrief) -> CreativeBriefOut:
+def _brief_out(row: CreativeBrief, *, version: int = 1) -> CreativeBriefOut:
     return CreativeBriefOut(
         id=row.id,
         idea_id=row.idea_id,
@@ -776,7 +858,67 @@ def _brief_out(row: CreativeBrief) -> CreativeBriefOut:
         brief=BriefDoc.model_validate(row.brief),
         status=row.status,
         created_at=row.created_at,
+        updated_at=row.updated_at,
+        version=version,
     )
+
+
+async def _brief_version(session: AsyncSession, row: CreativeBrief) -> int:
+    """这份简报产生过几个版本。
+
+    数会话里的 BRIEF 消息而不是在简报行上加计数器：消息本来就是留痕的载体，
+    再加一个自增列就有两个真相，迟早对不上（比如某次编辑的消息写入失败）。
+    """
+    if row.conversation_id is None:
+        return 1
+    count = await session.scalar(
+        select(func.count())
+        .select_from(ConversationMessage)
+        .where(
+            ConversationMessage.conversation_id == row.conversation_id,
+            ConversationMessage.kind == "BRIEF",
+        )
+    )
+    return max(int(count or 0), 1)
+
+
+async def _draft_is_stale(session: AsyncSession, row: CreativeBrief) -> bool:
+    """已有的初稿是不是按这份简报的**旧版本**写的。
+
+    ``write_content`` 把整份简报快照进任务入参（见 ``enqueue_draft``），这是
+    对的：worker 不该在开写时再读一次库，把「用户确认的是哪一版」变成一个
+    可能被并发改写的读。代价是改了简报之后，排队中或已完成的稿子仍然基于
+    旧版 —— 不提示的话，用户会以为改简报就等于改稿子。
+    """
+    if row.conversation_id is None or row.brief_message_id is None:
+        return False
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Task)
+        .where(
+            Task.workspace_id == row.workspace_id,
+            Task.task_type == "write_content",
+            Task.status.in_(
+                (
+                    TaskStatus.PENDING,
+                    TaskStatus.READY,
+                    TaskStatus.RUNNING,
+                    TaskStatus.RETRYING,
+                    TaskStatus.SUCCEEDED,
+                )
+            ),
+            Task.input["conversation_id"].astext == str(row.conversation_id),
+            Task.input["brief_message_id"].astext != str(row.brief_message_id),
+        )
+    )
+    return bool(count)
+
+
+async def _brief_view(session: AsyncSession, row: CreativeBrief) -> CreativeBriefOut:
+    """读一份简报要顺带算的两件事：版本数、稿子是否过期。"""
+    out = _brief_out(row, version=await _brief_version(session, row))
+    out.draft_is_stale = await _draft_is_stale(session, row)
+    return out
 
 
 async def get_brief(
@@ -790,7 +932,92 @@ async def get_brief(
     )
     if row is None:
         raise ApiError(404, "BRIEF_NOT_FOUND", "这个创意还没有简报")
-    return _brief_out(row)
+    return await _brief_view(session, row)
+
+
+async def update_brief(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    idea_id: UUID,
+    user_id: UUID,
+    payload: CreativeBriefUpdate,
+) -> CreativeBriefOut:
+    """人工改简报：合并字段 → 整体校验 → 插一条新版本 → 移动指针。
+
+    先合并再整体校验，而不是逐字段校验后直接写：只有整体校验才能发现
+    「每节都合法、但少了两节」这种结构性缺口。``BriefDoc`` 的约束
+    （3~6 节、8~12 个标题）本来就是为了拦住「模型偷懒」，人工编辑同样
+    没有豁免权。
+    """
+    row = await session.scalar(
+        select(CreativeBrief).where(
+            CreativeBrief.idea_id == idea_id,
+            CreativeBrief.workspace_id == workspace_id,
+        )
+    )
+    if row is None:
+        raise ApiError(404, "BRIEF_NOT_FOUND", "这个创意还没有简报")
+
+    patch = payload.model_dump(exclude_unset=True, exclude={"change_summary"}, mode="json")
+    if not patch:
+        raise ApiError(422, "BRIEF_PATCH_EMPTY", "没有提交任何要改的字段")
+
+    merged = {**row.brief, **patch}
+    try:
+        brief = BriefDoc.model_validate(merged)
+    except ValidationError as exc:
+        raise ApiError(
+            422,
+            "BRIEF_INVALID",
+            _describe_validation_error(exc),
+            details={"errors": exc.errors(include_url=False)[:5]},
+        ) from exc
+
+    try:
+        current = BriefDoc.model_validate(row.brief)
+    except ValidationError:
+        # 存量简报形状不合当前契约时不拦人：允许这次编辑把它改回合法形状。
+        current = None
+    if current is not None and brief == current:
+        return await _brief_view(session, row)
+
+    if row.conversation_id is not None:
+        message = await conversation_service.edit_brief(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            conversation_id=row.conversation_id,
+            payload=BriefEdit(
+                brief=brief,
+                change_summary=payload.change_summary or "人工修改简报",
+            ),
+        )
+        row.brief_message_id = message.id
+
+    row.brief = brief.model_dump(mode="json")
+    # 用数据库时钟，不用进程时钟：created_at 是 DB 的 now()，两边机器有几秒
+    # 偏差时，Python 写出的 updated_at 会比 created_at 还早，接口上看起来像
+    # 「改完时间倒流」。
+    row.updated_at = func.now()
+    await session.commit()
+    await session.refresh(row)
+    return await _brief_view(session, row)
+
+
+def _describe_validation_error(exc: ValidationError) -> str:
+    """把 pydantic 的报错翻成一句人话。
+
+    直接抛 ``str(exc)`` 会让界面弹出一大段带 URL 和 type 的英文，
+    用户看完还是不知道自己该改哪一格。
+    """
+    parts: list[str] = []
+    for err in exc.errors(include_url=False)[:3]:
+        loc = ".".join(str(x) for x in err.get("loc", ()) if not isinstance(x, int))
+        msg = err.get("msg", "")
+        parts.append(f"{loc or '简报'}：{msg}")
+    return "；".join(parts) or "简报不完整"
+
 
 
 async def create_brief(
@@ -812,7 +1039,26 @@ async def create_brief(
         )
     )
     if existing is not None:
-        return _brief_out(existing)
+        # 已有简报但初稿还没落库时，允许再次「采纳」补排一次写稿任务。
+        # 否则用户会卡在一个永远没有 content_id 的简报上，前端只能等到超时。
+        if (
+            existing.content_id is None
+            and existing.conversation_id is not None
+            and existing.brief_message_id is not None
+        ):
+            await conversation_service.enqueue_draft(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                conversation_id=existing.conversation_id,
+                payload=DraftRequest(
+                    brief_message_id=existing.brief_message_id,
+                    content_type=content_type,
+                    title=idea.title,
+                ),
+            )
+            await session.commit()
+        return await _brief_view(session, existing)
 
     brief = _brief_from_idea(idea)
     conversation = await conversation_service.create(
@@ -857,7 +1103,7 @@ async def create_brief(
         session_row.updated_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(row)
-    return _brief_out(row)
+    return await _brief_view(session, row)
 
 
 
@@ -881,3 +1127,45 @@ async def list_feedback(
         )
     ).all()
     return [CreativeFeedbackOut.model_validate(row) for row in rows]
+
+
+async def delete_session(
+    session: AsyncSession, *, workspace_id: UUID, session_id: UUID
+) -> None:
+    """删掉一个创作会话。
+
+    只删会话自己这一棵树（信号、创意、简报、反馈都靠 CASCADE 跟着走），
+    不碰产出的资产：初稿是独立资产，用户在资产库里可能已经继续用了它。
+    ``creative_*`` 到 ``contents`` 的外键是 SET NULL，所以删除后资产仍在，
+    只是失去「从哪个会话来的」这条线索 —— 这是可接受的损失，反过来
+    「删会话顺手删掉一篇已发布的稿子」是不可接受的。
+    """
+    row = await _get_row(session, workspace_id, session_id)
+    await session.delete(row)
+    await session.commit()
+
+
+async def delete_idea(
+    session: AsyncSession, *, workspace_id: UUID, idea_id: UUID
+) -> None:
+    """删掉一条创意。
+
+    已经产出简报的创意不允许删：简报是下游写作的输入，删掉创意会让
+    那份简报变成孤儿（``creative_briefs.idea_id`` 是 CASCADE，会一起消失）。
+    要删先删简报，或者干脆拒绝 —— 这里选拒绝，并说清原因。
+    """
+    row = await _get_idea_row(session, workspace_id=workspace_id, idea_id=idea_id)
+    has_brief = await session.scalar(
+        select(func.count())
+        .select_from(CreativeBrief)
+        .where(
+            CreativeBrief.workspace_id == workspace_id,
+            CreativeBrief.idea_id == idea_id,
+        )
+    )
+    if has_brief:
+        raise ApiError(
+            409, "IDEA_HAS_BRIEF", "这条创意已经写了简报，删掉会连带删掉简报；先处理简报再删"
+        )
+    await session.delete(row)
+    await session.commit()

@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -66,6 +67,11 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 AGENT_NAME = "writer"
+
+#: 正文里的引文锚点。只用来统计，不做校验 —— 「编号是否越界」由
+#: ``metadata.grounding`` 暴露给审核，不在写作阶段拦截（拦截会让整篇失败，
+#: 而用户更想要一篇可读的稿子 + 一条明确的告警）。
+_ANCHOR = re.compile(r"\[\d{1,2}\]")
 
 
 #: 写整篇文章的 system prompt。内容与引入 ``prompts`` 包之前逐段相同，
@@ -219,7 +225,16 @@ def _build_prompt(
         summary = str(research.get("summary") or "").strip()
         keywords = "、".join(str(k) for k in research.get("keywords") or [])
         if summary:
-            material = f"\n调研结论（可引用的事实）：\n{summary}\n"
+            # 这里曾经写作「调研结论（可引用的事实）」—— 而 ``research.summary``
+            # 是 ``researcher`` **不做检索**、让模型凭 brief 写出来的 3-6 句话。
+            # 把它标成事实，等于给模型的先验发了一张「有来源」的证书：写作阶段
+            # 会据此写出具体数字与结论，而整条链上没有任何一环能追溯它。
+            # 现在只当背景，且明说不许编号、不许写具体事实。
+            material = (
+                "\n上游调研摘要（模型生成，仅用于理解背景；"
+                "不得作为 [n] 引用，不得据此写具体数字、机构名、日期或研究结论）：\n"
+                f"{summary}\n"
+            )
             if keywords:
                 material += f"关键词：{keywords}\n"
 
@@ -307,16 +322,23 @@ async def _load_context(
 
     两个条件才去取，缺一不可：
 
-    - **有简报，或任务显式写了 ``use_context``**。旧的手工建任务没有简报，
-      拿它的 ``brief`` 去检索，命中率极低 —— 而检索错了比不检索更糟：模型
-      会认真地把一篇无关材料写进正文，读者看不出来，事后也查不出来。
+    - **有简报，或任务显式写了 ``use_context``，或带着 ``topic_id``**。旧的手工
+      建任务没有简报，拿它的 ``brief`` 去检索，命中率极低 —— 而检索错了比不检索
+      更糟：模型会认真地把一篇无关材料写进正文，读者看不出来，事后也查不出来。
+      ``topic_id`` 这一条是后来补的：选题链路的写任务只传 ``topic_id``，在这之前
+      它连作者档案都进不了 prompt —— 于是「从选题台生产」和「在对话里生产」出来
+      的是两种东西，后者带人格，前者没有。
     - ``query`` 必须是**定位性**的：用简报的工作标题+核心论点，而不是整段
       brief。整段里一半是「要有洞察力」这类元指令，会把向量检索带偏。
 
     任何异常都降级为 ``None``：检索挂了不该让正文生不出来。降级会写 warning，
     因为「悄悄少一段材料」和「本来就没有这段材料」在成稿里长得一样。
     """
-    if brief_doc is None and not task.input.get("use_context"):
+    if (
+        brief_doc is None
+        and not task.input.get("use_context")
+        and not task.input.get("topic_id")
+    ):
         return None
 
     if brief_doc is not None:
@@ -331,6 +353,7 @@ async def _load_context(
                 workspace_id=task.workspace_id,
                 query=query,
                 purpose="draft",
+                content_type=str(task.input.get("content_type") or "GENERAL"),
             )
     except Exception as exc:  # noqa: BLE001  —— 检索失败不该让写作失败
         log.warning(
@@ -497,6 +520,9 @@ async def _write_draft(
                     # 这一版是照着哪份简报写的。存整份而不是指针：brief 是可以
                     # 被继续改的，改过之后再回头看「当时照的是哪一版」就找不到了。
                     "brief_doc": brief_doc.model_dump(mode="json") if brief_doc else None,
+                    # 语义保真度：审核要能一眼看到「这篇有多少句能回溯」。
+                    # 不拦截、只记录 —— 拦截会让用户拿不到稿子，而告警已经足够。
+                    "grounding": _grounding(body=body, evidence=evidence, chars=chars),
                     # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
                     "context": _context_provenance(context),
                     # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
@@ -607,6 +633,31 @@ def _body_chars(body: str) -> int:
     标点计入：中文标点占版面，扣掉反而与读者感受脱节。
     """
     return len("".join(body.split()))
+
+
+def _grounding(*, body: str, evidence: list[EvidenceLine], chars: int) -> dict[str, Any]:
+    """这一版正文有多少可回溯材料。
+
+    三个数放在一起才有意义：
+
+    - ``evidence_count``：写作时手上有几条证据。为 0 时正文再通顺也是凭先验写的。
+    - ``bandwidth``：证据字数 / 正文字数。实测中位 8.5%，意味着九成内容无出处。
+    - ``anchors``：正文里 ``[n]`` 的个数。证据非空而锚点为 0，说明模型忽略了引用要求；
+      证据为空而锚点非 0，说明它在编造编号 —— 这两种都要在审核时看见。
+
+    ``degraded`` 是给界面用的单一布尔：没有证据，或证据不少但一个锚点都没有。
+    """
+    evidence_chars = sum(len(item.body) for item in evidence)
+    anchors = len(_ANCHOR.findall(body))
+    bandwidth = round(evidence_chars / chars, 4) if chars else 0.0
+    return {
+        "evidence_count": len(evidence),
+        "evidence_chars": evidence_chars,
+        "bandwidth": bandwidth,
+        "anchors": anchors,
+        "anchor_per_kchar": round(anchors / (chars / 1000), 2) if chars else 0.0,
+        "degraded": len(evidence) == 0 or (bool(evidence) and anchors == 0),
+    }
 
 
 def _uuid_or_none(value: Any) -> UUID | None:

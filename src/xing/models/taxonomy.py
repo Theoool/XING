@@ -53,6 +53,16 @@ class ContentCollection(Base):
     status: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'ACTIVE'")
     )
+    visibility: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'WORKSPACE'")
+    )
+    created_by: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "users.id", ondelete="RESTRICT", name="content_collections_created_by_fkey"
+        ),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -71,6 +81,10 @@ class ContentCollection(Base):
         CheckConstraint(
             "status IN ('ACTIVE','ARCHIVED')",
             name="content_collections_status_check",
+        ),
+        CheckConstraint(
+            "visibility IN ('PRIVATE','WORKSPACE','SHARED')",
+            name="content_collections_visibility_check",
         ),
         Index("idx_content_collections_workspace", "workspace_id", "status"),
         {"comment": "Named containers for assets: series, project, client, topic."},

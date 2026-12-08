@@ -10,6 +10,7 @@ import json
 from datetime import UTC, datetime
 from uuid import UUID
 
+import structlog
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
@@ -27,6 +28,9 @@ from xing.schemas.asset import (
     FactCheckOut,
 )
 from xing.schemas.content import ContentVersionOut
+from xing.services import acl_service, voice_service
+
+log = structlog.get_logger(__name__)
 
 
 def _content_type_for(asset_type: str) -> str:
@@ -268,9 +272,20 @@ async def update_asset(
     payload: AssetUpdate,
 ) -> AssetOut:
     content = await _lock_asset(session, workspace_id=workspace_id, content_id=content_id)
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     changed = payload.model_dump(exclude_unset=True)
     if not changed:
         return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
+    if "visibility" in changed:
+        acl_service.require(
+            await acl_service.can_manage_content(session, content_id),
+            action="修改可见性",
+            resource="资产",
+        )
 
     for field in (
         "title",
@@ -315,6 +330,11 @@ async def add_version(
     extra_metadata: dict[str, object] | None = None,
 ) -> AssetOut:
     content = await _lock_asset(session, workspace_id=workspace_id, content_id=content_id)
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     next_number = content.current_version_number + 1
     next_title = title or content.title
     session.add(
@@ -346,6 +366,15 @@ async def add_version(
         )
     )
     await session.commit()
+    await voice_service.enqueue_capture(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        created_by=user_id,
+        previous=next_number - 1,
+        current=next_number,
+        machine_authored=bool((extra_metadata or {}).get("agent")),
+    )
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -533,6 +562,11 @@ async def mark_ready(
     note: str | None = None,
 ) -> AssetOut:
     content = await _lock_asset(session, workspace_id=workspace_id, content_id=content_id)
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     has_version = (
         await session.execute(
             select(ContentVersion.id).where(
@@ -557,6 +591,21 @@ async def mark_ready(
         )
     )
     await session.commit()
+    # 定稿的正文才算「他的作品」，这一刻档案里应当多一篇样本。
+    try:
+        await voice_service.enqueue_rebuild(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            source="auto",
+        )
+    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
+        log.warning(
+            "asset.voice_rebuild_skipped",
+            workspace_id=str(workspace_id),
+            content_id=str(content_id),
+            error=str(exc)[:200],
+        )
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -600,6 +649,11 @@ async def archive_asset(
 ) -> AssetOut:
     content = await _lock_asset(
         session, workspace_id=workspace_id, content_id=content_id, allow_archived=True
+    )
+    acl_service.require(
+        await acl_service.can_manage_content(session, content_id),
+        action="归档",
+        resource="资产",
     )
     content.status = ContentStatus.ARCHIVED
     content.lock_version = Content.lock_version + 1

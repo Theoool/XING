@@ -71,7 +71,7 @@
 | 事件聚类 + 选题生成 + 三段打分                                  | `topics` / `topic_events` / `expander` + `scorer` |
 | 检索轨迹（每条 query、每篇文档的保留/丢弃原因）                         | `retrieval_traces`                                |
 
-**缺**：正文（只有 `summary`）、来源注册表、定时调度、趋势时间序列、跨平台量级指标。
+**缺**：正文（只有 `summary`）、趋势时间序列、跨平台量级指标。RSS 来源注册表与定时调度已由 0042 的 `rss_sources` / `rss_fetch_runs` + worker 内到期扫描覆盖。
 
 **判断**：`external_events` 已承担「Document」角色，**不要新建 `trend_documents`**。需要新增的只有 `trend_sources`（来源注册）和 `trend_snapshots`（时间序列）。正文是给 `external_events` 加一列（或加一张 `document_bodies` 旁表），不是新开一个事实域。
 
@@ -263,7 +263,7 @@ pgvector 装了但零列、零索引、零查询。需要：`knowledge_chunks.em
 | 7   | brief 结构化 + Writer 上下文改造 + 驳回带意见重写                                                                                   | 驳回后能进入重写，而不是死掉                 |
 | 8   | `tasks.queue` 隔离 + SSE 单端点 + 反馈记录端点                                                                                  | 视频/解析任务不堵文章任务；进度实时             |
 
-**明确不做**：多平台采集（只有 RSS / 搜索 / 自定义订阅）、视频粗剪、内容日历、Growth 分析页、定时调度器（用外部 cron 触发即可）。
+**明确不做**：多平台采集（只有 RSS / 搜索 / 自定义订阅）、视频粗剪、内容日历、Growth 分析页、通用进程内调度器（RSS 用 `next_run_at` + worker 维护协程，也可由外部 cron 调 `/rss/collect-due`）。
 
 **为什么这个顺序**：第 3–5 周交付的东西是唯一无法被竞品复制的部分——热点榜谁都能做，知道「你会怎么看这件事」只有你自己能积累。而它恰好也是当前零覆盖的部分。
 

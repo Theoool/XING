@@ -43,6 +43,33 @@ class TopicRecommendation(TopicOut):
     overall_score: float
 
 
+class TopicReadiness(BaseModel):
+    """「这条能不能选、还差什么」的唯一答案。
+
+    专门和 ``/chain`` 分开：链路状态要读任务、算相位，回答「走到哪」；
+    这个端点只回答决策。前端点「选定」之前问它，不要把七环当成闸门来解读。
+    """
+
+    topic_id: UUID
+    status: str
+    can_select: bool
+    #: 硬拦截原因码。能选为 null。
+    reason: str | None = None
+    #: 原因的人话版本，直接用，不要在前端另写一份。
+    reason_detail: str | None = None
+    #: 「还缺什么」的下标清单：opinion / brief / thesis / evidence / status。
+    #: 硬拦截与软缺项合在一起，前端一个循环就能渲染完。
+    missing: list[str] = Field(default_factory=list)
+    missing_details: list[str] = Field(default_factory=list)
+    #: 舆论检测的结论。未检测为 null —— 与「检测了但没结论」不同。
+    verdict: str | None = None
+    #: 简报阶段：EXPANDED / DEEPENED。null 表示还没做过调研。
+    stage: str | None = None
+    thesis: str | None = None
+    stance_count: int = 0
+    evidence_count: int = 0
+
+
 class TopicSelect(BaseModel):
     selected_option: str | None = Field(default=None, max_length=200)
     rationale: str | None = None

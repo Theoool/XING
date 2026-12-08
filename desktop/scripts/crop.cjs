@@ -1,0 +1,12 @@
+const { chromium } = require('playwright-core')
+const path=require('node:path')
+const exe=path.join(process.env.LOCALAPPDATA,'ms-playwright','chromium-1248','chrome-win64','chrome.exe')
+;(async()=>{
+  const b=await chromium.launch({executablePath:exe,headless:true})
+  const p=await b.newPage({viewport:{width:1440,height:900},deviceScaleFactor:3})
+  await p.goto('http://localhost:4174/#/',{waitUntil:'networkidle'})
+  await p.waitForTimeout(600)
+  await p.locator('.auth__brand-top').screenshot({path:'.shots/crop-brand.png'})
+  await p.locator('.titlebar').screenshot({path:'.shots/crop-titlebar.png'})
+  await b.close()
+})()

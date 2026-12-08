@@ -1,0 +1,16 @@
+const { chromium } = require('playwright-core')
+const path=require('node:path')
+const exe=path.join(process.env.LOCALAPPDATA,'ms-playwright','chromium-1248','chrome-win64','chrome.exe')
+;(async()=>{
+  const b=await chromium.launch({executablePath:exe,headless:true})
+  const p=await b.newPage({viewport:{width:1440,height:900}})
+  p.on('pageerror',e=>console.log('PAGEERROR',e.message))
+  await p.goto('http://localhost:4174/#/',{waitUntil:'networkidle'})
+  const demo = p.getByRole('button',{name:/用演示数据看看/})
+  if(await demo.count()){ await demo.click(); await p.waitForTimeout(500) }
+  await p.goto('http://localhost:4174/#/studio',{waitUntil:'networkidle'})
+  await p.waitForTimeout(1500)
+  console.log('kicker:', await p.locator('.doc__kicker').first().innerText().catch(()=>'none'))
+  console.log('active step:', await p.locator('.stepper__item.is-on').innerText().catch(()=>'none'))
+  await b.close()
+})()

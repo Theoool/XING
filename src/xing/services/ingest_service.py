@@ -10,6 +10,7 @@ import asyncio
 from decimal import Decimal
 from uuid import UUID
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +24,9 @@ from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection
 from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
-from xing.services import asset_service
+from xing.services import asset_service, voice_service
+
+log = structlog.get_logger(__name__)
 
 _INDEX_MAX_COST = Decimal("1.0")
 
@@ -165,6 +168,22 @@ async def import_text(
     await runtime.finish_run(
         run_id, output={"asset_id": str(content.id), "chunks": len(chunks)}
     )
+    # 导入完成就重算一次档案：存量文章是风格学习最主要的信源，等用户
+    # 手动点「重新学习」会把这段空窗期拖得很长。失败不阻断导入。
+    try:
+        await voice_service.enqueue_rebuild(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            source="auto",
+        )
+    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
+        log.warning(
+            "asset.voice_rebuild_skipped",
+            workspace_id=str(workspace_id),
+            content_id=str(content.id),
+            error=str(exc)[:200],
+        )
     asset = await asset_service.get_asset(
         session, workspace_id=workspace_id, content_id=content.id
     )

@@ -15,6 +15,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response, status
 
 from xing.api.deps import CurrentUserId, ProfileWrite, WorkspaceDb
+from xing.schemas.conversation import TaskRef
+from xing.schemas.insight import OpinionAnalysisOut
 from xing.schemas.profile import (
     OpinionPointOut,
     PillarCreate,
@@ -29,7 +31,7 @@ from xing.schemas.profile import (
     ProfileVersionListOut,
     StyleProfileOut,
 )
-from xing.services import ip_insight_service, ip_profile_service
+from xing.services import insight_service, ip_insight_service, ip_profile_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["ip-profiles"])
 
@@ -97,6 +99,55 @@ async def style_profile(
 ) -> StyleProfileOut:
     return await ip_insight_service.style_profile(
         session, workspace_id=workspace_id, requested=payload.asset_ids
+    )
+
+
+@router.post(
+    "/ip-profiles/derive-evidence",
+    response_model=TaskRef,
+    status_code=202,
+    summary="从资产反推带字段证据的画像",
+)
+async def derive_profile_evidence(
+    workspace_id: UUID,
+    payload: ProfileDeriveRequest,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ProfileWrite,
+) -> TaskRef:
+    return await insight_service.enqueue_profile_evidence(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.post(
+    "/ip-profiles/opinion-analysis",
+    response_model=TaskRef,
+    status_code=202,
+    summary="生成观点聚类与变化分析",
+)
+async def analyze_opinion_map(
+    workspace_id: UUID,
+    payload: ProfileDeriveRequest,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: ProfileWrite,
+) -> TaskRef:
+    return await insight_service.enqueue_opinion_analysis(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.get(
+    "/ip-profiles/opinion-analysis",
+    response_model=OpinionAnalysisOut,
+    summary="最新观点聚类与变化分析",
+)
+async def latest_opinion_analysis(
+    workspace_id: UUID, session: WorkspaceDb
+) -> OpinionAnalysisOut:
+    return await insight_service.latest_opinion_analysis(
+        session, workspace_id=workspace_id
     )
 
 

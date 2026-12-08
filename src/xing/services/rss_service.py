@@ -1,0 +1,910 @@
+"""RSS 源管理、采集运行观测与事件落库。
+
+服务层分三类调用者：
+
+- API 用绑定 RLS 的 ``WorkspaceDb`` 做 CRUD / 统计；
+- worker 用 ``WorkerSession``（BYPASSRLS）执行采集，但每个函数仍显式带
+  ``workspace_id``，不依赖连接角色替它守租户边界；
+- 调度器用 ``WorkerSession`` 扫描到期源并入队任务。
+
+采集结果不新建新闻表，直接 upsert 到 ``external_events``。这样热点排序、
+事件搜索、``(workspace_id, source_type, external_id)`` 幂等键都只有一份实现。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import func, literal_column, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.api.pagination import decode_cursor, encode_cursor
+from xing.core.config import settings
+from xing.core.errors import ApiError
+from xing.models.asset import ContentChunk
+from xing.models.content import Content
+from xing.models.event import ExternalEvent
+from xing.models.rss import RssFetchRun, RssSource
+from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
+from xing.models.task import Task, TaskStatus
+from xing.rss.parser import FeedItem
+from xing.services import asset_service
+from xing.schemas.rss import (
+    RssCollectDueOut,
+    RssItemOut,
+    RssRunOut,
+    RssRunStatus,
+    RssSourceCreate,
+    RssSourceOut,
+    RssSourceUpdate,
+    RssStatsOut,
+    RssTriggerType,
+)
+from xing.schemas.task import TaskCreate, TaskOut
+from xing.search.sources import classify
+from xing.services import task_service
+
+COLLECT_TASK_TYPE = "collect_rss"
+_ACTIVE_TASK_STATUSES = (
+    TaskStatus.PENDING,
+    TaskStatus.READY,
+    TaskStatus.RUNNING,
+    TaskStatus.RETRYING,
+)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+async def get_source(
+    session: AsyncSession, *, workspace_id: UUID, source_id: UUID
+) -> RssSource:
+    source = (
+        await session.execute(
+            select(RssSource).where(
+                RssSource.id == source_id, RssSource.workspace_id == workspace_id
+            )
+        )
+    ).scalar_one_or_none()
+    if source is None:
+        raise ApiError(404, "RSS_SOURCE_NOT_FOUND", "RSS 源不存在")
+    return source
+
+
+async def list_sources(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    status: str | None = None,
+    query: str | None = None,
+    limit: int = 100,
+) -> list[RssSourceOut]:
+    stmt = select(RssSource).where(RssSource.workspace_id == workspace_id)
+    if status:
+        stmt = stmt.where(RssSource.status == status)
+    if query:
+        pattern = f"%{query}%"
+        stmt = stmt.where(
+            RssSource.name.ilike(pattern)
+            | RssSource.url.ilike(pattern)
+            | func.coalesce(RssSource.category, "").ilike(pattern)
+        )
+    stmt = stmt.order_by(RssSource.created_at.desc()).limit(limit)
+    sources = (await session.execute(stmt)).scalars().all()
+    return [RssSourceOut.model_validate(source, from_attributes=True) for source in sources]
+
+
+async def create_source(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    payload: RssSourceCreate,
+) -> RssSourceOut:
+    now = _now()
+    source = RssSource(
+        workspace_id=workspace_id,
+        name=payload.name.strip(),
+        url=payload.url,
+        site_url=payload.site_url,
+        category=payload.category.strip() if payload.category else None,
+        status=payload.status,
+        fetch_interval_minutes=payload.fetch_interval_minutes,
+        include_keywords=payload.include_keywords,
+        exclude_keywords=payload.exclude_keywords,
+        next_run_at=now
+        if payload.status == "ACTIVE"
+        else now + timedelta(minutes=payload.fetch_interval_minutes),
+        created_by=user_id,
+    )
+    session.add(source)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
+    await session.refresh(source)
+    return RssSourceOut.model_validate(source, from_attributes=True)
+
+
+async def update_source(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    payload: RssSourceUpdate,
+) -> RssSourceOut:
+    source = (
+        await session.execute(
+            select(RssSource)
+            .where(RssSource.id == source_id, RssSource.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if source is None:
+        raise ApiError(404, "RSS_SOURCE_NOT_FOUND", "RSS 源不存在")
+
+    fields = payload.model_fields_set
+    now = _now()
+    url_changed = "url" in fields and payload.url is not None and payload.url != source.url
+    interval_changed = (
+        "fetch_interval_minutes" in fields
+        and payload.fetch_interval_minutes is not None
+        and payload.fetch_interval_minutes != source.fetch_interval_minutes
+    )
+
+    if "name" in fields and payload.name is not None:
+        source.name = payload.name.strip()
+    if "url" in fields and payload.url is not None:
+        source.url = payload.url
+    if "site_url" in fields:
+        source.site_url = payload.site_url
+    if "category" in fields:
+        source.category = payload.category.strip() if payload.category else None
+    if "include_keywords" in fields and payload.include_keywords is not None:
+        source.include_keywords = payload.include_keywords
+    if "exclude_keywords" in fields and payload.exclude_keywords is not None:
+        source.exclude_keywords = payload.exclude_keywords
+    if interval_changed and payload.fetch_interval_minutes is not None:
+        source.fetch_interval_minutes = payload.fetch_interval_minutes
+
+    if url_changed:
+        # 换地址后旧的 ETag / Last-Modified 不再代表新源，必须清掉；
+        # 失败计数也归零，否则新地址会被旧地址的失败历史直接推进暂停。
+        source.feed_title = None
+        source.etag = None
+        source.last_modified = None
+        source.consecutive_failures = 0
+        source.auto_paused = False
+        source.last_error = None
+        if source.status == "ACTIVE":
+            source.next_run_at = now
+
+    if "status" in fields and payload.status is not None:
+        source.status = payload.status
+        if payload.status == "ACTIVE":
+            source.auto_paused = False
+            source.consecutive_failures = 0
+            source.last_error = None
+            source.next_run_at = now
+        else:
+            source.auto_paused = False
+            source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
+
+    if (interval_changed or url_changed) and source.status == "ACTIVE":
+        source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
+
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
+    await session.refresh(source)
+    return RssSourceOut.model_validate(source, from_attributes=True)
+
+
+async def delete_source(
+    session: AsyncSession, *, workspace_id: UUID, source_id: UUID
+) -> None:
+    source = await get_source(session, workspace_id=workspace_id, source_id=source_id)
+    await session.delete(source)
+    await session.commit()
+
+
+async def enqueue_source(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    trigger: str = "MANUAL",
+) -> TaskOut:
+    source = await get_source(session, workspace_id=workspace_id, source_id=source_id)
+    now = _now()
+    if (
+        trigger == "MANUAL"
+        and source.last_run_at is not None
+        and now - source.last_run_at < timedelta(seconds=settings.rss_manual_cooldown_seconds)
+    ):
+        raise ApiError(409, "RSS_SOURCE_COOLDOWN", "刚抓取过，请稍后再试")
+    payload = TaskCreate(
+        task_type=COLLECT_TASK_TYPE,
+        priority=5,
+        input={
+            "source_id": str(source.id),
+            "trigger": trigger,
+            "force": True,
+        },
+        # 同一分钟内重复点击只产生一条手动任务；定时任务另有自己的键。
+        dedup_key=f"rss:manual:{source.id}:{int(now.timestamp() // 60)}",
+    )
+    return await task_service.create_task(session, workspace_id=workspace_id, payload=payload)
+
+
+async def list_runs(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> tuple[list[RssRunOut], str | None]:
+    stmt = (
+        select(RssFetchRun, RssSource.name)
+        .join(RssSource, RssSource.id == RssFetchRun.source_id)
+        .where(RssFetchRun.workspace_id == workspace_id)
+    )
+    if source_id is not None:
+        stmt = stmt.where(RssFetchRun.source_id == source_id)
+    if status:
+        stmt = stmt.where(RssFetchRun.status == status)
+    if cursor:
+        cursor_ts, cursor_id = decode_cursor(cursor)
+        stmt = stmt.where(
+            tuple_(RssFetchRun.started_at, RssFetchRun.id) < (cursor_ts, cursor_id)
+        )
+    stmt = stmt.order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc()).limit(
+        limit + 1
+    )
+    rows = (await session.execute(stmt)).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = (
+        encode_cursor(rows[-1][0].started_at, rows[-1][0].id) if has_more and rows else None
+    )
+    return (
+        [
+            RssRunOut(
+                id=run.id,
+                source_id=run.source_id,
+                source_name=source_name,
+                task_id=run.task_id,
+                trigger_type=cast(RssTriggerType, run.trigger_type),
+                status=cast(RssRunStatus, run.status),
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+                duration_ms=run.duration_ms,
+                http_status=run.http_status,
+                item_count=run.item_count,
+                inserted_count=run.inserted_count,
+                updated_count=run.updated_count,
+                skipped_count=run.skipped_count,
+                error_code=run.error_code,
+                error_message=run.error_message,
+                detail=run.detail,
+            )
+            for run, source_name in rows
+        ],
+        next_cursor,
+    )
+
+
+async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
+    now = _now()
+    since = now - timedelta(hours=24)
+
+    status_rows = (
+        await session.execute(
+            select(RssSource.status, func.count())
+            .where(RssSource.workspace_id == workspace_id)
+            .group_by(RssSource.status)
+        )
+    ).all()
+    by_status = {status: int(count) for status, count in status_rows}
+    total = sum(by_status.values())
+    active = by_status.get("ACTIVE", 0)
+    paused = by_status.get("PAUSED", 0)
+
+    due = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(RssSource)
+            .where(
+                RssSource.workspace_id == workspace_id,
+                RssSource.status == "ACTIVE",
+                RssSource.next_run_at <= now,
+            )
+        )
+        or 0
+    )
+    failing = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(RssSource)
+            .where(
+                RssSource.workspace_id == workspace_id,
+                RssSource.consecutive_failures > 0,
+            )
+        )
+        or 0
+    )
+
+    task_rows = (
+        await session.execute(
+            select(Task.status, func.count())
+            .where(
+                Task.workspace_id == workspace_id,
+                Task.task_type == COLLECT_TASK_TYPE,
+                Task.status.in_(_ACTIVE_TASK_STATUSES),
+            )
+            .group_by(Task.status)
+        )
+    ).all()
+    by_task_status = {status: int(count) for status, count in task_rows}
+    tasks_queued = by_task_status.get(TaskStatus.PENDING, 0) + by_task_status.get(
+        TaskStatus.READY, 0
+    )
+    tasks_running = by_task_status.get(TaskStatus.RUNNING, 0) + by_task_status.get(
+        TaskStatus.RETRYING, 0
+    )
+
+    run_row = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count().filter(RssFetchRun.status == "SUCCEEDED"),
+                func.count().filter(RssFetchRun.status == "FAILED"),
+                func.coalesce(func.sum(RssFetchRun.item_count), 0),
+                func.coalesce(func.sum(RssFetchRun.inserted_count), 0),
+            ).where(
+                RssFetchRun.workspace_id == workspace_id,
+                RssFetchRun.started_at >= since,
+            )
+        )
+    ).one()
+
+    last_row = (
+        await session.execute(
+            select(
+                func.max(RssSource.last_run_at),
+                func.max(RssSource.last_success_at),
+            ).where(RssSource.workspace_id == workspace_id)
+        )
+    ).one()
+
+    # 取最近一次运行，而不是最近一次失败：最新一次成功后，面板不该继续
+    # 展示一条早已恢复的旧错误。
+    last_error = await session.scalar(
+        select(RssFetchRun.error_message)
+        .where(RssFetchRun.workspace_id == workspace_id)
+        .order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc())
+        .limit(1)
+    )
+
+    return RssStatsOut(
+        sources_total=total,
+        sources_active=active,
+        sources_paused=paused,
+        sources_due=due,
+        sources_failing=failing,
+        tasks_queued=tasks_queued,
+        tasks_running=tasks_running,
+        runs_24h=int(run_row[0] or 0),
+        runs_succeeded_24h=int(run_row[1] or 0),
+        runs_failed_24h=int(run_row[2] or 0),
+        items_24h=int(run_row[3] or 0),
+        inserted_24h=int(run_row[4] or 0),
+        last_run_at=last_row[0],
+        last_success_at=last_row[1],
+        last_error=last_error,
+    )
+
+
+# ---------------------------------------------------------------- worker 侧
+
+
+async def start_run(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    task_id: UUID,
+    trigger_type: str,
+) -> UUID:
+    run = RssFetchRun(
+        workspace_id=workspace_id,
+        source_id=source_id,
+        task_id=task_id,
+        trigger_type=trigger_type,
+        status="RUNNING",
+    )
+    session.add(run)
+    await session.commit()
+    await session.refresh(run)
+    return run.id
+
+
+async def finish_run_success(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    run_id: UUID,
+    started_at: datetime,
+    http_status: int,
+    item_count: int,
+    inserted_count: int,
+    updated_count: int,
+    skipped_count: int,
+    feed_title: str | None,
+    site_url: str | None,
+    latest_item_at: datetime | None,
+    etag: str | None,
+    last_modified: str | None,
+    detail: dict[str, Any] | None,
+) -> None:
+    now = _now()
+    run = await session.get(RssFetchRun, run_id)
+    source = await session.get(RssSource, source_id)
+    if run is None or source is None:
+        # 源可能在采集途中被删除；事件已经写进本事务，仍然要提交，
+        # 否则用户刚看到的新材料会被一起回滚。
+        await session.commit()
+        return
+    run.status = "SUCCEEDED"
+    run.finished_at = now
+    run.duration_ms = int((now - started_at).total_seconds() * 1000)
+    run.http_status = http_status
+    run.item_count = item_count
+    run.inserted_count = inserted_count
+    run.updated_count = updated_count
+    run.skipped_count = skipped_count
+    run.error_code = None
+    run.error_message = None
+    run.detail = detail
+
+    source.last_run_at = now
+    source.last_success_at = now
+    source.last_http_status = http_status
+    source.last_error = None
+    source.consecutive_failures = 0
+    if feed_title:
+        source.feed_title = feed_title
+    if site_url and not source.site_url:
+        source.site_url = site_url
+    if latest_item_at and (source.last_item_at is None or latest_item_at > source.last_item_at):
+        source.last_item_at = latest_item_at
+    # 200 响应没带 ETag 时要把旧值清掉；保留旧值会让下一轮条件 GET
+    # 拿一个服务端已经不认的指纹，304 判断失去意义。
+    source.etag = etag
+    source.last_modified = last_modified
+    if source.auto_paused:
+        # 自动暂停后手工补跑成功：源已恢复，可以回到定时调度。
+        source.status = "ACTIVE"
+        source.auto_paused = False
+        source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
+    await session.commit()
+
+
+async def finish_run_failure(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    run_id: UUID,
+    started_at: datetime,
+    error_code: str,
+    error_message: str,
+    http_status: int | None,
+    auto_pause_after: int,
+) -> None:
+    now = _now()
+    run = await session.get(RssFetchRun, run_id)
+    source = await session.get(RssSource, source_id)
+    if run is None or source is None:
+        return
+    run.status = "FAILED"
+    run.finished_at = now
+    run.duration_ms = int((now - started_at).total_seconds() * 1000)
+    run.http_status = http_status
+    run.error_code = error_code
+    run.error_message = error_message[:2000]
+
+    source.last_run_at = now
+    source.last_http_status = http_status
+    source.last_error = error_message[:1000]
+    source.consecutive_failures += 1
+    if auto_pause_after > 0 and source.consecutive_failures >= auto_pause_after:
+        source.status = "PAUSED"
+        source.auto_paused = True
+    await session.commit()
+
+
+async def mark_run_skipped(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    run_id: UUID,
+    reason: str,
+) -> None:
+    now = _now()
+    run = await session.get(RssFetchRun, run_id)
+    if run is None:
+        return
+    run.status = "SKIPPED"
+    run.finished_at = now
+    run.detail = {"reason": reason}
+    await session.commit()
+
+
+async def fail_stale_runs(
+    session: AsyncSession, *, older_than_minutes: int = 30
+) -> int:
+    """把超过时限仍在 RUNNING 的运行记录标成失败。
+
+    worker 在执行中被杀时，run 行没有机会收尾；任务本身会被租约回收，
+    但监控面板不该永远显示一条「正在采集」。这里只修观测记录，不增加源失败
+    计数 —— 进程中断不是对方站点的错。
+    """
+    cutoff = _now() - timedelta(minutes=older_than_minutes)
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(RssFetchRun)
+            .where(RssFetchRun.status == "RUNNING", RssFetchRun.started_at < cutoff)
+            .values(
+                status="FAILED",
+                finished_at=_now(),
+                error_code="STALE_RUN",
+                error_message="采集进程中断，运行超时",
+            )
+        ),
+    )
+    await session.commit()
+    return int(result.rowcount or 0)
+
+
+async def bulk_upsert_events(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source: RssSource,
+    feed_title: str | None,
+    items: list[FeedItem],
+) -> tuple[int, int]:
+    """把 feed 条目写入 external_events，返回 (新建数, 更新数)。
+
+    同一批里按 ``external_id`` 去重后再写：Postgres 的
+    ``ON CONFLICT DO UPDATE`` 不允许一条语句内两次命中同一行。
+    """
+    seen: set[str] = set()
+    values: list[dict[str, Any]] = []
+    for item in items:
+        if item.external_id in seen:
+            continue
+        seen.add(item.external_id)
+        source_kind, _ = classify(item.url or source.site_url or source.url)
+        raw_payload: dict[str, Any] = {
+            "rss_source_id": str(source.id),
+            "feed_title": feed_title or source.name,
+        }
+        if item.author:
+            raw_payload["author"] = item.author
+        if item.categories:
+            raw_payload["categories"] = list(item.categories)
+        values.append(
+            {
+                "workspace_id": workspace_id,
+                "source_type": "RSS",
+                "source_kind": source_kind,
+                "external_id": item.external_id,
+                "title": item.title,
+                "summary": item.summary,
+                "url": item.url,
+                "source_published_at": item.published_at,
+                "raw_payload": raw_payload,
+                "rss_source_id": source.id,
+            }
+        )
+    if not values:
+        return 0, 0
+
+    base = pg_insert(ExternalEvent).values(values)
+    stmt: Any = base.on_conflict_do_update(
+        index_elements=[
+            ExternalEvent.workspace_id,
+            ExternalEvent.source_type,
+            ExternalEvent.external_id,
+        ],
+        set_={
+            "title": base.excluded.title,
+            "summary": func.coalesce(base.excluded.summary, ExternalEvent.summary),
+            "url": func.coalesce(base.excluded.url, ExternalEvent.url),
+            "source_published_at": func.coalesce(
+                base.excluded.source_published_at, ExternalEvent.source_published_at
+            ),
+            "raw_payload": func.coalesce(base.excluded.raw_payload, ExternalEvent.raw_payload),
+            "rss_source_id": func.coalesce(
+                ExternalEvent.rss_source_id, base.excluded.rss_source_id
+            ),
+        },
+    ).returning(literal_column("xmax = 0").label("inserted"))
+    rows = (await session.execute(stmt)).all()
+    inserted = sum(1 for row in rows if bool(row.inserted))
+    return inserted, len(rows) - inserted
+
+
+async def enqueue_due(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID | None = None,
+    limit: int = 20,
+    trigger_type: str = "SCHEDULE",
+) -> RssCollectDueOut:
+    """把到期的 ACTIVE 源转成 collect_rss 任务。
+
+    ``FOR UPDATE SKIP LOCKED`` 让多个 worker 进程同时扫也不会重复入队；
+    ``dedup_key`` 再兜一层（同一源同一计划时刻只有一条任务）。
+    先推进 ``next_run_at`` 再插入任务：即便插入后进程崩溃，也不会在同一时刻
+    反复重试同一次调度。
+    """
+    now = _now()
+    due_stmt = select(RssSource).where(
+        RssSource.status == "ACTIVE", RssSource.next_run_at <= now
+    )
+    if workspace_id is not None:
+        due_stmt = due_stmt.where(RssSource.workspace_id == workspace_id)
+    sources = (
+        await session.execute(
+            due_stmt.order_by(RssSource.next_run_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    ).scalars().all()
+    if not sources:
+        await session.commit()
+        return RssCollectDueOut(enqueued=0, due=0)
+
+    enqueued = 0
+    for source in sources:
+        scheduled_for = source.next_run_at
+        source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
+        inserted = await session.scalar(
+            pg_insert(Task)
+            .values(
+                workspace_id=source.workspace_id,
+                task_type=COLLECT_TASK_TYPE,
+                priority=0,
+                input={
+                    "source_id": str(source.id),
+                    "trigger": trigger_type,
+                    "scheduled_for": scheduled_for.isoformat(),
+                    "force": False,
+                },
+                dedup_key=f"rss:schedule:{source.id}:{int(scheduled_for.timestamp())}",
+            )
+            .on_conflict_do_nothing(
+                index_elements=["workspace_id", "dedup_key"],
+                index_where=text("dedup_key IS NOT NULL"),
+            )
+            .returning(Task.id)
+        )
+        if inserted is not None:
+            enqueued += 1
+    await session.commit()
+    return RssCollectDueOut(enqueued=enqueued, due=len(sources))
+
+
+
+
+
+
+
+async def list_items(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID | None = None,
+    query: str | None = None,
+    only_unimported: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """列出已采集的 RSS 内容，按发现时间倒序。
+
+    ``only_unimported`` 是列表页「只看没导入的」那个开关。它过滤在 SQL 里做
+    而不是前端做：一个源攒到几百条时，前端过滤等于让用户先下载全部再看。
+    """
+    conditions = [
+        ExternalEvent.workspace_id == workspace_id,
+        ExternalEvent.rss_source_id.is_not(None),
+    ]
+    if source_id is not None:
+        conditions.append(ExternalEvent.rss_source_id == source_id)
+    if only_unimported:
+        conditions.append(ExternalEvent.imported_content_id.is_(None))
+    if query and query.strip():
+        pattern = f"%{query.strip()}%"
+        conditions.append(
+            ExternalEvent.title.ilike(pattern) | ExternalEvent.summary.ilike(pattern)
+        )
+
+    total = int(
+        await session.scalar(
+            select(func.count()).select_from(ExternalEvent).where(*conditions)
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            select(ExternalEvent, RssSource.name)
+            .outerjoin(RssSource, RssSource.id == ExternalEvent.rss_source_id)
+            .where(*conditions)
+            .order_by(ExternalEvent.discovered_at.desc(), ExternalEvent.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+
+    return (
+        [
+            {
+                "id": event.id,
+                "source_id": event.rss_source_id,
+                "source_name": source_name,
+                "title": event.title,
+                "summary": event.summary,
+                "url": event.url,
+                "published_at": event.source_published_at,
+                "discovered_at": event.discovered_at,
+                "imported_content_id": event.imported_content_id,
+            }
+            for event, source_name in rows
+        ],
+        total,
+    )
+
+
+async def import_item(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    event_id: UUID,
+) -> Any:
+    """把一条 RSS 内容导入成资产。
+
+    优先抓原文全文 —— RSS 的 ``summary`` 常常只有一句导语，拿它建资产等于
+    建了一篇空稿。抓不到（源站反爬、超时、返回 4xx）时退回摘要，并在返回里
+    标明用的是哪一种，否则用户会以为「这篇原文就这么短」。
+
+    幂等：``imported_content_id`` 已有值直接返回那篇资产，不重复建。
+    """
+    from xing.services import ingest_service
+
+    event = await session.scalar(
+        select(ExternalEvent).where(
+            ExternalEvent.id == event_id,
+            ExternalEvent.workspace_id == workspace_id,
+            ExternalEvent.rss_source_id.is_not(None),
+        )
+    )
+    if event is None:
+        raise ApiError(404, "RSS_ITEM_NOT_FOUND", "这条内容不存在或不属于 RSS 采集")
+
+    if event.imported_content_id is not None:
+        existing = await session.get(Content, event.imported_content_id)
+        if existing is not None and existing.deleted_at is None:
+            asset = await asset_service.get_asset(
+                session, workspace_id=workspace_id, content_id=existing.id
+            )
+            chunks = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(ContentChunk)
+                    .where(ContentChunk.content_id == existing.id)
+                )
+                or 0
+            )
+            return AssetImportOut(asset=asset, chunks=chunks)
+        # 资产已被删除：清掉指针，允许重新导入。
+        event.imported_content_id = None
+
+    source_name = await session.scalar(
+        select(RssSource.name).where(RssSource.id == event.rss_source_id)
+    )
+
+    if event.url:
+        try:
+            result = await ingest_service.import_url(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                payload=AssetUrlImport(
+                    title=event.title[:300],
+                    url=event.url,
+                ),
+            )
+        except ApiError:
+            result = await _import_from_summary(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                title=event.title,
+                summary=event.summary,
+                url=event.url,
+                source_name=source_name,
+            )
+    else:
+        result = await _import_from_summary(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            title=event.title,
+            summary=event.summary,
+            url=None,
+            source_name=source_name,
+        )
+
+    event.imported_content_id = result.asset.id
+    await session.commit()
+    return result
+
+
+async def _import_from_summary(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    title: str,
+    summary: str | None,
+    url: str | None,
+    source_name: str | None,
+) -> Any:
+    """原文抓不到时的退路：用标题 + 摘要建一篇短资产。
+
+    正文里写清「这是摘要，全文在原文链接」，并保留来源 —— 一篇标注了
+    「只有摘要」的资产仍然可用作选题线索，而一篇假装完整的空稿会污染检索。
+    """
+    from xing.services import ingest_service
+
+    body_parts = [f"来源：{source_name or 'RSS'}", f"原文：{url or '（无链接）'}"]
+    if summary and summary.strip():
+        body_parts.append("摘要：\n" + summary.strip())
+    else:
+        body_parts.append("摘要：源站没有提供摘要，也未取到原文正文。")
+    body_parts.append("\n（本篇由 RSS 采集导入，仅含摘要。写稿引用前请打开原文核对。）")
+
+    return await ingest_service.import_text(
+        session,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        payload=AssetImport(
+            title=title[:300],
+            text="\n\n".join(body_parts),
+            asset_type="ARTICLE",
+            asset_kind="SOURCE",
+            # contents.source_type 是受 CHECK 约束的六个值，没有 RSS。
+            # 不为此加迁移：它描述的是「怎么进来的」，渠道细节在 source_ref
+            # 和正文首行的「来源：」里，扩展枚举的收益不足以牵动两处 schema。
+            source_type="IMPORT",
+            source_ref=url,
+        ),
+    )

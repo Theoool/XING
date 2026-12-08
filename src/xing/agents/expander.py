@@ -1135,6 +1135,8 @@ async def _enqueue_opinion_check(task: TaskContext) -> UUID | None:
         created = await create_task(
             session,
             workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
             payload=TaskCreate(
                 task_type="check_opinion",
                 input={"seed_task_id": str(task.id)},

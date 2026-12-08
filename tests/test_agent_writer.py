@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.agents import reviewer, schemas, writer
+from xing.content.evidence import EvidenceLine
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
@@ -119,7 +120,7 @@ async def test_write_content_leaves_a_complete_audit_trail(workspace):
         },
     )
 
-    outcome = await runner.claim_and_run(worker_id="w1")
+    outcome = await runner.claim_and_run(worker_id="w1", workspace_id=ws)
     assert outcome is not None
     assert outcome.status == "SUCCEEDED", outcome
 
@@ -174,7 +175,7 @@ async def test_budget_exhausted_leaves_no_partial_content(workspace):
         {"brief": "预算不够时不应该留下任何内容", "max_cost": "0.0001"},
     )
 
-    outcome = await runner.claim_and_run(worker_id="w1")
+    outcome = await runner.claim_and_run(worker_id="w1", workspace_id=ws)
     assert outcome is not None
     # 确定性失败：直接终态，不进 RETRYING
     assert outcome.status == "FAILED", outcome
@@ -202,7 +203,7 @@ async def test_rerun_of_same_task_reuses_the_draft(workspace):
         ws, {"title": "重跑不应重复产出", "brief": "同一个任务执行两次只应留下一篇内容。"}
     )
 
-    assert (await runner.claim_and_run(worker_id="w1")).status == "SUCCEEDED"  # type: ignore[union-attr]
+    assert (await runner.claim_and_run(worker_id="w1", workspace_id=ws)).status == "SUCCEEDED"  # type: ignore[union-attr]
 
     # 模拟租约丢失后由新 worker 接管：handler 会被再跑一次
     fn = handlers.get_handler("write_content")
@@ -306,3 +307,55 @@ def test_reviewer_length_gate_catches_short_body():
         ).verdict
         == "FAIL"
     )
+
+
+# ---------------------------------------------------------------- 语义保真
+
+
+def test_research_summary_is_labelled_background_not_evidence():
+    """上游调研摘要是模型写的，不能进 prompt 的「事实」位。
+
+    这条断言保护的是一个具体事故：``research_topic`` 不做检索，让模型凭 brief
+    写 3-6 句「事实摘要」，写入 ``external_events`` 后再被写作阶段当成可引用事实。
+    整条链上没有任何一环能追溯它，所以标签必须自己说清楚。
+    """
+    prompt = writer._build_prompt(
+        title="远程办公的信任折扣",
+        content_type="ARTICLE",
+        brief="写一篇关于远程办公信任成本的文章。",
+        research={"summary": "某研究显示远程团队效率下降 18%。", "keywords": ["远程", "信任"]},
+        evidence=[],
+    )
+    assert "模型生成，仅用于理解背景" in prompt
+    assert "不得作为 [n] 引用" in prompt
+    assert "可引用的事实" not in prompt
+    assert "不得据此写具体数字" in prompt
+
+
+def test_grounding_marks_drafts_without_evidence_as_degraded():
+    """没有证据、或证据不少却零锚点，都要被判为 degraded。"""
+    body = "这是一段没有任何引用的正文。" * 20
+    chars = writer._body_chars(body)
+
+    empty = writer._grounding(body=body, evidence=[], chars=chars)
+    assert empty["evidence_count"] == 0
+    assert empty["bandwidth"] == 0.0
+    assert empty["degraded"] is True
+
+    line = EvidenceLine(
+        index=1,
+        event_id=uuid4(),
+        role="PRIMARY",
+        title="来源",
+        body="原文" * 60,
+        source="https://example.com",
+    )
+    ignored = writer._grounding(body=body, evidence=[line], chars=chars)
+    assert ignored["evidence_count"] == 1
+    assert ignored["bandwidth"] > 0
+    assert ignored["anchors"] == 0
+    assert ignored["degraded"] is True
+
+    cited = writer._grounding(body=body + "这一判断有依据[1]。", evidence=[line], chars=chars + 10)
+    assert cited["anchors"] == 1
+    assert cited["degraded"] is False

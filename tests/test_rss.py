@@ -1,0 +1,370 @@
+"""RSS 源管理、定时入队、采集落库与监控统计。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from xing.core.config import settings
+from xing.core.dev_identity import ensure_dev_identity
+from xing.core.errors import NonRetryableError
+from xing.models.event import ExternalEvent
+from xing.models.rss import RssFetchRun, RssSource
+from xing.models.task import Task
+from xing.rss import handler as rss_handler
+from xing.rss.fetcher import FeedFetchError, FetchedFeed
+from xing.rss.parser import FeedParseError, parse_feed
+from xing.services import rss_service
+from xing.worker.context import TaskContext
+from xing.worker.db import WorkerSession
+from xing.worker.handlers import get_handler
+
+RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>示例科技新闻</title>
+    <link>https://example.com</link>
+    <description>每日科技资讯</description>
+    <item>
+      <title>AI 工具迎来更新</title>
+      <link>https://example.com/a?utm_source=rss#top</link>
+      <guid>post-1</guid>
+      <pubDate>Fri, 04 Dec 2026 08:00:00 GMT</pubDate>
+      <description><![CDATA[<p>这是 <b>AI</b> 工具的摘要。</p>
+      <script>bad()</script>]]></description>
+      <category>AI</category>
+    </item>
+    <item>
+      <title>体育新闻</title>
+      <link>https://example.com/sports</link>
+      <guid>post-2</guid>
+      <description>一场比赛。</description>
+    </item>
+    <item>
+      <title>同一篇 AI 工具更新</title>
+      <link>https://example.com/a?utm_source=other</link>
+      <guid>post-1-duplicate</guid>
+      <description>重复链接。</description>
+    </item>
+  </channel>
+</rss>
+"""
+
+
+def _admin_engine():
+    return create_async_engine(settings.migration_database_url, poolclass=NullPool)
+
+
+async def _cleanup_source(source_id: UUID, external_ids: list[str] | None = None) -> None:
+    admin = _admin_engine()
+    async with admin.begin() as conn:
+        if external_ids:
+            await conn.execute(
+                text("delete from external_events where external_id = any(:ids)"),
+                {"ids": external_ids},
+            )
+        await conn.execute(
+            text("delete from tasks where input->>'source_id' = :sid"),
+            {"sid": str(source_id)},
+        )
+        await conn.execute(
+            text("delete from rss_sources where id = :id"), {"id": source_id}
+        )
+    await admin.dispose()
+
+
+async def _create_source(client, base: str, **overrides) -> dict:
+    payload = {
+        "name": "示例 RSS",
+        "url": f"https://example.com/{uuid4().hex}.xml",
+        "site_url": "https://example.com",
+        "category": "科技",
+        "fetch_interval_minutes": 60,
+        **overrides,
+    }
+    response = await client.post(f"{base}/rss/sources", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _queued_task(client, base: str, source_id: str) -> Task:
+    created = await client.post(f"{base}/rss/sources/{source_id}/collect")
+    assert created.status_code == 202, created.text
+    task_id = created.json()["id"]
+    async with WorkerSession() as session:
+        task = await session.get(Task, UUID(task_id))
+    assert task is not None
+    return task
+
+
+async def test_rss_source_crud_and_duplicate(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    source = await _create_source(client, base)
+    source_id = source["id"]
+    assert source["status"] == "ACTIVE"
+    assert source["fetch_interval_minutes"] == 60
+    assert source["next_run_at"]
+
+    listed = await client.get(f"{base}/rss/sources")
+    assert listed.status_code == 200, listed.text
+    assert any(item["id"] == source_id for item in listed.json())
+
+    paused = await client.patch(
+        f"{base}/rss/sources/{source_id}", json={"status": "PAUSED"}
+    )
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "PAUSED"
+
+    duplicate = await client.post(
+        f"{base}/rss/sources",
+        json={"name": "重复", "url": source["url"]},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    deleted = await client.delete(f"{base}/rss/sources/{source_id}")
+    assert deleted.status_code == 204, deleted.text
+    missing = await client.get(f"{base}/rss/sources/{source_id}")
+    assert missing.status_code == 404, missing.text
+
+
+async def test_scheduler_enqueues_due_source_once(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    workspace_id = identity.workspace_id
+    base = f"/api/v1/workspaces/{workspace_id}"
+    source = await _create_source(client, base, name="定时源")
+    source_id = UUID(source["id"])
+
+    # 外部 cron 路径：应用角色在 RLS 下也能把到期源排入任务队列。
+    via_api = await client.post(f"{base}/rss/collect-due")
+    assert via_api.status_code == 200, via_api.text
+    assert via_api.json()["enqueued"] >= 1
+
+    async with WorkerSession() as session:
+        second = await rss_service.enqueue_due(
+            session, workspace_id=workspace_id, limit=50
+        )
+        assert second.enqueued == 0
+
+        tasks = (
+            await session.execute(
+                text(
+                    "select id, status, task_type, input from tasks "
+                    "where input->>'source_id' = :sid"
+                ),
+                {"sid": str(source_id)},
+            )
+        ).all()
+    assert len(tasks) == 1
+    assert tasks[0].task_type == "collect_rss"
+
+    listed = await client.get(f"{base}/tasks", params={"task_type": "collect_rss"})
+    assert listed.status_code == 200, listed.text
+    assert any(item["id"] == str(tasks[0].id) for item in listed.json())
+
+    await _cleanup_source(source_id)
+
+
+async def test_collect_rss_ingests_filtered_items(client, monkeypatch):
+    # 开发库里可能残留上一次运行的同链接事件；先清掉，保证断言的是本次插入。
+    await _cleanup_source(UUID(int=0), ["https://example.com/a", "https://example.com/sports"])
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    source = await _create_source(
+        client,
+        base,
+        name="采集源",
+        include_keywords=["AI"],
+        exclude_keywords=["体育"],
+    )
+    source_id = source["id"]
+
+    async def fake_fetch(url, *, etag=None, last_modified=None, timeout=None):
+        return FetchedFeed(
+            content=RSS_XML.encode("utf-8"),
+            final_url=url,
+            status_code=200,
+            etag='"v1"',
+            last_modified=None,
+        )
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
+    task = await _queued_task(client, base, source_id)
+    fn = get_handler("collect_rss")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+
+    assert result["item_count"] == 3
+    assert result["inserted_count"] == 1
+    assert result["skipped_count"] == 2
+
+    async with WorkerSession() as session:
+        events = (
+            await session.execute(
+                ExternalEvent.__table__.select().where(
+                    ExternalEvent.rss_source_id == UUID(source_id)
+                )
+            )
+        ).all()
+        run = (
+            await session.execute(
+                select(RssFetchRun).where(RssFetchRun.source_id == UUID(source_id))
+            )
+        ).scalars().first()
+        source_row = await session.get(RssSource, UUID(source_id))
+
+    assert len(events) == 1
+    event = events[0]
+    assert event.title == "AI 工具迎来更新"
+    assert event.summary == "这是 AI 工具的摘要。"
+    assert "script" not in event.summary
+    assert event.url == "https://example.com/a"
+    assert event.source_type == "RSS"
+    assert event.source_published_at is not None
+    assert run is not None
+    assert run.status == "SUCCEEDED"
+    assert run.inserted_count == 1
+    assert run.skipped_count == 2
+    assert source_row is not None
+    assert source_row.last_success_at is not None
+    assert source_row.consecutive_failures == 0
+    assert source_row.etag == '"v1"'
+
+    external_ids = [event.external_id]
+    await _cleanup_source(UUID(source_id), external_ids)
+
+
+async def test_collect_failure_auto_pauses_source(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    source = await _create_source(client, base, name="坏源")
+    source_id = UUID(source["id"])
+
+    async def failing_fetch(url, *, etag=None, last_modified=None, timeout=None):
+        raise FeedFetchError("目标站点返回 404", status_code=404)
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", failing_fetch)
+    monkeypatch.setattr(settings, "rss_auto_pause_after_failures", 1)
+
+    task = await _queued_task(client, base, str(source_id))
+    fn = get_handler("collect_rss")
+    assert fn is not None
+    with pytest.raises(NonRetryableError):
+        await fn(TaskContext.from_task(task))
+
+    async with WorkerSession() as session:
+        source_row = await session.get(RssSource, source_id)
+        run = (
+            await session.execute(
+                select(RssFetchRun).where(RssFetchRun.source_id == source_id)
+            )
+        ).scalars().first()
+    assert source_row is not None
+    assert source_row.status == "PAUSED"
+    assert source_row.auto_paused is True
+    assert source_row.consecutive_failures == 1
+    assert run is not None
+    assert run.status == "FAILED"
+    assert run.error_code == "RSS_HTTP_404"
+
+    await _cleanup_source(source_id)
+
+
+async def test_rss_stats_reports_source_and_run_counts(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    source = await _create_source(client, base, name="统计源")
+    source_id = source["id"]
+
+    async def fake_fetch(url, *, etag=None, last_modified=None, timeout=None):
+        return FetchedFeed(
+            content=RSS_XML.encode("utf-8"),
+            final_url=url,
+            status_code=200,
+            etag=None,
+            last_modified=None,
+        )
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
+    task = await _queued_task(client, base, source_id)
+    fn = get_handler("collect_rss")
+    assert fn is not None
+    await fn(TaskContext.from_task(task))
+
+    stats = await client.get(f"{base}/rss/stats")
+    assert stats.status_code == 200, stats.text
+    body = stats.json()
+    assert body["sources_total"] >= 1
+    assert body["sources_active"] >= 1
+    assert body["runs_24h"] >= 1
+    assert body["runs_succeeded_24h"] >= 1
+    assert body["items_24h"] >= 3
+    assert body["inserted_24h"] >= 1
+
+    runs = await client.get(f"{base}/rss/runs")
+    assert runs.status_code == 200, runs.text
+    assert any(item["source_id"] == source_id for item in runs.json()["items"])
+
+    async with WorkerSession() as session:
+        external_ids = [
+            row.external_id
+            for row in (
+                await session.execute(
+                    ExternalEvent.__table__.select().where(
+                        ExternalEvent.rss_source_id == UUID(source_id)
+                    )
+                )
+            ).all()
+        ]
+    await _cleanup_source(UUID(source_id), external_ids)
+
+
+def test_parse_rss_only_keeps_summary_and_normalizes_link():
+    parsed = parse_feed(RSS_XML.encode("utf-8"), feed_url="https://example.com/feed.xml")
+    assert parsed.title == "示例科技新闻"
+    assert parsed.site_url == "https://example.com"
+    assert len(parsed.items) == 3
+    item = parsed.items[0]
+    assert item.external_id == "https://example.com/a"
+    assert item.title == "AI 工具迎来更新"
+    assert item.summary == "这是 AI 工具的摘要。"
+    assert item.url == "https://example.com/a"
+    assert item.categories == ("AI",)
+    assert item.published_at == datetime(2026, 12, 4, 8, tzinfo=UTC)
+
+
+def test_parse_atom_resolves_relative_links_and_rejects_garbage():
+    atom = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Atom 示例</title>
+      <link rel="alternate" href="/"/>
+      <entry>
+        <id>tag:example.com,2026:1</id>
+        <title>相对链接</title>
+        <link rel="alternate" href="/posts/1"/>
+        <updated>2026-12-04T08:00:00Z</updated>
+        <summary type="html">&lt;p&gt;摘要内容&lt;/p&gt;</summary>
+      </entry>
+    </feed>
+    """
+    parsed = parse_feed(atom.encode("utf-8"), feed_url="https://example.com/feed.xml")
+    assert parsed.title == "Atom 示例"
+    assert parsed.site_url == "https://example.com/"
+    assert len(parsed.items) == 1
+    assert parsed.items[0].url == "https://example.com/posts/1"
+    assert parsed.items[0].summary == "摘要内容"
+
+    with pytest.raises(FeedParseError):
+        parse_feed(b"<html>not a feed</html>", feed_url="https://example.com")
+

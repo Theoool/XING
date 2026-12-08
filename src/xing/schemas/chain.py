@@ -73,6 +73,13 @@ class ChainStatus(BaseModel):
     #: 能不能点「选定」。false 时 reason 给出机器可读的原因。
     can_select: bool = False
     select_blocked_reason: str | None = None
+    #: 原因的人话版本。前端不该维护一份和 ``topic_gate.BLOCK_DETAIL`` 同步的文案表 ——
+    #: 两处文案一定会漂移，最后界面上出现的话和后端拒绝的理由对不上。
+    select_blocked_detail: str | None = None
+    #: 可以选定、但选了会写虚的缺项（brief / thesis / evidence）。
+    #: 与 ``select_blocked_reason`` 分开：一个是拦，一个是提示，混在一起就分不清。
+    select_gaps: list[str] = Field(default_factory=list)
+    select_gap_details: list[str] = Field(default_factory=list)
     #: 失败发生在哪一步（phase=FAILED 时非空）。
     failed_step: str | None = None
     #: 存活 worker 数。0 表示没有进程在消费队列：这时 WAITING 不会自己变成

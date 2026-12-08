@@ -1,0 +1,127 @@
+/* ────────────────────────────────────────────────────────────────
+   XING 桌面端 · 设计令牌
+   气质：编辑部工作台。暖纸面 + 墨色骨架 + 朱红落款。
+   桌面端比 Web 更需要「密度」和「边界」：所有面板都有 1px 实线，
+   不用大面积阴影堆层次，避免窗口最大化后发灰。
+   ──────────────────────────────────────────────────────────────── */
+
+:root {
+  /* 纸面（浅色为默认） */
+  --paper: #f6f4ee;
+  --surface: #fffdf8;
+  --surface-2: #efece3;
+  --surface-3: #e7e3d8;
+  --ink: #1a1611;
+  --ink-2: #4c453b;
+  --ink-3: #6f6659;
+  --muted: #8d8477;
+  --line: #e2dcd0;
+  --line-strong: #cfc7b8;
+
+  /* 朱红：唯一的强调色，只用于「当前」「落款」「危险但可恢复」 */
+  --accent: #b4432a;
+  --accent-hover: #9d3821;
+  --accent-ink: #fff7f2;
+  --accent-soft: #fbeae3;
+  --accent-line: #edcbbf;
+
+  /* 语义色，饱和度压低，和纸面共处 */
+  --ok: #2c6a4d;
+  --ok-soft: #e6f0e9;
+  --warn: #8d6414;
+  --warn-soft: #f6eed8;
+  --bad: #9d2b22;
+  --bad-soft: #f8e7e4;
+  --info: #365a78;
+  --info-soft: #e6eef4;
+
+  /* 字体 */
+  --font-ui: 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei',
+    system-ui, -apple-system, sans-serif;
+  --font-display: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong',
+    Georgia, serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', Consolas,
+    ui-monospace, monospace;
+
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-base: 13.5px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 23px;
+  --text-2xl: 30px;
+  --text-3xl: 40px;
+
+  /* 间距：4 的倍数，桌面端默认 8 */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+
+  --r-xs: 3px;
+  --r-sm: 5px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-full: 999px;
+
+  --shadow-1: 0 1px 2px rgb(26 22 17 / 0.06);
+  --shadow-2: 0 8px 24px -12px rgb(26 22 17 / 0.24);
+  --shadow-3: 0 24px 60px -20px rgb(26 22 17 / 0.32);
+
+  /* 反白块：浅色主题下是墨块，深色主题下退成深一层的纸，避免大片刺眼高光 */
+  --invert-bg: #1a1611;
+  --invert-fg: #fffdf8;
+  --invert-line: rgb(255 253 248 / 0.16);
+
+  --rail-w: 236px;
+  --rail-w-collapsed: 68px;
+  --titlebar-h: 38px;
+  --inspector-w: 340px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --t-fast: 120ms var(--ease);
+  --t-base: 220ms var(--ease);
+  --t-slow: 420ms var(--ease);
+}
+
+[data-theme='dark'] {
+  --paper: #12100d;
+  --surface: #191613;
+  --surface-2: #211d19;
+  --surface-3: #2a251f;
+  --ink: #f2ece1;
+  --ink-2: #c8bfb0;
+  --ink-3: #a2988a;
+  --muted: #857b6d;
+  --line: #2c2620;
+  --line-strong: #3d362d;
+
+  --accent: #dd6f4e;
+  --accent-hover: #e88465;
+  --accent-ink: #1b0f0a;
+  --accent-soft: #2b1a14;
+  --accent-line: #4a2b20;
+
+  --ok: #6fbf94;
+  --ok-soft: #16241c;
+  --warn: #d8ac5c;
+  --warn-soft: #251e12;
+  --bad: #e08573;
+  --bad-soft: #2a1714;
+  --info: #8db6d4;
+  --info-soft: #141f28;
+
+  --invert-bg: #1c1814;
+  --invert-fg: #f2ece1;
+  --invert-line: rgb(242 236 225 / 0.12);
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 10px 30px -12px rgb(0 0 0 / 0.6);
+  --shadow-3: 0 30px 70px -24px rgb(0 0 0 / 0.75);
+}

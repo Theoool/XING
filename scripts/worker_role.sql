@@ -159,3 +159,28 @@ BEGIN
     END IF;
 END
 $$;
+
+-- RSS / 新闻源监控（0042）
+-- 调度器要改 next_run_at / last_*，handler 要写 runs 与 external_events；
+-- 但不给 DELETE：源只有用户能删，失败历史也不该被 worker 抹掉。
+GRANT SELECT, INSERT, UPDATE           ON rss_sources          TO xing_worker;
+GRANT SELECT, INSERT, UPDATE           ON rss_fetch_runs       TO xing_worker;
+
+-- Activity ledger (0052)
+GRANT SELECT, INSERT                 ON activity_events     TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON daily_digests       TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON memory_items        TO xing_worker;
+
+-- Insights / ACL / retry (0043–0047)
+GRANT SELECT, INSERT                 ON ip_insight_snapshots TO xing_worker;
+GRANT SELECT                          ON task_retries         TO xing_worker;
+GRANT SELECT                          ON resource_acl         TO xing_worker;
+
+-- Creator voice (0058)
+-- 主行要推进 version 指针；版本与范文是不可变快照，只给 INSERT；
+-- 反馈事件要消费（PENDING → CONSUMED），所以有 UPDATE，但不给 DELETE ——
+-- 学习信号一旦记录就是审计的一部分。
+GRANT SELECT, INSERT, UPDATE         ON creator_voices         TO xing_worker;
+GRANT SELECT, INSERT                 ON creator_voice_versions TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON style_exemplars        TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON style_feedback_events  TO xing_worker;

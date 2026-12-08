@@ -21,6 +21,7 @@ from xing.schemas.content import (
     ContentRevise,
     ContentVersionCreate,
     ContentVersionOut,
+    TitleSelectIn,
 )
 from xing.schemas.conversation import TaskRef
 from xing.services import atom_service, content_service
@@ -62,6 +63,36 @@ async def list_contents(
 async def get_content(workspace_id: UUID, content_id: UUID, session: WorkspaceDb) -> ContentOut:
     return await content_service.get_content(
         session, workspace_id=workspace_id, content_id=content_id
+    )
+
+
+@router.get("/{content_id}/titles", summary="标题候选")
+async def get_title_candidates(
+    workspace_id: UUID,
+    content_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+) -> dict:
+    return await content_service.get_title_candidates(
+        session, workspace_id=workspace_id, content_id=content_id
+    )
+
+
+@router.post("/{content_id}/titles/select", response_model=ContentOut, summary="选择标题")
+async def select_title(
+    workspace_id: UUID,
+    content_id: UUID,
+    payload: TitleSelectIn,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> ContentOut:
+    return await content_service.select_title(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        title=payload.title,
+        user_id=user_id,
     )
 
 

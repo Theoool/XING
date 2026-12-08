@@ -26,9 +26,11 @@ from xing.core.errors import ApiError
 from xing.models.decision import Decision, DecisionStatus, DecisionTrace, DecisionType, TraceType
 from xing.models.event import ExternalEvent
 from xing.models.strategy import Strategy, StrategyStatus
+from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
 from xing.schemas.task import TaskCreate
-from xing.schemas.topic import TopicOut, TopicRecommendation
+from xing.schemas.topic import TopicOut, TopicReadiness, TopicRecommendation
+from xing.services import topic_gate
 from xing.services.task_service import create_task
 
 # 时效性权重：社交平台上的东西半衰期更短，权重给高
@@ -296,6 +298,59 @@ async def get_topic(session: AsyncSession, *, workspace_id: UUID, topic_id: UUID
     return TopicOut.model_validate(topic)
 
 
+async def readiness(session: AsyncSession, *, workspace_id: UUID, topic_id: UUID) -> TopicReadiness:
+    """这条选题「还差什么」—— 一个只读的、能直接驱动界面的答案。
+
+    为什么不复用 ``/chain``：七环回答的是「走到哪」，它必须读任务表、算相位；
+    而选定闸门只取决于三件事（状态、舆论结论、简报完整度）。把两者分开之后，
+    「补做调研」能精确说出来补的是证据还是立场，而不是笼统地说「不能选」。
+
+    判定本体在 ``topic_gate``，这里只负责取数：和 ``select_topic`` 的 409、
+    ``/chain`` 的 ``can_select`` 共用同一份实现。
+    """
+    topic = (
+        await session.execute(
+            select(Topic).where(Topic.id == topic_id, Topic.workspace_id == workspace_id)
+        )
+    ).scalar_one_or_none()
+    if topic is None:
+        raise ApiError(404, "TOPIC_NOT_FOUND", "选题不存在")
+
+    opinion_failed = False
+    if topic.seed_task_id is not None:
+        opinion_status = (
+            await session.execute(
+                select(Task.status).where(
+                    Task.workspace_id == workspace_id,
+                    Task.dedup_key == f"{topic.seed_task_id}:opinion",
+                )
+            )
+        ).scalar_one_or_none()
+        opinion_failed = opinion_status in ("FAILED", "CANCELLED")
+
+    facts = topic_gate.brief_facts(topic.brief)
+    reason = topic_gate.hard_block(
+        status=topic.status, verdict=facts.verdict, opinion_failed=opinion_failed
+    )
+    gaps = topic_gate.soft_gaps(facts)
+    missing = topic_gate.missing_items(reason=reason, gaps=gaps)
+
+    return TopicReadiness(
+        topic_id=topic_id,
+        status=topic.status,
+        can_select=reason is None,
+        reason=reason,
+        reason_detail=topic_gate.detail(reason),
+        missing=missing,
+        missing_details=[d for d in (topic_gate.gap_detail(m) for m in missing) if d],
+        verdict=facts.verdict,
+        stage=facts.stage,
+        thesis=facts.thesis,
+        stance_count=facts.stance_count,
+        evidence_count=facts.evidence_count,
+    )
+
+
 async def _resolve_strategy_version(session: AsyncSession, workspace_id: UUID) -> UUID:
     """决策必须绑定到某一版战略，版本由服务端解析，不接受客户端传。
 
@@ -385,6 +440,7 @@ async def select_topic(
     await create_task(
         session,
         workspace_id=workspace_id,
+        created_by=user_id,
         payload=TaskCreate(
             task_type="deepen_topic",
             input={"topic_id": str(topic_id), "actor_id": str(user_id)},
@@ -440,19 +496,15 @@ def _require_opinion(topic: Topic) -> None:
     兼容旧数据：没有 ``brief.opinion`` 的选题一律视为「未检测」，
     需要重跑一次展开（``expand_topics`` 幂等，会补上检测任务）。
     """
-    opinion = (topic.brief or {}).get("opinion") or {}
-    if not isinstance(opinion, dict) or not opinion.get("checked"):
-        raise ApiError(
-            409,
-            "OPINION_PENDING",
-            "舆论检测还没完成，请等这一步结束再选定",
-        )
-    if opinion.get("verdict") not in ("GROUNDED", "WEAK"):
-        raise ApiError(
-            409,
-            "OPINION_UNGROUNDED",
-            "这个切面没有通过舆论检测，不能选定",
-        )
+    verdict = topic_gate.verdict_of(topic.brief)
+    reason = topic_gate.hard_block(status=topic.status, verdict=verdict)
+    if reason is None:
+        return
+    raise ApiError(
+        409,
+        reason,
+        topic_gate.detail(reason) or "这条选题还没准备好，不能选定",
+    )
 
 
 async def _lock_selectable_topic(
@@ -475,3 +527,28 @@ async def _lock_selectable_topic(
             f"选题当前状态为 {topic.status}，不能再次决策",
         )
     return topic
+
+
+async def delete_topic(session: AsyncSession, *, workspace_id: UUID, topic_id: UUID) -> None:
+    """删掉一个选题。
+
+    只允许删未选定的：``SELECTED`` / ``USED`` 的选题背后已经有一篇稿子在
+    写或已发布，删掉它会切断「这篇稿子为什么被写」这条线索。要清理这类
+    选题应当先处理对应资产。
+
+    删除不影响资产与决策记录 —— 它们的 ``topic_id`` 是 SET NULL，行还在，
+    只是不再指向一个已不存在的选题。
+    """
+    topic = await session.scalar(
+        select(Topic).where(Topic.id == topic_id, Topic.workspace_id == workspace_id)
+    )
+    if topic is None:
+        raise ApiError(404, "TOPIC_NOT_FOUND", "选题不存在")
+    if topic.status in (TopicStatus.SELECTED, TopicStatus.USED):
+        raise ApiError(
+            409,
+            "TOPIC_IN_USE",
+            "这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产",
+        )
+    await session.delete(topic)
+    await session.commit()

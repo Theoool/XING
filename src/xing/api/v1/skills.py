@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from xing.api.deps import ContentWrite, WorkspaceDb
+from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.conversation import TaskRef
 from xing.schemas.skill import SkillOut, SkillRunCreate, SkillRunOut, ToolOut
 from xing.services import skill_service
@@ -35,10 +35,11 @@ async def run_skill(
     key: str,
     payload: SkillRunCreate,
     session: WorkspaceDb,
+    user_id: CurrentUserId,
     _: ContentWrite,
 ) -> TaskRef:
     return await skill_service.enqueue_skill_run(
-        session, workspace_id=workspace_id, key=key, payload=payload
+        session, workspace_id=workspace_id, user_id=user_id, key=key, payload=payload
     )
 
 

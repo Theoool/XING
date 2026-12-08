@@ -238,6 +238,13 @@ class ToolCall(Base):
     __table_args__ = (
         Index("idx_tool_calls_skill_run", "skill_run_id", text("created_at ASC")),
         Index("idx_tool_calls_run", "run_id", text("created_at ASC")),
+        Index(
+            "idx_tool_calls_key",
+            "run_id",
+            "tool_key",
+            text("created_at ASC"),
+            postgresql_where=text("tool_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
@@ -251,16 +258,18 @@ class ToolCall(Base):
         ForeignKey("agent_runs.id", ondelete="RESTRICT", name="tool_calls_run_id_fkey"),
         nullable=False,
     )
-    skill_run_id: Mapped[UUID] = mapped_column(
+    #: Agent 直接调用工具时没有 SkillRun；Skill 运行时仍会填。
+    skill_run_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("skill_runs.id", ondelete="CASCADE", name="tool_calls_skill_run_id_fkey"),
-        nullable=False,
     )
-    tool_id: Mapped[UUID] = mapped_column(
+    #: Skill 工具填 tools.id；Agent 内部工具没有这一行，改填 tool_key。
+    tool_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("tools.id", ondelete="RESTRICT", name="tool_calls_tool_id_fkey"),
-        nullable=False,
     )
+    #: Agent 内部工具名（activity.read 等）。Skill 工具保持 NULL。
+    tool_key: Mapped[str | None] = mapped_column(Text)
     tool_version: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RUNNING'"))
     input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

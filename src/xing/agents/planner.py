@@ -209,7 +209,12 @@ async def _create(task: TaskContext, payload: TaskCreate, max_cost: Decimal) -> 
     payload.input.setdefault("max_cost", str(max_cost))
     payload.priority = task.priority
     async with WorkerSession() as session:
-        created = await create_task(session, workspace_id=task.workspace_id, payload=payload)
+        created = await create_task(
+            session,
+            workspace_id=task.workspace_id,
+            created_by=task.created_by,
+            payload=payload,
+        )
     return created.id
 
 

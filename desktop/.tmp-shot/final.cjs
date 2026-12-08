@@ -1,0 +1,33 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const os = require('node:os')
+const exe = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+;(async () => {
+  const browser = await chromium.launch({ executablePath: exe, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+  await page.goto('http://localhost:4174/#/', { waitUntil: 'networkidle' })
+  await sleep(600)
+  const email = page.locator('input[type=email]')
+  if (await email.count()) {
+    await email.fill('designer@xing-demo.com')
+    await page.locator('input[type=password]').fill('XingDemo2026')
+    await page.getByRole('button', { name: /^登录$/ }).click()
+    await sleep(2500)
+  }
+  await page.goto('http://localhost:4174/#/studio', { waitUntil: 'networkidle' })
+  await sleep(1500)
+  const n = await page.locator('button.session').count()
+  console.log('sessions:', n)
+  for (let i = 0; i < n; i++) {
+    await page.locator('button.session').nth(i).click()
+    await sleep(1000)
+    const on = (await page.locator('button.session.is-on').innerText()).replace(/\s+/g,' ').slice(0,18)
+    const head = (await page.locator('.doc__title').innerText().catch(()=> '')).slice(0,26)
+    const kicker = (await page.locator('.doc__kicker').innerText().catch(()=> '')).replace(/\s+/g,' ').slice(0,26)
+    console.log(i, '| on:', JSON.stringify(on), '| kicker:', JSON.stringify(kicker), '| title:', JSON.stringify(head))
+  }
+  await page.screenshot({ path: '.tmp-shot/final-live.png' })
+  await browser.close()
+})()

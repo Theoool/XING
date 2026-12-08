@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
@@ -17,6 +18,7 @@ from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content
 from xing.schemas.asset import AssetOut, TrashedAssetOut
+from xing.services import acl_service
 
 TRASH_RETENTION_DAYS = 30
 
@@ -82,6 +84,11 @@ async def trash_asset(
     ).scalar_one_or_none()
     if content is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_manage_content(session, content_id),
+        action="删除",
+        resource="资产",
+    )
     if content.deleted_at is not None:
         return content
 
@@ -121,6 +128,11 @@ async def restore_asset(
     ).scalar_one_or_none()
     if content is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_manage_content(session, content_id),
+        action="恢复",
+        resource="资产",
+    )
     if content.deleted_at is None:
         raise ApiError(409, "ASSET_NOT_TRASHED", "资产不在回收站")
 
@@ -138,6 +150,81 @@ async def restore_asset(
     await session.commit()
     await session.refresh(content)
     return content
+
+
+async def purge_asset(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    user_id: UUID,
+) -> None:
+    """彻底删除一条已在回收站的资产。
+
+    只允许删 ``deleted_at`` 非空的：删除在线资产必须经过「移入回收站」这一步。
+    这不是为了多一次点击，而是让「删错了」还有 30 天的后悔窗口 —— 直接物理
+    删除没有第二次机会，任何一次误触都不可逆。
+
+    ``productions.content_id`` 是 RESTRICT，被它引用时数据库会拒绝。捕获后
+    转成 409 而不是 500：用户看到的是「这篇已经有视频产物，先删产物」，
+    而不是一个堆栈。
+    """
+    content = (
+        await session.execute(
+            select(Content)
+            .options(lazyload(Content.current_version))
+            .where(Content.id == content_id, Content.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if content is None:
+        raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_manage_content(session, content_id),
+        action="彻底删除",
+        resource="资产",
+    )
+    if content.deleted_at is None:
+        raise ApiError(
+            409, "ASSET_NOT_TRASHED", "只能彻底删除回收站里的资产，请先移入回收站"
+        )
+
+    try:
+        await session.execute(
+            delete(Content).where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+            )
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ApiError(
+            409, "ASSET_IN_USE", "这篇资产还有下游产物引用，先删除产物再彻底删除"
+        ) from exc
+
+
+async def empty_trash(session: AsyncSession, *, workspace_id: UUID) -> int:
+    """清空当前工作区的回收站。返回真正删掉的行数。
+
+    不做「全库清空」：``workspace_id`` 必填，避免一个漏参数就清掉别人的库。
+    """
+    purged = len(
+        (
+            await session.execute(
+                delete(Content)
+                .where(
+                    Content.workspace_id == workspace_id,
+                    Content.deleted_at.is_not(None),
+                )
+                .returning(Content.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await session.commit()
+    return purged
 
 
 async def list_trash(
@@ -189,7 +276,9 @@ async def purge_expired(
 
 __all__ = [
     "TRASH_RETENTION_DAYS",
+    "empty_trash",
     "list_trash",
+    "purge_asset",
     "purge_expired",
     "restore_asset",
     "to_trashed_out",

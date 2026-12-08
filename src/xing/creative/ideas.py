@@ -51,6 +51,7 @@ H1 第一轮（``docs/H1_VALIDATION.md``）用 10 篇旧文跑通了前两跳，
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -285,8 +286,18 @@ class VerifiedIdea:
     embedding: list[float] = field(default_factory=list)
 
 
+#: 句末/引号外常见的标点。模型引用整句时常把句号留在「」外面，
+#: 这不是编造，不该让整条创意作废；其余字符仍须逐字一致。
+_TRAILING_PUNCT = "。．.!！?？;；,，、"
+
+
 def _squash(value: str) -> str:
     return "".join(value.split())
+
+
+def _nucleus(value: str) -> str:
+    """去掉空白与句末标点后的引用本体，用于「同一句话」的比较。"""
+    return _squash(value).rstrip(_TRAILING_PUNCT)
 
 
 def _clean(value: str) -> str:
@@ -333,7 +344,7 @@ def _resolve_evidence(
             (
                 item
                 for item in signal.evidences
-                if _squash(str(item["quote"])) == quote
+                if _nucleus(str(item["quote"])) == _nucleus(quote)
             ),
             None,
         )
@@ -350,6 +361,9 @@ def _resolve_evidence(
                 "asset_id": str(match["asset_id"]),
                 "asset_version": int(match["asset_version"]),
                 "quote": str(match["quote"]),
+                "title": match.get("title"),
+                "url": match.get("url"),
+                "source_type": match.get("source_type") or "CONTENT",
             }
         )
     return resolved, missed
@@ -407,8 +421,8 @@ def verify_ideas(
 
         why_you = values["why_you"]
         if not any(
-            len(_squash(str(item["quote"]))) >= MIN_QUOTE_CHARS
-            and _squash(str(item["quote"])) in _squash(why_you)
+            len(_nucleus(str(item["quote"]))) >= MIN_QUOTE_CHARS
+            and _nucleus(str(item["quote"])) in _nucleus(why_you)
             for item in evidence_refs
         ):
             stats["why_you_generic"] += 1
@@ -577,6 +591,12 @@ async def _load_signals(
             if asset_ids
             else {}
         )
+        # 外部立场没有 content 行，标题直接带在 evidence 里。
+        for row in rows:
+            for item in (row.evidences or []):
+                if item.get("title"):
+                    with contextlib.suppress(KeyError, ValueError):
+                        titles[UUID(str(item["asset_id"]))] = str(item["title"])
 
     ordered = sorted(
         rows,
@@ -654,6 +674,49 @@ def _build_prompt(
         parts.append("\n\n他拒绝过的角度（不要重复，也不要只换措辞）：")
         parts.extend(f"- {item['title']}：{item['one_liner']}" for item in rejected)
     return "".join(parts)
+
+
+def _build_repair_prompt(
+    prompt: str, stats: dict[str, int], signals: list[SignalRef]
+) -> str:
+    """第二遍出题：把机检的具体拒绝原因和「可引用的原文整句」一起放回去。
+
+    第一遍全被拒时直接失败，用户点「重试」只会拿到同一份缓存输出（回放键相同），
+    会话就永远停在 SIGNALS_READY。这里用一条不同的提示词换一次真正的重写，
+    并把允许引用的整句摊开，避免模型继续截短引文。
+    """
+    reasons: list[str] = []
+    if stats.get("evidence_miss"):
+        reasons.append(
+            f"{stats['evidence_miss']} 条创意的 evidence.quote 不是原文整句"
+            "（截短、改写或把两句拼在一起都会作废）"
+        )
+    if stats.get("why_you_generic"):
+        reasons.append(
+            f"{stats['why_you_generic']} 条创意的 why_you 没有逐字引用原文里的一句"
+        )
+    if stats.get("field_invalid"):
+        reasons.append(f"{stats['field_invalid']} 条创意有字段缺失或过短")
+    if stats.get("type_invalid"):
+        reasons.append(f"{stats['type_invalid']} 条创意的 idea_type 不在允许范围内")
+    if not reasons:
+        reasons.append("没有一条通过机检")
+
+    quotes = "\n".join(
+        f"- {signal.label} 原文：{item['quote']}"
+        for signal in signals
+        for item in signal.evidences
+    )
+    return (
+        prompt
+        + "\n\n## 上一版被机检全部拒绝\n"
+        + "\n".join(f"- {reason}" for reason in reasons)
+        + "\n\n以下是允许引用的原文整句：evidence.quote 必须与其中一行完全一致，"
+        "一个字都不能改，也不能只截取半句。\n"
+        + quotes
+        + "\n\n请重新输出 5 到 10 条完整创意；不要沿用上一版的标题，"
+        "每条都要有至少一条 evidence，且 why_you 里要原样带上同一句原文。"
+    )
 
 
 _NEAREST_IDEA_SQL = text(
@@ -835,6 +898,17 @@ async def _reset(session_id: UUID, to_status: str) -> None:
         await session.commit()
 
 
+async def _resume_generating(session_id: UUID) -> None:
+    """自动重试时上一次的 except 已经把状态退回 SIGNALS_READY；任务还在就说明要续跑。"""
+    async with WorkerSession() as session:
+        await session.execute(
+            update(CreativeSession)
+            .where(CreativeSession.id == session_id)
+            .values(status=SessionStatus.GENERATING, updated_at=func.now())
+        )
+        await session.commit()
+
+
 @handler(TASK_TYPE)
 async def generate_ideas(task: TaskContext) -> dict[str, Any]:
     raw_id = task.input.get("session_id")
@@ -848,9 +922,12 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
 
     context, status, asset_ids = await _load_session(session_id, task.workspace_id)
     if status not in (SessionStatus.GENERATING, SessionStatus.IDEAS_READY):
-        raise NonRetryableError(
-            f"会话当前状态是 {status}，不接受出题", code="SESSION_STATE_INVALID"
-        )
+        if status == from_status and task.attempt > 1:
+            await _resume_generating(session_id)
+        else:
+            raise NonRetryableError(
+                f"会话当前状态是 {status}，不接受出题", code="SESSION_STATE_INVALID"
+            )
 
     signals, titles = await _load_signals(task.workspace_id, session_id)
     if not signals:
@@ -873,20 +950,35 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
     )
 
     try:
-        step_no = await runtime.begin_step(run_id)
-        batch = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.IDEATE,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=prompt,
-            schema=IdeaBatch,
-            shape=IDEAS_SHAPE,
-            max_output_tokens=6000,
-        )
-        kept, stats = verify_ideas(signals, batch.ideas)
+        kept: list[VerifiedIdea] = []
+        stats: dict[str, int] = {}
+        attempt_prompt = prompt
+        for attempt in range(2):
+            step_no = await runtime.begin_step(run_id)
+            batch = await runtime.call_structured(
+                run_id,
+                purpose=LlmPurpose.IDEATE,
+                step_no=step_no,
+                system=SYSTEM_PROMPT,
+                prompt=attempt_prompt,
+                schema=IdeaBatch,
+                shape=IDEAS_SHAPE,
+                max_output_tokens=6000,
+                # 用户重试时不要复读上一轮「JSON 合法但机检不过」的缓存答案。
+                allow_replay=task.attempt <= 1 and attempt == 0,
+            )
+            kept, stats = verify_ideas(signals, batch.ideas)
+            if kept:
+                break
+            log.info(
+                "creative.ideas_all_rejected",
+                session_id=str(session_id),
+                attempt=attempt + 1,
+                **stats,
+            )
+            if attempt == 0:
+                attempt_prompt = _build_repair_prompt(prompt, stats, signals)
         if not kept:
-            log.info("creative.ideas_all_rejected", session_id=str(session_id), **stats)
             raise NonRetryableError(
                 "没有一条创意通过机检（字段不全、引文对不上或全是主题复述），"
                 "换一批信号或重试一次",

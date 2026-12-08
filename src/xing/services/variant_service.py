@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import or_, select
@@ -14,6 +15,19 @@ from xing.schemas.asset import AssetOut, VariantGenerate, VariantGroupOut
 from xing.schemas.conversation import TaskRef
 from xing.schemas.task import TaskCreate
 from xing.services import asset_service, skill_service, task_service
+from xing.skills.schema import SchemaError, validate
+
+
+def _skill_params(payload: VariantGenerate) -> dict[str, Any]:
+    params = dict(payload.params or {})
+    if "source_asset_id" in params:
+        raise ApiError(422, "VARIANT_PARAMS_INVALID", "source_asset_id 由服务端设置")
+    if payload.instruction is not None:
+        params["instruction"] = payload.instruction
+    if payload.audience is not None:
+        params["audience"] = payload.audience
+    params["target_format"] = payload.asset_type
+    return params
 
 
 async def enqueue_variant(
@@ -25,10 +39,22 @@ async def enqueue_variant(
     payload: VariantGenerate,
 ) -> TaskRef:
     await asset_service.get_asset(session, workspace_id=workspace_id, content_id=content_id)
-    await skill_service.get_skill(session, workspace_id=workspace_id, key=payload.skill_key)
+    skill = await skill_service.get_skill(session, workspace_id=workspace_id, key=payload.skill_key)
+    params = _skill_params(payload)
+    try:
+        validate({"source_asset_id": str(content_id), **params}, skill.version.input_schema)
+    except SchemaError as exc:
+        raise ApiError(
+            422,
+            "VARIANT_PARAMS_INVALID",
+            f"变体参数不符合 Skill 表单：{exc}",
+            details={"path": exc.path, "message": exc.message},
+        ) from exc
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="write_variant",
             priority=10,
@@ -37,8 +63,7 @@ async def enqueue_variant(
                 "user_id": str(user_id),
                 "asset_type": payload.asset_type,
                 "skill_key": payload.skill_key,
-                "instruction": payload.instruction,
-                "audience": payload.audience,
+                "params": params,
                 "collection_id": str(payload.collection_id) if payload.collection_id else None,
             },
         ),

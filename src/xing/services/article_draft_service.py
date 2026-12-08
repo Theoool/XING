@@ -22,6 +22,8 @@ async def enqueue_article_draft(
     task = await task_service.create_task(
         session,
         workspace_id=workspace_id,
+
+        created_by=user_id,
         payload=TaskCreate(
             task_type="write_article_draft",
             priority=10,

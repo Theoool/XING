@@ -106,6 +106,24 @@ def test_generic_why_you_is_dropped() -> None:
     assert stats["why_you_generic"] == 1
 
 
+def test_trailing_period_outside_quote_is_accepted() -> None:
+    """模型把句号留在「」外面不算编造：引用本体一致就该通过。"""
+    signal = _signal(uuid4())
+    draft = _draft(
+        why_you=f"你在《签字权的真空》里写「{Q1.rstrip('。')}」，这句话说明签字的关键不是技术判断。"
+    )
+    kept, stats = verify_ideas([signal], [draft])
+    assert len(kept) == 1, stats
+    assert stats["why_you_generic"] == 0
+
+
+def test_evidence_quote_without_trailing_period_resolves() -> None:
+    signal = _signal(uuid4())
+    kept, stats = verify_ideas([signal], [_draft(quote=Q1.rstrip("。"))])
+    assert len(kept) == 1, stats
+    assert stats["evidence_miss"] == 0
+
+
 def test_tension_ranks_before_gap_and_theme() -> None:
     asset_id = uuid4()
     tension = _signal(asset_id, "TENSION", label="S1")
@@ -294,6 +312,43 @@ async def test_idea_feedback_and_brief_flow(
     )
     assert fetched.status_code == 200, fetched.text
     assert fetched.json()["id"] == brief["id"]
+    assert fetched.json()["version"] == 1
+    assert fetched.json()["updated_at"] == fetched.json()["created_at"]
+
+    # 人工改简报：插一条新 BRIEF 消息并移动指针，旧消息不覆盖（留痕）。
+    brief_url = f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    patched = await client.patch(
+        brief_url,
+        json={
+            "thesis": "签字失效的责任不在签字人，在没给签字人退路的那套流程。",
+            "change_summary": "把论点收到流程上",
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["brief"]["thesis"].startswith("签字失效的责任不在签字人")
+    assert body["brief_message_id"] != brief["brief_message_id"]
+    assert body["version"] == 2
+    assert body["updated_at"] > body["created_at"]
+    # 没提交的字段原样保留，不能因为只改一句就把整份简报重写掉。
+    assert body["brief"]["outline"] == brief["brief"]["outline"]
+    assert body["brief"]["audience"] == brief["brief"]["audience"]
+
+    # 改坏了要挡住：只留 2 节的简报会让下游写作者缺一段，且成稿里看不出来。
+    broken = await client.patch(brief_url, json={"outline": body["brief"]["outline"][:2]})
+    assert broken.status_code == 422, broken.text
+    assert broken.json()["code"] == "BRIEF_INVALID"
+
+    # 空 patch 明确报错，而不是当成一次成功的保存。
+    empty_patch = await client.patch(brief_url, json={})
+    assert empty_patch.status_code == 422, empty_patch.text
+    assert empty_patch.json()["code"] == "BRIEF_PATCH_EMPTY"
+
+    # 提交一模一样的内容不产生新版本，否则「返工次数」会被误触放大。
+    same = await client.patch(brief_url, json={"thesis": body["brief"]["thesis"]})
+    assert same.status_code == 200, same.text
+    assert same.json()["version"] == 2
+    assert same.json()["brief_message_id"] == body["brief_message_id"]
 
     history = await client.get(
         f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/feedback"

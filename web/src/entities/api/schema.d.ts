@@ -289,6 +289,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 活动时间线 */
+        get: operations["list_activity_api_v1_workspaces__workspace_id__activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/activity/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 今日活动聚合 */
+        get: operations["today_activity_api_v1_workspaces__workspace_id__activity_today_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/agent/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent 对话列表 */
+        get: operations["list_conversations_api_v1_workspaces__workspace_id__agent_conversations_get"];
+        put?: never;
+        /** 创建 Agent 对话 */
+        post: operations["create_conversation_api_v1_workspaces__workspace_id__agent_conversations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent 对话详情 */
+        get: operations["get_conversation_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发送消息并执行 Agent 循环 */
+        post: operations["send_message_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发送消息并以 SSE 返回执行进度 */
+        post: operations["stream_message_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__messages_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看执行详情 */
+        get: operations["get_run_api_v1_workspaces__workspace_id__agent_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/analytics/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 质量看板 */
+        get: operations["quality_api_v1_workspaces__workspace_id__analytics_quality_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/analytics/cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成本看板 */
+        get: operations["cost_api_v1_workspaces__workspace_id__analytics_cost_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/article-briefs": {
         parameters: {
             query?: never;
@@ -524,6 +678,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/ip-profiles/derive-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从资产反推带字段证据的画像 */
+        post: operations["derive_profile_evidence_api_v1_workspaces__workspace_id__ip_profiles_derive_evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 最新观点聚类与变化分析 */
+        get: operations["latest_opinion_analysis_api_v1_workspaces__workspace_id__ip_profiles_opinion_analysis_get"];
+        put?: never;
+        /** 生成观点聚类与变化分析 */
+        post: operations["analyze_opinion_map_api_v1_workspaces__workspace_id__ip_profiles_opinion_analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map": {
         parameters: {
             query?: never;
@@ -743,6 +932,27 @@ export interface paths {
         get: operations["get_topic_api_v1_workspaces__workspace_id__topics__topic_id__get"];
         put?: never;
         post?: never;
+        /** 删除选题 */
+        delete: operations["delete_topic_api_v1_workspaces__workspace_id__topics__topic_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/topics/{topic_id}/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 能不能选定、还差什么
+         * @description 只回答决策问题：can_select 为假时 reason/code 说明拦在哪，missing 列出缺的东西（opinion / brief / thesis / evidence）。与 /chain 分开：那个回答「走到哪」，这个回答「能不能点」。
+         */
+        get: operations["get_readiness_api_v1_workspaces__workspace_id__topics__topic_id__readiness_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -930,6 +1140,40 @@ export interface paths {
         get: operations["get_content_api_v1_workspaces__workspace_id__contents__content_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 标题候选 */
+        get: operations["get_title_candidates_api_v1_workspaces__workspace_id__contents__content_id__titles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 选择标题 */
+        post: operations["select_title_api_v1_workspaces__workspace_id__contents__content_id__titles_select_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1137,6 +1381,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/assets/trash/empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 清空回收站
+         * @description 清空回收站。
+         *
+         *     必须放在 ``/{asset_id}`` 之前：``trash`` 不是合法 UUID，路径参数版本
+         *     会把它当 id 解析并返回 422，用户看到的错误与真实原因完全无关。
+         */
+        post: operations["empty_trash_api_v1_workspaces__workspace_id__assets_trash_empty_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/assets/export": {
         parameters: {
             query?: never;
@@ -1202,6 +1469,40 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/assets/{asset_id}/export/wechat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 单篇导出公众号 HTML */
+        get: operations["export_wechat_asset_api_v1_workspaces__workspace_id__assets__asset_id__export_wechat_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/assets/{asset_id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 彻底删除（不可恢复） */
+        delete: operations["purge_asset_api_v1_workspaces__workspace_id__assets__asset_id__purge_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1414,6 +1715,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 资产权限 */
+        get: operations["get_asset_permissions_api_v1_workspaces__workspace_id__assets__asset_id__permissions_get"];
+        /** 替换资产权限 */
+        put: operations["set_asset_permissions_api_v1_workspaces__workspace_id__assets__asset_id__permissions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/ask/conversations": {
         parameters: {
             query?: never;
@@ -1511,7 +1830,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** 删除集合 */
+        delete: operations["delete_collection_api_v1_workspaces__workspace_id__collections__collection_id__delete"];
         options?: never;
         head?: never;
         /** 更新集合 */
@@ -1529,6 +1849,24 @@ export interface paths {
         put?: never;
         /** 归档集合 */
         post: operations["archive_collection_api_v1_workspaces__workspace_id__collections__collection_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 集合权限 */
+        get: operations["get_permissions_api_v1_workspaces__workspace_id__collections__collection_id__permissions_get"];
+        /** 替换集合权限 */
+        put: operations["set_permissions_api_v1_workspaces__workspace_id__collections__collection_id__permissions_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1810,7 +2148,8 @@ export interface paths {
         get: operations["get_session_api_v1_workspaces__workspace_id__creative_sessions__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** 删除创作会话 */
+        delete: operations["delete_session_api_v1_workspaces__workspace_id__creative_sessions__session_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1895,7 +2234,8 @@ export interface paths {
         get: operations["get_idea_api_v1_workspaces__workspace_id__creative_ideas__idea_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** 删除创意 */
+        delete: operations["delete_idea_api_v1_workspaces__workspace_id__creative_ideas__idea_id__delete"];
         options?: never;
         head?: never;
         /** 编辑创意 */
@@ -1951,7 +2291,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** 修改简报（留一个新版本） */
+        patch: operations["update_brief_api_v1_workspaces__workspace_id__creative_ideas__idea_id__brief_patch"];
         trace?: never;
     };
     "/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback": {
@@ -1965,6 +2306,57 @@ export interface paths {
         get: operations["list_feedback_api_v1_workspaces__workspace_id__creative_ideas__idea_id__feedback_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 摘要列表 */
+        get: operations["list_digests_api_v1_workspaces__workspace_id__digests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/digests/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 单日摘要 */
+        get: operations["get_digest_api_v1_workspaces__workspace_id__digests__day__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/digests/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重建摘要 */
+        post: operations["rebuild_digest_api_v1_workspaces__workspace_id__digests_rebuild_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2230,6 +2622,255 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 记忆列表 */
+        get: operations["list_memories_api_v1_workspaces__workspace_id__memories_get"];
+        put?: never;
+        /** 记住一条事实 */
+        post: operations["create_memory_api_v1_workspaces__workspace_id__memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/memories/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 记忆图谱（节点/边） */
+        get: operations["memory_graph_api_v1_workspaces__workspace_id__memories_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/memories/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记忆混合检索 */
+        post: operations["search_memories_api_v1_workspaces__workspace_id__memories_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除记忆（软删除） */
+        delete: operations["delete_memory_api_v1_workspaces__workspace_id__memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        /** 修改记忆（产生新版本） */
+        patch: operations["update_memory_api_v1_workspaces__workspace_id__memories__memory_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记忆反馈 */
+        post: operations["memory_feedback_api_v1_workspaces__workspace_id__memories__memory_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** RSS 源列表 */
+        get: operations["list_sources_api_v1_workspaces__workspace_id__rss_sources_get"];
+        put?: never;
+        /** 添加 RSS 源 */
+        post: operations["create_source_api_v1_workspaces__workspace_id__rss_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** RSS 源详情 */
+        get: operations["get_source_api_v1_workspaces__workspace_id__rss_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        /** 删除 RSS 源 */
+        delete: operations["delete_source_api_v1_workspaces__workspace_id__rss_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        /** 更新 RSS 源 */
+        patch: operations["update_source_api_v1_workspaces__workspace_id__rss_sources__source_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/collect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即采集一个源（入队） */
+        post: operations["collect_source_api_v1_workspaces__workspace_id__rss_sources__source_id__collect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/collect-due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把到期的源排入采集队列（外部 cron 也可调用） */
+        post: operations["collect_due_api_v1_workspaces__workspace_id__rss_collect_due_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 已采集的内容
+         * @description 看采集到了什么。
+         *
+         *     「订阅」若只能看到源列表和抓取成败，用户就没法判断这个源值不值得留。
+         *     这个接口是订阅功能的阅读侧：按源筛选、按时间倒序、可只看未导入的。
+         */
+        get: operations["list_items_api_v1_workspaces__workspace_id__rss_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/items/{item_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把采集内容导入资产库 */
+        post: operations["import_item_api_v1_workspaces__workspace_id__rss_items__item_id__import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 采集运行记录 */
+        get: operations["list_runs_api_v1_workspaces__workspace_id__rss_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 单个源的采集运行记录 */
+        get: operations["list_source_runs_api_v1_workspaces__workspace_id__rss_sources__source_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/rss/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 新闻源监控摘要 */
+        get: operations["stats_api_v1_workspaces__workspace_id__rss_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/skills": {
         parameters: {
             query?: never;
@@ -2390,6 +3031,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 原地重试任务 */
+        post: operations["retry_task_api_v1_workspaces__workspace_id__tasks__task_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 任务重试历史 */
+        get: operations["list_task_retries_api_v1_workspaces__workspace_id__tasks__task_id__retries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 风格档案 */
+        get: operations["get_voice_api_v1_workspaces__workspace_id__voice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 渲染后的风格提示词 */
+        get: operations["preview_voice_api_v1_workspaces__workspace_id__voice_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重算风格档案
+         * @description 异步：算指纹要分词、归纳规则要问模型，都不该压在请求里。
+         *
+         *     ``dedup_key`` 按档位生成 —— 连点两次「重新学习」不该跑两遍同样的活。
+         */
+        post: operations["rebuild_voice_api_v1_workspaces__workspace_id__voice_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 自包络评测
+         * @description 拿一段正文跟作者自己的分布比。
+         *
+         *     输入二选一：直接给 ``text``（还没保存的草稿），或给 ``content_id``
+         *     （``version_number`` 缺省取当前版本）。输出只有分位数与可执行的差异项，
+         *     没有总分 —— 没有校准集的「风格 82 分」是假精度。
+         */
+        post: operations["evaluate_voice_api_v1_workspaces__workspace_id__voice_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 反馈事件列表 */
+        get: operations["list_feedback_api_v1_workspaces__workspace_id__voice_feedback_get"];
+        put?: never;
+        /**
+         * 显式反馈
+         * @description 同步落一条事件，不重算档案。
+         *
+         *     为什么不立刻学：一次「这句不像我」可能只是不喜欢这个观点。信号要攒成批次，
+         *     由 ``derive_voice`` 统一消费 —— 这是防止一次偶然修改污染整个模型的那道闸。
+         */
+        post: operations["submit_feedback_api_v1_workspaces__workspace_id__voice_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认或忽略一条反馈 */
+        post: operations["resolve_feedback_api_v1_workspaces__workspace_id__voice_feedback__event_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dev/users": {
         parameters: {
             query?: never;
@@ -2468,6 +3264,103 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActivityOut */
+        ActivityOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Source */
+            source: string;
+            /** Event Type */
+            event_type: string;
+            /** Importance */
+            importance: number;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Entity Type */
+            entity_type?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Task Id */
+            task_id?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            };
+        };
+        /** AgentConversationCreate */
+        AgentConversationCreate: {
+            /** Title */
+            title?: string | null;
+        };
+        /** AgentMessageCreate */
+        AgentMessageCreate: {
+            /** Content */
+            content: string;
+            /**
+             * Mode
+             * @default read
+             * @enum {string}
+             */
+            mode: "read" | "act";
+        };
+        /** AgentRunOut */
+        AgentRunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Goal */
+            goal: string;
+            /** Plan */
+            plan?: {
+                [key: string]: unknown;
+            } | null;
+            /** Output */
+            output?: {
+                [key: string]: unknown;
+            } | null;
+            /** Step Count */
+            step_count: number;
+            /** Max Steps */
+            max_steps: number;
+            /** Total Cost */
+            total_cost: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at?: string | null;
+        };
+        /** AgentSendOut */
+        AgentSendOut: {
+            user_message: components["schemas"]["MessageOut"];
+            assistant_message: components["schemas"]["MessageOut"];
+            /** Run Id */
+            run_id?: string | null;
+            /** Intent */
+            intent: string;
+            /** Steps */
+            steps: number;
+            /** Citations */
+            citations?: {
+                [key: string]: string;
+            }[];
+        };
         /** ApprovalOut */
         ApprovalOut: {
             /**
@@ -2920,6 +3813,12 @@ export interface components {
             can_select: boolean;
             /** Select Blocked Reason */
             select_blocked_reason?: string | null;
+            /** Select Blocked Detail */
+            select_blocked_detail?: string | null;
+            /** Select Gaps */
+            select_gaps?: string[];
+            /** Select Gap Details */
+            select_gap_details?: string[];
             /** Failed Step */
             failed_step?: string | null;
             /** Workers Online */
@@ -2969,6 +3868,12 @@ export interface components {
              * @enum {string}
              */
             kind: "SERIES" | "PROJECT" | "CLIENT" | "TOPIC";
+            /**
+             * Visibility
+             * @default WORKSPACE
+             * @enum {string}
+             */
+            visibility: "PRIVATE" | "WORKSPACE" | "SHARED";
         };
         /** CollectionOut */
         CollectionOut: {
@@ -2985,6 +3890,13 @@ export interface components {
             kind: string;
             /** Status */
             status: string;
+            /** Visibility */
+            visibility: string;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
             /**
              * Created At
              * Format: date-time
@@ -3004,6 +3916,8 @@ export interface components {
             description?: string | null;
             /** Kind */
             kind?: ("SERIES" | "PROJECT" | "CLIENT" | "TOPIC") | null;
+            /** Visibility */
+            visibility?: ("PRIVATE" | "WORKSPACE" | "SHARED") | null;
         };
         /** ContentCreate */
         ContentCreate: {
@@ -3033,8 +3947,12 @@ export interface components {
             topic_id: string | null;
             /** Decision Id */
             decision_id: string | null;
+            /** Source Task Id */
+            source_task_id?: string | null;
             /** Title */
             title: string;
+            /** Summary */
+            summary?: string | null;
             /** Content Type */
             content_type: string;
             /** Status */
@@ -3213,6 +4131,77 @@ export interface components {
             /** Status */
             status?: ("OPEN" | "ARCHIVED") | null;
         };
+        /** CostBucketOut */
+        CostBucketOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Calls */
+            calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** Cost */
+            cost: number;
+        };
+        /** CostDailyOut */
+        CostDailyOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Calls */
+            calls: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** Cost */
+            cost: number;
+        };
+        /** CostStatsOut */
+        CostStatsOut: {
+            /**
+             * Period Start
+             * Format: date-time
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date-time
+             */
+            period_end: string;
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /** Calls */
+            calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** Total Cost */
+            total_cost: number;
+            /** Avg Cost Per Call */
+            avg_cost_per_call: number;
+            /** By Day */
+            by_day?: components["schemas"]["CostDailyOut"][];
+            /** By Model */
+            by_model?: components["schemas"]["CostBucketOut"][];
+            /** By Purpose */
+            by_purpose?: components["schemas"]["CostBucketOut"][];
+            /** By Task Type */
+            by_task_type?: components["schemas"]["CostBucketOut"][];
+            /** By Agent */
+            by_agent?: components["schemas"]["CostBucketOut"][];
+        };
         /** CreativeBriefOut */
         CreativeBriefOut: {
             /**
@@ -3239,6 +4228,67 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+            /**
+             * Draft Is Stale
+             * @default false
+             */
+            draft_is_stale: boolean;
+        };
+        /**
+         * CreativeBriefUpdate
+         * @description 人工改简报。所有字段可选，只提交动过的那几个。
+         *
+         *     合并之后仍然要按 ``BriefDoc`` 整体校验：``outline`` 只剩两节、
+         *     ``title_options`` 只剩 3 条这类「改坏了」的提交必须在写库前挡住 ——
+         *     简报是初稿唯一的输入，它一旦不完整，下游写作者就会拿一份残缺的指令
+         *     去编内容，而那种错在成稿里是看不出来的。
+         *
+         *     ``change_summary`` 不参与校验，只写进消息的 ``metadata``，用来回答
+         *     「这一版是谁、为什么改的」。
+         */
+        CreativeBriefUpdate: {
+            /** Working Title */
+            working_title?: string | null;
+            /** Goal */
+            goal?: string | null;
+            /** Audience */
+            audience?: string | null;
+            /** Audience State */
+            audience_state?: string | null;
+            /** Angle */
+            angle?: string | null;
+            /** Thesis */
+            thesis?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Title Options */
+            title_options?: string[] | null;
+            /** Hook */
+            hook?: string | null;
+            /** Outline */
+            outline?: components["schemas"]["BriefSection"][] | null;
+            /** Story Beats */
+            story_beats?: string[] | null;
+            /** Style */
+            style?: string | null;
+            /** Cta */
+            cta?: string | null;
+            /** Risks */
+            risks?: string[] | null;
+            /** Evidence Gaps */
+            evidence_gaps?: string[] | null;
+            /** Change Summary */
+            change_summary?: string | null;
         };
         /**
          * CreativeFeedbackOut
@@ -3377,6 +4427,64 @@ export interface components {
             /** Display Name */
             display_name: string;
         };
+        /** DigestHighlightOut */
+        DigestHighlightOut: {
+            /** Event Id */
+            event_id?: string | null;
+            /** Source */
+            source: string;
+            /** Importance */
+            importance: number;
+            /** Text */
+            text: string;
+        };
+        /** DigestOut */
+        DigestOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Digest Date
+             * Format: date
+             */
+            digest_date: string;
+            /** Timezone */
+            timezone: string;
+            /** Summary Md */
+            summary_md: string;
+            /** Highlights */
+            highlights?: components["schemas"]["DigestHighlightOut"][];
+            /** Open Loops */
+            open_loops?: string[];
+            /** Event Count */
+            event_count: number;
+            /** Status */
+            status: string;
+            /** Model */
+            model?: string | null;
+            /**
+             * Cost
+             * @default 0
+             */
+            cost: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** DigestRebuildIn */
+        DigestRebuildIn: {
+            /** Day */
+            day?: string | null;
+            /**
+             * Timezone
+             * @default Asia/Shanghai
+             */
+            timezone: string;
+        };
         /**
          * DraftRequest
          * @description 按某份简报写正文。
@@ -3450,6 +4558,8 @@ export interface components {
              * Format: date-time
              */
             discovered_at: string;
+            /** Rss Source Id */
+            rss_source_id?: string | null;
         };
         /** EvidenceOut */
         EvidenceOut: {
@@ -3464,6 +4574,13 @@ export interface components {
             quote: string;
             /** Title */
             title?: string | null;
+            /**
+             * Source Type
+             * @default CONTENT
+             */
+            source_type: string;
+            /** Url */
+            url?: string | null;
         };
         /** FactCheckOut */
         FactCheckOut: {
@@ -3548,6 +4665,13 @@ export interface components {
             quote: string;
             /** Title */
             title?: string | null;
+            /**
+             * Source Type
+             * @default CONTENT
+             */
+            source_type: string;
+            /** Url */
+            url?: string | null;
         };
         /**
          * IdeaOut
@@ -3870,6 +4994,121 @@ export interface components {
              */
             role: "ADMIN" | "EDITOR" | "VIEWER";
         };
+        /** MemoryCreate */
+        MemoryCreate: {
+            /**
+             * Scope
+             * @default USER
+             * @enum {string}
+             */
+            scope: "USER" | "WORKSPACE";
+            /**
+             * Kind
+             * @default FACT
+             * @enum {string}
+             */
+            kind: "FACT" | "PREFERENCE" | "DECISION" | "GOAL" | "ENTITY" | "RELATION";
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Entities */
+            entities?: unknown[];
+            /**
+             * Importance
+             * @default 3
+             */
+            importance: number;
+            /**
+             * Confidence
+             * @default 0.8
+             */
+            confidence: number;
+            /** Source Event Ids */
+            source_event_ids?: string[];
+        };
+        /** MemoryFeedbackIn */
+        MemoryFeedbackIn: {
+            /** Useful */
+            useful: boolean;
+        };
+        /** MemoryHit */
+        MemoryHit: {
+            memory: components["schemas"]["MemoryOut"];
+            /** Score */
+            score: number;
+            /** Match Path */
+            match_path: string;
+        };
+        /** MemoryOut */
+        MemoryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Entities */
+            entities?: unknown[];
+            /**
+             * Valid From
+             * Format: date-time
+             */
+            valid_from: string;
+            /** Valid To */
+            valid_to?: string | null;
+            /** Superseded By */
+            superseded_by?: string | null;
+            /** Confidence */
+            confidence: number;
+            /** Importance */
+            importance: number;
+            /** Source Event Ids */
+            source_event_ids?: string[];
+            /** Status */
+            status: string;
+            /** Use Count */
+            use_count: number;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** MemorySearchIn */
+        MemorySearchIn: {
+            /** Query */
+            query: string;
+            /** Kinds */
+            kinds?: ("FACT" | "PREFERENCE" | "DECISION" | "GOAL" | "ENTITY" | "RELATION")[];
+            /** Scope */
+            scope?: ("USER" | "WORKSPACE") | null;
+            /**
+             * Limit
+             * @default 8
+             */
+            limit: number;
+        };
+        /** MemoryUpdate */
+        MemoryUpdate: {
+            /** Title */
+            title?: string | null;
+            /** Content */
+            content?: string | null;
+            /** Importance */
+            importance?: number | null;
+            /** Confidence */
+            confidence?: number | null;
+        };
         /**
          * MessageCreate
          * @description 发一句话。同步返回助手回复 —— 对话延迟敏感，不走队列。
@@ -3921,8 +5160,130 @@ export interface components {
              */
             created_at: string;
         };
+        /** OpenApprovalOut */
+        OpenApprovalOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Stage */
+            stage: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** OpenTaskOut */
+        OpenTaskOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Task Type */
+            task_type: string;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** OpinionAnalysisOut */
+        OpinionAnalysisOut: {
+            /** Asset Ids */
+            asset_ids: string[];
+            /** Clusters */
+            clusters: components["schemas"]["OpinionClusterOut"][];
+            /** Changes */
+            changes: components["schemas"]["OpinionChangeOut"][];
+            /** Points */
+            points: components["schemas"]["OpinionPointRef"][];
+            /** Warnings */
+            warnings?: string[];
+            /** Skill Run Id */
+            skill_run_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** OpinionChangeOut */
+        OpinionChangeOut: {
+            /** Cluster Key */
+            cluster_key: string;
+            /**
+             * Change Type
+             * @enum {string}
+             */
+            change_type: "SHIFT" | "REVERSAL" | "REFINEMENT";
+            /** Reason */
+            reason: string;
+            before: components["schemas"]["OpinionPointRef"];
+            after: components["schemas"]["OpinionPointRef"];
+        };
+        /** OpinionClusterOut */
+        OpinionClusterOut: {
+            /** Cluster Key */
+            cluster_key: string;
+            /** Label */
+            label: string;
+            /** Summary */
+            summary: string;
+            /** Point Count */
+            point_count: number;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Current Statement */
+            current_statement: string;
+            /**
+             * Trend
+             * @enum {string}
+             */
+            trend: "STABLE" | "SHIFT" | "REVERSAL" | "REFINEMENT";
+        };
         /** OpinionPointOut */
         OpinionPointOut: {
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Statement */
+            statement: string;
+            /** Quote */
+            quote: string;
+        };
+        /** OpinionPointRef */
+        OpinionPointRef: {
             /**
              * Content Id
              * Format: uuid
@@ -3946,6 +5307,86 @@ export interface components {
             items: components["schemas"]["EventOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** Page[RssRunOut] */
+        Page_RssRunOut_: {
+            /** Items */
+            items: components["schemas"]["RssRunOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** PermissionGrantIn */
+        PermissionGrantIn: {
+            /**
+             * Subject Type
+             * @enum {string}
+             */
+            subject_type: "USER" | "ROLE";
+            /** User Id */
+            user_id?: string | null;
+            /** Role */
+            role?: ("OWNER" | "ADMIN" | "EDITOR" | "VIEWER") | null;
+            /**
+             * Capability
+             * @enum {string}
+             */
+            capability: "READ" | "WRITE" | "MANAGE";
+        };
+        /** PermissionGrantOut */
+        PermissionGrantOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Subject Type
+             * @enum {string}
+             */
+            subject_type: "USER" | "ROLE";
+            /** User Id */
+            user_id: string | null;
+            /** Role */
+            role: string | null;
+            /**
+             * Capability
+             * @enum {string}
+             */
+            capability: "READ" | "WRITE" | "MANAGE";
+            /** Display Name */
+            display_name?: string | null;
+        };
+        /** PermissionsOut */
+        PermissionsOut: {
+            /**
+             * Resource Type
+             * @enum {string}
+             */
+            resource_type: "CONTENT" | "COLLECTION";
+            /**
+             * Resource Id
+             * Format: uuid
+             */
+            resource_id: string;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "PRIVATE" | "WORKSPACE" | "SHARED";
+            /** Effective Capabilities */
+            effective_capabilities: ("READ" | "WRITE" | "MANAGE")[];
+            /** Grants */
+            grants: components["schemas"]["PermissionGrantOut"][];
+        };
+        /** PermissionsUpdate */
+        PermissionsUpdate: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "PRIVATE" | "WORKSPACE" | "SHARED";
+            /** Grants */
+            grants?: components["schemas"]["PermissionGrantIn"][];
         };
         /** PillarCreate */
         PillarCreate: {
@@ -4030,6 +5471,8 @@ export interface components {
         ProfileDeriveRequest: {
             /** Asset Ids */
             asset_ids?: string[] | null;
+            /** Instruction */
+            instruction?: string | null;
             /**
              * Change Summary
              * @default 从资产反推的草稿
@@ -4092,8 +5535,30 @@ export interface components {
              */
             updated_at: string;
             current_version: components["schemas"]["ProfileVersionOut"];
+            /** Evidence */
+            evidence?: {
+                [key: string]: components["schemas"]["ProfileEvidenceOut"][];
+            };
+            /** Evidence Gaps */
+            evidence_gaps?: string[];
             /** Pillars */
             pillars?: components["schemas"]["PillarOut"][];
+        };
+        /** ProfileEvidenceOut */
+        ProfileEvidenceOut: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /** Asset Title */
+            asset_title?: string | null;
+            /** Quote */
+            quote: string;
+            /** Note */
+            note?: string | null;
+            /** Observed At */
+            observed_at?: string | null;
         };
         /**
          * ProfileFields
@@ -4181,6 +5646,12 @@ export interface components {
              */
             updated_at: string;
             current_version: components["schemas"]["ProfileVersionOut"];
+            /** Evidence */
+            evidence?: {
+                [key: string]: components["schemas"]["ProfileEvidenceOut"][];
+            };
+            /** Evidence Gaps */
+            evidence_gaps?: string[];
         };
         /**
          * ProfilePatch
@@ -4221,6 +5692,12 @@ export interface components {
          */
         ProfileVersionCreate: {
             snapshot: components["schemas"]["ProfileFields"];
+            /** Evidence */
+            evidence?: {
+                [key: string]: components["schemas"]["ProfileEvidenceOut"][];
+            };
+            /** Evidence Gaps */
+            evidence_gaps?: string[];
             /** Change Summary */
             change_summary: string;
         };
@@ -4240,6 +5717,12 @@ export interface components {
             snapshot: {
                 [key: string]: unknown;
             };
+            /** Evidence */
+            evidence?: {
+                [key: string]: components["schemas"]["ProfileEvidenceOut"][];
+            };
+            /** Evidence Gaps */
+            evidence_gaps?: string[];
             /** Change Summary */
             change_summary: string | null;
             /**
@@ -4268,6 +5751,12 @@ export interface components {
             snapshot: {
                 [key: string]: unknown;
             };
+            /** Evidence */
+            evidence?: {
+                [key: string]: components["schemas"]["ProfileEvidenceOut"][];
+            };
+            /** Evidence Gaps */
+            evidence_gaps?: string[];
             /** Change Summary */
             change_summary: string | null;
             /**
@@ -4280,6 +5769,56 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** QualityDailyOut */
+        QualityDailyOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Wago */
+            wago: number;
+            /** Active Creators */
+            active_creators: number;
+            /** Adoption Rate */
+            adoption_rate: number | null;
+            /** Export Users */
+            export_users: number;
+            /** Inserted Variants */
+            inserted_variants: number;
+        };
+        /** QualityMetricOut */
+        QualityMetricOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: number | null;
+            /** Numerator */
+            numerator?: number | null;
+            /** Denominator */
+            denominator?: number | null;
+            /** Target */
+            target?: number | null;
+        };
+        /** QualityStatsOut */
+        QualityStatsOut: {
+            /**
+             * Period Start
+             * Format: date-time
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date-time
+             */
+            period_end: string;
+            /** Metrics */
+            metrics: components["schemas"]["QualityMetricOut"][];
+            /** Daily */
+            daily?: components["schemas"]["QualityDailyOut"][];
         };
         /**
          * QueueStatus
@@ -4323,6 +5862,246 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** RssCollectDueOut */
+        RssCollectDueOut: {
+            /** Enqueued */
+            enqueued: number;
+            /** Due */
+            due: number;
+        };
+        /**
+         * RssItemOut
+         * @description 一条已采集的 RSS 内容。
+         *
+         *     刻意不返回 ``raw_payload``：里面是 feed 的原始 XML 解析结果，体积大且
+         *     含有用户看不到意义的字段。列表页需要的是「能不能读、要不要导入」。
+         */
+        RssItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Source Id */
+            source_id: string | null;
+            /** Source Name */
+            source_name: string | null;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string | null;
+            /** Url */
+            url: string | null;
+            /** Published At */
+            published_at: string | null;
+            /**
+             * Discovered At
+             * Format: date-time
+             */
+            discovered_at: string;
+            /** Imported Content Id */
+            imported_content_id: string | null;
+        };
+        /** RssItemPage */
+        RssItemPage: {
+            /** Items */
+            items: components["schemas"]["RssItemOut"][];
+            /** Total */
+            total: number;
+        };
+        /** RssRunOut */
+        RssRunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Source Name */
+            source_name: string;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Trigger Type
+             * @enum {string}
+             */
+            trigger_type: "SCHEDULE" | "MANUAL" | "API";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "RUNNING" | "SUCCEEDED" | "FAILED" | "SKIPPED";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Http Status */
+            http_status: number | null;
+            /** Item Count */
+            item_count: number;
+            /** Inserted Count */
+            inserted_count: number;
+            /** Updated Count */
+            updated_count: number;
+            /** Skipped Count */
+            skipped_count: number;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** RssSourceCreate */
+        RssSourceCreate: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /** Site Url */
+            site_url?: string | null;
+            /** Category */
+            category?: string | null;
+            /**
+             * Status
+             * @default ACTIVE
+             * @enum {string}
+             */
+            status: "ACTIVE" | "PAUSED";
+            /**
+             * Fetch Interval Minutes
+             * @default 60
+             */
+            fetch_interval_minutes: number;
+            /** Include Keywords */
+            include_keywords?: string[];
+            /** Exclude Keywords */
+            exclude_keywords?: string[];
+        };
+        /** RssSourceOut */
+        RssSourceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /** Site Url */
+            site_url: string | null;
+            /** Feed Title */
+            feed_title: string | null;
+            /** Category */
+            category: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ACTIVE" | "PAUSED";
+            /** Fetch Interval Minutes */
+            fetch_interval_minutes: number;
+            /** Include Keywords */
+            include_keywords: string[];
+            /** Exclude Keywords */
+            exclude_keywords: string[];
+            /**
+             * Next Run At
+             * Format: date-time
+             */
+            next_run_at: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Last Item At */
+            last_item_at: string | null;
+            /** Last Http Status */
+            last_http_status: number | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /** Auto Paused */
+            auto_paused: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RssSourceUpdate */
+        RssSourceUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Site Url */
+            site_url?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Status */
+            status?: ("ACTIVE" | "PAUSED") | null;
+            /** Fetch Interval Minutes */
+            fetch_interval_minutes?: number | null;
+            /** Include Keywords */
+            include_keywords?: string[] | null;
+            /** Exclude Keywords */
+            exclude_keywords?: string[] | null;
+        };
+        /**
+         * RssStatsOut
+         * @description 监控面板的一屏摘要。计数都限定当前 workspace。
+         */
+        RssStatsOut: {
+            /** Sources Total */
+            sources_total: number;
+            /** Sources Active */
+            sources_active: number;
+            /** Sources Paused */
+            sources_paused: number;
+            /** Sources Due */
+            sources_due: number;
+            /** Sources Failing */
+            sources_failing: number;
+            /** Tasks Queued */
+            tasks_queued: number;
+            /** Tasks Running */
+            tasks_running: number;
+            /** Runs 24H */
+            runs_24h: number;
+            /** Runs Succeeded 24H */
+            runs_succeeded_24h: number;
+            /** Runs Failed 24H */
+            runs_failed_24h: number;
+            /** Items 24H */
+            items_24h: number;
+            /** Inserted 24H */
+            inserted_24h: number;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Last Error */
+            last_error: string | null;
+        };
         /**
          * ScopeIn
          * @description 资产范围。``ids`` 的含义随 ``mode`` 变：标签 id / 内容 id，``ALL`` 时忽略。
@@ -4332,7 +6111,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "ALL" | "COLLECTION" | "TAG" | "ASSET";
+            mode: "ALL" | "COLLECTION" | "TAG" | "ASSET" | "TOPIC";
             /** Ids */
             ids?: string[];
         };
@@ -4422,7 +6201,11 @@ export interface components {
             constraints?: {
                 [key: string]: unknown;
             };
-            source_scope: components["schemas"]["ScopeIn"];
+            source_scope?: components["schemas"]["ScopeIn"] | null;
+            /** Topic Id */
+            topic_id?: string | null;
+            /** Research Mode */
+            research_mode?: ("ASSET" | "TOPIC" | "HYBRID") | null;
         };
         /**
          * SessionDetailOut
@@ -4446,6 +6229,13 @@ export interface components {
             source_scope: {
                 [key: string]: unknown;
             };
+            /** Topic Id */
+            topic_id?: string | null;
+            /**
+             * Research Mode
+             * @default ASSET
+             */
+            research_mode: string;
             /** Resolved Count */
             resolved_count: number;
             /** Signal Count */
@@ -4840,6 +6630,12 @@ export interface components {
             status: string;
             /** Priority */
             priority: number;
+            /** Created By */
+            created_by?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /** Action Kind */
+            action_kind?: string | null;
             /** Input */
             input: {
                 [key: string]: unknown;
@@ -4856,6 +6652,15 @@ export interface components {
             depends_on: string[];
             /** Dedup Key */
             dedup_key: string | null;
+            /** Retry Count */
+            retry_count: number;
+            /** Max Retries */
+            max_retries: number;
+            /**
+             * Available At
+             * Format: date-time
+             */
+            available_at: string;
             /** Started At */
             started_at: string | null;
             /** Completed At */
@@ -4878,6 +6683,34 @@ export interface components {
             task_id: string;
             /** Dedup Key */
             dedup_key?: string | null;
+        };
+        /** TaskRetryOut */
+        TaskRetryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Attempt */
+            attempt: number;
+            /** Previous Status */
+            previous_status: string;
+            /** Previous Error */
+            previous_error: {
+                [key: string]: unknown;
+            } | null;
+            /** Requested By */
+            requested_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** TaskTrace */
         TaskTrace: {
@@ -4931,6 +6764,33 @@ export interface components {
             stances: components["schemas"]["TraceStance"][];
             summary: components["schemas"]["TraceSummary"];
         };
+        /** TitleSelectIn */
+        TitleSelectIn: {
+            /** Title */
+            title: string;
+        };
+        /** TodayOut */
+        TodayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Timezone */
+            timezone: string;
+            /** Event Count */
+            event_count: number;
+            /** By Source */
+            by_source: {
+                [key: string]: number;
+            };
+            /** Highlights */
+            highlights: components["schemas"]["ActivityOut"][];
+            /** Open Tasks */
+            open_tasks: components["schemas"]["OpenTaskOut"][];
+            /** Pending Approvals */
+            pending_approvals: components["schemas"]["OpenApprovalOut"][];
+        };
         /** ToolCallOut */
         ToolCallOut: {
             /**
@@ -4938,11 +6798,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /**
-             * Tool Id
-             * Format: uuid
-             */
-            tool_id: string;
+            /** Tool Id */
+            tool_id?: string | null;
             /** Tool Key */
             tool_key: string;
             /** Tool Version */
@@ -5053,6 +6910,48 @@ export interface components {
             brief?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * TopicReadiness
+         * @description 「这条能不能选、还差什么」的唯一答案。
+         *
+         *     专门和 ``/chain`` 分开：链路状态要读任务、算相位，回答「走到哪」；
+         *     这个端点只回答决策。前端点「选定」之前问它，不要把七环当成闸门来解读。
+         */
+        TopicReadiness: {
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
+            /** Status */
+            status: string;
+            /** Can Select */
+            can_select: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Reason Detail */
+            reason_detail?: string | null;
+            /** Missing */
+            missing?: string[];
+            /** Missing Details */
+            missing_details?: string[];
+            /** Verdict */
+            verdict?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /** Thesis */
+            thesis?: string | null;
+            /**
+             * Stance Count
+             * @default 0
+             */
+            stance_count: number;
+            /**
+             * Evidence Count
+             * @default 0
+             */
+            evidence_count: number;
         };
         /**
          * TopicRecommendation
@@ -5412,6 +7311,10 @@ export interface components {
             instruction?: string | null;
             /** Audience */
             audience?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
             /** Collection Id */
             collection_id?: string | null;
         };
@@ -5425,6 +7328,218 @@ export interface components {
         VerifyEmailRequest: {
             /** Token */
             token: string;
+        };
+        /**
+         * VoiceEvaluateIn
+         * @description 评测输入。``text`` 与 ``content_id`` 二选一。
+         *
+         *     优先用显式 ``text``：做「这段像不像我」的即时判断时，用户还没保存成版本。
+         *     ``content_id`` 用于回看已经落库的稿子；``version_number`` 缺省取当前版本。
+         */
+        VoiceEvaluateIn: {
+            /** Text */
+            text?: string | null;
+            /** Content Id */
+            content_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+            /**
+             * Content Type
+             * @default GENERAL
+             */
+            content_type: string;
+        };
+        /**
+         * VoiceEvaluateOut
+         * @description 自包络评测结果。只报分位数与差异项，不报总分。
+         */
+        VoiceEvaluateOut: {
+            /** Verdict */
+            verdict: string;
+            /** Reason */
+            reason?: string | null;
+            /** Distance */
+            distance?: number | null;
+            /** Percentile */
+            percentile?: number | null;
+            /** Envelope */
+            envelope?: {
+                [key: string]: unknown;
+            };
+            /** Issues */
+            issues?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Content Type
+             * @default GENERAL
+             */
+            content_type: string;
+            /**
+             * Version Number
+             * @default 0
+             */
+            version_number: number;
+            /**
+             * Reference Docs
+             * @default 0
+             */
+            reference_docs: number;
+        };
+        /** VoiceExemplarOut */
+        VoiceExemplarOut: {
+            /** Role */
+            role: string;
+            /** Text */
+            text: string;
+            /** Char Count */
+            char_count: number;
+        };
+        /**
+         * VoiceFeedbackEventOut
+         * @description 一条待确认/已处理的学习信号。
+         */
+        VoiceFeedbackEventOut: {
+            /** Id */
+            id: string;
+            /** Origin */
+            origin: string;
+            /** Edit Type */
+            edit_type: string;
+            /** Scope */
+            scope: string;
+            /** Signal */
+            signal: string;
+            /** Before Text */
+            before_text?: string | null;
+            /** After Text */
+            after_text?: string | null;
+            /** Confidence */
+            confidence: number;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * VoiceFeedbackIn
+         * @description 显式反馈：用户直接说「这句不像我」。
+         */
+        VoiceFeedbackIn: {
+            /** Before */
+            before: string;
+            /** After */
+            after: string;
+            /** Content Id */
+            content_id?: string | null;
+            /**
+             * Origin
+             * @default EXPLICIT
+             */
+            origin: string;
+        };
+        /** VoiceFeedbackOut */
+        VoiceFeedbackOut: {
+            /** Recorded */
+            recorded: boolean;
+            /** Edit Type */
+            edit_type?: string | null;
+            /** Signal */
+            signal?: string | null;
+            /**
+             * Confidence
+             * @default 0
+             */
+            confidence: number;
+        };
+        /** VoiceFeedbackResolveIn */
+        VoiceFeedbackResolveIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "CONSUME" | "REJECT";
+        };
+        /** VoiceOut */
+        VoiceOut: {
+            /** Exists */
+            exists: boolean;
+            /**
+             * Kind
+             * @default BODY
+             */
+            kind: string;
+            /**
+             * Content Type
+             * @default GENERAL
+             */
+            content_type: string;
+            /**
+             * Version Number
+             * @default 0
+             */
+            version_number: number;
+            /**
+             * Confidence
+             * @default 0
+             */
+            confidence: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Fingerprint */
+            fingerprint?: {
+                [key: string]: unknown;
+            };
+            /** Rules */
+            rules?: {
+                [key: string]: unknown;
+            };
+            /** Exemplars */
+            exemplars?: components["schemas"]["VoiceExemplarOut"][];
+            /** Locked Fields */
+            locked_fields?: string[];
+            /**
+             * Pending Feedback
+             * @default 0
+             */
+            pending_feedback: number;
+        };
+        /**
+         * VoicePreviewOut
+         * @description 渲染后的提示词段。给用户看「AI 到底会怎么学你」。
+         */
+        VoicePreviewOut: {
+            /** Text */
+            text?: string | null;
+            /**
+             * Version Number
+             * @default 0
+             */
+            version_number: number;
+            /**
+             * Confidence
+             * @default 0
+             */
+            confidence: number;
+        };
+        /** VoiceRebuildIn */
+        VoiceRebuildIn: {
+            /**
+             * Kind
+             * @default BODY
+             */
+            kind: string;
+            /**
+             * Content Type
+             * @default GENERAL
+             */
+            content_type: string;
         };
         /** WorkspaceCreate */
         WorkspaceCreate: {
@@ -5614,6 +7729,13 @@ export interface components {
             source_scope: {
                 [key: string]: unknown;
             };
+            /** Topic Id */
+            topic_id?: string | null;
+            /**
+             * Research Mode
+             * @default ASSET
+             */
+            research_mode: string;
             /** Resolved Count */
             resolved_count: number;
             /** Signal Count */
@@ -6108,6 +8230,350 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_activity_api_v1_workspaces__workspace_id__activity_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                source?: string[] | null;
+                min_importance?: number;
+                limit?: number;
+                mine?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    today_activity_api_v1_workspaces__workspace_id__activity_today_get: {
+        parameters: {
+            query?: {
+                day?: string | null;
+                timezone?: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_conversations_api_v1_workspaces__workspace_id__agent_conversations_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_conversation_api_v1_workspaces__workspace_id__agent_conversations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentConversationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversation_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSendOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_message_api_v1_workspaces__workspace_id__agent_conversations__conversation_id__messages_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_v1_workspaces__workspace_id__agent_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quality_api_v1_workspaces__workspace_id__analytics_quality_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityStatsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cost_api_v1_workspaces__workspace_id__analytics_cost_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostStatsOut"];
                 };
             };
             /** @description Validation Error */
@@ -6724,6 +9190,107 @@ export interface operations {
             };
         };
     };
+    derive_profile_evidence_api_v1_workspaces__workspace_id__ip_profiles_derive_evidence_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileDeriveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_opinion_analysis_api_v1_workspaces__workspace_id__ip_profiles_opinion_analysis_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpinionAnalysisOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_opinion_map_api_v1_workspaces__workspace_id__ip_profiles_opinion_analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileDeriveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     opinion_map_api_v1_workspaces__workspace_id__ip_profiles_opinion_map_get: {
         parameters: {
             query?: {
@@ -7238,6 +9805,68 @@ export interface operations {
             };
         };
     };
+    delete_topic_api_v1_workspaces__workspace_id__topics__topic_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_readiness_api_v1_workspaces__workspace_id__topics__topic_id__readiness_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicReadiness"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chain_api_v1_workspaces__workspace_id__topics__topic_id__chain_get: {
         parameters: {
             query?: never;
@@ -7632,6 +10261,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_title_candidates_api_v1_workspaces__workspace_id__contents__content_id__titles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    select_title_api_v1_workspaces__workspace_id__contents__content_id__titles_select_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TitleSelectIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -8107,6 +10806,42 @@ export interface operations {
             };
         };
     };
+    empty_trash_api_v1_workspaces__workspace_id__assets_trash_empty_post: {
+        parameters: {
+            query?: {
+                /** @description 必须显式传 true */
+                confirm?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_workspace_api_v1_workspaces__workspace_id__assets_export_get: {
         parameters: {
             query?: never;
@@ -8293,6 +11028,74 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_wechat_asset_api_v1_workspaces__workspace_id__assets__asset_id__export_wechat_get: {
+        parameters: {
+            query?: {
+                with_title?: boolean;
+                with_summary?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_asset_api_v1_workspaces__workspace_id__assets__asset_id__purge_delete: {
+        parameters: {
+            query?: {
+                /** @description 必须显式传 true */
+                confirm?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -8809,6 +11612,74 @@ export interface operations {
             };
         };
     };
+    get_asset_permissions_api_v1_workspaces__workspace_id__assets__asset_id__permissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_asset_permissions_api_v1_workspaces__workspace_id__assets__asset_id__permissions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PermissionsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_conversations_api_v1_workspaces__workspace_id__ask_conversations_get: {
         parameters: {
             query?: {
@@ -9046,6 +11917,36 @@ export interface operations {
             };
         };
     };
+    delete_collection_api_v1_workspaces__workspace_id__collections__collection_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_collection_api_v1_workspaces__workspace_id__collections__collection_id__patch: {
         parameters: {
             query?: never;
@@ -9101,6 +12002,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollectionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_permissions_api_v1_workspaces__workspace_id__collections__collection_id__permissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_permissions_api_v1_workspaces__workspace_id__collections__collection_id__permissions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PermissionsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionsOut"];
                 };
             };
             /** @description Validation Error */
@@ -9802,6 +12771,36 @@ export interface operations {
             };
         };
     };
+    delete_session_api_v1_workspaces__workspace_id__creative_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mine_api_v1_workspaces__workspace_id__creative_sessions__session_id__mine_post: {
         parameters: {
             query?: {
@@ -9962,6 +12961,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IdeaOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_idea_api_v1_workspaces__workspace_id__creative_ideas__idea_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -10145,6 +13174,42 @@ export interface operations {
             };
         };
     };
+    update_brief_api_v1_workspaces__workspace_id__creative_ideas__idea_id__brief_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeBriefUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeBriefOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_feedback_api_v1_workspaces__workspace_id__creative_ideas__idea_id__feedback_get: {
         parameters: {
             query?: never;
@@ -10164,6 +13229,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeFeedbackOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_digests_api_v1_workspaces__workspace_id__digests_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_digest_api_v1_workspaces__workspace_id__digests__day__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_digest_api_v1_workspaces__workspace_id__digests_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DigestRebuildIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestOut"];
                 };
             };
             /** @description Validation Error */
@@ -10738,6 +13903,649 @@ export interface operations {
             };
         };
     };
+    list_memories_api_v1_workspaces__workspace_id__memories_get: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                kind?: string | null;
+                status?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_memory_api_v1_workspaces__workspace_id__memories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_graph_api_v1_workspaces__workspace_id__memories_graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_memories_api_v1_workspaces__workspace_id__memories_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySearchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryHit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_api_v1_workspaces__workspace_id__memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_memory_api_v1_workspaces__workspace_id__memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_feedback_api_v1_workspaces__workspace_id__memories__memory_id__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryFeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_v1_workspaces__workspace_id__rss_sources_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                q?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssSourceOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_source_api_v1_workspaces__workspace_id__rss_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RssSourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_api_v1_workspaces__workspace_id__rss_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_api_v1_workspaces__workspace_id__rss_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_source_api_v1_workspaces__workspace_id__rss_sources__source_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RssSourceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_source_api_v1_workspaces__workspace_id__rss_sources__source_id__collect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_due_api_v1_workspaces__workspace_id__rss_collect_due_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssCollectDueOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_items_api_v1_workspaces__workspace_id__rss_items_get: {
+        parameters: {
+            query?: {
+                source_id?: string | null;
+                q?: string | null;
+                only_unimported?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssItemPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_item_api_v1_workspaces__workspace_id__rss_items__item_id__import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_v1_workspaces__workspace_id__rss_runs_get: {
+        parameters: {
+            query?: {
+                source_id?: string | null;
+                status?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RssRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_source_runs_api_v1_workspaces__workspace_id__rss_sources__source_id__runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RssRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stats_api_v1_workspaces__workspace_id__rss_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RssStatsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_skills_api_v1_workspaces__workspace_id__skills_get: {
         parameters: {
             query?: never;
@@ -10904,6 +14712,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string | null;
+                task_type?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -11054,6 +14863,317 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_task_api_v1_workspaces__workspace_id__tasks__task_id__retry_post: {
+        parameters: {
+            query?: {
+                reason?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_task_retries_api_v1_workspaces__workspace_id__tasks__task_id__retries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRetryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_voice_api_v1_workspaces__workspace_id__voice_get: {
+        parameters: {
+            query?: {
+                content_type?: string;
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_voice_api_v1_workspaces__workspace_id__voice_preview_get: {
+        parameters: {
+            query?: {
+                content_type?: string;
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoicePreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_voice_api_v1_workspaces__workspace_id__voice_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceRebuildIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluate_voice_api_v1_workspaces__workspace_id__voice_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceEvaluateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceEvaluateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_feedback_api_v1_workspaces__workspace_id__voice_feedback_get: {
+        parameters: {
+            query?: {
+                status?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceFeedbackEventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_feedback_api_v1_workspaces__workspace_id__voice_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceFeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceFeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_feedback_api_v1_workspaces__workspace_id__voice_feedback__event_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceFeedbackResolveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceFeedbackEventOut"];
                 };
             };
             /** @description Validation Error */

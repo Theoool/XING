@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import io
 import json
 import re
@@ -94,6 +95,213 @@ def render_markdown(asset: ExportAsset) -> str:
     ).strip()
     body = asset.version.body.rstrip() if asset.version is not None else ""
     return f"---\n{front}\n---\n\n{body}\n"
+
+
+_WECHAT_WRAP_STYLE = (
+    "font-size:16px;line-height:1.85;color:#333;letter-spacing:0.4px;"
+    "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
+)
+_WECHAT_H1_STYLE = "font-size:24px;line-height:1.4;font-weight:700;margin:0 0 18px;color:#1a1a1a;"
+_WECHAT_H2_STYLE = (
+    "font-size:19px;line-height:1.5;font-weight:700;margin:30px 0 14px;color:#1a1a1a;"
+    "padding-left:10px;border-left:4px solid #07c160;"
+)
+_WECHAT_H3_STYLE = (
+    "font-size:17px;line-height:1.5;font-weight:700;margin:22px 0 10px;color:#1a1a1a;"
+)
+_WECHAT_P_STYLE = "margin:0 0 18px;text-align:justify;"
+_WECHAT_QUOTE_STYLE = (
+    "margin:18px 0;padding:12px 14px;background:#f7f7f7;border-left:3px solid #d9d9d9;"
+    "color:#666;font-size:15px;"
+)
+_WECHAT_CODE_STYLE = (
+    "background:#f6f8fa;padding:2px 5px;border-radius:3px;"
+    "font-family:Menlo,Consolas,monospace;font-size:14px;"
+)
+_WECHAT_IMG_STYLE = "max-width:100%;height:auto;display:block;margin:16px auto;border-radius:4px;"
+
+
+def _inline_markdown(text: str) -> str:
+    escaped = html_lib.escape(text)
+    escaped = re.sub(
+        r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
+        lambda m: (
+            f'<img src="{html_lib.escape(m.group(2), quote=True)}" '
+            f'alt="{html_lib.escape(m.group(1), quote=True)}" style="{_WECHAT_IMG_STYLE}">'
+        ),
+        escaped,
+    )
+    escaped = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+        lambda m: (
+            f'<a href="{html_lib.escape(m.group(2), quote=True)}" '
+            'style="color:#576b95;text-decoration:none;">'
+            f"{m.group(1)}</a>"
+        ),
+        escaped,
+    )
+    escaped = re.sub(r"`([^`]+)`", rf'<code style="{_WECHAT_CODE_STYLE}">\1</code>', escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", escaped)
+    return escaped
+
+
+def render_wechat_html(
+    asset: ExportAsset, *, include_title: bool = True, include_summary: bool = True
+) -> str:
+    """Render a WeChat-editor-friendly HTML fragment with inline styles."""
+    body = asset.version.body if asset.version is not None else ""
+    lines = body.replace("\r\n", "\n").split("\n")
+    blocks: list[str] = []
+
+    if include_title:
+        blocks.append(
+            f'<h1 style="{_WECHAT_H1_STYLE}">{html_lib.escape(asset.content.title)}</h1>'
+        )
+    if include_summary and asset.content.summary:
+        blocks.append(
+            f'<p style="margin:0 0 22px;color:#666;font-size:15px;line-height:1.8;">'
+            f"{_inline_markdown(asset.content.summary)}</p>"
+        )
+
+    paragraph: list[str] = []
+    list_items: list[str] = []
+    list_tag: str | None = None
+    quote_lines: list[str] = []
+    code_lines: list[str] = []
+    in_code = False
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            content = _inline_markdown(" ".join(paragraph))
+            blocks.append(f'<p style="{_WECHAT_P_STYLE}">{content}</p>')
+            paragraph.clear()
+
+    def flush_list() -> None:
+        nonlocal list_tag
+        if list_items and list_tag:
+            items_html = "".join(
+                f"<li style='margin:6px 0;'>{_inline_markdown(item)}</li>"
+                for item in list_items
+            )
+            blocks.append(
+                f'<{list_tag} style="margin:0 0 18px;padding-left:1.4em;">'
+                + items_html
+                + f"</{list_tag}>"
+            )
+            list_items.clear()
+            list_tag = None
+
+    def flush_quote() -> None:
+        if quote_lines:
+            quote_html = "".join(
+                f"<p style='margin:4px 0;'>{_inline_markdown(line)}</p>"
+                for line in quote_lines
+            )
+            blocks.append(
+                f'<blockquote style="{_WECHAT_QUOTE_STYLE}">'
+                + quote_html
+                + "</blockquote>"
+            )
+            quote_lines.clear()
+
+    for raw in lines:
+        line = raw.rstrip()
+        stripped = line.strip()
+
+        if stripped.startswith("```"):
+            if in_code:
+                blocks.append(
+                    '<pre style="margin:0 0 18px;padding:12px;background:#f6f8fa;'
+                    'border-radius:6px;overflow-x:auto;font-size:13px;line-height:1.6;">'
+                    f'<code>{html_lib.escape(chr(10).join(code_lines))}</code></pre>'
+                )
+                code_lines.clear()
+                in_code = False
+            else:
+                flush_paragraph()
+                flush_list()
+                flush_quote()
+                in_code = True
+            continue
+        if in_code:
+            code_lines.append(raw)
+            continue
+
+        if not stripped:
+            flush_paragraph()
+            flush_list()
+            flush_quote()
+            continue
+
+        if stripped.startswith("### "):
+            flush_paragraph()
+            flush_list()
+            flush_quote()
+            blocks.append(f'<h3 style="{_WECHAT_H3_STYLE}">{_inline_markdown(stripped[4:])}</h3>')
+            continue
+        if stripped.startswith("## "):
+            flush_paragraph()
+            flush_list()
+            flush_quote()
+            blocks.append(f'<h2 style="{_WECHAT_H2_STYLE}">{_inline_markdown(stripped[3:])}</h2>')
+            continue
+        if stripped.startswith("# "):
+            flush_paragraph()
+            flush_list()
+            flush_quote()
+            blocks.append(f'<h2 style="{_WECHAT_H2_STYLE}">{_inline_markdown(stripped[2:])}</h2>')
+            continue
+        if stripped in {"---", "***", "___"}:
+            flush_paragraph()
+            flush_list()
+            flush_quote()
+            blocks.append('<hr style="border:0;border-top:1px solid #e5e5e5;margin:26px 0;">')
+            continue
+        if stripped.startswith("> "):
+            flush_paragraph()
+            flush_list()
+            quote_lines.append(stripped[2:])
+            continue
+        if re.match(r"^[-*]\s+", stripped):
+            flush_paragraph()
+            flush_quote()
+            if list_tag not in (None, "ul"):
+                flush_list()
+            list_tag = "ul"
+            list_items.append(re.sub(r"^[-*]\s+", "", stripped))
+            continue
+        if re.match(r"^\d+\.\s+", stripped):
+            flush_paragraph()
+            flush_quote()
+            if list_tag not in (None, "ol"):
+                flush_list()
+            list_tag = "ol"
+            list_items.append(re.sub(r"^\d+\.\s+", "", stripped))
+            continue
+
+        flush_list()
+        flush_quote()
+        if re.fullmatch(r"!\[[^\]]*\]\(https?://[^)\s]+\)", stripped):
+            blocks.append(f'<p style="margin:16px 0;">{_inline_markdown(stripped)}</p>')
+        else:
+            paragraph.append(stripped)
+
+    flush_paragraph()
+    flush_list()
+    flush_quote()
+    if code_lines:
+        blocks.append(
+            '<pre style="margin:0 0 18px;padding:12px;background:#f6f8fa;'
+            'border-radius:6px;overflow-x:auto;font-size:13px;line-height:1.6;">'
+            f'<code>{html_lib.escape(chr(10).join(code_lines))}</code></pre>'
+        )
+
+    return (
+        f'<section data-xing-export="wechat-html" style="{_WECHAT_WRAP_STYLE}">'
+        + "".join(blocks)
+        + "</section>"
+    )
 
 
 async def _load_export_assets(
@@ -296,6 +504,34 @@ async def export_single(
     return _safe_filename(asset.content.title, asset.content.id), markdown
 
 
+async def export_wechat_html(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    user_id: UUID,
+    include_title: bool = True,
+    include_summary: bool = True,
+) -> tuple[str, str]:
+    assets = await _load_export_assets(
+        session, workspace_id=workspace_id, content_id=content_id
+    )
+    asset = assets[0]
+    html = render_wechat_html(
+        asset, include_title=include_title, include_summary=include_summary
+    )
+    await _record_export(
+        session,
+        workspace_id=workspace_id,
+        assets=assets,
+        user_id=user_id,
+        export_format="wechat_html",
+        bundle=False,
+    )
+    filename = _safe_filename(asset.content.title, asset.content.id).removesuffix(".md") + ".html"
+    return filename, html
+
+
 async def export_workspace_zip(
     session: AsyncSession, *, workspace_id: UUID, user_id: UUID
 ) -> tuple[str, bytes]:
@@ -361,4 +597,5 @@ __all__ = [
     "export_single",
     "export_workspace_zip",
     "render_markdown",
+    "render_wechat_html",
 ]

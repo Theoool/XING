@@ -359,3 +359,19 @@ def test_grounding_marks_drafts_without_evidence_as_degraded():
     cited = writer._grounding(body=body + "这一判断有依据[1]。", evidence=[line], chars=chars + 10)
     assert cited["anchors"] == 1
     assert cited["degraded"] is False
+
+
+def test_grounding_flags_citation_out_of_range():
+    """引用了不存在的编号比「没引用」更糟：它看起来有出处。"""
+    line = EvidenceLine(
+        index=1,
+        event_id=uuid4(),
+        role="PRIMARY",
+        title="来源",
+        body="原文" * 60,
+        source="https://example.com",
+    )
+    body = "这一段引用了不存在的第二条[2]。"
+    report = writer._grounding(body=body, evidence=[line], chars=writer._body_chars(body))
+    assert report["citation_range_ok"] is False
+    assert report["out_of_range"] == [2]

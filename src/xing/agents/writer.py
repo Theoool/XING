@@ -36,6 +36,7 @@ from xing.content.evidence import (  # noqa: F401  （EvidenceLine 从这里再�
     EvidenceLine,
     load_citable_evidence,
 )
+from xing.editorial.gates import check_grounding
 from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.content.length）
     _FALLBACK_GUIDE,
     LENGTH_GUIDES,
@@ -44,6 +45,7 @@ from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.cont
     length_guide,
 )
 from xing.context import builder as context_builder
+from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
@@ -157,6 +159,9 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
         if not body:
             raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
 
+        attribution = await _attribute_paragraphs(
+            run_id=run_id, body=body, evidence=evidence
+        )
         content_id, version_number, grounding = await _write_draft(
             task=task,
             actor_id=actor_id,
@@ -168,6 +173,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             evidence=evidence,
             brief_doc=brief_doc,
             context=context,
+            unsupported_ratio=attribution,
         )
         await runtime.finish_run(
             run_id,
@@ -480,11 +486,14 @@ async def _write_draft(
     evidence: list[EvidenceLine],
     brief_doc: BriefDoc | None = None,
     context: WritingContext | None = None,
+    unsupported_ratio: float | None = None,
 ) -> tuple[UUID, int, dict[str, Any]]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
     guide = length_guide(content_type)
     chars = _body_chars(body)
-    grounding = _grounding(body=body, evidence=evidence, chars=chars)
+    grounding = _grounding(
+        body=body, evidence=evidence, chars=chars, unsupported_ratio=unsupported_ratio
+    )
 
     async with WorkerSession() as session:
         content = Content(
@@ -605,6 +614,44 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
     )
 
 
+async def _attribute_paragraphs(
+    *, run_id: UUID, body: str, evidence: list[EvidenceLine]
+) -> float | None:
+    """段落归因：有多大比例的段落找不到任何证据支持。
+
+    只是**闸门指标**，不是裁判：embedding 只能回答「这段像不像在说这件事」。
+    默认关闭（settings.grounding_attribution），原因见 TDD §9.7：阈值还没在
+    真实稿子上校准，开着它会让每篇稿子多一次 embedding 调用。
+    """
+    if not settings.grounding_attribution or not evidence:
+        return None
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", body) if len(part.strip()) >= 40]
+    if not paragraphs:
+        return None
+    try:
+        vectors = await runtime.embed_texts(
+            run_id, texts=[*paragraphs, *(item.body for item in evidence)]
+        )
+    except Exception as exc:  # noqa: BLE001 —— 归因失败不该让稿子生不出来
+        log.warning("agent.attribution_failed", error=str(exc)[:200])
+        return None
+
+    para_vectors = vectors[: len(paragraphs)]
+    evidence_vectors = vectors[len(paragraphs) :]
+
+    def _cosine(left: list[float], right: list[float]) -> float:
+        dot = sum(a * b for a, b in zip(left, right, strict=False))
+        norm = (sum(a * a for a in left) ** 0.5) * (sum(b * b for b in right) ** 0.5)
+        return dot / norm if norm else 0.0
+
+    unsupported = 0
+    for vector in para_vectors:
+        best = max((_cosine(vector, item) for item in evidence_vectors), default=0.0)
+        if best < 0.55:
+            unsupported += 1
+    return round(unsupported / len(para_vectors), 3)
+
+
 async def _flag_grounding(
     task: TaskContext,
     *,
@@ -690,29 +737,33 @@ def _body_chars(body: str) -> int:
     return len("".join(body.split()))
 
 
-def _grounding(*, body: str, evidence: list[EvidenceLine], chars: int) -> dict[str, Any]:
-    """这一版正文有多少可回溯材料。
+def _grounding(
+    *,
+    body: str,
+    evidence: list[EvidenceLine],
+    chars: int,
+    unsupported_ratio: float | None = None,
+) -> dict[str, Any]:
+    """这一版正文有多少可回溯材料 —— 由 ``editorial.gates`` 统一判定。
 
-    三个数放在一起才有意义：
+    四个数放在一起才有意义：
 
     - ``evidence_count``：写作时手上有几条证据。为 0 时正文再通顺也是凭先验写的。
     - ``bandwidth``：证据字数 / 正文字数。实测中位 8.5%，意味着九成内容无出处。
-    - ``anchors``：正文里 ``[n]`` 的个数。证据非空而锚点为 0，说明模型忽略了引用要求；
-      证据为空而锚点非 0，说明它在编造编号 —— 这两种都要在审核时看见。
+    - ``anchors`` / ``anchor_per_kchar``：``[n]`` 的个数与密度。
+    - ``citation_range_ok``：``[n]`` 是否越界（引用了不存在的编号）。
 
     ``degraded`` 是给界面用的单一布尔：没有证据，或证据不少但一个锚点都没有。
     """
-    evidence_chars = sum(len(item.body) for item in evidence)
-    anchors = len(_ANCHOR.findall(body))
-    bandwidth = round(evidence_chars / chars, 4) if chars else 0.0
-    return {
-        "evidence_count": len(evidence),
-        "evidence_chars": evidence_chars,
-        "bandwidth": bandwidth,
-        "anchors": anchors,
-        "anchor_per_kchar": round(anchors / (chars / 1000), 2) if chars else 0.0,
-        "degraded": len(evidence) == 0 or (bool(evidence) and anchors == 0),
-    }
+    report = check_grounding(
+        body=body,
+        evidence_count=len(evidence),
+        evidence_chars=sum(len(item.body) for item in evidence),
+        valid_indices={item.index for item in evidence},
+        unsupported_ratio=unsupported_ratio,
+        chars=chars,
+    )
+    return report.as_dict()
 
 
 def _uuid_or_none(value: Any) -> UUID | None:

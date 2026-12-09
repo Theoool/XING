@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     app_debug: bool = True
     log_level: str = "INFO"
 
+    # ---------------- 写作质量 ----------------
+    #: 段落归因（unsupported_ratio）。默认关：它要多一次 embedding 调用，
+    #: 而且阈值只有在真实稿子上校准过才有意义（见 TDD §9.7）。
+    grounding_attribution: bool = False
+
     # ---------------- 认证 ----------------
     #
     # 会话 cookie 的名字。改名等于把所有在线用户踢下线（旧 cookie 不再被读），

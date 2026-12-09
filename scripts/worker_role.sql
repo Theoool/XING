@@ -184,3 +184,10 @@ GRANT SELECT, INSERT, UPDATE         ON creator_voices         TO xing_worker;
 GRANT SELECT, INSERT                 ON creator_voice_versions TO xing_worker;
 GRANT SELECT, INSERT, UPDATE         ON style_exemplars        TO xing_worker;
 GRANT SELECT, INSERT, UPDATE         ON style_feedback_events  TO xing_worker;
+
+-- Editorial control plane + evidence layers (0061-0064)
+-- editorial_runs: 控制面读写；evidence/claims: worker 产出，API 只读。
+GRANT SELECT, INSERT, UPDATE         ON editorial_runs      TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON evidence_spans      TO xing_worker;
+GRANT SELECT, INSERT, UPDATE         ON claims              TO xing_worker;
+GRANT SELECT, INSERT, DELETE         ON claim_evidence      TO xing_worker;

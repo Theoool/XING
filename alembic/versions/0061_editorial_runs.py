@@ -62,6 +62,18 @@ def upgrade() -> None:
         "'Per-workflow state: which stage a piece is in and what to do next.'"
     )
 
+
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'xing_worker') THEN
+                EXECUTE 'GRANT SELECT, INSERT, UPDATE ON editorial_runs TO xing_worker';
+            END IF;
+        END
+        $$;
+        """
+    )
     op.execute("ALTER TABLE editorial_runs ENABLE ROW LEVEL SECURITY")
     op.execute(
         """

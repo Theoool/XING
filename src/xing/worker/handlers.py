@@ -74,6 +74,7 @@ async def echo_handler(task: TaskContext) -> dict[str, Any]:
 from xing.agents import briefer as _briefer  # noqa: E402,F401
 from xing.agents import deepener as _deepener  # noqa: E402,F401
 from xing.agents import expander as _expander  # noqa: E402,F401
+from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 from xing.agents import opinion as _opinion  # noqa: E402,F401
 from xing.agents import planner as _planner  # noqa: E402,F401
 from xing.agents import researcher as _researcher  # noqa: E402,F401

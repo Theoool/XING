@@ -1,28 +1,10 @@
-"""Editorial control plane（P1：上下文编译与门禁）。
+"""Editorial control plane（P1 上下文编译与门禁，P2 流程状态与决策）。
 
-这里放的是**确定性**的创作决策：给哪个阶段看什么（packs/compiler）、
-能不能进下一步（gates）、token 怎么算（tokens）。LLM 只在 agents/ 里，
-不在这层做任何模型判断。
+子模块按需导入：``xing.editorial.tokens`` / ``packs`` / ``gates`` /
+``compiler`` / ``registry`` / ``state`` / ``control``。
+
+**这里刻意不做聚合导入。** ``context/builder`` 依赖 ``editorial.tokens``，
+而 ``editorial.compiler`` 又依赖 ``prompts.render``（后者反过来依赖
+``context.builder``）—— 在包初始化时把子模块全拉起来会形成一个真实的循环：
+builder → editorial/__init__ → compiler → prompts.render → builder。
 """
-
-from xing.editorial.compiler import (
-    compile_chat_rules,
-    compile_research_pack,
-    compile_review_pack,
-)
-from xing.editorial.gates import GroundingReport, check_grounding
-from xing.editorial.packs import ResearchPack, ReviewPack, StanceView
-from xing.editorial.tokens import estimate_tokens, truncate
-
-__all__ = [
-    "GroundingReport",
-    "ResearchPack",
-    "ReviewPack",
-    "StanceView",
-    "check_grounding",
-    "compile_chat_rules",
-    "compile_research_pack",
-    "compile_review_pack",
-    "estimate_tokens",
-    "truncate",
-]

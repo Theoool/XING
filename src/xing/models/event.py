@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    CheckConstraint,
     Computed,
     DateTime,
     ForeignKey,
@@ -84,11 +85,25 @@ class ExternalEvent(Base):
     #: 刻意不加外键：资产被彻底删除时这一列自然失效即可，条目本身是采集记录，
     #: 不该跟着资产一起消失。
     imported_content_id: Mapped[UUID | None] = mapped_column(Uuid)
+    #: 抓到的正文。NULL 表示还没抓或抓不到（见 ``fetch_status``）。
+    full_text: Mapped[str | None] = mapped_column(Text)
+    #: 正文哈希，用于「同一条材料只抓一次」与去重。
+    content_hash: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: SUMMARY_ONLY / FULL / BLOCKED / PAYWALL / TOO_LARGE / NO_TEXT / ERROR
+    fetch_status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'SUMMARY_ONLY'")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "fetch_status IN "
+            "('SUMMARY_ONLY','FULL','BLOCKED','PAYWALL','TOO_LARGE','NO_TEXT','ERROR')",
+            name="external_events_fetch_status_check",
+        ),
         # 复合外键的被引用侧。只为满足「被引用列组必须唯一」这条语法要求，
         # 但它把「事件属于哪个租户」变成可被 topics.seed_event_id 引用的既有事实。
         UniqueConstraint("id", "workspace_id", name="external_events_id_workspace_key"),
@@ -129,6 +144,12 @@ class ExternalEvent(Base):
         ),
         # 「这题的材料里有多少是用户发言」按租户 + 类型扫，来源构成统计走它。
         Index("idx_external_events_kind", "workspace_id", "source_kind"),
+        Index(
+            "idx_external_events_hash",
+            "workspace_id",
+            "content_hash",
+            postgresql_where=text("content_hash IS NOT NULL"),
+        ),
         Index(
             "idx_external_events_rss_source",
             "workspace_id",

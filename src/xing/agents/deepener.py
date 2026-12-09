@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -36,16 +37,19 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import select, update
+from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from xing.agents import runtime, schemas
+from xing.content.provenance import build_span, claim_hash, claim_kind, quote_hash
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.editorial.compiler import compile_research_pack
 from xing.editorial.packs import ResearchPack
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
 from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic, TopicEvent, TopicStatus
 from xing.schemas.task import TaskCreate
@@ -244,7 +248,15 @@ async def deepen_topic(task: TaskContext) -> dict[str, Any]:
             rejected=rejected,
         )
         await _write_evidence(task, topic_id, evidence)
+        fulltext_spans = await _write_provenance(task, topic_id, evidence)
+        brief.setdefault("search", {})["fulltext_spans"] = fulltext_spans
         await _write_brief(task, topic, brief, evidence)
+        if searcher.name != "stub":
+            # stub 检索器的 URL 是假的：真去抓会变成对 example.com 发请求，
+            # 测试里既慢又会把网络抖动带进来。
+            await _enqueue_full_text(
+                task, [item.event_id for item in stored if item.doc.url]
+            )
         chain = await _maybe_enqueue_generation(task, topic, brief)
 
         await runtime.finish_run(
@@ -455,6 +467,133 @@ async def _write_evidence(task: TaskContext, topic_id: UUID, evidence: list[Evid
             )
         )
         await session.commit()
+
+
+async def _write_provenance(
+    task: TaskContext, topic_id: UUID, evidence: list[Evidence]
+) -> int:
+    """把引文钉成 span，并把每条证据的 claim 落库。
+
+    返回「定位到全文」的条数 —— 它决定这次深入有多少证据从摘要级升到原文级。
+    定位不到就不建 span（宁缺毋滥）；claim 的 support 由 span 的来源决定，
+    不由模型自评。
+    """
+    if not evidence:
+        return 0
+    items = _dedupe_evidence(evidence)
+    fulltext_spans = 0
+    async with WorkerSession() as session:
+        rows = (
+            await session.execute(
+                select(
+                    ExternalEvent.id, ExternalEvent.full_text, ExternalEvent.summary
+                ).where(
+                    ExternalEvent.id.in_([item.event_id for item in items]),
+                    ExternalEvent.workspace_id == task.workspace_id,
+                )
+            )
+        ).all()
+        by_id = {row.id: row for row in rows}
+
+        for item in items:
+            meta = by_id.get(item.event_id)
+            if meta is None:
+                continue
+            span = build_span(
+                full_text=meta.full_text, summary=meta.summary, quote=item.quote
+            )
+            span_id: UUID | None = None
+            if span is not None:
+                span_id = await session.scalar(
+                    pg_insert(EvidenceSpan)
+                    .values(
+                        workspace_id=task.workspace_id,
+                        event_id=item.event_id,
+                        start_offset=span.start,
+                        end_offset=span.end,
+                        quote=span.quote,
+                        window_text=span.window,
+                        quote_hash=quote_hash(item.quote),
+                        origin=span.origin,
+                        verified=True,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["event_id", "quote_hash"],
+                        set_={
+                            "start_offset": span.start,
+                            "end_offset": span.end,
+                            "quote": span.quote,
+                            "window_text": span.window,
+                            "origin": span.origin,
+                            "verified": True,
+                        },
+                    )
+                    .returning(EvidenceSpan.id)
+                )
+                if span.origin == "FULLTEXT":
+                    fulltext_spans += 1
+
+            claim_text = str(item.claim or "").strip()
+            if not claim_text or span_id is None:
+                continue
+            support = "FULL" if span and span.origin == "FULLTEXT" else "PARTIAL"
+            claim_id = await session.scalar(
+                pg_insert(Claim)
+                .values(
+                    workspace_id=task.workspace_id,
+                    topic_id=topic_id,
+                    text=claim_text[:500],
+                    text_hash=claim_hash(claim_text),
+                    kind=claim_kind(claim_text),
+                    support=support,
+                )
+                .on_conflict_do_update(
+                    index_elements=["topic_id", "text_hash"],
+                    index_where=sa_text("topic_id IS NOT NULL"),
+                    set_={"support": support, "kind": claim_kind(claim_text)},
+                )
+                .returning(Claim.id)
+            )
+            if claim_id is None:
+                continue
+            relation = (
+                "CONTRADICTS"
+                if item.role == "CONTRADICTING"
+                else ("CONTEXT" if item.role == "BACKGROUND" else "SUPPORTS")
+            )
+            await session.execute(
+                pg_insert(ClaimEvidence)
+                .values(
+                    workspace_id=task.workspace_id,
+                    claim_id=claim_id,
+                    event_id=item.event_id,
+                    span_id=span_id,
+                    relation=relation,
+                )
+                .on_conflict_do_nothing()
+            )
+        await session.commit()
+    return fulltext_spans
+
+
+async def _enqueue_full_text(task: TaskContext, event_ids: list[UUID]) -> None:
+    """抓全文是后续动作，不阻塞本次深入。"""
+    ids = sorted({str(item) for item in event_ids})
+    if not ids:
+        return
+    digest = hashlib.sha1("|".join(ids).encode("utf-8")).hexdigest()[:16]
+    async with WorkerSession() as session:
+        await create_task(
+            session,
+            workspace_id=task.workspace_id,
+            created_by=task.created_by,
+            payload=TaskCreate(
+                task_type="fetch_event_text",
+                input={"event_ids": ids},
+                assigned_agent="fetcher",
+                dedup_key=f"fetch:{digest}",
+            ),
+        )
 
 
 async def _write_brief(

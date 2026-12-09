@@ -1768,9 +1768,9 @@ views/StudioView.vue（容器，<200 行：路由参数 + 数据加载 + 布局�
 |---|---|---|---|---|
 | `0060` | `asset_source_type` | `external_events.source_type` 增加 `ASSET`（P0 已落地） | — | ✅（ASSET→MANUAL） |
 | `0061` | `editorial_runs` | 新表 + 3 索引 + RLS（P2 已落地） | — | ✅ |
-| `0062` | `event_full_text` | `external_events` 增 4 列 + 1 索引（P3） | — | ✅（删列） |
-| `0063` | `claims` | `claims` + `claim_evidence` + RLS（P3） | 0061, 0062 | ✅ |
-| `0064` | `evidence_spans` | 新表 + 唯一约束 `(event_id, quote_hash)`（P3） | 0062 | ✅ |
+| `0062` | `event_full_text` | `external_events` 增 4 列 + 1 索引（P3 已落地） | — | ✅（删列） |
+| `0063` | `claims` | `claims` + `claim_evidence` + RLS（P3 已落地） | 0061, 0062 | ✅ |
+| `0064` | `evidence_spans` | 新表 + 唯一约束 `(event_id, quote_hash)`（P3 已落地） | 0062 | ✅ |
 | `0065` | `review_reports` | 新表（或先落 jsonb，二选一）（P3） | 0061 | ✅ |
 | `0066` | `editorial_memories` | 新表 + 状态机约束（P5） | 0061 | ✅ |
 | `0067` | `content_versions_grounding_idx` | 表达式索引（`metadata->'grounding'`） | — | ✅ |
@@ -2403,6 +2403,8 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 >
 > 端点：`POST /editorial/runs`、`GET /editorial/runs`、`GET /editorial/runs/{id}`、`POST /editorial/runs/{id}/advance`。
 > 测试：`test_editorial_control.py`（8 个纯函数用例）+ `test_editorial_api.py`（4 个端点/门禁用例，含「run 驱动时 deepen 不自己排产」）。
+>
+> **P2-8 已完成（2026-12-10）**：`desktop/src/views/EditorialView.vue` + `StageRail` / `RunSummary` 两个组件 + 侧栏「流程」入口；`npm run build`（vue-tsc + vite）通过。
 
 ## 20.5 P3：原文与断言层（2–3 周）
 
@@ -2417,6 +2419,15 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 
 **验收**：全文覆盖 ≥60%；带宽中位 ≥30%；零锚点 = 0；每篇有 `grounding`。
 **回滚**：G3 用 flag 关；`claims` 表保留但不消费。
+
+> **落地记录（2026-12-10）**：P3-1 至 P3-6 完成，四处与计划的差异：
+> 1. **全文抓取按需、且不在关键路径上**：deepen 只对「已进入证据链且非 stub」的 URL 投 `fetch_event_text` 任务；历史数据用 `scripts/backfill_event_full_text.py` 回填（默认近 90 天、200 条）。
+> 2. **claims 不额外调模型**：deepener 的 digest 本来就要求每条证据给一句 `claim`，直接拿它生成断言；`kind` 按「含数字/金额 → FACT，其余 → INFERENCE」保守判定，`support` 由 span 来源决定（FULLTEXT → FULL，SNIPPET → PARTIAL）。
+> 3. **span 会升级**：抓全文成功后，`_relocate_spans` 把已有 quote 重新钉到全文，`origin` 从 SNIPPET 变 FULLTEXT —— 这是「引文准确」从摘要级变原文级的那一步。
+> 4. **按节证据**：brief 的 `evidence_refs` 现在渲染成「按节证据」块（编号不变，只分组）；`unsupported_ratio` 仍默认关闭，阈值待真实稿校准。
+>
+> 测试：`tests/test_provenance.py`（6 个：定位/空白容忍/窗口/claim 分类/摘要降级/全文升级与重定位）。
+> 注意：新建表必须同时给 `xing_worker` 授权（已在 0061/0063/0064 的迁移里用带角色判断的 DO 块写入，避免重现「迁移后 worker 无权限」）。
 
 ## 20.6 P4：评测驱动自治（持续）
 

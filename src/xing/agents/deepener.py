@@ -43,6 +43,8 @@ from xing.agents import runtime, schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.compiler import compile_research_pack
+from xing.editorial.packs import ResearchPack
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic, TopicEvent, TopicStatus
@@ -179,7 +181,7 @@ async def deepen_topic(task: TaskContext) -> dict[str, Any]:
             purpose=LlmPurpose.PLAN,
             step_no=plan_step,
             system=SYSTEM_QUERIES,
-            prompt=_plan_prompt(topic),
+            prompt=await _plan_prompt(task, topic),
             schema=schemas.SearchPlan,
             shape=schemas.SEARCH_PLAN_SHAPE,
             max_output_tokens=600,
@@ -721,20 +723,36 @@ def _is_deepened(topic: Topic) -> bool:
     return (topic.brief or {}).get("stage") == "DEEPENED"
 
 
-def _plan_prompt(topic: Topic) -> str:
-    brief = topic.brief or {}
-    parts = [f"选题：{topic.title}"]
-    for key, label in (
-        ("angle", "角度"),
-        ("audience", "受众"),
-        ("thesis", "暂定论点"),
-        ("why_now", "时效理由"),
-    ):
-        value = str(brief.get(key) or "").strip()
-        if value:
-            parts.append(f"{label}：{value}")
+async def _plan_prompt(task: TaskContext, topic: Topic) -> str:
+    """检索规划的输入：把上一阶段的立场与缺口带进来。
+
+    以前这里只读 ``topic.brief`` 的四个字段，于是 expander 花一次调用采到的
+    立场分布（``topic_stances`` / ``source_mix`` / ``missing_camps``）全部作废，
+    deepener 从零重新规划检索。现在缺口直接进 prompt，并要求至少补一条。
+    """
+    try:
+        async with WorkerSession() as session:
+            pack = await compile_research_pack(
+                session, workspace_id=task.workspace_id, topic=topic
+            )
+    except Exception as exc:  # noqa: BLE001 —— 取不到立场不该让深入整条失败
+        log.warning(
+            "agent.research_pack_failed",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        pack = ResearchPack(title=topic.title)
+
+    parts = [pack.render()]
+    if pack.missing_camps:
+        parts.append(
+            "上一阶段缺的是：" + "、".join(pack.missing_camps) + "。"
+            "至少用一条 query 去补其中一个，不要重复已经采到的立场。"
+        )
+    if pack.stances:
+        parts.append("已采到的立场不要重复检索；新 query 要能带来新事实或反例。")
     parts.append("请给出检索需求。")
-    return "\n".join(parts)
+    return "\n\n".join(parts)
 
 
 def _digest_prompt(topic: Topic, stored: list[_Doc]) -> str:

@@ -121,7 +121,14 @@ async def _topics(ws: UUID) -> list[Topic]:
         )
 
 
-async def _drain(limit: int = 12) -> None:
+async def _drain(limit: int = 40) -> None:
+    """把队列跑空。
+
+    队列是全租户共享的：别的用例（RSS / 记忆）留下的 READY 任务也会被这里
+    领走。上限 12 时，外来任务一多就会把本轮预算吃光，本用例自己的
+    write/title/review 没跑完 —— 表现为 ``KeyError: 'review_content'``，
+    看起来像深入链断了。40 是「外来任务远少于它」的保守上界。
+    """
     for _ in range(limit):
         outcome = await runner.claim_and_run(worker_id="w-deepen")
         if outcome is None:

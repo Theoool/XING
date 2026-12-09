@@ -31,6 +31,8 @@ from xing.agents import runtime, schemas, upstream
 from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.compiler import compile_review_pack
+from xing.editorial.packs import ReviewPack
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -38,10 +40,8 @@ from xing.models.content import (
     Content,
     ContentVersion,
 )
-from xing.models.event import ExternalEvent
 from xing.models.runtime import LlmPurpose
 from xing.models.task import Task
-from xing.models.topic import TopicEvent
 from xing.services import voice_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
@@ -95,6 +95,8 @@ class Snapshot:
     #: 写作时写进 ``content_versions.metadata`` 的篇幅档。审核按**当时**的
     #: 标准判，而不是当前代码里的标准 —— 改了档位不该让旧稿追溯性变短。
     meta: dict[str, Any]
+    #: 稿件所属选题。创意链在 P0 之后也会挂选题，评审据此拿到反例与论点。
+    topic_id: UUID | None = None
 
 
 @handler("review_content")
@@ -122,10 +124,18 @@ async def review_content(task: TaskContext) -> dict[str, Any]:
             step_no=step_no,
             system=SYSTEM_PROMPT,
             prompt=_build_prompt(
-                snapshot,
-                str(task.input.get("focus") or ""),
-                await _load_facts(task),
-                await _load_title_candidates(task),
+                await compile_review_pack(
+                    workspace_id=task.workspace_id,
+                    title=snapshot.title,
+                    content_type=snapshot.content_type,
+                    body=snapshot.body,
+                    meta=snapshot.meta,
+                    topic_id=snapshot.topic_id,
+                    research_task_id=_uuid_or_none(task.input.get("research_task_id")),
+                    focus=str(task.input.get("focus") or ""),
+                    title_candidates=await _load_title_candidates(task),
+                    checks=_check_view(snapshot.meta),
+                )
             ),
             schema=schemas.ReviewVerdict,
             shape=schemas.REVIEW_SHAPE,
@@ -243,22 +253,38 @@ async def _load_content(task: TaskContext, content_id: UUID) -> Snapshot:
             meta=dict(meta or {}),
             status=row.status,
             body=body,
+            topic_id=row.topic_id,
         )
 
 
-def _build_prompt(
-    snapshot: Snapshot, focus: str, facts: str, title_candidates: str
-) -> str:
-    truncated = snapshot.body[:MAX_BODY_CHARS]
-    note = "" if len(snapshot.body) <= MAX_BODY_CHARS else "\n（正文过长，以下为前 6000 字）"
-    return (
-        f"标题：{snapshot.title}\n"
-        f"类型：{snapshot.content_type}\n"
-        f"审核要点：\n{focus or '（未提供，按通用标准审核）'}\n\n"
-        f"事实基线（写作时可用的事实，正文不得超出它）：\n{facts or '（本次没有调研材料）'}\n\n"
-        f"标题候选与承诺：\n{title_candidates or '（本次没有标题候选）'}\n\n"
-        f"正文{note}：\n{truncated}"
-    )
+def _check_view(meta: dict[str, Any]) -> dict[str, Any]:
+    """把写作时落库的机检结果压成评审要看的一行。
+
+    只挑四个数：模型不需要知道 token 预算、段落快照这些实现细节。
+    """
+    grounding = meta.get("grounding") or {}
+    view: dict[str, Any] = {}
+    for key in (
+        "anchors",
+        "anchor_per_kchar",
+        "bandwidth",
+        "citation_range_ok",
+        "unsupported_ratio",
+    ):
+        if key in grounding:
+            view[key] = grounding[key]
+    if grounding.get("degraded"):
+        view["degraded"] = True
+    return view
+
+
+def _build_prompt(pack: ReviewPack) -> str:
+    """评审 prompt 由 ReviewPack 渲染。
+
+    P1 之前这里只有标题/类型/focus/事实基线/正文 —— 而 focus 里写着
+    「论点是否被反例拆掉却没有回应」，反例本身却从未进过 prompt。
+    """
+    return pack.render()
 
 
 async def _load_title_candidates(task: TaskContext) -> str:
@@ -373,85 +399,6 @@ def _length_gate(verdict: schemas.ReviewVerdict, snapshot: Snapshot) -> schemas.
             "issues": [*verdict.issues, issue],
         }
     )
-
-
-async def _load_facts(task: TaskContext) -> str:
-    """取写作时用过的事实基线。
-
-    两条路，取决于内容从哪条链来的：
-
-    - 选题链：``topic_id`` → ``topic_events`` 的证据（带角色与原文）。
-      这是更硬的一种 —— 每条基线都能指回一条检索材料。
-    - 目标链：``research_task_id`` → 该任务 ``output.event_id`` →
-      ``external_events.summary``。只有一条摘要，所以它对「正文有没有夸大」
-      的判断力天然更弱。
-
-    不直接从 ``tasks.output`` 读 summary：``output`` 只放指针是一条硬约定，
-    正文与证据一律回业务表取，否则审核看到的是可能已被覆盖的旧快照，
-    而不是这次真正引用的事实。
-    """
-    topic_id = task.input.get("topic_id")
-    if topic_id:
-        return await _load_evidence_facts(task, UUID(str(topic_id)))
-
-    raw_task_id = task.input.get("research_task_id")
-    if not raw_task_id:
-        return ""
-
-    async with WorkerSession() as session:
-        output = await session.scalar(
-            select(Task.output).where(
-                Task.id == UUID(str(raw_task_id)),
-                Task.workspace_id == task.workspace_id,
-            )
-        )
-        event_id = (output or {}).get("event_id")
-        if not event_id:
-            return ""
-        summary = await session.scalar(
-            select(ExternalEvent.summary).where(
-                ExternalEvent.id == UUID(str(event_id)),
-                ExternalEvent.workspace_id == task.workspace_id,
-            )
-        )
-    return str(summary or "")
-
-
-async def _load_evidence_facts(task: TaskContext, topic_id: UUID) -> str:
-    """把 ``topic_events`` 渲染成审核读的事实基线。编号与写作时一致。"""
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(
-                    TopicEvent.role,
-                    TopicEvent.quote,
-                    ExternalEvent.title,
-                    ExternalEvent.summary,
-                    ExternalEvent.url,
-                    ExternalEvent.raw_payload,
-                )
-                .join(ExternalEvent, ExternalEvent.id == TopicEvent.event_id)
-                .where(
-                    TopicEvent.topic_id == topic_id,
-                    ExternalEvent.workspace_id == task.workspace_id,
-                )
-                .order_by(TopicEvent.weight.desc(), TopicEvent.created_at, TopicEvent.event_id)
-                .limit(8)
-            )
-        ).all()
-
-    lines: list[str] = []
-    for role, quote, title, summary, url, raw in rows:
-        body = str(quote or summary or "").strip()
-        if not body:
-            continue
-        label = str((raw or {}).get("source_label") or "").strip()
-        lines.append(
-            f"[{len(lines) + 1}] {role}《{str(title)[:80]}》\n"
-            f'    原文："{body[:400]}"\n'
-            f"    来源：{url or label or '来源未注明'}"
-        )
-    return "\n".join(lines)
 
 
 async def _request_approval(task: TaskContext, *, content_id: UUID) -> UUID:

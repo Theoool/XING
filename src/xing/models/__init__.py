@@ -70,6 +70,7 @@ from xing.models.decision import (
     TraceType,
 )
 from xing.models.digest import DailyDigest
+from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.insight import IpInsightSnapshot
 from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
@@ -138,6 +139,8 @@ __all__ = [
     "ActivityEvent",
     "ApprovalStage",
     "DailyDigest",
+    "EditorialRun",
+    "EditorialRunStatus",
     "MemoryItem",
     "ApprovalStatus",
     "AuthMethod",

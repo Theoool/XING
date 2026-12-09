@@ -19,7 +19,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -121,19 +121,41 @@ async def _topics(ws: UUID) -> list[Topic]:
         )
 
 
-async def _drain(limit: int = 40) -> None:
-    """把队列跑空。
+async def _pending(ws: UUID) -> int:
+    async with WorkerSession() as session:
+        return int(
+            await session.scalar(
+                select(func.count())
+                .select_from(Task)
+                .where(
+                    Task.workspace_id == ws,
+                    Task.status.in_(("PENDING", "READY", "RUNNING", "WAITING", "RETRYING")),
+                )
+            )
+            or 0
+        )
 
-    队列是全租户共享的：别的用例（RSS / 记忆）留下的 READY 任务也会被这里
-    领走。上限 12 时，外来任务一多就会把本轮预算吃光，本用例自己的
-    write/title/review 没跑完 —— 表现为 ``KeyError: 'review_content'``，
-    看起来像深入链断了。40 是「外来任务远少于它」的保守上界。
+
+async def _drain(ws: UUID, limit: int = 80) -> None:
+    """跑到「本工作区没有未完成任务」为止。
+
+    队列是全租户共享的：别的用例（RSS / 记忆）留下的任务也会被这里领走，
+    而一个正在重试的外来任务能吃掉任意多轮。按「本工作区还剩几件」判断
+    结束条件，比数「我领了几次」可靠 —— 前者与外来任务的数量无关。
     """
     for _ in range(limit):
+        if await _pending(ws) == 0:
+            return
         outcome = await runner.claim_and_run(worker_id="w-deepen")
         if outcome is None:
             return
-        assert outcome.status in {"SUCCEEDED", "SKIPPED", "FAILED"}, outcome
+        assert outcome.status in {
+            "SUCCEEDED",
+            "SKIPPED",
+            "FAILED",
+            "WAITING",
+            "RETRYING",
+        }, outcome
 
 
 async def test_deepen_grounds_brief_in_retrieved_evidence(workspace):
@@ -142,7 +164,7 @@ async def test_deepen_grounds_brief_in_retrieved_evidence(workspace):
     topic_id = await _add_topic(ws)
     task_id = await _add_task(ws, "deepen_topic", {"topic_id": str(topic_id)})
 
-    await _drain()
+    await _drain(ws)
 
     task = await _task(task_id)
     assert task.status == TaskStatus.SUCCEEDED, task.error
@@ -217,7 +239,7 @@ async def test_rerun_reuses_deepened_brief(workspace):
     ws, _ = workspace
     topic_id = await _add_topic(ws)
     task_id = await _add_task(ws, "deepen_topic", {"topic_id": str(topic_id)})
-    await _drain()
+    await _drain(ws)
 
     async with WorkerSession() as session:
         before = len(
@@ -300,7 +322,7 @@ def test_all_quotes_rejected_falls_back_to_material_text():
 async def test_missing_topic_id_is_terminal(workspace):
     ws, _ = workspace
     task_id = await _add_task(ws, "deepen_topic", {})
-    await _drain()
+    await _drain(ws)
 
     task = await _task(task_id)
     assert task.status == TaskStatus.FAILED
@@ -313,7 +335,7 @@ async def test_topic_from_another_workspace_is_rejected(workspace):
     ws, _ = workspace
     other_topic = uuid4()
     task_id = await _add_task(ws, "deepen_topic", {"topic_id": str(other_topic)})
-    await _drain()
+    await _drain(ws)
 
     task = await _task(task_id)
     assert task.status == TaskStatus.FAILED

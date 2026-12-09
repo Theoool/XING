@@ -1,0 +1,245 @@
+"""编辑流程端到端：创建 → 排产 → 评审失败 → 修订。"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from xing.core.config import settings
+from xing.db.worker import WorkerSession
+from xing.agents import deepener
+from xing.models.content import ContentVersion
+from xing.models.task import Task
+from xing.models.topic import Topic
+from xing.worker.context import TaskContext
+from xing.services import editorial_service
+
+API = "/api/v1"
+
+
+@pytest.fixture
+async def workspace(client: AsyncClient):
+    created = await client.post(f"{API}/workspaces", json={"name": f"run-{uuid4()}"})
+    assert created.status_code == 201, created.text
+    workspace = created.json()
+    yield workspace
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("delete from workspaces where id = :id"), {"id": workspace["id"]}
+        )
+    await admin.dispose()
+
+
+async def _seed_topic(workspace_id: UUID) -> UUID:
+    async with WorkerSession() as session:
+        topic = Topic(
+            workspace_id=workspace_id,
+            title="签字权的真空",
+            status="CANDIDATE",
+            brief={"stage": "EXPANDED", "angle": "从责任切", "audience": "企业"},
+        )
+        session.add(topic)
+        await session.commit()
+        return topic.id
+
+
+async def test_topic_run_starts_research_and_waits(client: AsyncClient, workspace: dict) -> None:
+    ws = UUID(workspace["id"])
+    topic_id = await _seed_topic(ws)
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"topic_id": str(topic_id)},
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["run"]["stage"] == "research"
+    assert body["action"] == "run_stage"
+    assert body["task_id"]
+
+    run_id = body["run"]["id"]
+    async with WorkerSession() as session:
+        task = await session.get(Task, UUID(body["task_id"]))
+    assert task is not None
+    assert task.task_type == "deepen_topic"
+    assert task.input["topic_id"] == str(topic_id)
+    assert task.input["editorial_run_id"] == run_id
+
+    # 任务还在队列里 → 下一步是等待，不是重复排产。
+    detail = await client.get(f"{API}/workspaces/{workspace['id']}/editorial/runs/{run_id}")
+    assert detail.status_code == 200, detail.text
+    payload = detail.json()
+    assert payload["next_action"] == "wait"
+    assert len(payload["tasks"]) == 1
+
+    again = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs/{run_id}/advance"
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["action"] == "wait"
+    assert again.json()["task_id"] is None
+
+    listed = await client.get(f"{API}/workspaces/{workspace['id']}/editorial/runs")
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()] == [run_id]
+
+
+async def test_review_failure_advances_into_revision(client: AsyncClient, workspace: dict) -> None:
+    content = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents",
+        json={
+            "title": "签字权的真空",
+            "body": "签字不是技术判断，是把风险转嫁给流程。" * 20,
+            "content_type": "ARTICLE",
+        },
+    )
+    assert content.status_code == 201, content.text
+    content_id = content.json()["id"]
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"content_id": content_id},
+    )
+    assert created.status_code == 201, created.text
+    run = created.json()
+    assert run["run"]["stage"] == "review"
+    review_task_id = run["task_id"]
+    assert review_task_id
+
+    # 模拟评审跑完：FAIL + 一条可执行的 issue。
+    # 状态机只允许 READY → RUNNING → SUCCEEDED，跳步会被触发器拒绝。
+    async with WorkerSession() as session:
+        await session.execute(
+            update(Task)
+            .where(Task.id == UUID(review_task_id))
+            .values(
+                status="RUNNING",
+                locked_by="test-runner",
+                locked_at=text("now()"),
+                lease_expires_at=text("now() + interval '1 hour'"),
+                started_at=text("now()"),
+            )
+        )
+        await session.execute(
+            update(Task)
+            .where(Task.id == UUID(review_task_id))
+            .values(
+                status="SUCCEEDED",
+                completed_at=text("now()"),
+                output={"verdict": "FAIL", "score": 40, "issues": ["开头太绕，先给结论"]},
+            )
+        )
+        await session.commit()
+
+    detail = await client.get(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs/{run['run']['id']}"
+    )
+    payload = detail.json()
+    assert payload["next_action"] == "revise"
+    assert payload["gate"]["name"] == "G7"
+    assert payload["gate"]["passed"] is False
+
+    advanced = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs/{run['run']['id']}/advance"
+    )
+    assert advanced.status_code == 200, advanced.text
+    body = advanced.json()
+    assert body["action"] == "revise"
+    assert body["run"]["attempt"] == 1
+
+    async with WorkerSession() as session:
+        tasks = list(
+            (
+                await session.execute(
+                    select(Task)
+                    .where(Task.workspace_id == UUID(workspace["id"]))
+                    .order_by(Task.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    by_type = {}
+    for task in tasks:
+        by_type.setdefault(task.task_type, []).append(task)
+    rewrites = by_type["rewrite_content"]
+    assert len(rewrites) == 1
+    assert rewrites[0].input["base_version"] == 1
+    assert "开头太绕" in rewrites[0].input["instruction"]
+    reviews = by_type["review_content"]
+    assert len(reviews) == 2
+    assert reviews[1].depends_on == [rewrites[0].id]
+
+
+async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
+    client: AsyncClient, workspace: dict
+) -> None:
+    content = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents",
+        json={"title": "接地检查", "body": "正文" * 100, "content_type": "ARTICLE"},
+    )
+    assert content.status_code == 201, content.text
+    content_id = UUID(content.json()["id"])
+    ws = UUID(workspace["id"])
+
+    async with WorkerSession() as session:
+        await session.execute(
+            update(ContentVersion)
+            .where(ContentVersion.content_id == content_id)
+            .values(
+                extra_metadata={
+                    "grounding": {
+                        "anchors": 0,
+                        "bandwidth": 0.0,
+                        "citation_range_ok": True,
+                    }
+                }
+            )
+        )
+        await session.commit()
+
+        run = SimpleNamespace(workspace_id=ws, content_id=content_id, topic_id=None)
+        gate = await editorial_service._gate_draft(session, run)  # noqa: SLF001
+
+    assert gate.name == "G6"
+    assert gate.passed is False
+    codes = {item.code for item in gate.findings}
+    assert "ZERO_ANCHORS" in codes
+    assert "LOW_BANDWIDTH" in codes
+
+
+async def test_run_driven_deepen_leaves_scheduling_to_the_control_plane(
+    workspace: dict,
+) -> None:
+    """有 editorial run 时，deepen 不再自己建「写 + 审」。
+
+    否则同一篇稿子会有两条生产线：一条来自 deepener 的固定链，
+    一条来自控制面的阶段推进，dedup_key 不同，谁也拦不住谁。
+    """
+    ws = UUID(workspace["id"])
+    ctx = TaskContext(
+        id=uuid4(),
+        workspace_id=ws,
+        task_type="deepen_topic",
+        input={"editorial_run_id": str(uuid4())},
+        retry_count=0,
+        max_retries=0,
+    )
+    topic = SimpleNamespace(id=uuid4(), title="测试选题")
+
+    out = await deepener._maybe_enqueue_generation(ctx, topic, {})  # noqa: SLF001
+    assert out["write_task_id"] == ""
+    assert out["review_task_id"] == ""
+
+    async with WorkerSession() as session:
+        count = await session.scalar(
+            select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
+        )
+    assert int(count or 0) == 0

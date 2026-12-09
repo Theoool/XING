@@ -152,7 +152,7 @@ async def deepen_topic(task: TaskContext) -> dict[str, Any]:
         # 已经深入过就不再搜、不再生成。但仍要确保「写 + 审」已经排上 ——
         # brief 落库与排产是两次提交，中间崩溃会让重跑停在这里，
         # 而链条会在「有 brief 但没人写」这个状态上永远停住。
-        chain = await _enqueue_generation(task, topic, topic.brief or {})
+        chain = await _maybe_enqueue_generation(task, topic, topic.brief or {})
         log.info("agent.deepen_reused", task_id=str(task.id), topic_id=str(topic_id))
         return {
             "topic_id": str(topic_id),
@@ -245,7 +245,7 @@ async def deepen_topic(task: TaskContext) -> dict[str, Any]:
         )
         await _write_evidence(task, topic_id, evidence)
         await _write_brief(task, topic, brief, evidence)
-        chain = await _enqueue_generation(task, topic, brief)
+        chain = await _maybe_enqueue_generation(task, topic, brief)
 
         await runtime.finish_run(
             run_id,
@@ -581,6 +581,19 @@ def _build_brief(
 
 
 # ------------------------------------------------------------------ 排产
+
+
+async def _maybe_enqueue_generation(
+    task: TaskContext, topic: Topic, brief: dict[str, Any]
+) -> dict[str, str]:
+    """排产的归属：有 editorial run 时交给控制面，避免两条链各建一套。
+
+    没有 run 的历史链路保持原行为；有 run 时这里只返回空指针 ——
+    控制面会在 G3 通过后自己建「写作」任务，并带上自己的 dedup_key。
+    """
+    if task.input.get("editorial_run_id"):
+        return {"write_task_id": "", "title_task_id": "", "review_task_id": ""}
+    return await _enqueue_generation(task, topic, brief)
 
 
 async def _enqueue_generation(

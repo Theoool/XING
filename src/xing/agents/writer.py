@@ -36,7 +36,6 @@ from xing.content.evidence import (  # noqa: F401  （EvidenceLine 从这里再�
     EvidenceLine,
     load_citable_evidence,
 )
-from xing.editorial.gates import check_grounding
 from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.content.length）
     _FALLBACK_GUIDE,
     LENGTH_GUIDES,
@@ -48,6 +47,7 @@ from xing.context import builder as context_builder
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.gates import check_grounding
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole

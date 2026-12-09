@@ -1767,7 +1767,7 @@ views/StudioView.vue（容器，<200 行：路由参数 + 数据加载 + 布局�
 | 编号 | 名称 | 内容 | 依赖 | 可回滚 |
 |---|---|---|---|---|
 | `0060` | `asset_source_type` | `external_events.source_type` 增加 `ASSET`（P0 已落地） | — | ✅（ASSET→MANUAL） |
-| `0061` | `editorial_runs` | 新表 + 2 索引 + RLS（P2） | — | ✅ |
+| `0061` | `editorial_runs` | 新表 + 3 索引 + RLS（P2 已落地） | — | ✅ |
 | `0062` | `event_full_text` | `external_events` 增 4 列 + 1 索引（P3） | — | ✅（删列） |
 | `0063` | `claims` | `claims` + `claim_evidence` + RLS（P3） | 0061, 0062 | ✅ |
 | `0064` | `evidence_spans` | 新表 + 唯一约束 `(event_id, quote_hash)`（P3） | 0062 | ✅ |
@@ -2394,6 +2394,15 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 
 **验收**：`GET /editorial/runs/{id}` 能回答"卡在哪、为什么、下一步建议"；单篇成本 ≤6 元；修订轮次中位 ≤2。
 **回滚**：停用 `editorial` 端点，恢复旧 `planner` 链路（旧代码保留到 P2 验收后两周）。
+
+> **落地记录（2026-12-10）**：P2-1 / P2-2 / P2-3 完成，P2-6 的修订闭环已接入（评审 FAIL → revise → 复审）。四处差异：
+> 1. **run 是投影 + 对账层，不是第二个编排器**。执行仍走 `tasks`；`editorial_runs.state.task_ids` 记录本 run 建过的任务，阶段由「任务状态 + 产出物」推导。`deepener` 在 `input.editorial_run_id` 存在时不再自建「写 + 审」链（`_maybe_enqueue_generation`），否则同一篇稿子会有两条 dedup_key 不同的生产线。
+> 2. **P2-4 合并为「一个任务、三个逻辑门禁」**：research 阶段由 `deepen_topic` 一次产出，G3（证据/反例）与 G4（论点/提纲）在同一任务成功后评估，不额外多两次 LLM 调用。
+> 3. **P2-5 顺延到 P3**：`claim_ids` 需要 `claims` 表，而它在 P3。P2 只校验「有证据 / 有反例 / 有提纲 / 有论点」。
+> 4. **P2-7 与 P2-8 未做**：Managing Editor 的三个触发条件目前都无法从机检可靠判定（接入等于让模型替门禁背书），接口与评测留到 P3；前端等端点稳定后再拆 `StudioView`。
+>
+> 端点：`POST /editorial/runs`、`GET /editorial/runs`、`GET /editorial/runs/{id}`、`POST /editorial/runs/{id}/advance`。
+> 测试：`test_editorial_control.py`（8 个纯函数用例）+ `test_editorial_api.py`（4 个端点/门禁用例，含「run 驱动时 deepen 不自己排产」）。
 
 ## 20.5 P3：原文与断言层（2–3 周）
 

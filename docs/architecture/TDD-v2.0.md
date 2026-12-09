@@ -1766,13 +1766,14 @@ views/StudioView.vue（容器，<200 行：路由参数 + 数据加载 + 布局�
 
 | 编号 | 名称 | 内容 | 依赖 | 可回滚 |
 |---|---|---|---|---|
-| `0060` | `editorial_runs` | 新表 + 2 索引 + RLS | — | ✅ |
-| `0061` | `event_full_text` | `external_events` 增 4 列 + 1 索引 | — | ✅（删列） |
-| `0062` | `claims` | `claims` + `claim_evidence` + RLS | 0060, 0061 | ✅ |
-| `0063` | `evidence_spans` | 新表 + 唯一约束 `(event_id, quote_hash)` | 0061 | ✅ |
-| `0064` | `review_reports` | 新表（或先落 jsonb，二选一） | 0060 | ✅ |
-| `0065` | `editorial_memories` | 新表 + 状态机约束 | 0060 | ✅ |
-| `0066` | `content_versions_grounding_idx` | 表达式索引（`metadata->'grounding'`） | — | ✅ |
+| `0060` | `asset_source_type` | `external_events.source_type` 增加 `ASSET`（P0 已落地） | — | ✅（ASSET→MANUAL） |
+| `0061` | `editorial_runs` | 新表 + 2 索引 + RLS（P2） | — | ✅ |
+| `0062` | `event_full_text` | `external_events` 增 4 列 + 1 索引（P3） | — | ✅（删列） |
+| `0063` | `claims` | `claims` + `claim_evidence` + RLS（P3） | 0061, 0062 | ✅ |
+| `0064` | `evidence_spans` | 新表 + 唯一约束 `(event_id, quote_hash)`（P3） | 0062 | ✅ |
+| `0065` | `review_reports` | 新表（或先落 jsonb，二选一）（P3） | 0061 | ✅ |
+| `0066` | `editorial_memories` | 新表 + 状态机约束（P5） | 0061 | ✅ |
+| `0067` | `content_versions_grounding_idx` | 表达式索引（`metadata->'grounding'`） | — | ✅ |
 
 > 每个迁移一个关注点。**不要把"加列 + 回填 + 改约束"塞进同一个迁移**——回填失败时无法只回滚数据。
 
@@ -2346,7 +2347,7 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 
 | 项 | 内容 | 工作量 |
 |---|---|---|
-| P0-1 | 创意链补证据：采纳创意时建/关联 `topic`（`creative_sessions.topic_id` 已有）→ 把 `idea.evidence_refs` 写成带 `quote` 的 `topic_events` → 会话继承 `topic_id` → `load_citable_evidence` 自动生效 | 1 天 |
+| P0-1 | 创意链补证据：采纳创意时建/关联 `topic`（`creative_sessions.topic_id` 已有）→ 把 `idea.evidence_refs` 写成带 `quote` 的 `topic_events` → 会话继承 `topic_id` → `load_citable_evidence` 自动生效（迁移 `0060` 放宽 `source_type` 约束以容纳 `ASSET`） | 1 天 |
 | P0-2 | 零锚点告警：`writer` 落库时 `anchors=0` → `grounding.degraded=true` + activity HIGH | 0.5 天 |
 | P0-3 | `prompt_hash` 落 `llm_calls.request.meta` | 0.5 天 |
 | P0-4 | 驳回 → 自动修订一次（§12.4，无 editorial_run 时也生效，用 content 维度去重） | 1 天 |
@@ -2354,7 +2355,7 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 | P0-6 | 重跑 `audit_semantic_fidelity.py`，把基线写进本文附录 | 0.5 天 |
 
 **验收**：创意链零锚点 9 → 0；`git status` 干净；`content_versions.metadata.grounding` 覆盖率 100%（新稿）。
-**回滚**：全部是新增字段/分支，无迁移。
+**回滚**：新增字段/分支 + 一个可降级迁移 `0060`（降级时 ASSET 行折回 MANUAL，不删数据）。
 
 ## 20.3 P1：统一上下文与门禁（2 周）
 

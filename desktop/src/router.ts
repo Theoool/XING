@@ -87,6 +87,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '洞察' },
   },
   {
+    path: '/editorial',
+    name: 'editorial',
+    component: () => import('@/views/EditorialView.vue'),
+    meta: { title: '流程' },
+  },
+  {
     path: '/operations',
     name: 'operations',
     component: () => import('@/views/OperationsView.vue'),

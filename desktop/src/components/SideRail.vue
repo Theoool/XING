@@ -35,6 +35,7 @@ const items = [
   { to: '/agent', icon: Bot, label: '助手', hint: '状态感知与行动' },
   { to: '/memory', icon: Brain, label: '记忆', hint: '今天、摘要与长期事实' },
   { to: '/insight', icon: Radar, label: '洞察', hint: '热点、画像与观点' },
+  { to: '/editorial', icon: ListChecks, label: '流程', hint: '从研究到终审的状态' },
   { to: '/operations', icon: Activity, label: '运营', hint: '战略、审核、RSS、决策' },
 ]
 

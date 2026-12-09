@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -281,3 +282,26 @@ async def test_explicit_model_is_never_downgraded(workspace, monkeypatch):
             provider=StubProvider(),
             model="gpt-4o",
         )
+
+
+async def test_every_call_records_prompt_hash(workspace):
+    """prompt_hash 是「这次输出由哪版提示词产生」的唯一线索。"""
+    ws, _ = workspace
+    run_id = await runtime.start_run(
+        runtime.RunSpec(workspace_id=ws, agent_name="t", goal="hash")
+    )
+    step = await runtime.begin_step(run_id)
+
+    await runtime.call_model(
+        run_id,
+        purpose="generate",
+        step_no=step,
+        system="你是 XING 的写作阶段执行者。",
+        prompt="写一段关于取舍的话",
+    )
+
+    call = (await _calls(run_id))[0]
+    meta = (call.request or {}).get("meta") or {}
+    expected = hashlib.sha256("你是 XING 的写作阶段执行者。".encode()).hexdigest()[:16]
+    assert meta.get("prompt_hash") == expected
+    assert meta.get("prompt_chars") == len("你是 XING 的写作阶段执行者。")

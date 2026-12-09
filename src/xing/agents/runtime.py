@@ -326,8 +326,20 @@ async def _call_once(
     # 模型每次都错在同一处，其实是我们在复读。
     # allow_replay=False 时不能写回放键：同一个 prompt 上一次已经占过这个键，
     # 写入会撞 llm_calls_replay_key 唯一索引，整次调用被判成 DB 错误。
+    # prompt_hash：system 指纹。没有它，「这次输出是哪版提示词产生的」永远
+    # 答不上来 —— 而 prompt 改动是这套系统里最频繁的变量。只哈希 system：
+    # user prompt 每篇不同，混进来就失去了「版本」的含义。
     response = replace(
-        response, replay_key=replay_key if allow_replay else None, workspace_id=workspace_id
+        response,
+        replay_key=replay_key if allow_replay else None,
+        workspace_id=workspace_id,
+        request={
+            **(response.request or {}),
+            "meta": {
+                "prompt_hash": hashlib.sha256(system.encode("utf-8")).hexdigest()[:16],
+                "prompt_chars": len(system),
+            },
+        },
     )
 
     # ---- 3. 结算（事务内）---------------------------------------------

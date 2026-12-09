@@ -6,11 +6,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.agents import runtime, writer
+from xing.content.evidence import load_citable_evidence
 from xing.core.config import settings
 from xing.creative.ideas import (
     EvidenceDraft,
@@ -21,6 +22,7 @@ from xing.creative.ideas import (
     verify_ideas,
 )
 from xing.db.worker import WorkerSession
+from xing.models.content import Content, ContentVersion
 from xing.models.conversation import Conversation, ConversationMessage
 from xing.models.creative import (
     CreativeBrief,
@@ -30,6 +32,7 @@ from xing.models.creative import (
     SessionStatus,
 )
 from xing.models.task import Task
+from xing.models.topic import Topic, TopicEvent
 from xing.worker.context import TaskContext
 
 API = "/api/v1"
@@ -293,11 +296,9 @@ async def test_idea_feedback_and_brief_flow(
     assert brief["conversation_id"]
     assert brief["brief_message_id"]
     assert brief["brief"]["working_title"] == "签字失效的责任转嫁视角"
-    assert any(
-        Q1 in point
-        for section in brief["brief"]["outline"]
-        for point in section["key_points"]
-    )
+    # P0：原文不再抄进要点，而是变成可编号的证据（编号 1）。
+    # 抄进要点看起来「有依据」，实际不可引用，写作阶段只能凭常识补完。
+    assert [s["evidence_refs"] for s in brief["brief"]["outline"]] == [[1], [1], []]
 
     # 重复生成返回同一份简报，不新建第二个会话。
     again = await client.post(
@@ -416,3 +417,113 @@ async def test_idea_feedback_and_brief_flow(
         conversation = await db.get(Conversation, UUID(brief["conversation_id"]))
         assert conversation is not None
         assert str(conversation.content_id) == draft_id
+
+
+async def test_brief_links_asset_evidence_to_topic(
+    client: AsyncClient, workspace: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0：采纳创意后简报必须挂到选题上，资产引文变成可编号的证据。"""
+
+    content = await _create_content(client, workspace["id"])
+    session = await _new_session(client, workspace["id"], content["id"])
+    await _seed_signal(workspace["id"], session["id"], content["id"])
+
+    async def fake_call_structured(run_id: UUID, **_: object) -> IdeaBatch:
+        return IdeaBatch(ideas=[_draft()])
+
+    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    queued = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas/generate"
+    )
+    assert queued.status_code == 202, queued.text
+    await generate_ideas(await _context(UUID(queued.json()["task_id"])))
+
+    idea = (
+        await client.get(
+            f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas"
+        )
+    ).json()[0]
+    selected = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/select"
+    )
+    assert selected.status_code == 200, selected.text
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    )
+    assert created.status_code == 201, created.text
+    brief = created.json()
+
+    ws = UUID(workspace["id"])
+    async with WorkerSession() as db:
+        conversation = await db.get(Conversation, UUID(brief["conversation_id"]))
+        assert conversation is not None
+        assert conversation.topic_id is not None
+        topic_id = conversation.topic_id
+        topic = await db.get(Topic, topic_id)
+        assert topic is not None
+        assert topic.status == "SELECTED"
+        assert (topic.brief or {}).get("creative_idea_id") == idea["id"]
+        rows = (
+            await db.execute(
+                select(TopicEvent.quote, TopicEvent.role, TopicEvent.weight)
+                .where(TopicEvent.topic_id == topic_id)
+                .order_by(TopicEvent.weight.desc())
+            )
+        ).all()
+
+    assert [row.quote for row in rows] == [Q1]
+    assert rows[0].role == "PRIMARY"
+
+    evidence = await load_citable_evidence(workspace_id=ws, topic_id=topic_id)
+    assert [item.body for item in evidence] == [Q1]
+    assert evidence[0].index == 1
+
+    # 重跑不产生第二个选题，也不重复挂证据。
+    again = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
+    )
+    assert again.status_code == 201, again.text
+    async with WorkerSession() as db:
+        topics = await db.scalar(
+            select(func.count())
+            .select_from(Topic)
+            .where(
+                Topic.workspace_id == ws,
+                Topic.brief["creative_idea_id"].astext == idea["id"],
+            )
+        )
+        links = await db.scalar(
+            select(func.count())
+            .select_from(TopicEvent)
+            .where(TopicEvent.topic_id == topic_id)
+        )
+    assert topics == 1
+    assert links == 1
+
+    # 端到端：走一遍真实的写作 handler（stub provider），证据必须到达 writer。
+    # 这是 P0 的验收点 —— 以前创意链的 writer 拿到的是空证据列表。
+    async with WorkerSession() as db:
+        task_row = await db.scalar(
+            select(Task)
+            .where(Task.workspace_id == ws, Task.task_type == "write_content")
+            .order_by(Task.created_at.desc())
+            .limit(1)
+        )
+    assert task_row is not None
+    await writer.write_content(await _context(task_row.id))
+
+    async with WorkerSession() as db:
+        content = await db.scalar(
+            select(Content).where(Content.source_task_id == task_row.id)
+        )
+        assert content is not None
+        version = await db.scalar(
+            select(ContentVersion).where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.version_number == 1,
+            )
+        )
+        grounding = (version.extra_metadata or {}).get("grounding") or {}
+    assert grounding.get("evidence_count") == 1
+    assert grounding.get("evidence_chars") == len(Q1)

@@ -47,6 +47,8 @@ class RouteStat:
     with_evidence: int = 0
     drafts: int = 0
     zero_anchor: int = 0
+    #: 创意链里已经挂了选题的篇数（P0 之后应该从 0 变成全部）。
+    creative_with_topic: int = 0
     anchor_per_kchar: list[float] = field(default_factory=list)
 
 
@@ -98,6 +100,7 @@ async def _routes(conn: asyncpg.Connection, days: int) -> list[RouteStat]:
         SELECT t.id,
                t.task_type,
                nullif(t.input->>'topic_id', '')       AS topic_id,
+               nullif(t.input->>'origin', '')         AS origin,
                (t.input ? 'brief_doc')                AS has_brief,
                coalesce(length(cv.body), 0)           AS body_len,
                cv.body
@@ -137,13 +140,19 @@ async def _routes(conn: asyncpg.Connection, days: int) -> list[RouteStat]:
         "无选题（plan_content）": RouteStat("无选题（plan_content）"),
     }
     for row in rows:
-        if row["topic_id"]:
-            key = "选题链"
-        elif row["has_brief"]:
+        origin = (row["origin"] or "").upper()
+        # 入口要按 origin 判，不能按有没有 topic_id 判：P0 之后创意稿也会挂
+        # 选题（为了拿到编号证据），按 topic_id 判会让创意链的零锚点「消失」
+        # ——指标看起来变好，实际是分类挪了位置。
+        if origin in ("CREATIVE", "CHAT") or (not origin and row["has_brief"]):
             key = "对话/创意链"
+        elif origin == "TOPIC" or row["topic_id"]:
+            key = "选题链"
         else:
             key = "无选题（plan_content）"
         stat = buckets[key]
+        if key == "对话/创意链" and row["topic_id"]:
+            stat.creative_with_topic += 1
         stat.tasks += 1
         stat.with_topic += 1 if row["topic_id"] else 0
         stat.with_brief += 1 if row["has_brief"] else 0
@@ -276,6 +285,9 @@ def render(report: Report) -> str:
             f"{r.route:<22}{r.tasks:>5}{r.with_evidence:>7}{r.drafts:>5}"
             f"{r.zero_anchor:>7}{med:>10.2f}"
         )
+    creative_linked = sum(r.creative_with_topic for r in report.routes)
+    if creative_linked:
+        lines.append(f"  创意链中已挂选题：{creative_linked} 篇（证据通路已接通）")
 
     lines.append("\n【证据带宽】（证据字数 / 正文字数）")
     bw = report.bandwidth

@@ -669,6 +669,7 @@ async def enqueue_draft(
     user_id: UUID,
     conversation_id: UUID,
     payload: DraftRequest,
+    origin: str | None = None,
 ) -> TaskRef:
     """按某份简报排一个写正文的任务。
 
@@ -703,6 +704,9 @@ async def enqueue_draft(
                 "content_type": payload.content_type,
                 "conversation_id": str(conversation.id),
                 "topic_id": str(conversation.topic_id) if conversation.topic_id else None,
+                # 入口标记：审计脚本靠它区分「选题链」与「对话/创意链」。
+                # 用 topic_id 判断入口会在创意卡有了选题之后失效。
+                "origin": origin or "CHAT",
             },
             dedup_key=await _retry_aware_key(
                 session,

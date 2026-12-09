@@ -104,6 +104,10 @@ async def list_events(
 
     if source_type:
         stmt = stmt.where(ExternalEvent.source_type == source_type)
+    else:
+        # 默认不列自有资产引文：它们是「我的旧文」，不是采集到的外部事件。
+        # 需要看时显式传 source_type=ASSET。
+        stmt = stmt.where(ExternalEvent.source_type != "ASSET")
 
     if query:
         pattern = f"%{query}%"

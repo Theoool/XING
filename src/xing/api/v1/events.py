@@ -14,7 +14,7 @@ from xing.services import event_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/events", tags=["events"])
 
-SourceTypeFilter = Literal["NEWS", "SEARCH", "SOCIAL", "RSS", "API", "MANUAL", "OTHER"]
+SourceTypeFilter = Literal["NEWS", "SEARCH", "SOCIAL", "RSS", "API", "MANUAL", "OTHER", "ASSET"]
 
 
 @router.post(

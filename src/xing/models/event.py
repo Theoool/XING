@@ -151,3 +151,6 @@ class SourceType:
     API = "API"
     MANUAL = "MANUAL"
     OTHER = "OTHER"
+    #: 来自用户自有资产的引文（创意卡 → 写稿链路的证据）。
+    #: 它不是「外面发生了什么」，热点/事件列表默认要把它过滤掉。
+    ASSET = "ASSET"

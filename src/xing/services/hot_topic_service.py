@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.models.content import Content
-from xing.models.event import ExternalEvent
+from xing.models.event import ExternalEvent, SourceType
 from xing.models.taxonomy import ContentAssetTag, ContentTag
 from xing.schemas.event import HotTopicOut
 
@@ -42,7 +42,12 @@ async def list_hot_topics(
     events = (
         await session.execute(
             select(ExternalEvent)
-            .where(ExternalEvent.workspace_id == workspace_id)
+            .where(
+                ExternalEvent.workspace_id == workspace_id,
+                # 自有资产引文不是「外面发生了什么」。放进来会以 1.0 的
+                # 资产匹配度霸榜，用户看到的是自己昨天写过的句子。
+                ExternalEvent.source_type != SourceType.ASSET,
+            )
             .order_by(ExternalEvent.discovered_at.desc())
             .limit(max(limit * 3, 20))
         )

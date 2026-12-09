@@ -14,11 +14,14 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
@@ -35,9 +38,10 @@ from xing.models.creative import (
     ScopeMode,
     SessionStatus,
 )
+from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.taxonomy import ContentAssetTag, ContentCollectionItem
-from xing.models.topic import Topic
+from xing.models.topic import Topic, TopicEvent, TopicStatus
 from xing.schemas.brief import BriefDoc, BriefSection
 from xing.schemas.conversation import BriefEdit, ConversationCreate, DraftRequest, TaskRef
 from xing.schemas.creative import (
@@ -787,16 +791,165 @@ async def reject_idea(
     return await get_idea(session, workspace_id=workspace_id, idea_id=idea_id)
 
 
-def _brief_from_idea(idea: CreativeIdea) -> BriefDoc:
+def _quote_digest(quote: str) -> str:
+    return hashlib.sha1(quote.encode("utf-8")).hexdigest()[:12]
+
+
+async def _ensure_topic_for_idea(
+    session: AsyncSession, *, workspace_id: UUID, idea: CreativeIdea
+) -> UUID:
+    """给创意卡建一条可被写稿链路引用的选题。
+
+    幂等键用 ``topics.brief->>'creative_idea_id'``：重跑 create_brief 时
+    不能再建一条新选题，否则同一篇稿子会有两个来源，追溯就没有意义了。
+    """
+    existing = await session.scalar(
+        select(Topic.id).where(
+            Topic.workspace_id == workspace_id,
+            Topic.brief["creative_idea_id"].astext == str(idea.id),
+        )
+    )
+    if existing is not None:
+        return existing
+
+    topic = Topic(
+        workspace_id=workspace_id,
+        title=idea.title[:200],
+        description=idea.one_liner,
+        status=TopicStatus.SELECTED,
+        brief={
+            "creative_idea_id": str(idea.id),
+            "creative_session_id": str(idea.session_id),
+            "angle": idea.angle,
+            "audience": idea.audience,
+            "thesis": idea.thesis,
+            "why_now": idea.why_now,
+            "differentiator": idea.differentiation,
+            "counterpoints": [],
+        },
+        selected_at=datetime.now(UTC),
+    )
+    session.add(topic)
+    await session.flush()
+    return topic.id
+
+
+async def _ensure_asset_event(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    asset_id: UUID,
+    ref: dict,
+    quote: str,
+) -> UUID:
+    """把「我的旧文里的一句话」落成一条可编号的 ASSET 事件。
+
+    复用 ``external_events`` 而不是另建一张表：写稿链路的编号不变量是
+    「简报编号 = 正文编号 = topic_events 里能反查到的证据」，多一条并行通路
+    就多一处会漂的地方。``source_type='ASSET'`` 让「这不是外部新闻」可被查询，
+    热门话题与事件列表据此过滤。
+    """
+    version = int(ref.get("asset_version") or 0)
+    external_id = f"asset:{asset_id}:v{version}:{_quote_digest(quote)}"
+    inserted = await session.scalar(
+        pg_insert(ExternalEvent)
+        .values(
+            workspace_id=workspace_id,
+            source_type=SourceType.ASSET,
+            source_kind="UGC",
+            external_id=external_id,
+            title=str(ref.get("title") or "我的旧文")[:200],
+            summary=quote,
+            url=ref.get("url") or None,
+            raw_payload={
+                "content_id": str(asset_id),
+                "asset_version": version,
+                "source_label": "我的旧文",
+            },
+        )
+        .on_conflict_do_nothing(
+            index_elements=["workspace_id", "source_type", "external_id"]
+        )
+        .returning(ExternalEvent.id)
+    )
+    if inserted is not None:
+        return inserted
+
+    existing = await session.scalar(
+        select(ExternalEvent.id).where(
+            ExternalEvent.workspace_id == workspace_id,
+            ExternalEvent.source_type == SourceType.ASSET,
+            ExternalEvent.external_id == external_id,
+        )
+    )
+    if existing is None:
+        raise ApiError(500, "ASSET_EVENT_MISSING", "资产证据落库失败")
+    return existing
+
+
+async def _link_idea_evidence(
+    session: AsyncSession, *, workspace_id: UUID, topic_id: UUID, idea: CreativeIdea
+) -> list[int]:
+    """把创意的可点回引用挂到选题上，返回它们在正文里的编号。
+
+    编号由 ``weight`` 锁定（1.00, 0.99, …），因为 ``load_citable_evidence``
+    按 ``weight DESC`` 排序。只用 ``created_at`` 排序不够：同一事务里插入的
+    行时间戳相同，顺序只能由主键决定，而主键是随机的。
+    """
+    linked: list[int] = []
+    seen: set[UUID] = set()
+    for ref in idea.evidence_refs or []:
+        if not isinstance(ref, dict):
+            continue
+        quote = str(ref.get("quote") or "").strip()
+        if not quote:
+            continue
+        try:
+            asset_id = UUID(str(ref.get("asset_id")))
+        except (TypeError, ValueError):
+            continue
+
+        source_type = str(ref.get("source_type") or "CONTENT")
+        if source_type == "OPINION_STANCE":
+            # 选题调研收集的外部立场：asset_id 本身就是 external_event id。
+            event_id = await session.scalar(
+                select(ExternalEvent.id).where(
+                    ExternalEvent.id == asset_id,
+                    ExternalEvent.workspace_id == workspace_id,
+                )
+            )
+            if event_id is None or event_id in seen:
+                continue
+        else:
+            event_id = await _ensure_asset_event(
+                session, workspace_id=workspace_id, asset_id=asset_id, ref=ref, quote=quote
+            )
+            if event_id in seen:
+                continue
+
+        seen.add(event_id)
+        index = len(linked) + 1
+        await session.execute(
+            pg_insert(TopicEvent)
+            .values(
+                topic_id=topic_id,
+                event_id=event_id,
+                role="PRIMARY",
+                quote=quote,
+                weight=Decimal("1.0") - Decimal(index - 1) / Decimal(100),
+            )
+            .on_conflict_do_nothing(index_elements=["topic_id", "event_id"])
+        )
+        linked.append(index)
+    return linked
+
+
+def _brief_from_idea(idea: CreativeIdea, *, evidence_indices: list[int] | None = None) -> BriefDoc:
     gap = (idea.asset_gap or {}).get("missing")
-    # 创意的引文来自用户资产，不是 topic_events 里的编号证据。写稿链路
-    # 没有这组证据的编号，硬塞 [1] 会让模型引用一个不存在的来源；
-    # 这里把原文直接写进小节要点，至少保证「依据」可见、可核对。
-    quotes = [
-        f"原文依据：{str(ref.get('quote') or '').strip()}"
-        for ref in (idea.evidence_refs or [])[:3]
-        if str(ref.get("quote") or "").strip()
-    ]
+    # 编号来自 _link_idea_evidence：简报里的 [n] 与正文里的 [n] 指向同一条
+    # topic_events。以前这里把原文抄进要点，看起来有依据、实际不可编号，
+    # 写作阶段只能凭常识补完，成稿自然零锚点。
+    refs = list(evidence_indices or [])
     title_options = [
         idea.title,
         f"{idea.title}：一个更具体的切面",
@@ -821,15 +974,15 @@ def _brief_from_idea(idea: CreativeIdea) -> BriefDoc:
             BriefSection(
                 heading="为什么现在写",
                 purpose="读者会问：这件事为什么现在值得看？",
-                key_points=[idea.why_now, idea.one_liner, *quotes][:5],
-                evidence_refs=[],
+                key_points=[idea.why_now, idea.one_liner][:5],
+                evidence_refs=refs,
                 est_chars=500,
             ),
             BriefSection(
                 heading="核心判断",
                 purpose="读者会问：这个判断凭什么成立？",
-                key_points=[idea.thesis, idea.differentiation, *quotes][:5],
-                evidence_refs=[],
+                key_points=[idea.thesis, idea.differentiation][:5],
+                evidence_refs=refs,
                 est_chars=900,
             ),
             BriefSection(
@@ -1056,16 +1209,21 @@ async def create_brief(
                     content_type=content_type,
                     title=idea.title,
                 ),
+                origin="CREATIVE",
             )
             await session.commit()
         return await _brief_view(session, existing)
 
-    brief = _brief_from_idea(idea)
+    topic_id = await _ensure_topic_for_idea(session, workspace_id=workspace_id, idea=idea)
+    evidence_indices = await _link_idea_evidence(
+        session, workspace_id=workspace_id, topic_id=topic_id, idea=idea
+    )
+    brief = _brief_from_idea(idea, evidence_indices=evidence_indices)
     conversation = await conversation_service.create(
         session,
         workspace_id=workspace_id,
         user_id=user_id,
-        payload=ConversationCreate(kind="DRAFT", title=idea.title),
+        payload=ConversationCreate(kind="DRAFT", title=idea.title, topic_id=topic_id),
     )
     message = await conversation_service.edit_brief(
         session,
@@ -1087,6 +1245,7 @@ async def create_brief(
             content_type=content_type,
             title=idea.title,
         ),
+        origin="CREATIVE",
     )
     row = CreativeBrief(
         workspace_id=workspace_id,

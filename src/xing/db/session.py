@@ -101,12 +101,6 @@ async def bind_rls(
         await session.execute(_SET_RLS, _rls_params(user_id, workspace_id))
 
 
-def rls_context(session: AsyncSession) -> tuple[str | None, str | None]:
-    """调试用：读回当前会话绑定的上下文。"""
-    info = session.sync_session.info
-    return info.get(RLS_USER_ID), info.get(RLS_WORKSPACE_ID)
-
-
 async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI 依赖：每个请求一个会话（不绑定 RLS 上下文）。
 

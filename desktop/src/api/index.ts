@@ -35,7 +35,6 @@ export { ApiError, errorMessage } from './client'
 export const dataMode = ref<'live' | 'demo'>('live')
 export const isDemo = computed(() => dataMode.value === 'demo')
 
-let demoNoticeShown = false
 /** 演示模式下简报被改过的样子，以及它现在到第几版。 */
 let demoBriefEdit: Brief | null = null
 let demoBriefVersion = 1
@@ -57,11 +56,6 @@ const demoMemberRows: WorkspaceMember[] = [
   { user_id: 'u-2', email: 'zhouye@example.com', display_name: '周野', avatar_url: null, role: 'EDITOR', joined_at: '2025-08-02T00:00:00Z' },
   { user_id: 'u-3', email: 'chenmo@example.com', display_name: '陈默', avatar_url: null, role: 'VIEWER', joined_at: '2026-01-18T00:00:00Z' },
 ]
-export function consumeDemoNotice(): boolean {
-  if (demoNoticeShown || dataMode.value !== 'demo') return false
-  demoNoticeShown = true
-  return true
-}
 
 /** 网络失败 → 降级到样例；业务错误 → 原样抛出。
  *
@@ -632,35 +626,6 @@ export async function createCreativeBrief(
       version: demoBriefVersion,
       draft_is_stale: false,
     }),
-  )
-}
-
-export interface BriefRequest {
-  topic: string
-  objective: string
-  audience: string
-  source_asset_ids: string[]
-  channel?: string
-  instruction?: string
-}
-
-export async function createBrief(
-  workspaceId: string,
-  payload: BriefRequest,
-): Promise<{ task_id: string }> {
-  return withDemo(
-    () => http.post<{ task_id: string }>(`${ws(workspaceId)}/article-briefs`, payload),
-    () => ({ task_id: `demo-brief-${Date.now()}` }),
-  )
-}
-
-export async function createDraft(
-  workspaceId: string,
-  payload: { brief_asset_id: string; instruction?: string; target_chars?: number },
-): Promise<{ task_id: string }> {
-  return withDemo(
-    () => http.post<{ task_id: string }>(`${ws(workspaceId)}/article-drafts`, payload),
-    () => ({ task_id: `demo-draft-${Date.now()}` }),
   )
 }
 

@@ -44,10 +44,6 @@ def get_tool_handler(handler_key: str) -> ToolHandler | None:
     return _HANDLERS.get(handler_key)
 
 
-def registered_tool_handlers() -> list[str]:
-    return sorted(_HANDLERS)
-
-
 @tool_handler("xing.tools.format:markdown")
 async def format_markdown(_workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
     text = str(payload["text"]).replace("\r\n", "\n").strip()
@@ -100,7 +96,6 @@ async def read_content(workspace_id: UUID, payload: dict[str, Any]) -> dict[str,
 __all__ = [
     "ToolHandler",
     "get_tool_handler",
-    "registered_tool_handlers",
     "tool_handler",
 ]
 

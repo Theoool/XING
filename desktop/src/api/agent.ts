@@ -26,15 +26,6 @@ export interface AgentConversationDetail {
   has_more: boolean
 }
 
-export interface AgentSendOut {
-  user_message: AgentMessage
-  assistant_message: AgentMessage
-  run_id: string | null
-  intent: string
-  steps: number
-  citations: Array<{ type: string; id: string; label?: string }>
-}
-
 export type AgentMode = 'read' | 'act'
 
 export async function listAgentConversations(workspaceId: string, limit = 50) {
@@ -50,18 +41,6 @@ export async function createAgentConversation(workspaceId: string, title?: strin
 export async function getAgentConversation(workspaceId: string, conversationId: string) {
   return http.get<AgentConversationDetail>(
     `${ws(workspaceId)}/agent/conversations/${conversationId}`,
-  )
-}
-
-export async function sendAgentMessage(
-  workspaceId: string,
-  conversationId: string,
-  content: string,
-  mode: AgentMode,
-) {
-  return http.post<AgentSendOut>(
-    `${ws(workspaceId)}/agent/conversations/${conversationId}/messages`,
-    { content, mode },
   )
 }
 

@@ -20,17 +20,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from uuid import UUID
 
 from xing.agents import runtime
 from xing.core.config import settings
 from xing.knowledge.chunker import Chunk
-
-
-def _batches(items: list[Chunk], size: int) -> Iterator[list[Chunk]]:
-    for start in range(0, len(items), size):
-        yield items[start : start + size]
 
 
 async def embed_texts_batched(run_id: UUID, texts: list[str]) -> list[list[float]]:

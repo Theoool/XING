@@ -282,20 +282,10 @@ def classify(url: str | None, source_label: str | None = None) -> tuple[str, str
     return "UNKNOWN", "no-url"
 
 
-def kinds_of(urls: list[str | None]) -> dict[str, int]:
-    """一批材料的来源分布，按出现次数降序。"""
-    counts: dict[str, int] = {}
-    for url in urls:
-        kind, _ = classify(url)
-        counts[kind] = counts.get(kind, 0) + 1
-    return dict(sorted(counts.items(), key=lambda item: -item[1]))
-
-
 __all__ = [
     "DISCUSSION_DOMAINS",
     "SOURCE_KINDS",
     "classify",
     "domain_of",
-    "kinds_of",
     "registrable",
 ]

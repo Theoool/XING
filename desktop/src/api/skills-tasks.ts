@@ -1,6 +1,6 @@
 import { http } from './client'
 import { withDemo, ws } from './index'
-import type { Skill, Task } from './types'
+import type { Task } from './types'
 
 export interface QueueStatus {
   workers_online: number | null
@@ -208,31 +208,6 @@ export async function getTaskTrail(workspaceId: string, taskId: string): Promise
       steps: [],
       stances: [],
       summary: { query_count: 0, doc_count: 0, kept_count: 0, stance_count: 0, source_mix: {}, ugc_ratio: 0 },
-    }),
-  )
-}
-
-export async function getSkill(workspaceId: string, key: string): Promise<Skill> {
-  return withDemo(
-    () => http.get<Skill>(`${ws(workspaceId)}/skills/${key}`),
-    () => ({
-      key,
-      name: key,
-      description: '',
-      status: 'ACTIVE',
-      current_version: 1,
-      workspace_id: null,
-      version: {
-        version: 1,
-        definition: {},
-        input_schema: {},
-        output_schema: {},
-        prompt_fragments: {},
-        tool_allowlist: [],
-        model_policy: {},
-        budget: {},
-        created_at: new Date().toISOString(),
-      },
     }),
   )
 }

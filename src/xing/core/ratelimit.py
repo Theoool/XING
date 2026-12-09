@@ -90,7 +90,3 @@ def register_ip_key(ip: str) -> str:
 
 def email_send_key(email: str, purpose: str) -> str:
     return f"rl:mail:{purpose}:{email.lower()}"
-
-
-def invite_accept_key(ip: str) -> str:
-    return f"rl:invite:ip:{ip}"

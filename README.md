@@ -8,7 +8,7 @@ XING 创作平台：以个人内容资产为燃料的创作系统。Python 后�
 |---|---|---|
 | 运行时 | Python 3.12 + uv | 依赖由 `uv.lock` 锁定，构建可复现 |
 | Web | FastAPI + Uvicorn | 开发态热重载，生产多 worker |
-| 前端 | Vue 3 + Vite + TypeScript | Pinia + Vue Router + Tailwind 4，见 `web/README.md` |
+| 前端 | Vue 3 + Vite + TypeScript（Electron） | Pinia + Vue Router，见 `desktop/README.md` |
 | 数据 | PostgreSQL 18 + pgvector 0.8 | 原生 `uuidv7()`，无需 uuid-ossp |
 | 缓存 | Redis 7.4 | AOF 持久化 + LRU 淘汰，可兼做队列 |
 | ORM | SQLAlchemy 2.x (async) + asyncpg | 全异步链路 |
@@ -21,12 +21,12 @@ XING 创作平台：以个人内容资产为燃料的创作系统。Python 后�
 cp .env.example .env          # 首次
 docker compose up -d          # 首次会构建镜像，约 1-3 分钟
 
-cd web && npm install && npm run dev   # 前端：http://localhost:5173
+cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 ```
 
 启动后：
 
-- 前端「选题台」<http://localhost:5173>
+- 前端 <http://localhost:5174>
 - API 文档 <http://localhost:8000/docs>
 - 就绪检查 <http://localhost:8000/readyz>
 - 数据库客户端：`./dev.sh tools` → <http://localhost:8080>（服务器填 `db`，用户名 `xing`，密码 `xing_dev_pwd`，库 `xing`）
@@ -77,10 +77,9 @@ cd web && npm install && npm run dev   # 前端：http://localhost:5173
 ├── scripts/app_role.sql        # 应用角色与授权（RLS 前提；含轨迹表 append-only）
 ├── scripts/worker_role.sql     # worker 角色（BYPASSRLS，仅运行期表）
 ├── docker/postgres/init/       # 首次建库：扩展、参数、应用角色
-├── web/                        # Vue 3 前端（选题台 / 写作台与成稿 / 任务流 / 知识库 / 档案与战略）
-│   ├── src/api/                # 客户端、problem+json 错误映射、类型
-│   ├── src/stores/             # workspace（租户）/ chain（链路状态机）
-│   └── src/views/              # 五个页面
+├── desktop/                    # Electron + Vue 3 桌面端（创作 / 资产 / 洞察 / 任务 / 设置）
+│   ├── electron/               # 主进程、内置静态服务器、/api 反向代理（重写 Set-Cookie）
+│   └── src/                    # 渲染层：views / components / stores / lib
 └── tests/
     ├── sql/                    # smoke_v01 / p0_check / rls_check
     ├── test_health.py
@@ -104,7 +103,7 @@ make help          # 装了 make（macOS / Linux / WSL）
 | 进容器 | `make sh` | `./dev.sh sh` |
 | 进 psql | `make db` | `./dev.sh db` |
 | 跑测试 | `make test` | `./dev.sh test` |
-| 起前端 | `make web` | `cd web && npm run dev` |
+| 起前端 | `make desktop` | `cd desktop && npm run dev` |
 | 格式化 | `make fmt` | `./dev.sh fmt` |
 | 静态检查 | `make lint` | `./dev.sh lint` |
 | 生成迁移 | `make revision m="..."` | `./dev.sh revision "..."` |

@@ -17,7 +17,6 @@ class Settings(BaseSettings):
     app_name: str = "XING"
     app_env: str = "development"
     app_debug: bool = True
-    app_secret_key: str = "dev-only-change-me"
     log_level: str = "INFO"
 
     # ---------------- 认证 ----------------
@@ -170,9 +169,10 @@ class Settings(BaseSettings):
 
     # ---------------- Digest / memory ----------------
     digest_scheduler_enabled: bool = True
-    digest_scheduler_interval_seconds: float = 600.0
+    # 与 worker 的 DIGEST_TICK_INTERVAL 必须一致：默认值就是实际行为，
+    # 不要出现「配置写 600、代码按 60 跑」这种配置骗人的情况。
+    digest_scheduler_interval_seconds: float = 60.0
     digest_timezone: str = "Asia/Shanghai"
-    memory_scheduler_enabled: bool = True
     graphiti_enabled: bool = False
     graphiti_url: str = ""
     memory_extract_batch: int = 40

@@ -84,26 +84,4 @@ async def export_graph(
     }
 
 
-def to_graphiti_episodes(graph: dict[str, Any]) -> list[dict[str, Any]]:
-    """Convert the graph to episode-shaped JSON for a future Graphiti adapter.
-
-    The shape is intentionally generic: ``{name, episode_body, source, uuid}``.
-    Wiring this to Graphiti is a deployment decision (it needs Neo4j/FalkorDB),
-    not a code dependency of the core service.
-    """
-    episodes: list[dict[str, Any]] = []
-    for node in graph.get("nodes", []):
-        if node.get("type") != "MEMORY":
-            continue
-        episodes.append(
-            {
-                "uuid": node["id"],
-                "name": node.get("label") or node["id"],
-                "source": "xing.memory",
-                "episode_body": json.dumps(node, ensure_ascii=False),
-            }
-        )
-    return episodes
-
-
-__all__ = ["export_graph", "to_graphiti_episodes"]
+__all__ = ["export_graph"]

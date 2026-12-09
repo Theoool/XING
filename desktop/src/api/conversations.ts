@@ -111,36 +111,3 @@ export async function rewriteSegment(
     () => ({ task_id: `demo-segment-${Date.now()}` }),
   )
 }
-
-export async function enqueueConversationBrief(
-  workspaceId: string,
-  conversationId: string,
-  payload: { instruction?: string; content_type?: string },
-): Promise<TaskRef> {
-  return withDemo(
-    () => http.post<TaskRef>(`${ws(workspaceId)}/conversations/${conversationId}/briefs`, payload),
-    () => ({ task_id: `demo-brief-${Date.now()}` }),
-  )
-}
-
-export async function enqueueConversationDraft(
-  workspaceId: string,
-  conversationId: string,
-  payload: { brief_message_id?: string | null; content_type?: string; title?: string },
-): Promise<TaskRef> {
-  return withDemo(
-    () => http.post<TaskRef>(`${ws(workspaceId)}/conversations/${conversationId}/drafts`, payload),
-    () => ({ task_id: `demo-draft-${Date.now()}` }),
-  )
-}
-
-export async function updateConversation(
-  workspaceId: string,
-  conversationId: string,
-  payload: { title?: string; status?: 'OPEN' | 'ARCHIVED' },
-): Promise<Conversation> {
-  return withDemo(
-    () => http.patch<Conversation>(`${ws(workspaceId)}/conversations/${conversationId}`, payload),
-    () => ({ ...demoConversation, id: conversationId, ...payload }),
-  )
-}

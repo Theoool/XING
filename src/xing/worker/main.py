@@ -52,7 +52,6 @@ RECLAIM_INTERVAL = 30.0
 REAP_INTERVAL = 120.0
 TRASH_PURGE_INTERVAL = 3600.0
 RSS_STALE_RUN_INTERVAL = 600.0
-DIGEST_TICK_INTERVAL = 60.0
 MAINTENANCE_TICK = 1.0
 
 
@@ -108,7 +107,7 @@ async def _maintenance(stop: asyncio.Event) -> None:
 
         if (
             settings.digest_scheduler_enabled
-            and now - last_digest_tick >= DIGEST_TICK_INTERVAL
+            and now - last_digest_tick >= settings.digest_scheduler_interval_seconds
         ):
             last_digest_tick = now
             try:

@@ -122,26 +122,6 @@ export async function createTag(
   )
 }
 
-export async function updateTag(
-  workspaceId: string,
-  tagId: string,
-  payload: { name?: string; description?: string | null },
-): Promise<Tag> {
-  return withDemo(
-    () => http.patch<Tag>(`${ws(workspaceId)}/taxonomy/tags/${tagId}`, payload),
-    () => ({
-      id: tagId,
-      dimension: 'TOPIC',
-      name: payload.name ?? '标签',
-      description: payload.description ?? null,
-      parent_id: null,
-      status: 'ACTIVE',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }),
-  )
-}
-
 export async function archiveTag(workspaceId: string, tagId: string): Promise<Tag> {
   return withDemo(
     () => http.post<Tag>(`${ws(workspaceId)}/taxonomy/tags/${tagId}/archive`, {}),

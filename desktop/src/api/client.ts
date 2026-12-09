@@ -27,12 +27,6 @@ export class ApiError extends Error {
   }
 }
 
-let onUnauthorized: (() => void) | null = null
-
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
-  onUnauthorized = handler
-}
-
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
   try {
@@ -70,7 +64,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       title?: string
       details?: unknown
     }
-    if (response.status === 401 && !path.startsWith('/auth/')) onUnauthorized?.()
     throw new ApiError(
       response.status,
       problem.code ?? `HTTP_${response.status}`,

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core import security
@@ -282,14 +282,3 @@ async def workspace_display_name(db: AsyncSession, workspace_id: UUID) -> str:
         await db.execute(select(Workspace.name).where(Workspace.id == workspace_id))
     ).scalar_one_or_none()
     return name or "工作区"
-
-
-async def cleanup_orphan_invites(db: AsyncSession) -> int:
-    """删掉过期很久的邀请。由维护任务调用，不是请求路径的一部分。"""
-    result = await db.execute(
-        delete(WorkspaceInvite).where(
-            WorkspaceInvite.expires_at < datetime.now(UTC) - timedelta(days=30)
-        )
-    )
-    await db.commit()
-    return getattr(result, "rowcount", 0) or 0

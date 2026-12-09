@@ -135,9 +135,3 @@ async def ensure_dev_identity() -> DevIdentity | None:
 
         _identity = DevIdentity(user_id=user_id, workspace_id=workspace_id)
         return _identity
-
-
-def reset_dev_identity_cache() -> None:
-    """测试用：清掉进程内缓存。"""
-    global _identity
-    _identity = None

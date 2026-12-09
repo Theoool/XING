@@ -86,18 +86,6 @@ export async function createPillar(
   )
 }
 
-export async function updatePillar(
-  workspaceId: string,
-  profileId: string,
-  pillarId: string,
-  payload: { name?: string; description?: string | null; weight?: number; status?: 'ACTIVE' | 'ARCHIVED' },
-): Promise<Pillar> {
-  return withDemo(
-    () => http.patch<Pillar>(`${ws(workspaceId)}/ip-profiles/${profileId}/pillars/${pillarId}`, payload),
-    () => ({ ...demoPillars[0], ...payload, id: pillarId }),
-  )
-}
-
 export async function archivePillar(workspaceId: string, profileId: string, pillarId: string): Promise<void> {
   await withDemo(() => http.delete(`${ws(workspaceId)}/ip-profiles/${profileId}/pillars/${pillarId}`), () => undefined)
 }

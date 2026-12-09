@@ -253,6 +253,10 @@ def _build_prompt(
 
     if evidence:
         material += "\n" + render.numbered_evidence(evidence) + "\n"
+        if brief_doc is not None:
+            sectioned = render.sectioned_evidence(brief_doc.outline, evidence)
+            if sectioned:
+                material += "\n" + sectioned + "\n"
 
     # 背景材料只走 context 这条路，且必须排在编号证据**之后** —— 放在前面，
     # 模型会先读一堆没有编号的材料，再看到「只能引用这些编号」，容易混淆。

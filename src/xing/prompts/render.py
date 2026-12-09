@@ -80,6 +80,35 @@ def numbered_evidence(evidence: Sequence[CitableEvidence]) -> str:
     return "\n".join(lines)
 
 
+def sectioned_evidence(
+    sections: Sequence, evidence: Sequence[CitableEvidence]
+) -> str:
+    """按小节列证据：写第 N 节时该用哪几条，直接写明。
+
+    以前只给一个全局编号块，writer 要自己决定「这一节用第 3 条还是第 7 条」。
+    猜的结果是有证据的节反复引用，没证据的节靠常识补 —— 而 brief 里
+    ``evidence_refs`` 本来就是为这一刻记录的。
+
+    编号仍然指向同一份材料：这里只是把编号分组，不新增编号。
+    """
+    by_index = {item.index: item for item in evidence}
+    lines: list[str] = []
+    for section in sections:
+        refs = [index for index in getattr(section, "evidence_refs", []) if index in by_index]
+        if not refs:
+            continue
+        lines.append(f"【{section.heading}】")
+        for index in refs:
+            item = by_index[index]
+            lines.append(
+                f"  [{item.index}] {item.role}《{item.title[:60]}》{item.body[:200]}"
+            )
+    if not lines:
+        return ""
+    header = "按节证据（写对应小节时优先用这些编号；编号仍指同一份材料）："
+    return "\n".join([header, *lines])
+
+
 def background(evidence: Sequence[EvidenceView]) -> str:
     """背景材料块。**不带编号**，并明说不许编号。
 

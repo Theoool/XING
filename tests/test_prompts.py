@@ -229,3 +229,31 @@ def test_repeat_shape_makes_brief_shape_satisfiable():
     doc = _brief()
     assert 8 <= len(doc.title_options) <= 12
     assert 3 <= len(doc.outline) <= 6
+
+
+def test_writer_groups_evidence_by_outline_section():
+    """brief 里写了「这一节用哪几条证据」，提示词就必须按节列出来。
+
+    只给全局编号块时，writer 要自己猜每节用哪条：结果是有证据的节反复引，
+    没证据的节靠常识补。分组的编号与全局编号是同一套，不新增编号。
+    """
+    brief = _brief()
+    line = EvidenceLine(
+        index=1,
+        event_id=uuid4(),
+        role="PRIMARY",
+        title="来源",
+        body="原文" * 40,
+        source="https://example.com",
+    )
+    prompt = _build_prompt(
+        title="T",
+        content_type="ARTICLE",
+        brief="",
+        research=None,
+        evidence=[line],
+        brief_doc=brief,
+    )
+    assert "按节证据" in prompt
+    assert brief.outline[0].heading in prompt
+    assert "[1] PRIMARY" in prompt

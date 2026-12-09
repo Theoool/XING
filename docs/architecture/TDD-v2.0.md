@@ -2371,6 +2371,14 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 **验收**：12 篇样本带宽中位 ≥25%；reviewer 的 prompt 含 counterpoints（契约测试断言）；阶段契约测试全绿。
 **回滚**：flag `editorial_enabled=false`。
 
+> **落地记录（2026-12-10）**：P1-1 至 P1-5 已完成，P1-6 部分完成，三处与计划的差异：
+> 1. `unsupported_ratio` 需要额外一次 embedding 调用，挂在 `settings.grounding_attribution`，**默认关**——阈值没在真实稿上校准之前，开着它只会让成本先涨。
+> 2. P1-6 只做了「统一 token 估算 + 意图规则生效（删掉 `del intent`）+ builder 排除 ASSET 背景」。`ContextBundle → Pack` 的整体替换留到 P2：现在替换等于造一个兼容层，而 P2 之后 Pack 是唯一消费者。
+> 3. deepener 的 `_plan_prompt` 变成异步：`missing_camps` / `source_mix` 通过 `topics.seed_task_id` 反查展开任务的 output，不复制进 topics 表（两个真相迟早对不上）。
+>
+> 测试：新增 `tests/test_editorial_packs.py`（7 个纯函数用例）与 `tests/test_stage_contracts.py`（2 个「下游必须消费上游产物」用例）；全量 508 passed。
+> 同时把 `tests/test_deepen.py::_drain` 的上限从 12 提到 40：队列全租户共享，外来 READY 任务会把本轮预算吃光，表现为 `KeyError: 'review_content'` 的假故障（见 §21.2 同类问题）。
+
 ## 20.4 P2：主控层（2–3 周）
 
 | 项 | 内容 | 工作量 |

@@ -48,6 +48,16 @@ from xing.services import activity_service, task_service, voice_service
 
 log = structlog.get_logger(__name__)
 
+#: 自动修订后的复审要求。与 deepener 建链时给 reviewer 的 focus 保持一致 ——
+#: 两处写不一样，同一篇稿子会因为「从哪条路进复审」得到不同的判定标准。
+#: 短于这个字数的驳回理由无法指导修订，只会让模型「随便改改」。
+_AUTO_REVISE_MIN_COMMENT = 10
+
+_AUTO_REVIEW_FOCUS = (
+    "事实是否都能在证据里找到出处；有没有把证据的结论强度放大；"
+    "论点是否被反例拆掉却没有回应。"
+)
+
 
 def _to_out(content: Content) -> ContentOut:
     """详情用：带当前版本（joined eager load 已就绪，不会触发懒加载）。"""
@@ -618,7 +628,7 @@ async def reject_content(
     user_id: UUID,
     comment: str | None,
 ) -> ContentOut:
-    await _lock_content(session, workspace_id, content_id)
+    content = await _lock_content(session, workspace_id, content_id)
 
     await _record_approval(
         session,
@@ -640,6 +650,46 @@ async def reject_content(
         payload={"stage": "CONTENT", "comment": (comment or "")[:500]},
         dedupe_key=f"content:{content_id}:rejected:{user_id}",
     )
+
+    # 驳回不等于终点。带理由驳回时自动修订一次并复审：没有这一步，用户
+    # 只能自己再找到「重写」按钮，而多数人不会——稿子就死在这里。
+    # 只做一次：dedup_key 固定为 :1，重跑/重复驳回都返回同一对任务。
+    reason = (comment or "").strip()
+    if len(reason) >= _AUTO_REVISE_MIN_COMMENT:
+        rewrite = await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            payload=TaskCreate(
+                task_type="rewrite_content",
+                input={
+                    "content_id": str(content_id),
+                    "base_version": int(content.current_version_number),
+                    "instruction": reason,
+                    "affected_only": True,
+                    "auto_revision": True,
+                },
+                dedup_key=f"content:{content_id}:auto-revise:1",
+                assigned_agent="rewriter",
+            ),
+        )
+        await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            payload=TaskCreate(
+                task_type="review_content",
+                depends_on=[rewrite.id],
+                input={
+                    "content_id": str(content_id),
+                    "focus": _AUTO_REVIEW_FOCUS,
+                    "auto_revision": True,
+                },
+                dedup_key=f"content:{content_id}:auto-review:1",
+                assigned_agent="reviewer",
+            ),
+        )
+
     await session.commit()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 

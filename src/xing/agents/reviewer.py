@@ -189,9 +189,17 @@ async def _resolve_content_id(task: TaskContext) -> UUID:
     在 ``input`` 里塞的 id。入参只作为没有上游时的显式指定。
     """
     if task.depends_on:
-        found = upstream.pick(await upstream.load(task), "write_content").get("content_id")
-        if found:
-            return UUID(str(found))
+        tasks = await upstream.load(task)
+        # 首次送审的上游是 write_content；被判驳回后的自动复审，上游是
+        # rewrite_content。只认 write_content 会让复审任务在依赖解析这一步
+        # 就 FAILED，用户看到的却是「重写完没有评审」。
+        for task_type in ("write_content", "rewrite_content"):
+            try:
+                found = upstream.pick(tasks, task_type).get("content_id")
+            except NonRetryableError:
+                continue
+            if found:
+                return UUID(str(found))
 
     raw = task.input.get("content_id")
     if not raw:

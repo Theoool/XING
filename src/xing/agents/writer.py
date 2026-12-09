@@ -55,6 +55,7 @@ from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic
 from xing.prompts import compose, render
 from xing.schemas.brief import BriefDoc
+from xing.services import activity_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -156,7 +157,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
         if not body:
             raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
 
-        content_id, version_number = await _write_draft(
+        content_id, version_number, grounding = await _write_draft(
             task=task,
             actor_id=actor_id,
             title=title,
@@ -173,6 +174,12 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             output={"content_id": str(content_id), "version_number": version_number},
         )
         await _link_conversation(task, content_id)
+        await _flag_grounding(
+            task,
+            content_id=content_id,
+            version_number=version_number,
+            grounding=grounding,
+        )
     except BaseException as exc:
         # 预算耗尽 / 取消 / 任何异常：run 必须收尾，否则永远 RUNNING。
         await runtime.close_run_safely(run_id, exc)
@@ -473,10 +480,12 @@ async def _write_draft(
     evidence: list[EvidenceLine],
     brief_doc: BriefDoc | None = None,
     context: WritingContext | None = None,
-) -> tuple[UUID, int]:
+) -> tuple[UUID, int, dict[str, Any]]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
     guide = length_guide(content_type)
     chars = _body_chars(body)
+    grounding = _grounding(body=body, evidence=evidence, chars=chars)
+
     async with WorkerSession() as session:
         content = Content(
             workspace_id=task.workspace_id,
@@ -522,7 +531,7 @@ async def _write_draft(
                     "brief_doc": brief_doc.model_dump(mode="json") if brief_doc else None,
                     # 语义保真度：审核要能一眼看到「这篇有多少句能回溯」。
                     # 不拦截、只记录 —— 拦截会让用户拿不到稿子，而告警已经足够。
-                    "grounding": _grounding(body=body, evidence=evidence, chars=chars),
+                    "grounding": grounding,
                     # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
                     "context": _context_provenance(context),
                     # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
@@ -545,7 +554,7 @@ async def _write_draft(
         floor=guide.floor,
         short=chars < guide.floor,
     )
-    return content_id, 1
+    return content_id, 1, grounding
 
 
 async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
@@ -594,6 +603,52 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
         conversation_id=str(conversation_id),
         content_id=str(content_id),
     )
+
+
+async def _flag_grounding(
+    task: TaskContext,
+    *,
+    content_id: UUID,
+    version_number: int,
+    grounding: dict[str, Any],
+) -> None:
+    """零锚点成稿必须在活动流里可见。
+
+    写作阶段不拦截（用户要的是稿子 + 一条明确告警），但「没有一处可回溯」
+    这件事不能只躺在 ``content_versions.metadata`` 里 —— 那是给审核看的，
+    用户不会主动点开。失败不阻断写作：告警是附带的，稿子才是结果。
+    """
+    if not grounding.get("degraded"):
+        return
+    try:
+        async with WorkerSession() as session:
+            await activity_service.record(
+                session,
+                workspace_id=task.workspace_id,
+                actor_id=None,
+                source="WRITE",
+                event_type="content.grounding_degraded",
+                importance=4,
+                entity_type="content",
+                entity_id=content_id,
+                task_id=task.id,
+                payload={
+                    "version_number": version_number,
+                    "evidence_count": grounding.get("evidence_count"),
+                    "evidence_chars": grounding.get("evidence_chars"),
+                    "anchors": grounding.get("anchors"),
+                    "bandwidth": grounding.get("bandwidth"),
+                },
+                dedupe_key=f"content:{content_id}:grounding:v{version_number}",
+                commit=True,
+            )
+    except Exception as exc:  # noqa: BLE001 —— 告警失败不能把稿子判失败
+        log.warning(
+            "agent.grounding_flag_failed",
+            task_id=str(task.id),
+            content_id=str(content_id),
+            error=str(exc)[:200],
+        )
 
 
 def _segment_snapshot(body: str) -> list[dict[str, Any]]:

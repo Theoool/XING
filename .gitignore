@@ -31,3 +31,29 @@ docker-compose.override.yml
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Scratch / debug（仓库内不允许）
+.tmp-*/
+tmp/
+scratch/
+*.tmp
+
+# Agent 本地状态与研究笔记
+.workbuddy/
+.research/
+.design-directions/
+
+# 前端构建与截图
+desktop/.shots/
+desktop/.tmp-shot/
+desktop/.audit-xing/
+desktop/dist/
+desktop/release/
+
+# 评测产物（可复现，不入库）
+evals/.runs/
+evals/.cache/
+
+# 本地数据库转储
+*.dump
+*.sql.gz

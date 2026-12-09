@@ -3,3 +3,9 @@
 Dockerfile text eol=lf
 *.yml text eol=lf
 *.sql text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.woff2 binary
+*.sqlite binary

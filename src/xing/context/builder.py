@@ -32,8 +32,8 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.knowledge.chunker import estimate_tokens
-from xing.models.event import ExternalEvent
+from xing.editorial.tokens import estimate_tokens
+from xing.models.event import ExternalEvent, SourceType
 from xing.models.profile import IpContentPillar, IpProfile
 from xing.retrieval import service as retrieval
 from xing.schemas.knowledge import SearchHit
@@ -347,7 +347,12 @@ async def _evidence_section(
     rows = (
         await session.execute(
             select(ExternalEvent)
-            .where(ExternalEvent.workspace_id == workspace_id)
+            .where(
+                ExternalEvent.workspace_id == workspace_id,
+                # 自有资产引文是「背景材料」，不是外部事实。混进来会让
+                # writer 把用户自己的旧句子当外部证据引用一遍。
+                ExternalEvent.source_type != SourceType.ASSET,
+            )
             .order_by(ExternalEvent.discovered_at.desc(), ExternalEvent.id)
             .limit(EVIDENCE_LIMIT)
         )

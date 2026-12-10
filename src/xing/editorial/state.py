@@ -30,6 +30,9 @@ class GateResult:
     summary: str = ""
     repair_action: str | None = None
     findings: tuple[GateFinding, ...] = ()
+    #: 规则判不了、但还没到必须找人的程度：交给 Managing Editor 一次。
+    #: 只在两种情况下为真（G6 仅 LOW_BANDWIDTH / G3 仅 NO_COUNTER）。
+    edge: bool = False
 
     @classmethod
     def ok(cls, name: str, summary: str = "") -> GateResult:
@@ -43,6 +46,7 @@ class GateResult:
             "repairable": self.repairable,
             "summary": self.summary,
             "repair_action": self.repair_action,
+            "edge": self.edge,
             "findings": [item.as_dict() for item in self.findings],
         }
 
@@ -73,6 +77,12 @@ class EditorialState:
     task: TaskView | None = None
     #: 人工终审的结论：True=通过，False=驳回，None=还在等。
     human_approved: bool | None = None
+    #: 本 run 已经问过 Managing Editor 几次。上限由 ``consult_limit`` 决定，
+    #: 计数落在 ``run.state``（无新表），这样重启/重放都不会把上限丢掉。
+    consult_count: int = 0
+    consult_limit: int = 2
+    #: 开关的开/关是「当前配置」，不是历史事实 —— 关掉后 edge 走保守分支。
+    editor_enabled: bool = True
 
     @property
     def active(self) -> bool:

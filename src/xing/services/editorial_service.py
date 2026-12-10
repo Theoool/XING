@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.editorial import control
 from xing.editorial.registry import FIRST_STAGE, STAGES
@@ -29,16 +30,16 @@ from xing.models.task import Task
 from xing.models.topic import Topic
 from xing.schemas.task import TaskCreate
 from xing.services import activity_service, task_service
+from xing.worker.db import WorkerSession
 
 log = structlog.get_logger(__name__)
 
-#: G6 阈值。先按 P0 实测（带宽中位 8.5%）与目标（30%）取中间偏下；
-#: 每季度按真实数据上调一次，不在这里拍脑袋。
-MIN_BANDWIDTH = 0.15
+#: G6 建议阈值。P0 实测带宽中位数约 8.5%；这里只用于产生 WARN，不再阻断。
+MIN_BANDWIDTH = 0.08
 
 REVIEW_FOCUS = (
-    "事实是否都能在证据里找到出处；有没有把证据的结论强度放大；"
-    "论点是否被反例拆掉却没有回应。"
+    "只关注必须修改的硬问题：事实是否有出处；是否放大证据的结论强度；"
+    "反例是否被正面回应。风格、措辞和结构偏好不作为 FAIL 理由。"
 )
 
 _ACTIVE = (EditorialRunStatus.RUNNING, EditorialRunStatus.WAITING_HUMAN)
@@ -54,6 +55,7 @@ async def create_run(
     user_id: UUID,
     topic_id: UUID | None,
     content_id: UUID | None,
+    max_chars: int | None = None,
 ) -> tuple[EditorialRun, control.Decision, UUID | None]:
     if (topic_id is None) == (content_id is None):
         raise ApiError(422, "RUN_SOURCE_REQUIRED", "必须且只能指定 topic_id 或 content_id")
@@ -97,7 +99,7 @@ async def create_run(
         status=EditorialRunStatus.RUNNING,
         attempt=0,
         max_rounds=2,
-        state={"task_ids": []},
+        state={"task_ids": [], "max_chars": max_chars},
         created_by=user_id,
     )
     session.add(run)
@@ -156,9 +158,7 @@ async def list_runs(
     )
 
 
-async def get_run(
-    session: AsyncSession, *, workspace_id: UUID, run_id: UUID
-) -> EditorialRun:
+async def get_run(session: AsyncSession, *, workspace_id: UUID, run_id: UUID) -> EditorialRun:
     run = await session.scalar(
         select(EditorialRun).where(
             EditorialRun.id == run_id, EditorialRun.workspace_id == workspace_id
@@ -174,7 +174,10 @@ async def describe(
 ) -> tuple[EditorialState, control.Decision, float]:
     """只读投影：状态 + 决策 + 成本。GET 用它，不改库。"""
     state = await _state(session, run)
-    decision = control.decide(state)
+    if run.status == EditorialRunStatus.CANCELLED:
+        decision = control.Decision("wait", "作品已中断，可以重新开始", run.stage)
+    else:
+        decision = control.decide(state)
     cost = await _cost(session, run)
     return state, decision, cost
 
@@ -192,9 +195,13 @@ async def advance(
     )
     if run is None:
         raise ApiError(404, "RUN_NOT_FOUND", "流程不存在")
+    if run.status == EditorialRunStatus.CANCELLED:
+        raise ApiError(409, "RUN_CANCELLED", "作品已中断，请重新开始一条作品")
 
     state = await _state(session, run)
     decision = control.decide(state)
+    if decision.action == "consult_editor":
+        decision = await _consult(session, run, state)
     decision, task_id = await _apply(session, run, decision, user_id)
 
     await activity_service.record(
@@ -212,6 +219,75 @@ async def advance(
     await session.commit()
     await session.refresh(run)
     return run, decision, task_id
+
+
+async def auto_advance(run_id: UUID) -> bool:
+    """任务成功后的自动推进。只动 RUNNING 的 run，其他状态一律不碰。
+
+    由 worker 在任务收尾之后调用，所以它自己开一个 WorkerSession，不能复用
+    执行任务的连接 —— 那条连接上刚刚 finalize 过，状态是否可见不该赌。
+
+    返回是否真的推进了。调用方**不能**因为这个返回 False 就把任务判失败：
+    自动推进是旁路，不是任务的一部分。
+    """
+    async with WorkerSession() as session:
+        run = await session.get(EditorialRun, run_id)
+        if run is None or run.status != EditorialRunStatus.RUNNING:
+            return False
+        await advance(
+            session,
+            workspace_id=run.workspace_id,
+            user_id=run.created_by,
+            run_id=run.id,
+        )
+        return True
+
+
+async def _consult(
+    session: AsyncSession, run: EditorialRun, state: EditorialState
+) -> control.Decision:
+    """edge 上问一次 Managing Editor，并把咨询次数写进 ``run.state``。
+
+    先把次数加上再调用：失败的咨询也花了钱，必须计入上限，否则一个坏模型
+    可以让同一个 run 无限重试。
+    """
+    allowed = _consult_options(state.gate)
+    data = dict(run.state or {})
+    count = int(data.get("consult_count") or 0) + 1
+    data["consult_count"] = count
+    run.state = data
+
+    from xing.agents import managing_editor
+
+    verdict = await managing_editor.consult(
+        workspace_id=run.workspace_id,
+        editorial_run_id=run.id,
+        stage=run.stage,
+        gate=state.gate,
+        attempt=run.attempt,
+        max_rounds=run.max_rounds,
+        allowed=allowed,
+    )
+    data = dict(run.state or {})
+    data["consult_action"] = verdict.action
+    data["consult_reason"] = verdict.reason
+    data["consult_degraded"] = verdict.degraded
+    run.state = data
+
+    return control.Decision(
+        verdict.action,  # type: ignore[arg-type]
+        f"由编辑判断：{verdict.reason}",
+        run.stage,
+    )
+
+
+def _consult_options(gate: GateResult) -> tuple[str, ...]:
+    """edge 的候选动作。与 ``control.decide`` 的保守分支保持一致。"""
+    if gate.name == "G6":
+        return ("revise", "ask_human")
+    if gate.name == "G3":
+        return ("research_more", "ask_human")
+    return ("ask_human",)
 
 
 async def _apply(
@@ -249,7 +325,16 @@ async def _apply(
         run.attempt += 1
         run.stage = "revise"
         run.status = EditorialRunStatus.RUNNING
-        task_id = await _enqueue_stage(session, run, "revise", user_id)
+        # 机检没过的修订必须带着「哪里没过」进 prompt。只拿上一条评审的
+        # issues，遇到零锚点/低带宽时改写根本不知道要补什么。
+        note = ""
+        if decision.stage in ("draft", "revise"):
+            note = (
+                f"接地机检未通过：{decision.reason}。"
+                "请为每个事实性判断补上对应编号的引用；没有证据支撑的段落，"
+                "删掉或改写成明确的观点。"
+            )
+        task_id = await _enqueue_stage(session, run, "revise", user_id, note=note)
     elif decision.action in ("research_more", "replan"):
         if run.attempt >= run.max_rounds:
             return control.Decision("ask_human", "研究轮次用尽", run.stage), None
@@ -289,6 +374,8 @@ async def _state(session: AsyncSession, run: EditorialRun) -> EditorialState:
         gate=gate,
         task=_to_view(task) if task else None,
         human_approved=human_approved,
+        consult_count=int((run.state or {}).get("consult_count") or 0),
+        editor_enabled=settings.managing_editor_enabled,
     )
 
 
@@ -302,9 +389,7 @@ def _to_view(task: Task) -> TaskView:
     )
 
 
-async def _latest_task(
-    session: AsyncSession, run: EditorialRun, task_type: str
-) -> Task | None:
+async def _latest_task(session: AsyncSession, run: EditorialRun, task_type: str) -> Task | None:
     ids = _task_ids(run)
     if not ids:
         return None
@@ -375,6 +460,8 @@ async def _gate_research(session: AsyncSession, run: EditorialRun) -> GateResult
         repair_action="research_more",
         summary=f"研究未过关：{'；'.join(item.detail for item in findings)}",
         findings=tuple(findings),
+        # 只缺反例：规则既不该直接判「补一轮研究」，也不该判「找人」。
+        edge=[item.code for item in findings] == ["NO_COUNTER"],
     )
 
 
@@ -398,32 +485,52 @@ async def _gate_draft(session: AsyncSession, run: EditorialRun) -> GateResult:
         )
     )
     data = dict(grounding or {})
-    findings: list[GateFinding] = []
+    blocking: list[GateFinding] = []
+    warnings: list[GateFinding] = []
     if not data:
-        findings.append(GateFinding("NO_GROUNDING", "BLOCKING", "缺少接地机检结果"))
+        blocking.append(GateFinding("NO_GROUNDING", "BLOCKING", "缺少接地机检结果"))
     else:
         if data.get("citation_range_ok") is False:
-            findings.append(GateFinding("CITATION_RANGE", "BLOCKING", "引用了不存在的编号"))
+            blocking.append(
+                GateFinding("CITATION_RANGE", "BLOCKING", "引用了不存在的编号")
+            )
+        if int(data.get("evidence_count") or 0) == 0:
+            blocking.append(
+                GateFinding("NO_EVIDENCE", "BLOCKING", "没有可引用的调研证据")
+            )
         if int(data.get("anchors") or 0) == 0:
-            findings.append(GateFinding("ZERO_ANCHORS", "BLOCKING", "正文没有任何引用锚点"))
+            warnings.append(
+                GateFinding("ZERO_ANCHORS", "WARN", "正文没有引用锚点，建议补充")
+            )
         if float(data.get("bandwidth") or 0.0) < MIN_BANDWIDTH:
-            findings.append(
+            warnings.append(
                 GateFinding(
                     "LOW_BANDWIDTH",
-                    "MAJOR",
+                    "WARN",
                     f"证据带宽 {float(data.get('bandwidth') or 0.0):.1%} 低于 {MIN_BANDWIDTH:.0%}",
                 )
             )
-    if not findings:
-        return GateResult.ok("G6", f"接地检查通过（锚点 {data.get('anchors')}）")
+    if blocking:
+        return GateResult(
+            name="G6",
+            passed=False,
+            blocking=True,
+            repairable=True,
+            repair_action="revise",
+            summary=f"接地未过关：{'；'.join(item.detail for item in blocking)}",
+            findings=tuple([*blocking, *warnings]),
+        )
+    # 锚点/带宽不足不再拦住流程：保留为警告，交给评审与人工判断。
     return GateResult(
         name="G6",
-        passed=False,
-        blocking=True,
-        repairable=True,
-        repair_action="revise",
-        summary=f"接地未过关：{'；'.join(item.detail for item in findings)}",
-        findings=tuple(findings),
+        passed=True,
+        blocking=False,
+        summary=(
+            f"接地检查通过（锚点 {data.get('anchors')}）"
+            if not warnings
+            else f"接地检查通过，但有 {len(warnings)} 条建议"
+        ),
+        findings=tuple(warnings),
     )
 
 
@@ -482,7 +589,12 @@ async def _human_verdict(session: AsyncSession, run: EditorialRun) -> bool | Non
 
 
 async def _enqueue_stage(
-    session: AsyncSession, run: EditorialRun, stage: str, user_id: UUID
+    session: AsyncSession,
+    run: EditorialRun,
+    stage: str,
+    user_id: UUID,
+    *,
+    note: str = "",
 ) -> UUID | None:
     spec = STAGES[stage]
     if spec.task_type is None:
@@ -523,6 +635,7 @@ async def _enqueue_stage(
                 "title": topic.title,
                 "brief": brief_text,
                 "actor_id": str(user_id),
+                "max_chars": (run.state or {}).get("max_chars"),
                 "editorial_run_id": str(run.id),
             },
             created_by=user_id,
@@ -543,6 +656,7 @@ async def _enqueue_stage(
                 "content_id": str(content_id),
                 "topic_id": str(run.topic_id) if run.topic_id else None,
                 "focus": REVIEW_FOCUS,
+                "max_chars": (run.state or {}).get("max_chars"),
                 "editorial_run_id": str(run.id),
             },
             created_by=user_id,
@@ -559,7 +673,7 @@ async def _enqueue_stage(
             )
         )
         review = await _latest_task(session, run, "review_content")
-        instruction = _instruction_from(review)
+        instruction = "；".join(part for part in (note, _instruction_from(review)) if part)
         rewrite = await _ensure_task(
             session,
             run,
@@ -570,30 +684,16 @@ async def _enqueue_stage(
                 "content_id": str(content_id),
                 "base_version": int(version or 1),
                 "instruction": instruction,
+                "max_chars": (run.state or {}).get("max_chars"),
                 "affected_only": True,
                 "auto_revision": True,
                 "editorial_run_id": str(run.id),
             },
             created_by=user_id,
         )
-        if rewrite is None:
-            return None
-        # 复审：依赖修订任务，并把 content_id 直接带上（评审会优先读上游）。
-        await _ensure_task(
-            session,
-            run,
-            task_type="review_content",
-            dedup_key=f"{dedup}:review",
-            assigned="reviewer",
-            depends_on=[rewrite],
-            input={
-                "content_id": str(content_id),
-                "topic_id": str(run.topic_id) if run.topic_id else None,
-                "focus": REVIEW_FOCUS,
-                "editorial_run_id": str(run.id),
-            },
-            created_by=user_id,
-        )
+        # 只排修订，不排复审：复审要等 G6 重新通过之后由控制面推进。
+        # 曾经这里顺手把 review 也建出来（依赖修订任务），结果是两条状态链
+        # 并行——G6 没过，复审照样跑；G6 过了，又会被 run_stage 再建一条。
         return rewrite
 
     return None
@@ -655,6 +755,16 @@ async def _load_topic(session: AsyncSession, run: EditorialRun) -> Topic | None:
     )
 
 
+async def resolve_content_id(session: AsyncSession, run: EditorialRun) -> UUID | None:
+    """Resolve the run's content, falling back to its topic's newest content.
+
+    ``editorial_runs.content_id`` 目前只在以 content 为入口时才有值；
+    从 topic 进入的作品在 draft 完成后不会回填。聚合层必须走这个兜底，
+    否则正文明明存在，作品详情却显示「还没有正文」。
+    """
+    return await _content_id(session, run)
+
+
 async def _content_id(session: AsyncSession, run: EditorialRun) -> UUID | None:
     if run.content_id is not None:
         return run.content_id
@@ -678,11 +788,7 @@ async def run_tasks(session: AsyncSession, run: EditorialRun) -> list[Task]:
     if not ids:
         return []
     return list(
-        (
-            await session.execute(
-                select(Task).where(Task.id.in_(ids)).order_by(Task.created_at)
-            )
-        )
+        (await session.execute(select(Task).where(Task.id.in_(ids)).order_by(Task.created_at)))
         .scalars()
         .all()
     )

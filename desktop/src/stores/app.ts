@@ -192,6 +192,10 @@ export const useAppStore = defineStore('app', () => {
     authed.value = false
     user.value = null
     workspaces.value = []
+    // 不清掉的话，下次换账号登录会先闪一下上一个人的工作区名。
+    currentWorkspaceId.value = ''
+    localStorage.removeItem(LS_WS)
+    paletteOpen.value = false
   }
 
   watch(theme, (t) => {

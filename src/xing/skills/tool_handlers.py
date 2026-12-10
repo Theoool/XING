@@ -29,6 +29,10 @@ ToolHandler = Callable[[UUID, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 _HANDLERS: dict[str, ToolHandler] = {}
 
+#: 多资产证据读取的总字符预算。20 篇时单篇约 4000 字，10 篇时约 8000 字。
+_EVIDENCE_TOTAL_CHARS = 80_000
+_EVIDENCE_MIN_PER_ASSET = 2_000
+
 
 def tool_handler(handler_key: str) -> Callable[[ToolHandler], ToolHandler]:
     def register(fn: ToolHandler) -> ToolHandler:
@@ -260,14 +264,20 @@ async def read_evidence_many(workspace_id: UUID, payload: dict[str, Any]) -> dic
             ids.append(UUID(str(raw)))
         except (TypeError, ValueError) as exc:
             raise ValueError("asset_ids 里有非法 UUID") from exc
-    max_body_chars = _max_body_chars(payload)
+    requested = _max_body_chars(payload)
+    # 多资产读取按总字符预算分摊：单篇仍受 requested 限制，但 20 篇时
+    # 不会把 20×12000 字全部塞进 prompt。
+    per_asset_chars = min(
+        requested,
+        max(_EVIDENCE_MIN_PER_ASSET, _EVIDENCE_TOTAL_CHARS // len(ids)),
+    )
     async with WorkerSession() as session:
         sources = [
             await _evidence_for_asset(
                 session,
                 workspace_id=workspace_id,
                 asset_id=asset_id,
-                max_body_chars=max_body_chars,
+                max_body_chars=per_asset_chars,
             )
             for asset_id in ids
         ]
@@ -315,14 +325,19 @@ async def _evidence_for_asset(
     body_compact = _compact_text(body)
     atoms: list[dict[str, Any]] = []
     covered_chars = 0
+    atom_chars = 0
     seen_quotes: set[str] = set()
     for atom in atom_rows:
         quote = str(atom.evidence_quote or "")
         quote_key = _compact_text(quote)
         if not quote_key or quote_key not in body_compact or quote_key in seen_quotes:
             continue
+        size = len(str(atom.body or "")) + len(quote)
+        if atom_chars + size > max_body_chars:
+            break
         seen_quotes.add(quote_key)
         covered_chars += len(quote_key)
+        atom_chars += size
         atoms.append(
             {
                 "atom_id": str(atom.id),

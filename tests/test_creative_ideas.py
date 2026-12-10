@@ -527,3 +527,52 @@ async def test_brief_links_asset_evidence_to_topic(
         grounding = (version.extra_metadata or {}).get("grounding") or {}
     assert grounding.get("evidence_count") == 1
     assert grounding.get("evidence_chars") == len(Q1)
+
+
+async def _new_topic(workspace_id: str, brief: dict | None) -> Topic:
+    async with WorkerSession() as session:
+        topic = Topic(
+            workspace_id=UUID(workspace_id),
+            title="那扇没关严的门",
+            status="SELECTED",
+            brief=brief,
+        )
+        session.add(topic)
+        await session.commit()
+        await session.refresh(topic)
+        return topic
+
+
+async def test_session_inherits_audience_from_topic_brief(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """从选题进入创作时，受众取选题简报的判断。
+
+    以前 ``audience`` 是必填，前端只好写死一个演示值（'产品负责人'），
+    于是每条从选题进来的会话都继承了它，选题自己的受众一次都没进过提示词。
+    """
+    audience = "习惯性委曲求全、因拒绝他人而内疚的讨好倾向者"
+    topic = await _new_topic(workspace["id"], {"audience": audience, "thesis": "边界不是自私"})
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/sessions",
+        json={"goal": "那扇没关严的门", "format": "长文", "topic_id": str(topic.id)},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["audience"] == audience
+
+
+async def test_session_without_any_audience_source_is_rejected(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """三条来源都取不到时创建必须失败，不能靠默认值蒙混过去。"""
+    topic = await _new_topic(workspace["id"], {"thesis": "这条简报没写受众"})
+
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/creative/sessions",
+        json={"goal": "那扇没关严的门", "format": "长文", "topic_id": str(topic.id)},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "SESSION_AUDIENCE_REQUIRED"

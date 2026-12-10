@@ -1,4 +1,5 @@
 <template>
+  <NConfigProvider abstract :theme="naiveTheme" :theme-overrides="themeOverrides">
   <TitleBar />
   <div class="shell">
     <SideRail v-if="app.authed" />
@@ -10,17 +11,21 @@
       <LoginView v-else-if="!app.authed" />
       <RouterView v-else v-slot="{ Component }">
         <Transition name="page" mode="out-in">
-          <component :is="Component" />
+          <!-- 按工作区重挂载：各页面只在 onMounted 里取数，切换工作区
+               若不重挂载，界面会继续显示上一个工作区的内容。 -->
+          <component :is="Component" :key="app.currentWorkspaceId || 'no-workspace'" />
         </Transition>
       </RouterView>
     </main>
   </div>
   <ToastHost />
   <CommandPalette v-if="app.authed" />
+  </NConfigProvider>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { NConfigProvider, darkTheme, type GlobalThemeOverrides } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -32,6 +37,34 @@ import { emit } from '@/lib/bus'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
+
+const naiveTheme = computed(() => (app.theme === 'dark' ? darkTheme : null))
+const themeOverrides = computed<GlobalThemeOverrides>(() => {
+  const dark = app.theme === 'dark'
+  return {
+    common: {
+      primaryColor: dark ? '#dd6f4e' : '#b4432a',
+      primaryColorHover: dark ? '#e88465' : '#9d3821',
+      primaryColorPressed: dark ? '#c95f42' : '#8f301c',
+      primaryColorSuppl: dark ? '#dd6f4e' : '#b4432a',
+      bodyColor: dark ? '#191613' : '#fffdf8',
+      cardColor: dark ? '#191613' : '#fffdf8',
+      modalColor: dark ? '#191613' : '#fffdf8',
+      popoverColor: dark ? '#211d19' : '#fffdf8',
+      textColorBase: dark ? '#f2ece1' : '#1a1611',
+      textColor1: dark ? '#f2ece1' : '#1a1611',
+      textColor2: dark ? '#c8bfb0' : '#4c453b',
+      textColor3: dark ? '#a2988a' : '#6f6659',
+      borderColor: dark ? '#2c2620' : '#e2dcd0',
+      dividerColor: dark ? '#2c2620' : '#e2dcd0',
+      borderRadius: '8px',
+      borderRadiusSmall: '5px',
+      fontFamily: "'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif",
+      fontSize: '13.5px',
+    },
+  }
+})
+
 const router = useRouter()
 const route = useRoute()
 
@@ -55,7 +88,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (k === 'n') {
     e.preventDefault()
-    go('/studio?new=1')
+    go('/topics')
   }
   if (e.shiftKey && k === 'l') {
     e.preventDefault()
@@ -63,7 +96,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(k)) {
     e.preventDefault()
-    const paths = ['/', '/library', '/topics', '/studio', '/ask', '/agent', '/memory', '/insight', '/operations', '/settings']
+    const paths = ['/', '/discover', '/topics', '/work', '/library', '/ask', '/agent', '/memory', '/operations', '/settings']
     go(paths[k === '0' ? 9 : Number(k) - 1])
   }
 }
@@ -78,7 +111,7 @@ onMounted(async () => {
     cleanups.push(bridge.menu.onPalette(() => (app.paletteOpen = true)))
     cleanups.push(bridge.menu.onTheme(() => app.toggleTheme()))
     cleanups.push(bridge.menu.onImport(() => go('/library?import=1')))
-    cleanups.push(bridge.menu.onNewSession(() => go('/studio?new=1')))
+    cleanups.push(bridge.menu.onNewSession(() => go('/topics')))
     cleanups.push(
       bridge.menu.onExport(async () => {
         await router.push('/library')

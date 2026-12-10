@@ -173,9 +173,11 @@ async def test_review_failure_advances_into_revision(client: AsyncClient, worksp
     assert len(rewrites) == 1
     assert rewrites[0].input["base_version"] == 1
     assert "开头太绕" in rewrites[0].input["instruction"]
+    # 复审不在 revise 时排产：它要等修订后的 G6 重新通过，由控制面再建一条。
+    # 顺手建两条会让「G6 没过但复审已经在跑」成为可能。
     reviews = by_type["review_content"]
-    assert len(reviews) == 2
-    assert reviews[1].depends_on == [rewrites[0].id]
+    assert len(reviews) == 1
+    assert "开头太绕" in rewrites[0].input["instruction"]
 
 
 async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
@@ -198,6 +200,7 @@ async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
                     "grounding": {
                         "anchors": 0,
                         "bandwidth": 0.0,
+                        "evidence_count": 3,
                         "citation_range_ok": True,
                     }
                 }
@@ -209,7 +212,9 @@ async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
         gate = await editorial_service._gate_draft(session, run)  # noqa: SLF001
 
     assert gate.name == "G6"
-    assert gate.passed is False
+    # 锚点/带宽现在只作为建议，不再单独阻断流程。
+    assert gate.passed is True
+    assert gate.blocking is False
     codes = {item.code for item in gate.findings}
     assert "ZERO_ANCHORS" in codes
     assert "LOW_BANDWIDTH" in codes

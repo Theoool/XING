@@ -18,8 +18,17 @@ import {
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { deriveProfile, fetchHotTopics, fetchOpinionMap, fetchProfile, fetchStyleProfile } from '@/api'
-import type { HotTopic, OpinionPoint, Profile } from '@/api/types'
+import {
+  analyzeOpinionMap,
+  deriveProfileEvidence,
+  fetchHotTopics,
+  fetchOpinionAnalysis,
+  fetchOpinionMap,
+  fetchProfile,
+  fetchStyleProfile,
+  waitForTask,
+} from '@/api'
+import type { HotTopic, OpinionAnalysis, OpinionPoint, Profile } from '@/api/types'
 import type { StyleProfile } from '@/api'
 import { archivePillar, createPillar, createProfile, listPillars, listProfileVersions, patchProfile, type Pillar, type ProfileVersion } from '@/api/profile-advanced'
 import BaseModal from '@/components/BaseModal.vue'
@@ -46,11 +55,18 @@ const profileEditOpen = ref(false)
 const pillarsOpen = ref(false)
 const versionsOpen = ref(false)
 const profileBusy = ref('')
+const profileDeriving = ref(false)
+const profileProgress = ref('')
+const opinionBusy = ref(false)
+const opinionProgress = ref('')
+const opinionAnalysis = ref<OpinionAnalysis | null>(null)
 const pillars = ref<Pillar[]>([])
 const profileVersions = ref<ProfileVersion[]>([])
 const profileForm = ref({
   display_name: '',
   headline: '',
+  bio: '',
+  domain: '',
   positioning: '',
   differentiation: '',
   target_audience: '',
@@ -75,15 +91,19 @@ async function load() {
     return
   }
   loading.value = true
-  const [h, p, o, sp] = await Promise.all([
+  const [h, p, o, sp, oa] = await Promise.all([
     fetchHotTopics(wsId, 20).catch(() => []),
     fetchProfile(wsId).catch(() => null),
     fetchOpinionMap(wsId).catch(() => []),
     fetchStyleProfile(wsId).catch(() => null),
+    fetchOpinionAnalysis(wsId).catch(() => null),
   ])
   hot.value = h
   profile.value = p
-  points.value = [...o].sort((a, b) => a.observed_at.localeCompare(b.observed_at))
+  opinionAnalysis.value = oa
+  points.value = [...(oa?.points?.length ? oa.points : o)].sort((a, b) =>
+    a.observed_at.localeCompare(b.observed_at),
+  )
   styleProfile.value = sp
   if (p) pillars.value = await listPillars(wsId, p.id).catch(() => [])
   loading.value = false
@@ -98,13 +118,88 @@ async function refreshHot() {
   app.toast('已刷新：按资产匹配度 × 0.6 + 热度 × 0.25 + 受众 × 0.15 重排', 'ok')
 }
 
+function taskLabel(status: string) {
+  return (
+    {
+      PENDING: '排队中',
+      READY: '等待执行',
+      RUNNING: '正在读取资产并生成证据',
+      WAITING: '等待依赖',
+      RETRYING: '重试中',
+      SUCCEEDED: '已完成',
+      FAILED: '失败',
+      CANCELLED: '已取消',
+    }[status] ?? status
+  )
+}
+
 async function rerunProfile() {
   const wsId = app.currentWorkspaceId
-  app.toast('正在从资产反推画像草稿…')
-  const next = await deriveProfile(wsId, []).catch(() => null)
-  if (next) {
-    profile.value = next
-    app.toast('草稿已更新，逐项确认后才会生效', 'ok')
+  if (!wsId || profileDeriving.value) return
+  profileDeriving.value = true
+  profileProgress.value = '正在排队…'
+  try {
+    const ref = await deriveProfileEvidence(wsId, [], {
+      changeSummary: '从资产反推带字段证据的画像草案',
+    })
+    const task = await waitForTask(
+      wsId,
+      ref.task_id,
+      (t) => (profileProgress.value = taskLabel(t.status)),
+      1500,
+      300_000,
+    )
+    if (task.status !== 'SUCCEEDED') {
+      throw new Error(task.error?.message ?? '画像反推失败')
+    }
+    await load()
+    const gaps = Array.isArray(task.output?.evidence_gaps)
+      ? (task.output?.evidence_gaps as string[])
+      : []
+    app.toast(
+      gaps.length
+        ? `画像已更新；${gaps.length} 个字段证据不足，已在画像中标注`
+        : '画像已更新：每个字段都有至少 2 条可回指原文的证据',
+      gaps.length ? 'plain' : 'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '画像反推失败', 'bad')
+  } finally {
+    profileDeriving.value = false
+    profileProgress.value = ''
+  }
+}
+
+async function rerunOpinion() {
+  const wsId = app.currentWorkspaceId
+  if (!wsId || opinionBusy.value) return
+  opinionBusy.value = true
+  opinionProgress.value = '正在聚类观点…'
+  try {
+    const ref = await analyzeOpinionMap(wsId, [])
+    const task = await waitForTask(
+      wsId,
+      ref.task_id,
+      (t) => (opinionProgress.value = taskLabel(t.status)),
+      1500,
+      300_000,
+    )
+    if (task.status !== 'SUCCEEDED') {
+      throw new Error(task.error?.message ?? '观点分析失败')
+    }
+    opinionAnalysis.value = await fetchOpinionAnalysis(wsId)
+    points.value = [...(opinionAnalysis.value?.points ?? [])].sort((a, b) =>
+      a.observed_at.localeCompare(b.observed_at),
+    )
+    app.toast(
+      `观点分析完成：${opinionAnalysis.value?.clusters.length ?? 0} 个主题，${opinionAnalysis.value?.changes.length ?? 0} 处变化`,
+      'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '观点分析失败', 'bad')
+  } finally {
+    opinionBusy.value = false
+    opinionProgress.value = ''
   }
 }
 
@@ -113,6 +208,8 @@ function openProfileEdit() {
   profileForm.value = {
     display_name: p?.display_name ?? app.currentWorkspace?.name ?? '',
     headline: p?.headline ?? '',
+    bio: p?.bio ?? '',
+    domain: p?.domain ?? '',
     positioning: p?.positioning ?? '',
     differentiation: p?.differentiation ?? '',
     target_audience: p?.target_audience ?? '',
@@ -126,13 +223,38 @@ function openProfileEdit() {
 async function saveProfileEdit() {
   profileBusy.value = 'profile'
   try {
-    const payload = {
-      ...profileForm.value,
+    const payload: Record<string, unknown> = {
       change_summary: profileForm.value.change_summary || '人工修改画像',
     }
+    if (profile.value) {
+      const current = profile.value as unknown as Record<string, unknown>
+      const fields = [
+        'display_name',
+        'headline',
+        'bio',
+        'domain',
+        'positioning',
+        'differentiation',
+        'target_audience',
+        'audience_pain',
+        'business_goal',
+      ] as const
+      for (const key of fields) {
+        const next = profileForm.value[key] ?? ''
+        const prev = current[key] ?? ''
+        if (next !== prev) payload[key] = next
+      }
+      if (Object.keys(payload).length === 1) {
+        app.toast('没有修改任何字段')
+        return
+      }
+    } else {
+      Object.assign(payload, profileForm.value)
+      payload.change_summary = profileForm.value.change_summary || '人工修改画像'
+    }
     profile.value = profile.value
-      ? await patchProfile(app.currentWorkspaceId, profile.value.id, payload)
-      : await createProfile(app.currentWorkspaceId, payload)
+      ? await patchProfile(app.currentWorkspaceId, profile.value.id, payload as { change_summary: string } & Record<string, unknown>)
+      : await createProfile(app.currentWorkspaceId, payload as { display_name: string; change_summary?: string } & Record<string, unknown>)
     profileEditOpen.value = false
     await load()
     app.toast('画像已保存为新版本', 'ok')
@@ -189,16 +311,13 @@ const groupedPoints = computed(() => {
   return [...map.entries()]
 })
 
-const recurring = computed(() => [
-  { text: '判断比生成重要：工具应提供可改的默认值，不替人做决定', count: 3, span: '61–176 天' },
-  { text: '资产化的分界线是「能否被引用」', count: 2, span: '70–180 天' },
-  { text: '热点必须与资产求交集，匹配度权重高于热度', count: 2, span: '2–15 天' },
-])
-
 const profileFields = computed(() => {
   const p = profile.value
   if (!p) return []
   return [
+    { key: 'headline', label: '一句话头衔', value: p.headline },
+    { key: 'domain', label: '领域', value: p.domain },
+    { key: 'bio', label: '简介', value: p.bio },
     { key: 'positioning', label: '定位', value: p.positioning },
     { key: 'differentiation', label: '差异化', value: p.differentiation },
     { key: 'target_audience', label: '目标读者', value: p.target_audience },
@@ -213,8 +332,86 @@ const evidenceFor = (field: string) => {
   if (Array.isArray(evidence)) return evidence.filter((e) => e.field === field)
   return evidence[field] ?? []
 }
+
+const fieldLabels: Record<string, string> = {
+  headline: '一句话头衔',
+  bio: '简介',
+  domain: '领域',
+  positioning: '定位',
+  differentiation: '差异化',
+  target_audience: '目标读者',
+  audience_pain: '读者卡点',
+  business_goal: '商业目标',
+  voice: '语气与禁忌',
+}
+
+const evidenceFieldKeys = [
+  'headline',
+  'bio',
+  'domain',
+  'positioning',
+  'differentiation',
+  'target_audience',
+  'audience_pain',
+  'business_goal',
+  'voice',
+]
+const evidenceGapFields = computed(() => {
+  const gaps = new Set(profile.value?.evidence_gaps ?? [])
+  if (profile.value) {
+    for (const key of evidenceFieldKeys) {
+      if (evidenceFor(key).length < 2) gaps.add(key)
+    }
+  }
+  return [...gaps]
+})
+const profileSampleCount = computed(() => {
+  const raw = profile.value?.voice?.sample_count ?? styleProfile.value?.sample_count ?? 0
+  return Number(raw) || 0
+})
+const profileConfidence = computed(() => {
+  const raw = profile.value?.voice?.confidence ?? styleProfile.value?.confidence ?? 0
+  return Math.max(0, Math.min(1, Number(raw) || 0))
+})
+const profileEvidenceCount = computed(() => {
+  const evidence = profile.value?.evidence
+  if (!evidence) return 0
+  if (Array.isArray(evidence)) return evidence.length
+  return Object.values(evidence).reduce(
+    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+    0,
+  )
+})
+const profileNextSteps = computed(() => {
+  const steps: string[] = []
+  if (!profile.value) steps.push('先点右上角「反推画像」生成第一版')
+  for (const field of evidenceGapFields.value) {
+    steps.push(`补足「${fieldLabels[field] ?? field}」的第二条原文证据`)
+  }
+  if (profileSampleCount.value < 10) steps.push('导入到 10 篇以上，让画像进入可信区间')
+  if (!steps.length) steps.push('逐项核对画像，确认后保存为新版本')
+  return steps.slice(0, 4)
+})
+const opinionClusters = computed(() => opinionAnalysis.value?.clusters ?? [])
+const opinionChanges = computed(() => opinionAnalysis.value?.changes ?? [])
 const styleMetric = (key: string) => styleProfile.value?.metrics?.[key]
 const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.round(v * 100)}%`)
+const formatVoice = (value: unknown) => {
+  if (Array.isArray(value)) return value.join(' · ')
+  if (value && typeof value === 'object') return JSON.stringify(value)
+  return String(value ?? '')
+}
+const trendLabel: Record<string, string> = {
+  STABLE: '稳定',
+  SHIFT: '转向',
+  REVERSAL: '反转',
+  REFINEMENT: '收窄',
+}
+const changeLabel: Record<string, string> = {
+  SHIFT: '转向',
+  REVERSAL: '反转',
+  REFINEMENT: '收窄',
+}
 </script>
 
 <template>
@@ -229,8 +426,10 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
           <button class="btn" :disabled="refreshing" @click="refreshHot">
             <RefreshCw :size="14" :class="{ spin: refreshing }" />刷新热点
           </button>
-          <button class="btn btn--primary" @click="rerunProfile">
-            <Sparkles :size="14" />反推画像
+          <button class="btn btn--primary" :disabled="profileDeriving" @click="rerunProfile">
+            <RefreshCw v-if="profileDeriving" :size="14" class="spin" />
+            <Sparkles v-else :size="14" />
+            {{ profileDeriving ? profileProgress || '反推中…' : '反推画像' }}
           </button>
         </template>
       </PageHead>
@@ -310,9 +509,9 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
                 <button
                   class="btn btn--sm"
                   :disabled="!h.suitable"
-                  @click="router.push('/studio?new=1')"
+                  @click="router.push('/discover')"
                 >
-                  转为选题 <ArrowUpRight :size="12" />
+                  去发现页调研 <ArrowUpRight :size="12" />
                 </button>
                 <button v-if="h.url" class="btn btn--sm btn--ghost" @click="app.toast('已在系统浏览器打开来源')">
                   来源
@@ -336,12 +535,14 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
         <div class="col gap-4">
           <div class="profile-card card">
             <div class="profile-card__head">
-              <div class="avatar" style="width: 40px; height: 40px; font-size: var(--text-md)">林</div>
+              <div class="avatar" style="width: 40px; height: 40px; font-size: var(--text-md)">
+                {{ (profile?.display_name ?? '未').slice(0, 1) }}
+              </div>
               <div class="grow">
                 <h2 class="display" style="font-size: var(--text-lg)">{{ profile?.display_name ?? '未命名' }}</h2>
                 <span class="muted" style="font-size: var(--text-xs)">{{ profile?.headline }}</span>
               </div>
-              <span class="chip chip--warn"><i class="dot" />草稿 v{{ profile?.current_version_number }}</span>
+              <span class="chip chip--warn"><i class="dot" />v{{ profile?.current_version_number }} · 证据 {{ profileEvidenceCount }}</span>
             </div>
 
             <div class="col gap-4" style="margin-top: var(--s5)">
@@ -351,18 +552,34 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
                   <span class="chip chip--plain" style="height: 17px; font-size: 9.5px">
                     证据 {{ evidenceFor(f.key).length }}
                   </span>
+                  <span
+                    v-if="evidenceGapFields.includes(f.key)"
+                    class="chip chip--warn"
+                    style="height: 17px; font-size: 9.5px"
+                  >
+                    证据不足
+                  </span>
                 </div>
-                <p class="field-block__value">{{ f.value }}</p>
-                <div v-for="e in evidenceFor(f.key)" :key="e.asset_id" class="evi-inline">
+                <p class="field-block__value">{{ f.value || '尚未生成' }}</p>
+                <div v-for="e in evidenceFor(f.key)" :key="`${e.asset_id}-${e.quote}`" class="evi-inline">
                   <span class="evi-inline__asset">{{ e.asset_title }}</span>
                   <span class="evi-inline__quote">「{{ e.quote }}」</span>
                 </div>
               </div>
 
               <div class="field-block">
-                <div class="field-block__label">语气与禁忌</div>
+                <div class="field-block__label">
+                  语气与禁忌
+                  <span
+                    v-if="evidenceGapFields.includes('voice')"
+                    class="chip chip--warn"
+                    style="height: 17px; font-size: 9.5px"
+                  >
+                    证据不足
+                  </span>
+                </div>
                 <div class="row gap-2" style="flex-wrap: wrap; margin-top: 6px">
-                  <span v-for="(v, k) in profile?.voice" :key="k" class="tag">{{ k }}：{{ v }}</span>
+                  <span v-for="(v, k) in profile?.voice" :key="k" class="tag">{{ k }}：{{ formatVoice(v) }}</span>
                 </div>
               </div>
             </div>
@@ -383,13 +600,21 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
               <span class="section__title">可信度</span>
             </div>
             <div class="row" style="justify-content: space-between; align-items: baseline">
-              <span class="display" style="font-size: var(--text-2xl)">12</span>
+              <span class="display" style="font-size: var(--text-2xl)">{{ profileSampleCount }}</span>
               <span class="muted" style="font-size: var(--text-xs)">篇资产参与</span>
             </div>
-            <div style="margin: 10px 0 8px"><MeterBar :value="60" tone="warn" /></div>
+            <div style="margin: 10px 0 8px"><MeterBar :value="profileConfidence * 100" tone="warn" /></div>
             <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              低于 20 篇时画像仅供参考。当前草稿由 top terms、风格指标与资产标题生成，属确定性规则，不含模型推断。
+              身份字段由模型从资产推断，逐条引文必须回指原文；语气统计由确定性指标校准。
+              低于 10 篇时画像仅供参考。
             </p>
+            <div class="row gap-2" style="margin-top: 10px; flex-wrap: wrap">
+              <span class="chip chip--plain">证据 {{ profileEvidenceCount }} 条</span>
+              <span v-if="evidenceGapFields.length" class="chip chip--warn">
+                {{ evidenceGapFields.length }} 个字段待补证
+              </span>
+              <span v-else-if="profile" class="chip chip--ok">证据完整</span>
+            </div>
           </div>
 
           <div class="card card--pad">
@@ -411,9 +636,9 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
               <span class="section__title">下一步</span>
             </div>
             <ul class="todo">
-              <li><span class="mono">1</span>补 8 篇资产，让「定位」有第二处证据</li>
-              <li><span class="mono">2</span>把「差异化」里的一句改得更可反驳</li>
-              <li><span class="mono">3</span>确认后开启「画像影响生成」</li>
+              <li v-for="(step, i) in profileNextSteps" :key="step">
+                <span class="mono">{{ i + 1 }}</span>{{ step }}
+              </li>
             </ul>
           </div>
         </aside>
@@ -424,7 +649,15 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
         <div class="col gap-4">
           <div class="opinion-head">
             <span class="eyebrow">时间线 · 由早到晚</span>
-            <span class="mono muted">{{ points.length }} 条立场 · 跨 {{ groupedPoints.length }} 年</span>
+            <div class="row gap-2">
+              <span class="mono muted">
+                {{ points.length }} 条立场 · {{ opinionClusters.length }} 个主题 · {{ opinionChanges.length }} 处变化
+              </span>
+              <button class="btn btn--sm" :disabled="opinionBusy" @click="rerunOpinion">
+                <RefreshCw :size="12" :class="{ spin: opinionBusy }" />
+                {{ opinionBusy ? opinionProgress || '分析中…' : '分析观点' }}
+              </button>
+            </div>
           </div>
 
           <div v-for="[year, list] in groupedPoints" :key="year" class="year-block">
@@ -448,54 +681,77 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
 
           <div v-if="!points.length && !loading" class="empty">
             <GitBranch :size="18" />
-            <span>还没有已确认的观点原子</span>
-            <span class="empty__body">先对资产跑一次原子提取，再回来看时间线。</span>
+            <span>还没有可用的观点</span>
+            <span class="empty__body">先导入资产，再点「分析观点」自动聚类；没有原子时也会读取正文。</span>
           </div>
         </div>
 
         <aside class="col gap-4">
           <div class="card card--pad">
             <div class="section__head" style="margin-bottom: 10px">
-              <span class="section__title">反复出现的判断</span>
+              <span class="section__title">观点主题</span>
+              <span class="chip chip--plain">{{ opinionClusters.length }}</span>
             </div>
-            <div v-if="app.demoMode" class="col gap-3">
-              <div v-for="(r, i) in recurring" :key="i" class="recur">
-                <span class="recur__count mono">{{ r.count }} 次</span>
-                <p class="recur__text">{{ r.text }}</p>
-                <span class="recur__span mono">{{ r.span }}</span>
+            <div v-if="opinionClusters.length" class="col gap-3">
+              <div v-for="c in opinionClusters" :key="c.cluster_key" class="recur">
+                <div class="row gap-2">
+                  <span class="recur__count mono">{{ c.point_count }} 条</span>
+                  <span class="chip chip--plain">{{ trendLabel[c.trend] }}</span>
+                </div>
+                <p class="recur__text"><strong>{{ c.label }}</strong> · {{ c.summary }}</p>
+                <p class="recur__text" style="color: var(--ink-3)">当前：{{ c.current_statement }}</p>
+                <span class="recur__span mono">{{ shortDate(c.first_seen_at) }} → {{ shortDate(c.last_seen_at) }}</span>
               </div>
             </div>
-            <p v-else class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              聚类接口尚未接入；当前只展示原始立场时间线，不做自动分组。
-            </p>
+            <div v-else class="empty" style="padding: var(--s6) var(--s3)">
+              <GitBranch :size="18" />
+              <span style="font-size: var(--text-sm)">还没有观点聚类</span>
+              <span class="empty__body">点时间线上方的「分析观点」，从已有资产里聚类反复出现的判断。</span>
+            </div>
           </div>
 
           <div class="card card--pad">
             <div class="section__head" style="margin-bottom: 10px">
               <span class="section__title">检测到的变化</span>
-              <span class="chip chip--warn"><i class="dot" />1 处</span>
+              <span class="chip chip--warn">{{ opinionChanges.length }} 处</span>
             </div>
-            <div class="change">
-              <div class="change__row">
-                <span class="change__tag">过去</span>
-                <p>热点是独立入口，先看外面在讨论什么。</p>
+            <div v-if="opinionChanges.length" class="col gap-4">
+              <div v-for="c in opinionChanges" :key="c.cluster_key + c.change_type" class="change">
+                <div class="row gap-2" style="margin-bottom: 6px">
+                  <span class="chip chip--accent">{{ changeLabel[c.change_type] }}</span>
+                  <span class="mono muted">{{ c.cluster_key }}</span>
+                </div>
+                <div class="change__row">
+                  <span class="change__tag">过去</span>
+                  <p>{{ c.before.statement }}</p>
+                </div>
+                <div class="change__arrow"><ArrowDown :size="12" :stroke-width="1.6" /></div>
+                <div class="change__row change__row--now">
+                  <span class="change__tag">现在</span>
+                  <p>{{ c.after.statement }}</p>
+                </div>
+                <p class="change__note">{{ c.reason }}</p>
+                <div class="row gap-2">
+                  <button class="link" @click="router.push(`/library/${c.before.content_id}`)">过去原文</button>
+                  <button class="link" @click="router.push(`/library/${c.after.content_id}`)">现在原文</button>
+                </div>
               </div>
-              <div class="change__arrow"><ArrowDown :size="12" :stroke-width="1.6" /></div>
-              <div class="change__row change__row--now">
-                <span class="change__tag">现在</span>
-                <p>热点必须与资产求交集，匹配度权重高于热度。</p>
-              </div>
-              <p class="change__note">
-                这不是矛盾，是一次收窄：从「提供信息」转向「判断资格」。可以单独成篇解释为什么改。
-              </p>
             </div>
+            <p v-else class="muted" style="font-size: var(--text-xs); line-height: 1.6">
+              还没有检测到可对照的变化。观点分析会要求变化两侧都有可回指原文的引文。
+            </p>
           </div>
 
-          <div class="card card--pad" style="background: var(--surface-2)">
+          <div
+            v-if="opinionAnalysis?.warnings?.length"
+            class="card card--pad"
+            style="background: var(--surface-2)"
+          >
             <div class="row gap-2" style="align-items: flex-start">
               <Layers :size="13" style="color: var(--muted); margin-top: 2px" />
               <p class="muted" style="font-size: var(--text-2xs); line-height: 1.6">
-                当前版本只按时间排列原始观点，尚未做主题聚类与「过去/现在」自动对照。
+                已丢弃 {{ opinionAnalysis.warnings.length }} 条无法回指原文的引文：
+                {{ opinionAnalysis.warnings.slice(0, 3).join('；') }}
               </p>
             </div>
           </div>
@@ -505,7 +761,11 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
   </div>
   <BaseModal :open="profileEditOpen" :title="profile ? '编辑画像' : '新建画像'" subtitle="保存会生成一个新版本，旧版保留。" :width="680" @close="profileEditOpen = false">
     <div class="col gap-4">
+      <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
+        只有改动过的字段会进入新版本；该字段旧证据会失效并标记为待补证，未改字段的证据保留。
+      </p>
       <div class="grid-2"><div class="field"><label class="field__label">显示名</label><input v-model="profileForm.display_name" class="input" /></div><div class="field"><label class="field__label">一句话头衔</label><input v-model="profileForm.headline" class="input" /></div></div>
+      <div class="grid-2"><div class="field"><label class="field__label">领域</label><input v-model="profileForm.domain" class="input" /></div><div class="field"><label class="field__label">简介</label><input v-model="profileForm.bio" class="input" /></div></div>
       <div class="field"><label class="field__label">定位</label><textarea v-model="profileForm.positioning" class="textarea" rows="3" /></div>
       <div class="field"><label class="field__label">差异化</label><textarea v-model="profileForm.differentiation" class="textarea" rows="3" /></div>
       <div class="grid-2"><div class="field"><label class="field__label">目标读者</label><textarea v-model="profileForm.target_audience" class="textarea" rows="3" /></div><div class="field"><label class="field__label">读者卡点</label><textarea v-model="profileForm.audience_pain" class="textarea" rows="3" /></div></div>
@@ -517,7 +777,14 @@ const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.ro
 
   <BaseModal :open="versionsOpen" title="画像版本" :width="620" @close="versionsOpen = false">
     <div class="col gap-2">
-      <div v-for="v in profileVersions" :key="v.id" class="version-item"><span class="mono">v{{ v.version_number }}</span><span class="grow">{{ v.change_summary || '无变更说明' }}</span><span v-if="v.is_current" class="chip chip--ok">当前</span><span class="mono muted">{{ fullDate(v.created_at) }}</span></div>
+      <div v-for="v in profileVersions" :key="v.id" class="version-item">
+        <span class="mono">v{{ v.version_number }}</span>
+        <span class="grow">{{ v.change_summary || '无变更说明' }}</span>
+        <span v-if="v.evidence_gaps?.length" class="chip chip--warn">{{ v.evidence_gaps.length }} 缺口</span>
+        <span v-else-if="v.evidence_gaps" class="chip chip--ok">证据完整</span>
+        <span v-if="v.is_current" class="chip chip--ok">当前</span>
+        <span class="mono muted">{{ fullDate(v.created_at) }}</span>
+      </div>
       <div v-if="!profileVersions.length" class="muted" style="font-size: var(--text-xs)">还没有版本记录</div>
     </div>
   </BaseModal>

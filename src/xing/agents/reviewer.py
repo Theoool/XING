@@ -57,8 +57,9 @@ MAX_BODY_CHARS = 6000
 SYSTEM_PROMPT = """你是 XING 的内容审核 Agent。
 
 对照审核要点检查内容，从四个维度打分：事实准确性、合规风险、与目标的一致性、标题承诺兑现。
+评审口径从宽：只拦截必须修改的硬问题；风格、措辞、结构偏好只记建议，不因此判 FAIL。
 - verdict：PASS 表示可以进入人工终审，FAIL 表示存在必须修改的问题。
-- score：0-100，60 以下一律 FAIL。
+- score：0-100，50 以下一律 FAIL。
 - issues：逐条列出具体问题，没有就给空数组。不要评价文风偏好。
 
 标题承诺兑现：如果提供了标题候选，检查「推荐标题 + 它的 promise」是否被正文兑现。
@@ -275,6 +276,9 @@ def _check_view(meta: dict[str, Any]) -> dict[str, Any]:
             view[key] = grounding[key]
     if grounding.get("degraded"):
         view["degraded"] = True
+    for key in ("char_count", "length_floor", "length_target", "length_ceiling"):
+        if meta.get(key) is not None:
+            view[key] = meta[key]
     return view
 
 
@@ -361,10 +365,10 @@ def _title_gate(verdict: schemas.ReviewVerdict) -> schemas.ReviewVerdict:
     issue = "标题承诺未被正文兑现"
     if verdict.title_promise_note:
         issue += f"：{verdict.title_promise_note}"
-    score = max(0, verdict.score - 15)
+    score = max(0, verdict.score - 8)
     return verdict.model_copy(
         update={
-            "verdict": "PASS" if score >= 60 else "FAIL",
+            "verdict": "PASS" if score >= 50 else "FAIL",
             "score": score,
             "issues": [*verdict.issues, issue],
         }
@@ -372,31 +376,44 @@ def _title_gate(verdict: schemas.ReviewVerdict) -> schemas.ReviewVerdict:
 
 
 def _length_gate(verdict: schemas.ReviewVerdict, snapshot: Snapshot) -> schemas.ReviewVerdict:
-    """篇幅机检：字数是算得出来的，不该交给 judge 估。
+    """篇幅机检：字数算得出来，不该交给 judge 估。
 
-    两档处理 —— 低于下限记一条 issue 扣分；低于下限的 80% 直接判 FAIL。
-    「少 30 字」是收尾仓促，补一句就能交；「少 400 字」是没写完，得重写，
-    两者返工方式不同，不该给同一个结论。
-
-    下限优先取写作时写进 metadata 的值：改了档位不该让旧稿追溯性变短。
+    规则刻意轻于旧版：低于下限的 70% 才直接 FAIL；只是收尾偏短只扣 8 分。
+    如果写作时记录了用户设定的上限，超限记 issue；超过上限 20% 才 FAIL。
     """
     guide = length_guide(snapshot.content_type)
     raw_floor = snapshot.meta.get("length_floor")
     floor = raw_floor if isinstance(raw_floor, int) and raw_floor > 0 else guide.floor
+    raw_ceiling = snapshot.meta.get("length_ceiling")
+    ceiling = raw_ceiling if isinstance(raw_ceiling, int) and raw_ceiling > 0 else None
     chars = len("".join(snapshot.body.split()))
-    if chars >= floor:
-        return verdict
 
-    hard = chars < int(floor * 0.8)
-    issue = f"篇幅不足：正文 {chars} 字，{guide.label}下限 {floor} 字" + (
-        "，明显没写完" if hard else "，收尾偏仓促"
-    )
-    score = 0 if hard else max(0, verdict.score - 15)
+    issues = list(verdict.issues)
+    score = verdict.score
+    failed = False
+
+    if chars < floor:
+        hard = chars < int(floor * 0.7)
+        issues.append(
+            f"篇幅不足：正文 {chars} 字，{guide.label}下限 {floor} 字"
+            + ("，明显没写完" if hard else "，收尾偏仓促")
+        )
+        score = 0 if hard else max(0, score - 8)
+        failed = hard or score < 50
+
+    if ceiling is not None and chars > ceiling:
+        over = chars > int(ceiling * 1.2)
+        issues.append(f"篇幅超出上限：正文 {chars} 字，上限 {ceiling} 字")
+        score = 0 if over else max(0, score - 8)
+        failed = failed or over or score < 50
+
+    if not issues:
+        return verdict
     return verdict.model_copy(
         update={
-            "verdict": "FAIL" if hard or score < 60 else verdict.verdict,
+            "verdict": "FAIL" if failed else verdict.verdict,
             "score": score,
-            "issues": [*verdict.issues, issue],
+            "issues": issues,
         }
     )
 

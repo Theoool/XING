@@ -32,6 +32,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.creative.handoff import load_strategy_text
 from xing.editorial.tokens import estimate_tokens
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.profile import IpContentPillar, IpProfile
@@ -48,12 +49,20 @@ PROFILE_TOKENS = 800
 #: 风格段。约等于两段范文 + 十行判断；它排在 profile 之后、知识之前 ——
 #: 「怎么说」要在读材料之前就位，否则模型会先按通用语气想好句子再去套材料。
 STYLE_TOKENS = 900
+#: 战略段（定位 / 读者 / 语气 / 结构 / 标题规则）。它是「怎么写」的硬约束，
+#: 排在风格之前：风格来自范文统计，战略来自用户的明确选择，后者优先。
+STRATEGY_TOKENS = 600
 PILLAR_TOKENS = 300
 KNOWLEDGE_TOKENS = 2000
 EVIDENCE_TOKENS = 1500
 
 DEFAULT_BUDGET = (
-    PROFILE_TOKENS + STYLE_TOKENS + PILLAR_TOKENS + KNOWLEDGE_TOKENS + EVIDENCE_TOKENS
+    PROFILE_TOKENS
+    + STRATEGY_TOKENS
+    + STYLE_TOKENS
+    + PILLAR_TOKENS
+    + KNOWLEDGE_TOKENS
+    + EVIDENCE_TOKENS
 )
 
 #: 证据默认取多少条。取多了会挤掉知识 —— 外部事实永远比自己的材料更容易
@@ -96,13 +105,21 @@ class WritingContext:
     #: 风格段（习惯 / 硬约束 / 范文）。空串表示「还没学到档案」，
     #: 不是「这个作者没有风格」——后者在系统里根本不可观测。
     style: str = ""
+    #: 当前生效战略渲染成的写作纪律。空串表示没有战略，不是「不需要战略」。
+    strategy_text: str = ""
 
     @property
     def is_empty(self) -> bool:
         """有没有任何材料。空上下文不该被当成「写作成功」。"""
         return not (
-            self.profile_text or self.pillars or self.knowledge or self.evidence or self.style
+            self.profile_text
+            or self.pillars
+            or self.knowledge
+            or self.evidence
+            or self.style
+            or self.strategy_text
         )
+
 
 async def build(
     session: AsyncSession,
@@ -128,6 +145,10 @@ async def build(
     profile_text, used = await _profile_section(session, workspace_id, remaining)
     remaining -= used
     dropped["profile"] = 0  # profile 只截断不丢弃，见 _profile_section
+
+    strategy_text = await _strategy_section(workspace_id, cap=min(STRATEGY_TOKENS, remaining))
+    remaining -= estimate_tokens(strategy_text) if strategy_text else 0
+    dropped["strategy"] = 0
 
     style_text, used = await _style_section(
         session,
@@ -171,6 +192,7 @@ async def build(
         used_tokens=budget - remaining,
         dropped=dropped,
         style=style_text,
+        strategy_text=strategy_text,
     )
     log.info(
         "context.built",
@@ -227,6 +249,23 @@ def _profile_lines(profile: IpProfile) -> list[str]:
     ]
     lines = [f"{label}：{value.strip()}" for label, value in pairs if value and value.strip()]
     return lines
+
+
+async def _strategy_section(workspace_id: UUID, *, cap: int) -> str:
+    """取当前生效战略。读不到就返回空串：战略缺失不该拦住一篇文章。"""
+    if cap <= 0:
+        return ""
+    try:
+        text = await load_strategy_text(workspace_id)
+    except Exception as exc:  # noqa: BLE001 —— 与风格段同样的取舍
+        log.warning(
+            "context.strategy_unavailable", workspace_id=str(workspace_id), error=str(exc)[:200]
+        )
+        return ""
+    if estimate_tokens(text) <= cap:
+        return text
+    trimmed = text[: cap * 2]
+    return trimmed + "\n（战略过长，已截断）"
 
 
 async def _style_section(
@@ -388,6 +427,7 @@ __all__ = [
     "KNOWLEDGE_TOKENS",
     "PILLAR_TOKENS",
     "PROFILE_TOKENS",
+    "STRATEGY_TOKENS",
     "STYLE_TOKENS",
     "EvidenceLine",
     "PillarLine",

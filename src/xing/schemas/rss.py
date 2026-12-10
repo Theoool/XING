@@ -7,11 +7,12 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 RssSourceStatus = Literal["ACTIVE", "PAUSED"]
 RssRunStatus = Literal["RUNNING", "SUCCEEDED", "FAILED", "SKIPPED"]
 RssTriggerType = Literal["SCHEDULE", "MANUAL", "API"]
+RssFeedKind = Literal["ARTICLE", "HOT_LIST"]
 
 
 def _clean_keywords(values: list[str]) -> list[str]:
@@ -38,8 +39,10 @@ class RssSourceCreate(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     site_url: str | None = Field(default=None, max_length=2000)
     category: str | None = Field(default=None, max_length=60)
+    source_platform: str = Field(default="RSS", min_length=1, max_length=30)
+    feed_kind: RssFeedKind = "ARTICLE"
     status: RssSourceStatus = "ACTIVE"
-    fetch_interval_minutes: int = Field(default=60, ge=60, le=1440)
+    fetch_interval_minutes: int = Field(default=60, ge=10, le=1440)
     include_keywords: list[str] = Field(default_factory=list)
     exclude_keywords: list[str] = Field(default_factory=list)
 
@@ -56,6 +59,13 @@ class RssSourceCreate(BaseModel):
             raise ValueError("不支持 URL 内嵌账号密码，请使用无需登录的 feed")
         return cleaned
 
+    @model_validator(mode="after")
+    def _validate_interval(self) -> RssSourceCreate:
+        minimum = 10 if self.feed_kind == "HOT_LIST" else 60
+        if self.fetch_interval_minutes < minimum:
+            raise ValueError(f"{self.feed_kind} 源的最小抓取间隔是 {minimum} 分钟")
+        return self
+
     @field_validator("include_keywords", "exclude_keywords")
     @classmethod
     def _validate_keywords(cls, value: list[str]) -> list[str]:
@@ -67,8 +77,10 @@ class RssSourceUpdate(BaseModel):
     url: str | None = Field(default=None, min_length=1, max_length=2000)
     site_url: str | None = Field(default=None, max_length=2000)
     category: str | None = Field(default=None, max_length=60)
+    source_platform: str | None = Field(default=None, min_length=1, max_length=30)
+    feed_kind: RssFeedKind | None = None
     status: RssSourceStatus | None = None
-    fetch_interval_minutes: int | None = Field(default=None, ge=60, le=1440)
+    fetch_interval_minutes: int | None = Field(default=None, ge=10, le=1440)
     include_keywords: list[str] | None = None
     exclude_keywords: list[str] | None = None
 
@@ -100,6 +112,8 @@ class RssSourceOut(BaseModel):
     site_url: str | None
     feed_title: str | None
     category: str | None
+    source_platform: str
+    feed_kind: RssFeedKind
     status: RssSourceStatus
     fetch_interval_minutes: int
     include_keywords: list[str]
@@ -184,3 +198,26 @@ class RssItemOut(BaseModel):
 class RssItemPage(BaseModel):
     items: list[RssItemOut]
     total: int
+
+
+class HotSourcePresetOut(BaseModel):
+    key: str
+    name: str
+    platform: str
+    url: str
+    feed_kind: RssFeedKind = "HOT_LIST"
+    reachable: bool | None = None
+    http_status: int | None = None
+    error: str | None = None
+
+
+class HotSourceHealthOut(BaseModel):
+    configured: bool
+    base: str
+    presets: list[HotSourcePresetOut] = Field(default_factory=list)
+
+
+class HotSourceProvisionOut(BaseModel):
+    created: int
+    sources: list[RssSourceOut] = Field(default_factory=list)
+    failed: int = 0

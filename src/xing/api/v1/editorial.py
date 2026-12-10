@@ -53,6 +53,7 @@ def _to_out(
         status=run.status,
         attempt=run.attempt,
         max_rounds=run.max_rounds,
+        max_chars=(run.state or {}).get("max_chars"),
         topic_id=run.topic_id,
         content_id=run.content_id,
         next_action=decision.action,
@@ -88,6 +89,7 @@ async def create_run(
         user_id=user_id,
         topic_id=payload.topic_id,
         content_id=payload.content_id,
+        max_chars=payload.max_chars,
     )
     return EditorialAdvanceOut(
         run=await _out(session, run), action=decision.action, task_id=task_id

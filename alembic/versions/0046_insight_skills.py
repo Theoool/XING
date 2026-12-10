@@ -93,7 +93,7 @@ OPINION_INPUT = {
         "asset_ids": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 50,
+            "maxItems": 20,
             "items": {"type": "string"},
         },
     },
@@ -185,7 +185,7 @@ def _insert_skill(
             VALUES
                 (:skill_id, 1, CAST(:definition AS jsonb), CAST(:input_schema AS jsonb),
                  CAST(:output_schema AS jsonb), CAST(:prompt_fragments AS jsonb),
-                 ARRAY['content.evidence_many']::text[], CAST(:model_policy AS jsonb),
+                 ARRAY['content.evidence_multi']::text[], CAST(:model_policy AS jsonb),
                  CAST(:budget AS jsonb))
             """
         ),
@@ -219,7 +219,7 @@ def upgrade() -> None:
         "steps": [
             {
                 "type": "tool",
-                "tool": "content.evidence_many",
+                "tool": "content.evidence_multi",
                 "input": {"asset_ids": "$input.asset_ids"},
             },
             {"type": "model", "purpose": "ANALYZE"},
@@ -257,7 +257,7 @@ def upgrade() -> None:
         "steps": [
             {
                 "type": "tool",
-                "tool": "content.evidence_many",
+                "tool": "content.evidence_multi",
                 "input": {"asset_ids": "$input.asset_ids"},
             },
             {"type": "model", "purpose": "ANALYZE"},

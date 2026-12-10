@@ -11,6 +11,7 @@ import {
   Plus,
   Radar,
   Search,
+  Sparkles,
   Settings,
   Sun,
   Upload,
@@ -41,14 +42,16 @@ interface Cmd {
 }
 
 const baseCommands: Cmd[] = [
-  { id: 'new', label: '新建创作会话', hint: '从资产出发找选题', icon: Plus, run: () => { close(); emit('studio:new') } },
+  { id: 'new', label: '新建选题调研', hint: '从方向生成候选选题', icon: Plus, run: () => go('/topics') },
   { id: 'import', label: '导入资产', hint: '粘贴文本或选择文件', icon: Upload, run: () => { close(); emit('asset:import') } },
   { id: 'library', label: '打开资产库', icon: FileText, run: () => go('/library') },
   { id: 'knowledge', label: '打开知识条目', icon: BookOpen, run: () => go('/library/knowledge') },
-  { id: 'topics', label: '打开选题', icon: Lightbulb, run: () => go('/topics') },
-  { id: 'studio', label: '打开创作台', icon: PenLine, run: () => go('/studio') },
+  { id: 'discover', label: '打开发现', hint: '线索与写作资格', icon: Radar, run: () => go('/discover') },
+  { id: 'topics', label: '打开选题池', icon: Lightbulb, run: () => go('/topics') },
+  { id: 'work', label: '打开创作', hint: '作品与终审', icon: PenLine, run: () => go('/work') },
+  { id: 'studio', label: '打开角度实验室', hint: '从资产找候选角度', icon: Sparkles, run: () => go('/studio?new=1') },
   { id: 'ask', label: '问资产', icon: MessageSquare, run: () => go('/ask') },
-  { id: 'insight', label: '打开洞察', icon: Radar, run: () => go('/insight') },
+  { id: 'insight', label: '打开完整画像', icon: Radar, run: () => go('/insight?tab=profile') },
   { id: 'operations', label: '打开运营', icon: Activity, run: () => go('/operations') },
   { id: 'settings', label: '设置', icon: Settings, run: () => go('/settings') },
   {

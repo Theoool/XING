@@ -1,7 +1,8 @@
 """Router：给定状态与门禁，决定下一步做什么（纯函数）。
 
-八种动作，全部可单测。模型不参与这里的任何判断 —— 它只可能出现在
-``agents/managing_editor.py``，且默认关闭（见 TDD §8.2）。
+九种动作，全部可单测。模型不参与这里的判断：``consult_editor`` 只是
+「规则判不了，去问一次 Managing Editor」的占位。判断本身发生在
+``agents/managing_editor.py``，且只在两种 edge 上被允许（见 TDD §8.2）。
 """
 
 from __future__ import annotations
@@ -12,13 +13,14 @@ from typing import Literal
 from xing.editorial.state import EditorialState
 
 Action = Literal[
-    "wait",           # 当前阶段任务还在跑
-    "run_stage",      # 正常推进
+    "wait",  # 当前阶段任务还在跑
+    "run_stage",  # 正常推进
     "research_more",  # 证据不足，重跑研究
-    "revise",         # 未过门禁，修订
-    "replan",         # 假设被推翻（P2 暂与 research_more 同义）
-    "ask_human",      # 规则判不了 / 超轮次 / 高风险
-    "finish",         # 通过
+    "revise",  # 未过门禁，修订
+    "replan",  # 假设被推翻（P2 暂与 research_more 同义）
+    "ask_human",  # 规则判不了 / 超轮次 / 高风险
+    "consult_editor",  # edge：规则判不了，交给受限的编辑判断
+    "finish",  # 通过
 ]
 
 ACTION_LABELS: dict[str, str] = {
@@ -28,6 +30,7 @@ ACTION_LABELS: dict[str, str] = {
     "revise": "修订后重新评审",
     "replan": "重新规划",
     "ask_human": "需要人工处理",
+    "consult_editor": "询问编辑判断",
     "finish": "流程完成",
 }
 
@@ -59,6 +62,17 @@ def decide(state: EditorialState) -> Decision:
         code = str((state.task.error or {}).get("code") or "TASK_FAILED")
         return Decision("ask_human", f"任务失败：{code}", state.stage)
 
+    if (
+        state.task is not None
+        and state.task.status == "SUCCEEDED"
+        and bool((state.task.output or {}).get("no_change"))
+    ):
+        if not state.gate.blocking:
+            return Decision(
+                "run_stage", "本轮修订没有产生变化，按现状进入下一阶段", state.stage
+            )
+        return Decision("ask_human", "本轮修订没有产生变化，且门禁仍未通过", state.stage)
+
     if state.stage == "human":
         if state.human_approved is True:
             return Decision("finish", "人工已通过", state.stage)
@@ -71,6 +85,14 @@ def decide(state: EditorialState) -> Decision:
     gate = state.gate
     if gate.blocking:
         if gate.repairable and state.attempt < state.max_rounds and gate.repair_action:
+            if gate.edge and state.editor_enabled:
+                if state.consult_count >= state.consult_limit:
+                    return Decision("ask_human", "编辑咨询次数已用尽，请人工决定", state.stage)
+                return Decision(
+                    "consult_editor",
+                    gate.summary or f"{gate.name} 需要编辑判断",
+                    state.stage,
+                )
             action = gate.repair_action
             return Decision(action, gate.summary or f"{gate.name} 未通过", state.stage)  # type: ignore[arg-type]
         summary = gate.summary or f"{gate.name} 未通过且不可自动修复"

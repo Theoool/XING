@@ -7,7 +7,7 @@ from xing.db.worker import WorkerSession
 from xing.models.knowledge import KnowledgeItem
 
 
-async def test_ip_profile_derivation_and_opinion_map(client):
+async def test_ip_profile_style_and_opinion_map(client):
     identity = await ensure_dev_identity()
     assert identity is not None
     base = f"/api/v1/workspaces/{identity.workspace_id}"
@@ -44,14 +44,11 @@ async def test_ip_profile_derivation_and_opinion_map(client):
     assert style.json()["sample_count"] == 2
     assert style.json()["metrics"]["sentence_count"] >= 1
 
-    derived = await client.post(
+    # 旧的同步「反推草稿」入口已删除；画像只能走带证据的异步 Skill。
+    removed = await client.post(
         f"{base}/ip-profiles/derive", json={"asset_ids": asset_ids}
     )
-    assert derived.status_code == 200, derived.text
-    profile = derived.json()
-    assert profile["display_name"]
-    assert profile["voice"]["sample_count"] == 2
-    assert "style" in profile["voice"]
+    assert removed.status_code in (404, 405), removed.text
 
     opinions = await client.get(f"{base}/ip-profiles/opinion-map")
     assert opinions.status_code == 200, opinions.text

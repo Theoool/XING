@@ -131,6 +131,10 @@ def profile_block(context: WritingContext) -> str:
     chunks: list[str] = []
     if context.profile_text:
         chunks.append("作者档案（写的时候要像这个人写的）：\n" + context.profile_text)
+    # 战略排在风格之前：风格是从范文统计出来的习惯，战略是作者亲手写下的
+    # 约束。两者冲突时以战略为准，位置也在前面。
+    if context.strategy_text:
+        chunks.append(context.strategy_text)
     # 风格段紧跟在身份之后：先定「谁在说」，再定「怎么说」，最后才给材料。
     # 放太后面，模型会先按通用语气把句子想好，再拿档案去修 —— 修不出来。
     if context.style:

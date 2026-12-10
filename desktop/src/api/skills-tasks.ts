@@ -2,6 +2,16 @@ import { http } from './client'
 import { withDemo, ws } from './index'
 import type { Task } from './types'
 
+export interface TaskRetry {
+  id: string
+  task_id: string
+  attempt: number
+  previous_status: string
+  previous_error: Record<string, unknown> | null
+  requested_by: string | null
+  created_at: string
+}
+
 export interface QueueStatus {
   workers_online: number | null
   queued: number
@@ -182,6 +192,13 @@ export async function retryTask(workspaceId: string, taskId: string, reason?: st
       completed_at: null,
       created_at: new Date().toISOString(),
     }),
+  )
+}
+
+export async function listTaskRetries(workspaceId: string, taskId: string): Promise<TaskRetry[]> {
+  return withDemo(
+    () => http.get<TaskRetry[]>(`${ws(workspaceId)}/tasks/${taskId}/retries`),
+    () => [],
   )
 }
 

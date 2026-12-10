@@ -23,6 +23,7 @@ from xing.api.v1 import (
     hot_topics,
     ip_profiles,
     knowledge,
+    lead_clusters,
     members,
     memories,
     rss,
@@ -32,6 +33,7 @@ from xing.api.v1 import (
     taxonomy,
     topics,
     voice,
+    works,
     workspaces,
 )
 
@@ -49,6 +51,7 @@ for module in (
     ip_profiles,
     events,
     hot_topics,
+    lead_clusters,
     topics,
     decisions,
     contents,
@@ -67,8 +70,10 @@ for module in (
     skills,
     tasks,
     voice,
+    works,
     dev,
 ):
     router.include_router(module.router)
 
 router.include_router(tasks.queue_router)
+

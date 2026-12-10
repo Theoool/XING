@@ -41,9 +41,7 @@ class RssSource(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
     workspace_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey(
-            "workspaces.id", ondelete="CASCADE", name="rss_sources_workspace_id_fkey"
-        ),
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="rss_sources_workspace_id_fkey"),
         nullable=False,
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -55,10 +53,13 @@ class RssSource(Base):
     feed_title: Mapped[str | None] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(Text)
 
+    #: RSS / ZHIHU / WEIBO / WECHAT；平台维度，不是接入方式。
+    source_platform: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RSS'"))
+    #: ARTICLE = 普通文章源；HOT_LIST = 热榜源。热榜允许 10 分钟抓取。
+    feed_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ARTICLE'"))
+
     #: ACTIVE 才参与定时调度；PAUSED 可由用户暂停，也可因连续失败自动暂停。
-    status: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=text("'ACTIVE'")
-    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ACTIVE'"))
     #: 自动抓取间隔（分钟）。PRD 的合规底线是单源 ≤1 次/小时，所以下限 60。
     fetch_interval_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("60")
@@ -88,9 +89,7 @@ class RssSource(Base):
         Integer, nullable=False, server_default=text("0")
     )
     #: 是否是系统自动暂停。用户手动暂停时保持 false，便于 UI 区分原因。
-    auto_paused: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
+    auto_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     #: 条件 GET。304 说明源没变化，既省流量也降低被封的风险。
     etag: Mapped[str | None] = mapped_column(Text)
@@ -110,16 +109,17 @@ class RssSource(Base):
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "url", name="rss_sources_workspace_url_key"),
+        CheckConstraint("status IN ('ACTIVE', 'PAUSED')", name="rss_sources_status_check"),
         CheckConstraint(
-            "status IN ('ACTIVE', 'PAUSED')", name="rss_sources_status_check"
+            "feed_kind IN ('ARTICLE','HOT_LIST')",
+            name="rss_sources_feed_kind_check",
         ),
         CheckConstraint(
-            "fetch_interval_minutes BETWEEN 60 AND 1440",
+            "((feed_kind = 'HOT_LIST' AND fetch_interval_minutes BETWEEN 10 AND 1440) "
+            "OR (feed_kind = 'ARTICLE' AND fetch_interval_minutes BETWEEN 60 AND 1440))",
             name="rss_sources_interval_check",
         ),
-        CheckConstraint(
-            "consecutive_failures >= 0", name="rss_sources_failures_check"
-        ),
+        CheckConstraint("consecutive_failures >= 0", name="rss_sources_failures_check"),
         Index("idx_rss_sources_workspace", "workspace_id", text("created_at DESC")),
         Index(
             "idx_rss_sources_due",
@@ -138,16 +138,12 @@ class RssFetchRun(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
     workspace_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey(
-            "workspaces.id", ondelete="CASCADE", name="rss_fetch_runs_workspace_id_fkey"
-        ),
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="rss_fetch_runs_workspace_id_fkey"),
         nullable=False,
     )
     source_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey(
-            "rss_sources.id", ondelete="CASCADE", name="rss_fetch_runs_source_id_fkey"
-        ),
+        ForeignKey("rss_sources.id", ondelete="CASCADE", name="rss_fetch_runs_source_id_fkey"),
         nullable=False,
     )
     #: 触发这次抓取的任务。任务不会删除，SET NULL 只是防御未来清理策略。
@@ -167,18 +163,10 @@ class RssFetchRun(Base):
     http_status: Mapped[int | None] = mapped_column(Integer)
 
     #: 解析出的条目数 / 新建数 / 更新数 / 被过滤或重复丢弃数。
-    item_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0")
-    )
-    inserted_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0")
-    )
-    updated_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0")
-    )
-    skipped_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0")
-    )
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    inserted_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    updated_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     error_code: Mapped[str | None] = mapped_column(Text)
     error_message: Mapped[str | None] = mapped_column(Text)
     #: feed 标题等短元数据，便于排查「抓到了但解析成 0 条」。

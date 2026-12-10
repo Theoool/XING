@@ -27,6 +27,7 @@ export type StepStatus =
 export interface Topic {
   id: string
   seed_task_id: string | null
+  seed_event_id?: string | null
   primary_event_id: string | null
   title: string
   description: string | null
@@ -92,22 +93,111 @@ export interface TopicReadiness {
 }
 
 const now = () => new Date().toISOString()
-const demoTopic: TopicRecommendation = {
-  id: 'topic-demo-1',
+const demoBrief = {
+  stage: 'DEEPENED',
+  angle: '从信任成本而不是准确率切入',
+  audience: '要给 AI 审批签字的合规负责人',
+  thesis: 'AI 功能采用率低，真正缺的不是准确率，而是可撤销性。',
+  why_now: '监管开始要求可追溯，团队却还在用准确率证明自己值得信任。',
+  stances: [{}, {}, {}],
+  evidence_refs: [1, 2, 3, 4],
+  opinion: { checked: true, verdict: 'GROUNDED' },
+}
+
+const demoLead: TopicRecommendation = {
+  id: 'topic-demo-5',
   seed_task_id: null,
-  primary_event_id: null,
-  title: 'AI 功能采用率低，真正缺的是可撤销性',
-  description: '把准确率叙事换成信任成本叙事，结合 14 个团队的访谈数据。',
-  status: 'RECOMMENDED',
-  trend_score: 0.82,
-  relevance_score: 0.91,
-  potential_score: 0.86,
-  risk_score: 0.24,
-  overall_score: 0.87,
+  primary_event_id: 'event-demo-2',
+  title: '「AI 写作已死」话题在社交平台发酵',
+  description: '来自外部事件，还没有调研；它只是待调研的匹配线索。',
+  status: 'CANDIDATE',
+  trend_score: 0.74,
+  relevance_score: 0.83,
+  potential_score: 0.77,
+  risk_score: 0.22,
+  overall_score: 0.78,
   discovered_at: now(),
   selected_at: null,
   brief: null,
 }
+
+const demoTopics: TopicRecommendation[] = [
+  {
+    id: 'topic-demo-1',
+    seed_task_id: null,
+    primary_event_id: null,
+    title: 'AI 功能采用率低，真正缺的是可撤销性',
+    description: '把准确率叙事换成信任成本叙事，结合 14 个团队的访谈数据。',
+    status: 'SELECTED',
+    trend_score: 0.82,
+    relevance_score: 0.91,
+    potential_score: 0.86,
+    risk_score: 0.24,
+    overall_score: 0.87,
+    discovered_at: now(),
+    selected_at: now(),
+    brief: demoBrief,
+  },
+  {
+    id: 'topic-demo-2',
+    seed_task_id: null,
+    primary_event_id: null,
+    title: '团队不是不会用 AI，是没人敢为结果负责',
+    description: '从审批责任链切入，解释为什么工具越强，签字的人越少。',
+    status: 'SELECTED',
+    trend_score: 0.76,
+    relevance_score: 0.88,
+    potential_score: 0.81,
+    risk_score: 0.21,
+    overall_score: 0.84,
+    discovered_at: now(),
+    selected_at: now(),
+    brief: { ...demoBrief, thesis: '团队不是不会用 AI，是没人敢为结果负责。' },
+  },
+  {
+    id: 'topic-demo-3',
+    seed_task_id: null,
+    primary_event_id: null,
+    title: '可撤销性应该写进 AI 产品的验收标准',
+    description: '把“能撤回”从体验细节提升为上线门槛。',
+    status: 'USED',
+    trend_score: 0.7,
+    relevance_score: 0.9,
+    potential_score: 0.78,
+    risk_score: 0.18,
+    overall_score: 0.82,
+    discovered_at: now(),
+    selected_at: now(),
+    brief: { ...demoBrief, thesis: '可撤销性应该写进 AI 产品的验收标准。' },
+  },
+  {
+    id: 'topic-demo-4',
+    seed_task_id: null,
+    primary_event_id: 'event-demo-1',
+    title: '监管新规之后，AI 审批流程会怎么变',
+    description: '来自热点事件，已经带着来源与立场，等待你判断值不值得写。',
+    status: 'RECOMMENDED',
+    trend_score: 0.72,
+    relevance_score: 0.86,
+    potential_score: 0.79,
+    risk_score: 0.2,
+    overall_score: 0.8,
+    discovered_at: now(),
+    selected_at: null,
+    brief: {
+      stage: 'EXPANDED',
+      angle: '从审批责任链切入',
+      audience: '需要给 AI 审批签字的合规负责人',
+      thesis: '监管新规不会让 AI 用得更多，只会让敢签字的人更少。',
+      why_now: '新规刚落地，团队还在按旧流程分工。',
+      stances: [{}, {}],
+      evidence_refs: [1, 2],
+      opinion: { checked: true, verdict: 'GROUNDED' },
+    },
+  },
+]
+
+const demoTopic = demoTopics[0]
 
 export async function recommendTopics(
   workspaceId: string,
@@ -118,7 +208,7 @@ export async function recommendTopics(
   if (params.lookback_days) qs.set('lookback_days', String(params.lookback_days))
   return withDemo(
     () => http.post<TopicRecommendation[]>(`${ws(workspaceId)}/topics/recommend${qs.toString() ? `?${qs}` : ''}`, {}),
-    () => [demoTopic],
+    () => [demoLead, demoTopics[3]],
   )
 }
 
@@ -147,14 +237,14 @@ export async function listTopics(
   if (params.limit) qs.set('limit', String(params.limit))
   return withDemo(
     () => http.get<Topic[]>(`${ws(workspaceId)}/topics${qs.toString() ? `?${qs}` : ''}`),
-    () => [demoTopic],
+    () => [...demoTopics],
   )
 }
 
 export async function getTopic(workspaceId: string, topicId: string): Promise<Topic> {
   return withDemo(
     () => http.get<Topic>(`${ws(workspaceId)}/topics/${topicId}`),
-    () => demoTopic,
+    () => demoTopics.find((item) => item.id === topicId) ?? demoTopic,
   )
 }
 
@@ -232,11 +322,11 @@ export async function retryTopicChain(
 export async function selectTopic(
   workspaceId: string,
   topicId: string,
-  payload: { selected_option?: string; rationale?: string },
+  payload: { selected_option?: string; rationale?: string; enqueue_chain?: boolean },
 ): Promise<Topic> {
   return withDemo(
     () => http.post<Topic>(`${ws(workspaceId)}/topics/${topicId}/select`, payload),
-    () => ({ ...demoTopic, status: 'SELECTED', selected_at: now() }),
+    () => ({ ...(demoTopics.find((item) => item.id === topicId) ?? demoTopic), status: 'SELECTED', selected_at: now() }),
   )
 }
 

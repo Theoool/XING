@@ -78,6 +78,7 @@ export async function generateVariant(
     skill_key?: string
     instruction?: string
     audience?: string
+    params?: Record<string, unknown>
     collection_id?: string | null
   },
 ): Promise<{ task_id: string }> {

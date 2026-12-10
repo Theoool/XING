@@ -31,9 +31,11 @@ from sqlalchemy import select
 
 from xing.agents import runtime
 from xing.content import segments as segment_tools
-from xing.content.length import length_guide
+from xing.content.evidence import load_citable_evidence
+from xing.content.length import guide_for
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.gates import check_grounding
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import ASSISTANT, SEGMENT, TEXT, ConversationMessage
 from xing.models.core import WorkspaceMember, WorkspaceRole
@@ -183,6 +185,8 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
     if not version.body.strip():
         raise NonRetryableError("正文是空的，没有可改的内容", code="EMPTY_BODY")
     brief = _brief_of(version)
+    evidence = await _citable_evidence(task, content_id=content_id)
+    max_chars = _max_chars(task)
 
     actor_id = await _resolve_actor(task)
     run_id = await runtime.start_run(
@@ -204,6 +208,8 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
             instruction=instruction,
             brief=brief,
             profile=await _style_block(task, content_type),
+            evidence=evidence,
+            max_chars=max_chars,
         )
         response = await runtime.call_model(
             run_id,
@@ -212,12 +218,27 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
             system=system,
             prompt=prompt,
             # 整篇要给足篇幅预算：按半篇给会让「改完整篇」每次都被截断。
-            max_output_tokens=max(1600, length_guide(content_type).max_tokens),
+            max_output_tokens=max(
+                1600, guide_for(content_type, max_chars).max_tokens
+            ),
         )
         rewritten = response.text.strip()
         if not rewritten:
             raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
         if rewritten == version.body.strip():
+            output = {
+                "content_id": str(content_id),
+                "version_number": int(version.version_number),
+                "changed": False,
+                "no_change": True,
+                "reason": "本轮修订未产生变化",
+                "run_id": str(run_id),
+            }
+            # 自动修订里「没有变化」不是系统故障：保留当前稿，交给人工决定
+            # 继续改还是按现状送审。手工改写仍然报错，避免用户以为保存成功。
+            if task.input.get("auto_revision"):
+                await runtime.finish_run(run_id, output=output)
+                return output
             raise NonRetryableError("改写结果与原文相同，没有产生新版本", code="NO_CHANGE")
     except BaseException as exc:
         await runtime.close_run_safely(run_id, exc)
@@ -231,6 +252,7 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
         run_id=run_id,
         instruction=instruction,
         previous=version,
+        content_type=content_type,
     )
     await _capture_rewrite_style(
         task,
@@ -392,6 +414,30 @@ def _brief_of(version: Any) -> BriefDoc | None:
         return None
 
 
+async def _grounding_metadata(task: TaskContext, *, content_id: UUID, body: str) -> dict[str, Any]:
+    """重算这一版的接地指标。
+
+    改写版如果没有 ``grounding``，G6 会判「缺少机检结果」，于是每一次修订都
+    注定再触发一轮修订 —— 两轮额度烧完，稿子却没被真正检查过。指标必须跟着
+    正文一起写进版本，而不是只在初稿上算一次。
+    """
+    async with WorkerSession() as session:
+        topic_id = await session.scalar(
+            select(Content.topic_id).where(
+                Content.id == content_id, Content.workspace_id == task.workspace_id
+            )
+        )
+    evidence = await load_citable_evidence(workspace_id=task.workspace_id, topic_id=topic_id)
+    report = check_grounding(
+        body=body,
+        evidence_count=len(evidence),
+        evidence_chars=sum(len(item.body) for item in evidence),
+        valid_indices={item.index for item in evidence},
+        chars=len("".join(body.split())),
+    )
+    return report.as_dict()
+
+
 async def _save_version(
     task: TaskContext,
     *,
@@ -405,6 +451,7 @@ async def _save_version(
 ) -> int:
     """新版本走 ``content_service.add_version``：版本号必须在行锁内递增。"""
     parsed = segment_tools.split(body)
+    grounding = await _grounding_metadata(task, content_id=content_id, body=body)
     async with WorkerSession() as session:
         updated = await content_service.add_version(
             session,
@@ -424,6 +471,7 @@ async def _save_version(
                 "char_count": len("".join(body.split())),
                 "rewritten_segment": index,
                 "base_version": previous.version_number,
+                "grounding": grounding,
                 # 段落快照：前端据此渲染「每段的铅笔」，也用它的 hash 做漂移检测。
                 "segments": [
                     {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
@@ -443,11 +491,13 @@ async def _save_revised(
     run_id: UUID,
     instruction: str,
     previous: Any,
+    content_type: str,
 ) -> int:
     """整篇改写的新版本。结构与 ``_save_version`` 一致，差异只在溯源字段：
     标记 ``rewritten_scope=document``，让「这一版是整篇重来的」可查。
     """
     parsed = segment_tools.split(body)
+    grounding = await _grounding_metadata(task, content_id=content_id, body=body)
     async with WorkerSession() as session:
         updated = await content_service.add_version(
             session,
@@ -464,8 +514,13 @@ async def _save_revised(
                 "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
                 "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
                 "char_count": len("".join(body.split())),
+                "length_floor": guide_for(content_type, _max_chars(task)).floor,
+                "length_target": guide_for(content_type, _max_chars(task)).target,
+                "length_ceiling": guide_for(content_type, _max_chars(task)).ceiling,
+                "max_chars": _max_chars(task),
                 "rewritten_scope": "document",
                 "base_version": previous.version_number,
+                "grounding": grounding,
                 "segments": [
                     {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
                     for s in parsed
@@ -552,7 +607,32 @@ def _max_output_tokens(task: TaskContext, content_type: str) -> int:
     if raw is not None:
         return int(raw)
     # 只改一段，给整篇的预算太浪费；按类型档位的一半，够写出最长的一节。
-    return max(800, length_guide(content_type).max_tokens // 2)
+    return max(800, guide_for(content_type, _max_chars(task)).max_tokens // 2)
+
+
+def _max_chars(task: TaskContext) -> int | None:
+    raw = task.input.get("max_chars")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 200 else None
+
+
+async def _citable_evidence(
+    task: TaskContext, *, content_id: UUID
+) -> list[Any]:
+    async with WorkerSession() as session:
+        topic_id = await session.scalar(
+            select(Content.topic_id).where(
+                Content.id == content_id, Content.workspace_id == task.workspace_id
+            )
+        )
+    return await load_citable_evidence(
+        workspace_id=task.workspace_id, topic_id=topic_id
+    )
 
 
 def _int(value: Any) -> int:

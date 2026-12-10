@@ -35,10 +35,13 @@ class ScopePreviewOut(BaseModel):
 
 
 class SessionCreate(BaseModel):
-    #: 必填三项不是形式主义：没有目标，信号会散成「什么都沾一点」；没有受众，
-    #: ``why_you`` 无从判断；没有形态，创意只能全是长文。
+    #: 没有目标，信号会散成「什么都沾一点」；没有形态，创意只能全是长文。
     goal: str = Field(min_length=1, max_length=500)
-    audience: str = Field(min_length=1, max_length=200)
+    #: 受众可以不传，由服务端按「载荷 → 选题简报 → 生效战略」解析。
+    #: 以前这里是必填，前端只好写死一个演示值（'产品负责人'），结果每个从选题
+    #: 进入的会话都继承了那个值，创意全部长成写给产品经理的。必填的语义应该是
+    #: 「这个会话最终必须有一个有来源的受众」，不是「客户端必须先编一个」。
+    audience: str | None = Field(default=None, max_length=200)
     format: str = Field(min_length=1, max_length=100)
     constraints: dict[str, Any] = Field(default_factory=dict)
     #: 资产范围可选。TOPIC 模式没有内容资产，只能用选题的外部证据。

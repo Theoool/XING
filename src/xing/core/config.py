@@ -20,9 +20,17 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # ---------------- 写作质量 ----------------
-    #: 段落归因（unsupported_ratio）。默认关：它要多一次 embedding 调用，
-    #: 而且阈值只有在真实稿子上校准过才有意义（见 TDD §9.7）。
-    grounding_attribution: bool = False
+    #: 段落归因（unsupported_ratio）。默认开：每篇稿子多一次 embedding 调用，
+    #: 换来「哪一段找不到证据」这件事可被机检。阈值由 evals/ 的真实跑批校准
+    #: （见 TDD §9.7），不在这里拍脑袋。
+    grounding_attribution: bool = True
+
+    # ---------------- 编辑流程 ----------------
+    #: Managing Editor：只在规则判不了的 edge 上征求一次受限判断。
+    #: 关掉后 edge 直接走保守分支（G6→revise，G3→research_more）。
+    managing_editor_enabled: bool = True
+    #: 阶段任务成功后自动推进流程。关掉后只能从 /advance 手动推。
+    editorial_auto_advance: bool = True
 
     # ---------------- 认证 ----------------
     #
@@ -166,6 +174,16 @@ class Settings(BaseSettings):
     #: 本地开发可能要订阅内网 RSS（例如公司 wiki）。生产保持 False。
     rss_allow_private_hosts: bool = False
     rss_user_agent: str = "XING-RSSCollector/0.1 (+https://xing.local)"
+    #: 自建 RSSHub 实例的根地址，例如 https://rsshub.example.com。
+    #: 为空时热榜探测直接返回「未配置」；不会把公共 rsshub.app 当成默认可信实例。
+    rsshub_base: str = ""
+
+    # ---------------- 线索聚合 ----------------
+    #: worker 维护协程是否周期性重建 event_clusters。
+    cluster_scheduler_enabled: bool = True
+    cluster_scheduler_interval_seconds: float = 600.0
+    #: 只对最近多少小时的外部事件做同题聚合。
+    cluster_window_hours: int = 72
     # 思考型模型（qwen3 系等）的思维链计入 completion_tokens，既花钱又占
     # max_output_tokens —— 给 800 上限时正文会被思考挤到截断。
     # None = 不发送该字段（OpenAI 等不支持此参数，发了会 400）；

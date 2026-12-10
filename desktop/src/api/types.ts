@@ -81,12 +81,74 @@ export interface HotTopic {
   matched_terms: string[]
 }
 
+/** 同题聚合后的发现页线索。创意 ≠ 选题；线索 ≠ 选题。 */
+export interface LeadCluster {
+  id: string
+  title: string
+  summary: string | null
+  representative_event_id: string | null
+  evidence_url: string | null
+  event_count: number
+  source_count: number
+  platform_count: number
+  source_names: string[]
+  platforms: string[]
+  heat_ranks: Record<string, number>
+  first_seen_at: string
+  last_seen_at: string
+  hot_score: number
+  coverage_score: number
+  social_score: number
+  velocity_score: number
+  freshness_score: number
+  asset_match_score: number
+  match_score: number
+  suitable: boolean
+  fit_reason: string
+  matched_asset_ids: string[]
+  matched_terms: string[]
+  already_researched: boolean
+  topic_id: string | null
+}
+
 export interface OpinionPoint {
   content_id: string
   title: string
   observed_at: string
   statement: string
   quote: string
+}
+
+export type OpinionTrend = 'STABLE' | 'SHIFT' | 'REVERSAL' | 'REFINEMENT'
+export type OpinionChangeType = 'SHIFT' | 'REVERSAL' | 'REFINEMENT'
+
+export interface OpinionCluster {
+  cluster_key: string
+  label: string
+  summary: string
+  point_count: number
+  first_seen_at: string
+  last_seen_at: string
+  current_statement: string
+  trend: OpinionTrend
+}
+
+export interface OpinionChange {
+  cluster_key: string
+  change_type: OpinionChangeType
+  reason: string
+  before: OpinionPoint
+  after: OpinionPoint
+}
+
+export interface OpinionAnalysis {
+  asset_ids: string[]
+  clusters: OpinionCluster[]
+  changes: OpinionChange[]
+  points: OpinionPoint[]
+  warnings: string[]
+  skill_run_id: string | null
+  created_at: string
 }
 
 export interface ProfileEvidence {
@@ -100,8 +162,11 @@ export interface ProfileEvidence {
 
 export interface Profile {
   id: string
+  workspace_id?: string
   display_name: string
   headline: string | null
+  bio?: string | null
+  domain?: string | null
   positioning: string | null
   differentiation: string | null
   target_audience: string | null
@@ -109,6 +174,8 @@ export interface Profile {
   business_goal: string | null
   voice: Record<string, unknown>
   current_version_number: number
+  lock_version?: number
+  created_at?: string
   updated_at: string
   evidence?: Record<string, ProfileEvidence[]> | ProfileEvidence[]
   evidence_gaps?: string[]

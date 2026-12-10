@@ -65,6 +65,8 @@ from sqlalchemy import delete, func, select, text, update
 
 from xing.agents import runtime
 from xing.core.errors import NonRetryableError
+from xing.creative.handoff import Handoff, render_topic
+from xing.creative.handoff import load as load_handoff
 from xing.db.worker import WorkerSession
 from xing.models.content import Content
 from xing.models.creative import (
@@ -157,6 +159,9 @@ class IdeaDraft(BaseModel):
     risk: str = ""
     first_step: str = ""
     #: 模型估计，0–100。越界会被夹到区间内，不丢弃整条。
+    #: 遵守账号标题规则的候选标题。由模型给，_brief_from_idea 再用
+    #: 战略里的硬规则过滤一次 —— 提示词说「不要超过 12 字」，模型不一定听。
+    title_options: list[str] = Field(default_factory=list)
     risk_score: int = 50
     effort_score: int = 50
 
@@ -183,6 +188,7 @@ IDEAS_SHAPE = {
             "differentiation": "str",
             "risk": "str",
             "first_step": "str",
+            "title_options": "repeat:6:str",
             "risk_score": "int",
             "effort_score": "int",
         }
@@ -276,6 +282,7 @@ class VerifiedIdea:
     evidence_refs: list[dict[str, Any]]
     source_asset_ids: list[str]
     basis: dict[str, Any]
+    title_options: list[str]
     weight: int
     fit_score: int
     risk_score: int
@@ -341,11 +348,7 @@ def _resolve_evidence(
             missed = True
             continue
         match = next(
-            (
-                item
-                for item in signal.evidences
-                if _nucleus(str(item["quote"])) == _nucleus(quote)
-            ),
+            (item for item in signal.evidences if _nucleus(str(item["quote"])) == _nucleus(quote)),
             None,
         )
         if match is None:
@@ -428,6 +431,11 @@ def verify_ideas(
             stats["why_you_generic"] += 1
             continue
 
+        title_options = [
+            item.strip()
+            for item in getattr(draft, "title_options", []) or []
+            if item.strip()
+        ][:12]
         source_asset_ids = sorted({str(item["asset_id"]) for item in evidence_refs})
         signal_ids = list(dict.fromkeys(str(item["signal_id"]) for item in evidence_refs))
         id_to_type = {str(signal.id): signal.signal_type for signal in signals}
@@ -450,7 +458,12 @@ def verify_ideas(
                 asset_gap={"missing": gap_text} if gap_text else None,
                 evidence_refs=evidence_refs,
                 source_asset_ids=source_asset_ids,
-                basis={"signal_ids": signal_ids, "types": sorted(types)},
+                title_options=title_options,
+                basis={
+                    "signal_ids": signal_ids,
+                    "types": sorted(types),
+                    "title_options": title_options,
+                },
                 weight=_weight(types),
                 fit_score=_fit_score(len(source_asset_ids), len(evidence_refs)),
                 risk_score=max(0, min(100, draft.risk_score)),
@@ -528,7 +541,7 @@ def _trim(
 
 async def _load_session(
     session_id: UUID, workspace_id: UUID
-) -> tuple[dict[str, Any], str, list[UUID]]:
+) -> tuple[dict[str, Any], str, list[UUID], UUID | None]:
     async with WorkerSession() as session:
         row = (
             await session.execute(
@@ -548,7 +561,12 @@ async def _load_session(
         "format": row.format,
         "constraints": row.constraints or {},
     }
-    return context, row.status, [UUID(item) for item in (row.resolved_asset_ids or [])]
+    return (
+        context,
+        row.status,
+        [UUID(item) for item in (row.resolved_asset_ids or [])],
+        row.topic_id,
+    )
 
 
 async def _load_signals(
@@ -573,9 +591,7 @@ async def _load_signals(
             .scalars()
             .all()
         )
-        asset_ids = {
-            UUID(str(item["asset_id"])) for row in rows for item in (row.evidences or [])
-        }
+        asset_ids = {UUID(str(item["asset_id"])) for row in rows for item in (row.evidences or [])}
         titles = (
             {
                 item[0]: item[1]
@@ -593,7 +609,7 @@ async def _load_signals(
         )
         # 外部立场没有 content 行，标题直接带在 evidence 里。
         for row in rows:
-            for item in (row.evidences or []):
+            for item in row.evidences or []:
                 if item.get("title"):
                     with contextlib.suppress(KeyError, ValueError):
                         titles[UUID(str(item["asset_id"]))] = str(item["title"])
@@ -644,15 +660,34 @@ def _build_prompt(
     signals: list[SignalRef],
     titles: dict[UUID, str],
     rejected: list[dict[str, str]],
+    *,
+    carry: Handoff | None = None,
 ) -> str:
-    header = (
-        f"目标：{context['goal']}\n"
-        f"受众：{context['audience']}\n"
-        f"形态：{context['format']}\n"
-    )
+    header = f"目标：{context['goal']}\n受众：{context['audience']}\n形态：{context['format']}\n"
     constraints = context.get("constraints") or {}
     if constraints:
         header += "约束：" + "; ".join(f"{k}={v}" for k, v in constraints.items()) + "\n"
+
+    # 选题已定时，创意是在这个判断下找切面，不是另起一题。
+    if carry is not None:
+        topic_block = render_topic(carry)
+        if topic_block:
+            header += "\n" + topic_block + "\n"
+            header += (
+                "\n选题已经定了：不要换题，也不要把标题改写成另一件事。"
+                "每条创意都必须是这个判断下的一个切面。\n"
+            )
+        if carry.strategy_text:
+            header += "\n" + carry.strategy_text + "\n"
+        rule = carry.title_rule
+        bits: list[str] = []
+        if rule.max_chars is not None:
+            bits.append(f"标题不超过 {rule.max_chars} 字")
+        if rule.forbid:
+            bits.append("标题不得包含：" + "、".join(rule.forbid))
+        if bits:
+            header += "标题硬规则：" + "；".join(bits) + "\n"
+        header += "每条创意要附带 6~8 个候选标题（title_options），全部满足上面的规则。\n"
 
     blocks: list[str] = []
     used = 0
@@ -676,9 +711,7 @@ def _build_prompt(
     return "".join(parts)
 
 
-def _build_repair_prompt(
-    prompt: str, stats: dict[str, int], signals: list[SignalRef]
-) -> str:
+def _build_repair_prompt(prompt: str, stats: dict[str, int], signals: list[SignalRef]) -> str:
     """第二遍出题：把机检的具体拒绝原因和「可引用的原文整句」一起放回去。
 
     第一遍全被拒时直接失败，用户点「重试」只会拿到同一份缓存输出（回放键相同），
@@ -692,9 +725,7 @@ def _build_repair_prompt(
             "（截短、改写或把两句拼在一起都会作废）"
         )
     if stats.get("why_you_generic"):
-        reasons.append(
-            f"{stats['why_you_generic']} 条创意的 why_you 没有逐字引用原文里的一句"
-        )
+        reasons.append(f"{stats['why_you_generic']} 条创意的 why_you 没有逐字引用原文里的一句")
     if stats.get("field_invalid"):
         reasons.append(f"{stats['field_invalid']} 条创意有字段缺失或过短")
     if stats.get("type_invalid"):
@@ -703,9 +734,7 @@ def _build_repair_prompt(
         reasons.append("没有一条通过机检")
 
     quotes = "\n".join(
-        f"- {signal.label} 原文：{item['quote']}"
-        for signal in signals
-        for item in signal.evidences
+        f"- {signal.label} 原文：{item['quote']}" for signal in signals for item in signal.evidences
     )
     return (
         prompt
@@ -831,9 +860,7 @@ async def _embed(run_id: UUID, texts: list[str]) -> list[list[float]]:
     return await embed_texts_batched(run_id, texts)
 
 
-async def _store(
-    *, workspace_id: UUID, session_id: UUID, ideas: list[VerifiedIdea]
-) -> None:
+async def _store(*, workspace_id: UUID, session_id: UUID, ideas: list[VerifiedIdea]) -> None:
     """整体替换：删该会话的 PROPOSED 创意 → 插新一批 → 会话推到 IDEAS_READY。"""
     async with WorkerSession() as session:
         await session.execute(
@@ -920,7 +947,7 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
     if from_status not in (SessionStatus.SIGNALS_READY, SessionStatus.IDEAS_READY):
         from_status = SessionStatus.SIGNALS_READY
 
-    context, status, asset_ids = await _load_session(session_id, task.workspace_id)
+    context, status, asset_ids, topic_id = await _load_session(session_id, task.workspace_id)
     if status not in (SessionStatus.GENERATING, SessionStatus.IDEAS_READY):
         if status == from_status and task.attempt > 1:
             await _resume_generating(session_id)
@@ -935,7 +962,8 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError("这次会话还没有信号，先挖掘信号", code="NO_SIGNALS")
 
     rejected = await _load_rejected(task.workspace_id, session_id)
-    prompt = _build_prompt(context, signals, titles, rejected)
+    carry = await load_handoff(task.workspace_id, topic_id)
+    prompt = _build_prompt(context, signals, titles, rejected, carry=carry)
 
     run_id = await runtime.start_run(
         runtime.RunSpec(
@@ -980,14 +1008,11 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
                 attempt_prompt = _build_repair_prompt(prompt, stats, signals)
         if not kept:
             raise NonRetryableError(
-                "没有一条创意通过机检（字段不全、引文对不上或全是主题复述），"
-                "换一批信号或重试一次",
+                "没有一条创意通过机检（字段不全、引文对不上或全是主题复述），换一批信号或重试一次",
                 code="NO_VALID_IDEAS",
             )
 
-        kept, dedup_stats = await _score_and_dedup(
-            run_id, task.workspace_id, session_id, kept
-        )
+        kept, dedup_stats = await _score_and_dedup(run_id, task.workspace_id, session_id, kept)
         if not kept:
             raise NonRetryableError(
                 "这一批创意和近 90 天的旧创意几乎一样，没有可入库的新题",
@@ -1002,9 +1027,7 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
             "assets": len(asset_ids),
             "top_fit": max(idea.fit_score for idea in kept),
             "type_dist": _count_by(kept, lambda idea: idea.idea_type),
-            "basis_dist": _count_by(
-                kept, lambda idea: "+".join(idea.basis["types"]) or "NONE"
-            ),
+            "basis_dist": _count_by(kept, lambda idea: "+".join(idea.basis["types"]) or "NONE"),
             **stats,
             **dedup_stats,
         }

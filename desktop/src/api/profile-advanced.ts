@@ -1,21 +1,14 @@
 import { http } from './client'
 import * as demo from './demo'
 import { withDemo, ws } from './index'
-import type { Profile } from './types'
+import type { Profile, ProfileEvidence } from './types'
 
 export interface ProfileVersion {
   id: string
   version_number: number
-  display_name: string
-  headline: string | null
-  bio: string | null
-  domain: string | null
-  positioning: string | null
-  differentiation: string | null
-  target_audience: string | null
-  audience_pain: string | null
-  business_goal: string | null
-  voice: Record<string, unknown>
+  snapshot: Record<string, unknown>
+  evidence: Record<string, ProfileEvidence[]>
+  evidence_gaps: string[]
   change_summary: string | null
   created_by: string
   created_at: string

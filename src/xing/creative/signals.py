@@ -60,6 +60,8 @@ from sqlalchemy import delete, func, select, update
 
 from xing.agents import runtime
 from xing.core.errors import NonRetryableError
+from xing.creative.handoff import Handoff, render_topic
+from xing.creative.handoff import load as load_handoff
 from xing.db.worker import WorkerSession
 from xing.models.content import Content
 from xing.models.creative import (
@@ -273,9 +275,7 @@ def verify_signals(
             stats["too_few_sources"] += 1
             continue
 
-        candidate = VerifiedSignal(
-            signal_type=signal_type, claim=claim, evidences=evidences
-        )
+        candidate = VerifiedSignal(signal_type=signal_type, claim=claim, evidences=evidences)
         duplicate = next(
             (
                 existing
@@ -319,9 +319,7 @@ async def _load_session(
     asset_ids = [UUID(item) for item in (row.resolved_asset_ids or [])]
     topic_id = row.topic_id
     if not asset_ids and topic_id is None:
-        raise NonRetryableError(
-            "这次会话既没有资产，也没有关联选题", code="SESSION_NO_SOURCES"
-        )
+        raise NonRetryableError("这次会话既没有资产，也没有关联选题", code="SESSION_NO_SOURCES")
 
     context = {
         "goal": row.goal,
@@ -436,20 +434,30 @@ def _build_prompt(
     context: dict[str, Any],
     atoms: list[AtomRef],
     titles: dict[UUID, str],
+    *,
+    carry: Handoff | None = None,
 ) -> tuple[str, bool]:
     """按文章分组拼材料，超预算就停。返回 (prompt, 是否截断)。
 
     截断按「文章」而不是按「字符」切：半篇文章的原子会拼出跨段的错误关系，
     而少一篇只是少一个视角。
     """
-    header = (
-        f"目标：{context['goal']}\n"
-        f"受众：{context['audience']}\n"
-        f"形态：{context['format']}\n"
-    )
+    header = f"目标：{context['goal']}\n受众：{context['audience']}\n形态：{context['format']}\n"
     constraints = context.get("constraints") or {}
     if constraints:
         header += "约束：" + "; ".join(f"{k}={v}" for k, v in constraints.items()) + "\n"
+
+    # 有选题时，信号是「为这篇能用的判断」，不是另起一题。没有这一块，
+    # 创作台会从零再挖一遍，而且比选题阶段拿到的东西更少。
+    if carry is not None:
+        topic_block = render_topic(carry)
+        if topic_block:
+            header += (
+                "\n【这次是命题创作】下面这条选题已经定了，不要换题。"
+                "你挖的信号必须是写这篇时用得上的矛盾、缺口或立场。\n" + topic_block + "\n"
+            )
+        if carry.strategy_text:
+            header += "\n" + carry.strategy_text + "\n"
 
     lines: list[str] = []
     used = 0
@@ -560,6 +568,7 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
                 f"会话当前状态是 {status}，不接受挖掘", code="SESSION_STATE_INVALID"
             )
 
+    carry = await load_handoff(task.workspace_id, topic_id)
     atoms, titles, covered = await _load_atoms(task.workspace_id, asset_ids)
     if topic_id is not None:
         topic_atoms, topic_titles, topic_covered = await _load_topic_evidence(
@@ -576,7 +585,7 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
             "没有可用证据：先导入资产并提取原子，或先完成一次选题调研", code="NO_EVIDENCE"
         )
 
-    prompt, truncated = _build_prompt(context, atoms, titles)
+    prompt, truncated = _build_prompt(context, atoms, titles, carry=carry)
 
     run_id = await runtime.start_run(
         runtime.RunSpec(

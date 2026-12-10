@@ -125,6 +125,7 @@ async def select_topic(
         user_id=user_id,
         selected_option=payload.selected_option,
         rationale=payload.rationale,
+        enqueue_chain=payload.enqueue_chain,
     )
     return topic
 

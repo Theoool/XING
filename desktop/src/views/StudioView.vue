@@ -51,6 +51,7 @@ import {
 } from '@/api'
 import type { Asset, Brief, CreativeSignal, Draft, Idea, Session, Task } from '@/api/types'
 import { getQueueStatus, listTasks } from '@/api/skills-tasks'
+import { getTopic } from '@/api/topics'
 import BaseModal from '@/components/BaseModal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -98,7 +99,12 @@ const loading = ref(true)
 const busy = ref('')
 const newOpen = ref(false)
 const pendingNew = ref(false)
-const newForm = ref({ goal: '', audience: '产品负责人', format: '长文', assets: [] as string[], topicId: '' })
+// 受众不设默认值：它必须来自用户输入、选题简报或战略，不来自这段代码。
+// 曾经这里写死 '产品负责人'（取自演示数据），于是每条从选题进入的会话都继承了
+// 它，创意全部长成写给产品经理的，而选题自己的受众一次都没进过提示词。
+const newForm = ref({ goal: '', audience: '', format: '长文', assets: [] as string[], topicId: '' })
+/** 当前受众是否是从选题简报继承来的 —— 界面要如实标出来源，可改。 */
+const audienceFromTopic = ref(false)
 
 /** 默认勾选最近多少篇。20 篇足够跑出有区分度的信号，又不至于把预算全吃掉。 */
 const RECENT_PICK = 20
@@ -586,7 +592,10 @@ watch(
   (v) => {
     if (v === '1') {
       if (typeof route.query.goal === 'string') newForm.value.goal = route.query.goal
-      if (typeof route.query.topic === 'string') newForm.value.topicId = route.query.topic
+      if (typeof route.query.topic === 'string') {
+        newForm.value.topicId = route.query.topic
+        void prefillAudienceFromTopic(route.query.topic)
+      }
       pendingNew.value = true
       void router.replace({ path: '/studio', query: {} })
       if (!loading.value) {
@@ -772,6 +781,29 @@ async function confirmDeleteSession() {
   }
 }
 
+/**
+ * 从选题进入创作时，受众先取选题简报里的那一句。
+ *
+ * 简报的 audience 是选题阶段认真写下的判断（「习惯性委曲求全的讨好倾向者」），
+ * 比让用户在表单里凭记忆重打一遍可靠。只在用户还没自己填过时覆盖 ——
+ * 换选题不该抹掉已经输入的受众。取不到就留空，让人自己填，不退回假默认值。
+ */
+async function prefillAudienceFromTopic(topicId: string) {
+  const wsId = app.currentWorkspaceId
+  if (!topicId || !wsId) return
+  try {
+    const topic = await getTopic(wsId, topicId)
+    const brief = (topic.brief ?? {}) as Record<string, unknown>
+    const value = typeof brief.audience === 'string' ? brief.audience.trim() : ''
+    if (value && !newForm.value.audience.trim()) {
+      newForm.value.audience = value
+      audienceFromTopic.value = true
+    }
+  } catch {
+    // 选题详情取不到不该挡住创建：留在空值，让用户直接写。
+  }
+}
+
 function openNewSession() {
   // 没有资产也允许打开：模态框里会给出「去选题调研」的跳转。
   // 之前这里直接 toast 拦住，而提示里说的那个入口在别的页面，用户点不到。
@@ -799,6 +831,11 @@ async function createSession() {
   // 校验放在关闭之前：不合格就留着表单让用户改，别关掉他刚填的东西。
   if (!ids.length && !topicId) {
     app.toast('至少需要一批资产，或从一条选题调研开始', 'bad')
+    return
+  }
+  if (!newForm.value.audience.trim()) {
+    // 不替用户编一个：受众错了，后面每一步都在放大这个错误。
+    app.toast('先说清写给谁看：选题简报里没有受众时，这里要手动填一句', 'bad')
     return
   }
 
@@ -850,7 +887,7 @@ async function createSession() {
 
     const session = await createCreativeSession(wsId, {
       goal: newForm.value.goal.trim(),
-      audience: newForm.value.audience.trim() || '产品负责人',
+      audience: newForm.value.audience.trim(),
       format: newForm.value.format,
       source_scope: ids.length ? scope : { mode: 'TOPIC', ids: topicId ? [topicId] : [] },
       topic_id: topicId || null,
@@ -876,7 +913,8 @@ async function createSession() {
     await loadSession(session.id)
     await router.replace(`/studio/${session.id}`)
     app.toast(ideas.value.length ? '创意已生成' : '任务完成，但没有生成创意；资产可能太少', ideas.value.length ? 'ok' : 'plain')
-    newForm.value = { goal: '', audience: '产品负责人', format: '长文', assets: [], topicId: '' }
+    newForm.value = { goal: '', audience: '', format: '长文', assets: [], topicId: '' }
+    audienceFromTopic.value = false
   } catch (err) {
     app.toast(errorMessage(err), 'bad')
     // 挖掘/生成失败时，会话本身已经创建：把它真实的状态（信号数、失败原因）加载出来，
@@ -1485,12 +1523,20 @@ function renderInline(text: string) {
         </div>
         <div class="field">
           <label class="field__label">这次想完成什么</label>
-          <input v-model="newForm.goal" class="input" placeholder="例如：重写「AI 功能没人用」，面向产品负责人" />
+          <input v-model="newForm.goal" class="input" placeholder="例如：把「不敢拒绝」写成一封给读者的回信" />
         </div>
         <div class="row gap-3">
           <div class="field grow">
             <label class="field__label">受众</label>
-            <input v-model="newForm.audience" class="input" />
+            <input
+              v-model="newForm.audience"
+              class="input"
+              placeholder="写给谁看，越具体越好"
+              @input="audienceFromTopic = false"
+            />
+            <span v-if="audienceFromTopic" class="muted" style="font-size: var(--text-xs); margin-top: 4px">
+              取自这条选题的简报，可改
+            </span>
           </div>
           <div class="field grow">
             <label class="field__label">形态</label>

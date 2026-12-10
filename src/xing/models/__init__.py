@@ -28,6 +28,7 @@ from xing.models.capability import (
     ToolCallStatus,
     ToolVersion,
 )
+from xing.models.cluster import EventCluster
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -176,6 +177,7 @@ __all__ = [
     "DecisionStatus",
     "DecisionTrace",
     "DecisionType",
+    "EventCluster",
     "ExternalEvent",
     "Feedback",
     "FeedbackType",
@@ -232,3 +234,5 @@ __all__ = [
     "WorkspaceRole",
     "WorkspaceStatus",
 ]
+
+

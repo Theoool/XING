@@ -14,7 +14,9 @@ import type {
   Idea,
   ImportedAsset,
   KnowledgeAsset,
+  LeadCluster,
   Me,
+  OpinionAnalysis,
   OpinionPoint,
   PresignResult,
   Profile,
@@ -346,6 +348,45 @@ export async function fetchHotTopics(workspaceId: string, limit = 20): Promise<H
   )
 }
 
+export async function fetchLeadClusters(
+  workspaceId: string,
+  kind: 'hot' | 'match' = 'hot',
+  limit = 30,
+): Promise<LeadCluster[]> {
+  return withDemo(
+    () => http.get<LeadCluster[]>(`${ws(workspaceId)}/lead-clusters?kind=${kind}&limit=${limit}`),
+    () =>
+      demo.demoHotTopics.slice(0, limit).map((item) => ({
+        id: item.event_id,
+        title: item.title,
+        summary: item.summary,
+        representative_event_id: item.event_id,
+        evidence_url: item.url,
+        event_count: 1,
+        source_count: 1,
+        platform_count: 1,
+        source_names: ['演示源'],
+        platforms: ['RSS'],
+        heat_ranks: {},
+        first_seen_at: item.discovered_at,
+        last_seen_at: item.discovered_at,
+        hot_score: item.final_score,
+        coverage_score: 0.2,
+        social_score: 0,
+        velocity_score: item.freshness_score,
+        freshness_score: item.freshness_score,
+        asset_match_score: item.asset_match_score,
+        match_score: item.final_score,
+        suitable: item.suitable,
+        fit_reason: item.fit_reason,
+        matched_asset_ids: item.matched_asset_ids,
+        matched_terms: item.matched_terms,
+        already_researched: false,
+        topic_id: null,
+      })),
+  )
+}
+
 export async function fetchProfile(workspaceId: string): Promise<Profile | null> {
   return withDemo(
     () => http.get<Profile>(`${ws(workspaceId)}/ip-profiles/current`),
@@ -353,10 +394,24 @@ export async function fetchProfile(workspaceId: string): Promise<Profile | null>
   ).catch(() => null)
 }
 
-export async function deriveProfile(workspaceId: string, assetIds: string[]): Promise<Profile> {
+export interface TaskRef {
+  task_id: string
+  dedup_key?: string | null
+}
+
+/** 从资产异步反推带字段证据的 IP 画像。 */
+export async function deriveProfileEvidence(
+  workspaceId: string,
+  assetIds: string[],
+  options: { instruction?: string; changeSummary?: string } = {},
+): Promise<TaskRef> {
   return withDemo(
-    () => http.post<Profile>(`${ws(workspaceId)}/ip-profiles/derive`, { asset_ids: assetIds }),
-    () => demo.demoProfile,
+    () => http.post<TaskRef>(`${ws(workspaceId)}/ip-profiles/derive-evidence`, {
+      asset_ids: assetIds.length ? assetIds : null,
+      instruction: options.instruction || null,
+      change_summary: options.changeSummary || '从资产反推带证据的画像草案',
+    }),
+    () => ({ task_id: `demo-profile-${Date.now()}`, dedup_key: null }),
   )
 }
 
@@ -398,6 +453,43 @@ export async function fetchOpinionMap(workspaceId: string, limit = 100): Promise
     () => demo.demoOpinionMap,
   )
 }
+
+export async function fetchOpinionAnalysis(workspaceId: string): Promise<OpinionAnalysis> {
+  return withDemo(
+    () => http.get<OpinionAnalysis>(`${ws(workspaceId)}/ip-profiles/opinion-analysis`),
+    () => ({
+      asset_ids: [...new Set(demo.demoOpinionMap.map((p) => p.content_id))],
+      clusters: [
+        {
+          cluster_key: 'demo-tooling',
+          label: '工具与判断',
+          summary: '从工具热度转向可验证的判断',
+          point_count: demo.demoOpinionMap.length,
+          first_seen_at: demo.demoOpinionMap[0]?.observed_at ?? new Date().toISOString(),
+          last_seen_at: demo.demoOpinionMap.at(-1)?.observed_at ?? new Date().toISOString(),
+          current_statement: demo.demoOpinionMap.at(-1)?.statement ?? '',
+          trend: 'REFINEMENT',
+        },
+      ],
+      changes: [],
+      points: demo.demoOpinionMap,
+      warnings: [],
+      skill_run_id: null,
+      created_at: new Date().toISOString(),
+    }),
+  )
+}
+
+/** 触发观点聚类与变化分析。 */
+export async function analyzeOpinionMap(workspaceId: string, assetIds: string[] = []): Promise<TaskRef> {
+  return withDemo(
+    () => http.post<TaskRef>(`${ws(workspaceId)}/ip-profiles/opinion-analysis`, {
+      asset_ids: assetIds.length ? assetIds : null,
+    }),
+    () => ({ task_id: `demo-opinion-${Date.now()}`, dedup_key: null }),
+  )
+}
+
 
 /* ── 创作 ─────────────────────────────────────────────────────── */
 
@@ -822,7 +914,7 @@ export async function waitForTask(
   }
 }
 
-export type { Asset, Brief, Draft, HotTopic, Idea, OpinionPoint, Profile, Session, Task, Workspace }
+export type { Asset, Brief, Draft, HotTopic, Idea, LeadCluster, OpinionPoint, Profile, Session, Task, Workspace }
 
 
 /* ── 导入：文本 / 文件 / URL / 预签名原件 ─────────────────────── */

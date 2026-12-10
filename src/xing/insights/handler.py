@@ -55,7 +55,7 @@ async def _resolve_asset_ids(task: TaskContext) -> list[UUID]:
     ids: list[UUID] = []
     if isinstance(raw, list) and raw:
         try:
-            ids = [UUID(str(item)) for item in raw][:50]
+            ids = [UUID(str(item)) for item in raw][:20]
         except (TypeError, ValueError) as exc:
             raise NonRetryableError("asset_ids 有非法 UUID", code="INVALID_INPUT") from exc
     async with WorkerSession() as session:

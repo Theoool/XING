@@ -45,6 +45,7 @@ scratch/
 
 # 前端构建与截图
 desktop/.shots/
+desktop/.shots-v3/
 desktop/.tmp-shot/
 desktop/.audit-xing/
 desktop/dist/

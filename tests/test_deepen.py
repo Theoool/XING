@@ -32,6 +32,7 @@ from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicEvent, TopicStatus
+from xing.prompts import compose
 from xing.search import SearchDoc
 from xing.services import topic_service
 from xing.worker import runner
@@ -508,3 +509,25 @@ def test_evidence_deduped_by_event_keeping_strongest_role() -> None:
     assert [item.event_id for item in kept] == [event, other], "顺序按首次出现"
     assert kept[0].role == "CONTRADICTING", "更强角色的那条胜出"
     assert kept[0].quote == "反例段"
+
+def test_revise_prompt_carries_numbered_evidence_and_length_cap():
+    evidence = [
+        writer.EvidenceLine(
+            index=1,
+            event_id=uuid4(),
+            role="PRIMARY",
+            title="AI 审批误判案",
+            body="该行因误判形成不良贷款 12 亿元",
+            source="https://example.com/a",
+        )
+    ]
+    _system, prompt = compose.compose_revise(
+        body="这是一段原文。",
+        instruction="补上引用",
+        evidence=evidence,
+        max_chars=800,
+    )
+    assert "[1] PRIMARY" in prompt
+    assert "不要超过 800 字" in prompt
+    assert "只能用上面方括号里的编号补 [n]" in prompt
+

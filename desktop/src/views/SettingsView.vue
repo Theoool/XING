@@ -58,10 +58,12 @@ import {
   getQueueStatus,
   getSkillRun,
   getTaskTrail,
+  listTaskRetries,
   retryTask,
   runSkill,
   type QueueStatus,
   type SkillRun,
+  type TaskRetry,
   type TaskTrace,
 } from '@/api/skills-tasks'
 import type { KnowledgeAsset, Skill, Task, Tool, WorkspaceInvite, WorkspaceMember } from '@/api/types'
@@ -73,6 +75,11 @@ import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
+
+function errorText(error: Record<string, unknown> | null | undefined) {
+  if (!error) return ''
+  return String(error.message ?? error.code ?? '未知错误')
+}
 
 function resetOnboarding() {
   localStorage.removeItem('xing.onboarding.dismissed')
@@ -114,6 +121,7 @@ const queueStatus = ref<QueueStatus | null>(null)
 const trailOpen = ref(false)
 const trailLoading = ref(false)
 const trail = ref<TaskTrace | null>(null)
+const trailRetries = ref<TaskRetry[]>([])
 const skillOpen = ref(false)
 const skillForm = ref({ key: '', input: '{}', goal: '', version: 1 })
 const skillRunBusy = ref(false)
@@ -340,8 +348,15 @@ async function openTrail(taskId: string) {
   trailOpen.value = true
   trailLoading.value = true
   trail.value = null
-  try { trail.value = await getTaskTrail(app.currentWorkspaceId, taskId) }
-  finally { trailLoading.value = false }
+  trailRetries.value = []
+  try {
+    const [detail, retries] = await Promise.all([
+      getTaskTrail(app.currentWorkspaceId, taskId),
+      listTaskRetries(app.currentWorkspaceId, taskId).catch(() => []),
+    ])
+    trail.value = detail
+    trailRetries.value = retries
+  } finally { trailLoading.value = false }
 }
 
 async function retryOne(taskId: string) {
@@ -939,6 +954,16 @@ const toolSideEffectLabel: Record<string, string> = {
         <div><span class="mono">{{ trail.summary.stance_count }}</span><em>立场</em></div>
       </div>
       <div class="section"><div class="section__head"><span class="section__title">任务</span><span class="mono muted">{{ trail.task_type }} · {{ trail.status }}</span></div><pre class="trace-json">{{ JSON.stringify({ input: trail.input, output: trail.output, error: trail.error }, null, 2) }}</pre></div>
+      <div class="section">
+        <div class="section__head"><span class="section__title">重试历史</span><span class="mono muted">{{ trailRetries.length }} 次</span></div>
+        <div v-if="trailRetries.length" class="col gap-2">
+          <div v-for="r in trailRetries" :key="r.id" class="card card--pad" style="padding: 10px 12px">
+            <div class="row gap-2"><span class="mono">第 {{ r.attempt }} 次</span><span class="chip chip--plain">{{ r.previous_status }}</span><span class="spacer" /><span class="mono muted">{{ relativeTime(r.created_at) }}</span></div>
+            <p v-if="r.previous_error" class="task__err" style="margin-top: 6px">{{ errorText(r.previous_error) }}</p>
+          </div>
+        </div>
+        <p v-else class="muted" style="font-size: var(--text-xs)">还没有重试记录。</p>
+      </div>
       <div v-for="r in trail.rounds" :key="r.round" class="section"><div class="section__head"><span class="section__title">第 {{ r.round }} 轮</span><span class="mono muted">{{ r.query_count }} 查询 · {{ r.new_count }} 新增</span></div><pre class="trace-json">{{ JSON.stringify(r.queries, null, 2) }}</pre></div>
     </div>
   </BaseModal>

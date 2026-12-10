@@ -18,6 +18,9 @@ class TopicOut(BaseModel):
     #: 产出这条候选的展开任务。前端据此跳到「取证过程」——
     #: 「这个切面凭什么成立」的答案全在那个任务的轨迹里。
     seed_task_id: UUID | None = None
+    #: 这条选题从哪个外部事件展开而来。一条线索可以展开多条候选；
+    #: primary_event_id 只在深入后表示主证据，二者不能混用。
+    seed_event_id: UUID | None = None
     primary_event_id: UUID | None
     title: str
     description: str | None
@@ -73,6 +76,10 @@ class TopicReadiness(BaseModel):
 class TopicSelect(BaseModel):
     selected_option: str | None = Field(default=None, max_length=200)
     rationale: str | None = None
+    #: 是否让旧选题链在选定后自动排 ``deepen -> write -> review``。
+    #: 桌面端新工作流由 editorial run 接管后续，传 false，避免同一篇稿子
+    #: 被两条流水线各跑一遍。默认 true 保留旧客户端与既有测试的行为。
+    enqueue_chain: bool = True
 
 
 class TopicReject(BaseModel):

@@ -19,7 +19,10 @@
     "shot": "node scripts/shot.cjs"
   },
   "dependencies": {
+    "@microsoft/fetch-event-source": "^2.0.1",
+    "@tanstack/vue-query": "^5.108.7",
     "lucide-vue-next": "^0.475.0",
+    "naive-ui": "^2.45.3",
     "pinia": "^3.0.1",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"

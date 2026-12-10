@@ -19,7 +19,13 @@ from dataclasses import dataclass
 
 from xing.models.content import ContentType
 
-__all__ = ["LENGTH_GUIDES", "VALID_CONTENT_TYPES", "LengthGuide", "length_guide"]
+__all__ = [
+    "LENGTH_GUIDES",
+    "VALID_CONTENT_TYPES",
+    "LengthGuide",
+    "guide_for",
+    "length_guide",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,3 +67,23 @@ VALID_CONTENT_TYPES: frozenset[str] = frozenset(LENGTH_GUIDES)
 def length_guide(content_type: str) -> LengthGuide:
     """按类型取篇幅档；未知类型走中性档，不按文章标准硬套。"""
     return LENGTH_GUIDES.get(str(content_type), _FALLBACK_GUIDE)
+
+def guide_for(content_type: str, max_chars: int | None = None) -> LengthGuide:
+    """Return a guide capped by the user's maximum length.
+
+    ``max_chars`` is a ceiling, not a target: the default target/floor stay
+    unless they exceed it. When the ceiling is lower than the default floor,
+    the floor is scaled down so a deliberately short article can still pass.
+    """
+    base = length_guide(content_type)
+    if max_chars is None:
+        return base
+    ceiling = max(200, int(max_chars))
+    return LengthGuide(
+        label=base.label,
+        floor=min(base.floor, max(200, int(ceiling * 0.6))),
+        target=min(base.target, ceiling),
+        ceiling=ceiling,
+        max_tokens=max(800, int(ceiling * 1.6)),
+    )
+

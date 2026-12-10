@@ -41,6 +41,7 @@ from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.cont
     LENGTH_GUIDES,
     VALID_CONTENT_TYPES,
     LengthGuide,
+    guide_for,
     length_guide,
 )
 from xing.context import builder as context_builder
@@ -151,6 +152,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
                 evidence=evidence,
                 brief_doc=brief_doc,
                 context=context,
+                max_chars=_max_chars(task),
             ),
             max_output_tokens=_max_output_tokens(task, content_type),
         )
@@ -218,6 +220,7 @@ def _build_prompt(
     evidence: list[EvidenceLine],
     brief_doc: BriefDoc | None = None,
     context: WritingContext | None = None,
+    max_chars: int | None = None,
 ) -> str:
     """拼装写作提示词。
 
@@ -276,7 +279,7 @@ def _build_prompt(
     else:
         brief_part = f"要求：\n{brief}\n"
 
-    guide = length_guide(content_type)
+    guide = guide_for(content_type, max_chars)
     return (
         f"标题：{title}\n"
         f"类型：{content_type}（{guide.label}）\n"
@@ -395,7 +398,18 @@ def _max_output_tokens(task: TaskContext, content_type: str) -> int:
     raw = task.input.get("max_output_tokens")
     if raw is not None:
         return int(raw)
-    return length_guide(content_type).max_tokens
+    return guide_for(content_type, _max_chars(task)).max_tokens
+
+
+def _max_chars(task: TaskContext) -> int | None:
+    raw = task.input.get("max_chars")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 200 else None
 
 
 async def _find_existing(task: TaskContext) -> tuple[UUID, int] | None:
@@ -493,7 +507,7 @@ async def _write_draft(
     unsupported_ratio: float | None = None,
 ) -> tuple[UUID, int, dict[str, Any]]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
-    guide = length_guide(content_type)
+    guide = guide_for(content_type, _max_chars(task))
     chars = _body_chars(body)
     grounding = _grounding(
         body=body, evidence=evidence, chars=chars, unsupported_ratio=unsupported_ratio
@@ -538,6 +552,8 @@ async def _write_draft(
                     "char_count": chars,
                     "length_floor": guide.floor,
                     "length_target": guide.target,
+                    "length_ceiling": guide.ceiling,
+                    "max_chars": _max_chars(task),
                     "short": chars < guide.floor,
                     # 这一版是照着哪份简报写的。存整份而不是指针：brief 是可以
                     # 被继续改的，改过之后再回头看「当时照的是哪一版」就找不到了。

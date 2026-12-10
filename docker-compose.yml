@@ -194,6 +194,9 @@ services:
       - ./src:/app/src
       - ./alembic:/app/alembic
       - ./tests:/app/tests
+      # 金标与跑批脚本：eval 会在容器里跑，写出的 .runs 也要回到宿主机。
+      - ./evals:/app/evals
+      - ./scripts:/app/scripts
       - ./pyproject.toml:/app/pyproject.toml:ro
     depends_on:
       db:

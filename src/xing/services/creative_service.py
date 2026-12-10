@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -25,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
+from xing.creative.handoff import TitleRule, title_rule_of
 from xing.models.content import Content
 from xing.models.conversation import ConversationMessage
 from xing.models.creative import (
@@ -39,6 +41,7 @@ from xing.models.creative import (
     SessionStatus,
 )
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.task import Task, TaskStatus
 from xing.models.taxonomy import ContentAssetTag, ContentCollectionItem
 from xing.models.topic import Topic, TopicEvent, TopicStatus
@@ -69,9 +72,7 @@ IDEA_TASK_TYPE = "generate_ideas"
 _PRIORITY = 10
 
 
-async def resolve_scope(
-    session: AsyncSession, *, workspace_id: UUID, scope: ScopeIn
-) -> list[UUID]:
+async def resolve_scope(session: AsyncSession, *, workspace_id: UUID, scope: ScopeIn) -> list[UUID]:
     """把范围声明解析成内容 id 列表。超过上限直接报错，不静默截断。"""
     if scope.mode == ScopeMode.TOPIC:
         return []
@@ -183,9 +184,7 @@ async def preview_scope(
     return ScopePreviewOut(asset_ids=asset_ids, count=len(asset_ids))
 
 
-async def _signal_counts(
-    session: AsyncSession, session_ids: list[UUID]
-) -> dict[UUID, int]:
+async def _signal_counts(session: AsyncSession, session_ids: list[UUID]) -> dict[UUID, int]:
     if not session_ids:
         return {}
     rows = (
@@ -212,6 +211,75 @@ def _to_out(row: CreativeSession, signal_count: int) -> SessionOut:
         signal_count=signal_count,
         created_at=row.created_at,
         updated_at=row.updated_at,
+    )
+
+
+async def _strategy_config(session: AsyncSession, workspace_id: UUID) -> dict[str, Any]:
+    """当前生效战略的配置快照；没有就返回空字典。
+
+    创意链路本来就不依赖战略（没有战略也能出题），所以这里不抛错 ——
+    它只用来补齐受众与语气，缺了就退回中性兜底。
+    """
+    row = (
+        await session.execute(
+            select(StrategyVersion.strategy_config)
+            .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+            .where(
+                Strategy.workspace_id == workspace_id,
+                Strategy.status == StrategyStatus.ACTIVE,
+                StrategyVersion.version_number == Strategy.current_version_number,
+            )
+            .limit(1)
+        )
+    ).first()
+    return dict(row[0] or {}) if row is not None else {}
+
+
+def _audience_from_strategy(config: dict[str, Any]) -> str:
+    """从战略里取一个受众描述。
+
+    取 ``strategy_config_for_system.target_audience`` 优先：那是喂给模型的那一份，
+    与提示词里实际生效的措辞一致；完整版的 ``audience`` 往往是长段分析，不适合
+    直接写进创意提示词。
+    """
+    compact = config.get("strategy_config_for_system")
+    if isinstance(compact, dict):
+        target = compact.get("target_audience")
+        if isinstance(target, str) and target.strip():
+            return target.strip()
+    return ""
+
+
+async def _resolve_audience(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload_audience: str | None,
+    topic: Topic | None,
+) -> str:
+    """按「载荷 → 选题简报 → 生效战略」解析受众，取不到就拒绝。
+
+    写死默认值的代价在这里体现得最清楚：有了默认值，这三条来源都可以不成立，
+    而系统照样能跑，只是跑出来的东西是写给别人的。宁可在创建时失败一次，
+    也不要产出一条方向错的创意链 —— 后面每一步都在放大这个错误。
+    """
+    explicit = (payload_audience or "").strip()
+    if explicit:
+        return explicit
+
+    if topic is not None and isinstance(topic.brief, dict):
+        from_topic = topic.brief.get("audience")
+        if isinstance(from_topic, str) and from_topic.strip():
+            return from_topic.strip()
+
+    from_strategy = _audience_from_strategy(await _strategy_config(session, workspace_id))
+    if from_strategy:
+        return from_strategy
+
+    raise ApiError(
+        422,
+        "SESSION_AUDIENCE_REQUIRED",
+        "这条会话还没有受众：选题简报里没有，战略里也没有，请在创建时填写",
     )
 
 
@@ -243,6 +311,13 @@ async def create_session(
     if not asset_ids and payload.topic_id is None:
         raise ApiError(409, "SESSION_NO_SOURCES", "至少需要一批资产或一条选题调研")
 
+    audience = await _resolve_audience(
+        session,
+        workspace_id=workspace_id,
+        payload_audience=payload.audience,
+        topic=topic,
+    )
+
     scope = payload.source_scope
     if scope is None:
         scope = ScopeIn(mode="TOPIC", ids=[payload.topic_id] if payload.topic_id else [])
@@ -252,14 +327,10 @@ async def create_session(
         topic_id=payload.topic_id,
         research_mode=payload.research_mode
         or (
-            "HYBRID"
-            if asset_ids and payload.topic_id
-            else "TOPIC"
-            if payload.topic_id
-            else "ASSET"
+            "HYBRID" if asset_ids and payload.topic_id else "TOPIC" if payload.topic_id else "ASSET"
         ),
         goal=payload.goal.strip(),
-        audience=payload.audience.strip(),
+        audience=audience,
         format=payload.format.strip(),
         constraints=payload.constraints,
         source_scope=scope.model_dump(mode="json"),
@@ -339,9 +410,7 @@ async def list_signals(
     rows = (await session.execute(stmt.order_by(CreativeSignal.confidence.desc()))).scalars().all()
 
     # 标题现查：evidences 里只存 id 与版本，标题改了不该让历史信号跟着变。
-    asset_ids = {
-        UUID(item["asset_id"]) for row in rows for item in (row.evidences or [])
-    }
+    asset_ids = {UUID(item["asset_id"]) for row in rows for item in (row.evidences or [])}
     titles: dict[UUID, str] = {}
     if asset_ids:
         titles = {
@@ -495,9 +564,7 @@ async def enqueue_generation(
         )
     )
     if not signal_count:
-        raise ApiError(
-            409, "SESSION_NO_SIGNALS", "这次会话还没有信号，先挖掘一次再出题"
-        )
+        raise ApiError(409, "SESSION_NO_SIGNALS", "这次会话还没有信号，先挖掘一次再出题")
 
     # 已经被人评价过的创意不能跟着「重新生成」一起删掉：采纳/拒绝是历史，
     # 不是草稿。W5 之后这里会拦住「先选了一条，又想重出一批」的操作。
@@ -562,9 +629,7 @@ async def list_ideas(
     # 引用里的标题现查：标题会改，创意不该跟着变。
     asset_ids = {UUID(item) for row in rows for item in (row.source_asset_ids or [])}
     asset_ids.update(
-        UUID(str(item["asset_id"]))
-        for row in rows
-        for item in (row.evidence_refs or [])
+        UUID(str(item["asset_id"])) for row in rows for item in (row.evidence_refs or [])
     )
     titles: dict[UUID, str] = {}
     if asset_ids:
@@ -637,13 +702,9 @@ async def _get_idea_row(
     return row
 
 
-async def get_idea(
-    session: AsyncSession, *, workspace_id: UUID, idea_id: UUID
-) -> IdeaOut:
+async def get_idea(session: AsyncSession, *, workspace_id: UUID, idea_id: UUID) -> IdeaOut:
     row = await _get_idea_row(session, workspace_id=workspace_id, idea_id=idea_id)
-    ideas = await list_ideas(
-        session, workspace_id=workspace_id, session_id=row.session_id
-    )
+    ideas = await list_ideas(session, workspace_id=workspace_id, session_id=row.session_id)
     return next(item for item in ideas if item.id == idea_id)
 
 
@@ -867,9 +928,7 @@ async def _ensure_asset_event(
                 "source_label": "我的旧文",
             },
         )
-        .on_conflict_do_nothing(
-            index_elements=["workspace_id", "source_type", "external_id"]
-        )
+        .on_conflict_do_nothing(index_elements=["workspace_id", "source_type", "external_id"])
         .returning(ExternalEvent.id)
     )
     if inserted is not None:
@@ -944,58 +1003,220 @@ async def _link_idea_evidence(
     return linked
 
 
-def _brief_from_idea(idea: CreativeIdea, *, evidence_indices: list[int] | None = None) -> BriefDoc:
+#: 简报的最后兜底，不是业务默认值。
+#:
+#: 真正该有的是「这个号的语气」和「这个号的收尾方式」，它们属于战略。这里只在
+#: 工作区还没配战略时保证简报能通过校验 —— 所以两句话都刻意写得中性，不预设
+#: 体裁（既不假设是深度分析，也不假设是情感随笔），避免把某个号的偏好偷偷
+#: 变成所有人的默认。
+_BRIEF_STYLE_FALLBACK = "具体、克制、少形容词；用事实托住判断。"
+_BRIEF_CTA_FALLBACK = "如果这篇说中了你，欢迎在评论区说说你自己那一版。"
+
+
+def _style_from_strategy(config: dict[str, Any]) -> str:
+    """从战略里取一句语气描述，取不到返回空串。
+
+    顺序是「喂给模型的那份 tone → 完整版 voice 的句法/用词规则」。这两处都是
+    用户亲手写的，比模板里写死一句「冷静、具体、以判断为主」更接近这个号本身。
+    """
+    compact = config.get("strategy_config_for_system")
+    if isinstance(compact, dict):
+        tone = compact.get("tone")
+        if isinstance(tone, str) and tone.strip():
+            return tone.strip()
+    voice = config.get("voice")
+    if isinstance(voice, dict):
+        parts = [
+            voice[key].strip()
+            for key in ("syntax", "diction")
+            if isinstance(voice.get(key), str) and voice[key].strip()
+        ]
+        if parts:
+            return "；".join(parts)
+    return ""
+
+
+def _cta_from_strategy(config: dict[str, Any]) -> str:
+    compact = config.get("strategy_config_for_system")
+    if isinstance(compact, dict):
+        cta = compact.get("cta")
+        if isinstance(cta, str) and cta.strip():
+            return cta.strip()
+    return ""
+
+
+def _structure_beats(config: dict[str, Any]) -> list[str]:
+    """战略里的叙事结构，比如「场景 → 跑题 → 判断 → 落回场景」。
+
+    结构来自用户的战略，不是模板。拆不开（少于 3 段）就当没有。
+    """
+    value = config.get("rhythm")
+    rhythm: dict[str, Any] = value if isinstance(value, dict) else {}
+    raw = str(rhythm.get("structure") or "").strip()
+    if not raw:
+        return []
+    for sep in ("→", "->", "—>", "＞"):
+        if sep in raw:
+            parts = [item.strip() for item in raw.split(sep) if item.strip()]
+            return parts if len(parts) >= 3 else []
+    return []
+
+
+def _split_head(text: str, cap: int) -> str:
+    """取标题的第一个短句，并压到 cap 字以内。"""
+    clean = "".join(str(text or "").split())
+    if not clean:
+        return ""
+    for sep in ("，", "。", "：", "；", "、", "！", "？", ",", "."):
+        head = clean.split(sep, 1)[0]
+        if head:
+            clean = head
+            break
+    return clean[:cap]
+
+
+def _title_options(idea: CreativeIdea, *, topic_title: str, rule: TitleRule) -> list[str]:
+    """候选标题必须服从战略的硬规则，否则模型写 30 字标题会一路带到成稿。
+
+    顺序：模型自己给的候选 → 选题标题 → 创意标题 → 从判断/角度里切出的短句。
+    全部过一遍 ``rule.accepts``，重复的去掉；一条都不剩时退回创意标题本身，
+    宁可只有一个选项，也不拿违反规则的模板句凑数。
+    """
+    cap = rule.max_chars or 24
+    basis = idea.basis if isinstance(idea.basis, dict) else {}
+    raw = basis.get("title_options")
+    candidates: list[str] = [str(item).strip() for item in raw or [] if str(item).strip()]
+    candidates.append(topic_title.strip())
+    candidates.append(idea.title.strip())
+    candidates.append(_split_head(idea.thesis, cap))
+    candidates.append(_split_head(idea.angle, cap))
+    candidates.append(_split_head(idea.one_liner, cap))
+
+    kept: list[str] = []
+    for item in candidates:
+        text = "".join(item.split())
+        if not text or text in kept:
+            continue
+        if len(text) > cap:
+            text = _split_head(text, cap)
+        if text and text not in kept and rule.accepts(text):
+            kept.append(text)
+        if len(kept) >= 12:
+            break
+    if not kept:
+        fallback = _split_head(idea.title, cap) or "未命名"
+        kept = [fallback]
+    return kept
+
+
+def _outline_from(
+    idea: CreativeIdea,
+    *,
+    structure: list[str],
+    topic_brief: dict[str, Any],
+    refs: list[int],
+) -> list[BriefSection]:
+    """大纲的顺序：账号结构 > 选题提纲 > 创意三段式。
+
+    以前无论哪条路径都是「为什么现在写 / 核心判断 / 怎么用」，模型会把它们
+    原样写成三个小标题 —— 论证文骨架，与「场景 → 跑题 → 判断 → 落回」正好相反。
+    """
+    beats = structure or [str(item) for item in (topic_brief.get("outline") or []) if item]
+    if len(beats) >= 3:
+        total = 1500
+        each = max(200, total // len(beats))
+        keys = [
+            idea.hook if hasattr(idea, "hook") else idea.one_liner,
+            idea.angle,
+            idea.thesis,
+            idea.first_step,
+            idea.differentiation,
+            idea.why_now,
+        ]
+        sections: list[BriefSection] = []
+        for index, beat in enumerate(beats[:6]):
+            points = [item for item in (keys[index % len(keys)], idea.one_liner) if item]
+            sections.append(
+                BriefSection(
+                    heading=beat[:80],
+                    purpose=f"这一节要解决的问题：{beat[:120]}",
+                    key_points=points[:5] or [idea.thesis[:120]],
+                    evidence_refs=refs[index : index + 1] or refs,
+                    est_chars=each,
+                )
+            )
+        return sections
+
+    return [
+        BriefSection(
+            heading="为什么现在写",
+            purpose="读者会问：这件事为什么现在值得看？",
+            key_points=[idea.why_now, idea.one_liner][:5],
+            evidence_refs=refs,
+            est_chars=500,
+        ),
+        BriefSection(
+            heading="核心判断",
+            purpose="读者会问：这个判断凭什么成立？",
+            key_points=[idea.thesis, idea.differentiation][:5],
+            evidence_refs=refs,
+            est_chars=900,
+        ),
+        BriefSection(
+            heading="怎么用",
+            purpose="读者会问：我明天能做什么？",
+            key_points=[idea.first_step, f"注意：{idea.risk}"][:5],
+            evidence_refs=[],
+            est_chars=500,
+        ),
+    ]
+
+
+def _brief_from_idea(
+    idea: CreativeIdea,
+    *,
+    evidence_indices: list[int] | None = None,
+    style: str = "",
+    cta: str = "",
+    topic_brief: dict[str, Any] | None = None,
+    structure: list[str] | None = None,
+    rule: TitleRule | None = None,
+) -> BriefDoc:
     gap = (idea.asset_gap or {}).get("missing")
     # 编号来自 _link_idea_evidence：简报里的 [n] 与正文里的 [n] 指向同一条
     # topic_events。以前这里把原文抄进要点，看起来有依据、实际不可编号，
     # 写作阶段只能凭常识补完，成稿自然零锚点。
     refs = list(evidence_indices or [])
-    title_options = [
-        idea.title,
-        f"{idea.title}：一个更具体的切面",
-        f"{idea.title}：为什么现在值得重写",
-        f"{idea.title}：从{idea.audience}说起",
-        f"{idea.title}：被忽略的变量",
-        f"重新理解{idea.title}",
-        f"{idea.title}的代价",
-        f"{idea.title}：一个反常识的判断",
-    ]
+    brief = topic_brief or {}
+    title_options = _title_options(
+        idea,
+        topic_title=str(brief.get("topic_title") or ""),
+        rule=rule or TitleRule(),
+    )
     return BriefDoc(
         working_title=idea.title,
         goal=idea.one_liner,
         audience=idea.audience,
-        audience_state=f"{idea.audience}。他们可能已经听过常见说法，但还没看到这个判断。",
+        #: 读者状态要用这条创意自己的切面来说，不能是一句对谁都成立的模板。
+        #: 原来写的是「他们可能已经听过常见说法，但还没看到这个判断」——
+        #: 这句话换成任何一篇都读得通，等于没有告诉写手任何信息。
+        audience_state=(
+            f"{idea.audience}。他们已经听过常见说法，但还没看到「{idea.angle[:120]}」这个切面。"
+        ),
         angle=idea.angle,
         thesis=idea.thesis,
         keywords=[],
         title_options=title_options,
         hook=idea.one_liner,
-        outline=[
-            BriefSection(
-                heading="为什么现在写",
-                purpose="读者会问：这件事为什么现在值得看？",
-                key_points=[idea.why_now, idea.one_liner][:5],
-                evidence_refs=refs,
-                est_chars=500,
-            ),
-            BriefSection(
-                heading="核心判断",
-                purpose="读者会问：这个判断凭什么成立？",
-                key_points=[idea.thesis, idea.differentiation][:5],
-                evidence_refs=refs,
-                est_chars=900,
-            ),
-            BriefSection(
-                heading="怎么用",
-                purpose="读者会问：我明天能做什么？",
-                key_points=[idea.first_step, f"注意：{idea.risk}"][:5],
-                evidence_refs=[],
-                est_chars=500,
-            ),
-        ],
+        outline=_outline_from(
+            idea,
+            structure=structure or [],
+            topic_brief=brief,
+            refs=refs,
+        ),
         story_beats=[],
-        style="冷静、具体、以判断为主",
-        cta="关注这个系列，下一期继续拆解。",
+        style=style or _BRIEF_STYLE_FALLBACK,
+        cta=cta or _BRIEF_CTA_FALLBACK,
         risks=[idea.risk],
         evidence_gaps=[gap] if gap else [],
     )
@@ -1172,7 +1393,6 @@ def _describe_validation_error(exc: ValidationError) -> str:
     return "；".join(parts) or "简报不完整"
 
 
-
 async def create_brief(
     session: AsyncSession,
     *,
@@ -1218,7 +1438,20 @@ async def create_brief(
     evidence_indices = await _link_idea_evidence(
         session, workspace_id=workspace_id, topic_id=topic_id, idea=idea
     )
-    brief = _brief_from_idea(idea, evidence_indices=evidence_indices)
+    # 简报的语气、结构和标题规则属于这个号，不属于这段模板代码。
+    strategy_config = await _strategy_config(session, workspace_id)
+    topic = await session.get(Topic, topic_id)
+    topic_brief = dict(topic.brief or {}) if topic is not None else {}
+    topic_brief["topic_title"] = topic.title if topic is not None else idea.title
+    brief = _brief_from_idea(
+        idea,
+        evidence_indices=evidence_indices,
+        style=_style_from_strategy(strategy_config),
+        cta=_cta_from_strategy(strategy_config),
+        topic_brief=topic_brief,
+        structure=_structure_beats(strategy_config),
+        rule=title_rule_of(strategy_config),
+    )
     conversation = await conversation_service.create(
         session,
         workspace_id=workspace_id,
@@ -1265,7 +1498,6 @@ async def create_brief(
     return await _brief_view(session, row)
 
 
-
 async def list_feedback(
     session: AsyncSession, *, workspace_id: UUID, idea_id: UUID
 ) -> list[CreativeFeedbackOut]:
@@ -1282,15 +1514,15 @@ async def list_feedback(
                 CreativeFeedback.workspace_id == workspace_id,
                 CreativeFeedback.idea_id == idea_id,
             )
-            .order_by(CreativeFeedback.created_at.asc())
+            # created_at 是事务时间，同一请求里的两条反馈可能同一微秒；
+            # 再用 uuidv7 兜底，否则历史顺序在并发/批量下不稳定。
+            .order_by(CreativeFeedback.created_at.asc(), CreativeFeedback.id.asc())
         )
     ).all()
     return [CreativeFeedbackOut.model_validate(row) for row in rows]
 
 
-async def delete_session(
-    session: AsyncSession, *, workspace_id: UUID, session_id: UUID
-) -> None:
+async def delete_session(session: AsyncSession, *, workspace_id: UUID, session_id: UUID) -> None:
     """删掉一个创作会话。
 
     只删会话自己这一棵树（信号、创意、简报、反馈都靠 CASCADE 跟着走），
@@ -1304,9 +1536,7 @@ async def delete_session(
     await session.commit()
 
 
-async def delete_idea(
-    session: AsyncSession, *, workspace_id: UUID, idea_id: UUID
-) -> None:
+async def delete_idea(session: AsyncSession, *, workspace_id: UUID, idea_id: UUID) -> None:
     """删掉一条创意。
 
     已经产出简报的创意不允许删：简报是下游写作的输入，删掉创意会让

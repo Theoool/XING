@@ -25,6 +25,7 @@ class EditorialRunStatus:
     WAITING_HUMAN = "WAITING_HUMAN"
     PASSED = "PASSED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
 
 
 class EditorialRun(Base):
@@ -71,7 +72,7 @@ class EditorialRun(Base):
             name="editorial_runs_stage_check",
         ),
         CheckConstraint(
-            "status IN ('RUNNING','WAITING_HUMAN','PASSED','FAILED')",
+            "status IN ('RUNNING','WAITING_HUMAN','PASSED','FAILED','CANCELLED')",
             name="editorial_runs_status_check",
         ),
         CheckConstraint(

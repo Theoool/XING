@@ -27,16 +27,34 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '资产详情' },
   },
   {
+    path: '/discover',
+    name: 'discover',
+    component: () => import('@/views/DiscoverView.vue'),
+    meta: { title: '发现' },
+  },
+  {
     path: '/topics',
     name: 'topics',
-    component: () => import('@/views/TopicsView.vue'),
+    component: () => import('@/views/TopicBoardView.vue'),
     meta: { title: '选题' },
   },
   {
     path: '/topics/:id',
     name: 'topic',
-    component: () => import('@/views/TopicsView.vue'),
+    component: () => import('@/views/TopicBoardView.vue'),
     meta: { title: '选题详情' },
+  },
+  {
+    path: '/work',
+    name: 'works',
+    component: () => import('@/views/WorkbenchView.vue'),
+    meta: { title: '创作' },
+  },
+  {
+    path: '/work/:runId',
+    name: 'work',
+    component: () => import('@/views/WorkbenchView.vue'),
+    meta: { title: '作品' },
   },
   {
     path: '/studio',
@@ -88,9 +106,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/editorial',
-    name: 'editorial',
-    component: () => import('@/views/EditorialView.vue'),
-    meta: { title: '流程' },
+    redirect: '/work',
   },
   {
     path: '/operations',

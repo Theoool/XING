@@ -70,23 +70,6 @@ async def get_current_profile(workspace_id: UUID, session: WorkspaceDb) -> Profi
 
 
 @router.post(
-    "/ip-profiles/derive",
-    response_model=ProfileOut,
-    summary="从资产反推 IP 草稿",
-)
-async def derive_profile(
-    workspace_id: UUID,
-    payload: ProfileDeriveRequest,
-    session: WorkspaceDb,
-    user_id: CurrentUserId,
-    _perm: ProfileWrite,
-) -> ProfileOut:
-    return await ip_insight_service.derive_profile(
-        session, workspace_id=workspace_id, user_id=user_id, payload=payload
-    )
-
-
-@router.post(
     "/ip-profiles/style-profile",
     response_model=StyleProfileOut,
     summary="生成写作风格档案",

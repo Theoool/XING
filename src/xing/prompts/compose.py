@@ -213,6 +213,8 @@ def compose_revise(
     instruction: str,
     brief: BriefDoc | None = None,
     profile: str = "",
+    evidence: Sequence[CitableEvidence] = (),
+    max_chars: int | None = None,
 ) -> tuple[str, str]:
     """整篇改写的 (system, prompt)。
 
@@ -225,6 +227,14 @@ def compose_revise(
         chunks.append(profile)
     if brief is not None:
         chunks.append(render.format_brief(brief))
+    if evidence:
+        chunks.append(render.numbered_evidence(evidence))
+        chunks.append(
+            "修订时如果原文缺少引用锚点，只能用上面方括号里的编号补 [n]；"
+            "没有对应证据的句子不要硬加引用。"
+        )
+    if max_chars is not None:
+        chunks.append(f"篇幅上限：改写后的正文不要超过 {max_chars} 字。")
     chunks.append(f"这是一篇已经写好的稿子，现在按下面的要求整体改写：{instruction.strip()}")
     chunks.append("改写要保留原有的事实与材料引用；不要新增没有依据的数据、案例或引语。")
     chunks.append("现有正文：\n<<<\n" + body.strip() + "\n>>>")

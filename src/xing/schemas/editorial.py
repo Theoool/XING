@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 class EditorialRunCreate(BaseModel):
     topic_id: UUID | None = None
     content_id: UUID | None = None
+    #: 用户定义的文章最大限度（字符数）。为空时按内容类型默认档位。
+    max_chars: int | None = Field(default=None, ge=200, le=50000)
 
 
 class GateFindingOut(BaseModel):
@@ -42,6 +44,7 @@ class EditorialRunOut(BaseModel):
     status: str
     attempt: int
     max_rounds: int
+    max_chars: int | None = None
     topic_id: UUID | None = None
     content_id: UUID | None = None
     next_action: str

@@ -72,6 +72,7 @@ import type { Asset, Collection, FactCheckItem, TrashedAsset } from '@/api/types
 import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ResourcePermissionsModal from '@/components/ResourcePermissionsModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { on } from '@/lib/bus'
@@ -134,12 +135,14 @@ const assetVersions = ref<{ id: string; version_number: number; body: string; cr
 const versionForm = ref({ title: '', body: '', summary: '' })
 
 const variantOpen = ref(false)
-const variantForm = ref({ asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '' })
+const variantForm = ref({ asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '', params: '{}' })
 
 const tagsOpen = ref(false)
 const tagRows = ref<TagRecord[]>([])
 const assetTagIds = ref<string[]>([])
 const newTagForm = ref({ dimension: 'TOPIC', name: '' })
+const permissionsOpen = ref(false)
+const permissionTarget = ref<{ type: 'CONTENT' | 'COLLECTION'; id: string; title: string } | null>(null)
 
 const statusOptions = [
   { value: 'ALL', label: '全部' },
@@ -701,9 +704,20 @@ async function reindexCurrent() {
   finally { extraBusy.value = '' }
 }
 
+function openAssetPermissions() {
+  if (!detail.value) return
+  permissionTarget.value = { type: 'CONTENT', id: detail.value.id, title: detail.value.title }
+  permissionsOpen.value = true
+}
+
+function openCollectionPermissions(c: Collection) {
+  permissionTarget.value = { type: 'COLLECTION', id: c.id, title: c.name }
+  permissionsOpen.value = true
+}
+
 function openVariant() {
   if (!detail.value) return
-  variantForm.value = { asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '' }
+  variantForm.value = { asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '', params: '{}' }
   variantOpen.value = true
 }
 
@@ -711,11 +725,20 @@ async function submitVariant() {
   if (!detail.value) return
   extraBusy.value = 'variant'
   try {
+    let params: Record<string, unknown> = {}
+    if (variantForm.value.params.trim()) {
+      const parsed = JSON.parse(variantForm.value.params)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Skill 参数必须是 JSON 对象')
+      }
+      params = parsed as Record<string, unknown>
+    }
     const ref = await generateVariant(app.currentWorkspaceId, detail.value.id, {
       asset_type: variantForm.value.asset_type,
       skill_key: variantForm.value.skill_key,
       instruction: variantForm.value.instruction || undefined,
       audience: variantForm.value.audience || undefined,
+      params,
       collection_id: detail.value.collection_id,
     })
     // 入队即关：变体生成要几十秒到几分钟，弹窗没必要一直挂着。
@@ -1043,6 +1066,9 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <button class="btn btn--sm btn--ghost" :disabled="!canWrite || extraBusy === 'reindex'" @click="reindexCurrent">
               <RefreshCw :size="13" :class="{ spin: extraBusy === 'reindex' }" />重索引
             </button>
+            <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openAssetPermissions">
+              <ShieldCheck :size="13" />权限
+            </button>
             <span class="spacer" />
             <button class="icon-btn" aria-label="移入回收站" @click="doTrash"><Trash2 :size="14" /></button>
           </div>
@@ -1185,6 +1211,7 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <button class="link" @click="filterByCollection(c)">筛选</button>
             <button v-if="editingCollection === c.id" class="link" @click="saveRename(c)">保存</button>
             <button v-else class="link" @click="startRename(c)">重命名</button>
+            <button v-if="canWrite" class="link" @click="openCollectionPermissions(c)">权限</button>
             <button v-if="c.status === 'ACTIVE'" class="link" @click="archiveOne(c)">归档</button>
             <button class="link link--danger" @click="deleteOne(c)">删除</button>
           </div>
@@ -1276,6 +1303,7 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
         </div>
         <div class="field"><label class="field__label">受众</label><input v-model="variantForm.audience" class="input" placeholder="例如：产品负责人" /></div>
         <div class="field"><label class="field__label">额外要求</label><textarea v-model="variantForm.instruction" class="textarea" rows="4" placeholder="例如：保留原文引用，开头更直接" /></div>
+        <div class="field"><label class="field__label">Skill 参数（JSON，可选）</label><textarea v-model="variantForm.params" class="textarea mono" rows="4" placeholder='{"tone":"更直接","max_length":800}' /></div>
       </div>
       <template #footer>
         <button class="btn" @click="variantOpen = false">取消</button>
@@ -1300,6 +1328,14 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       </template>
     </BaseModal>
   </div>
+
+    <ResourcePermissionsModal
+      :open="permissionsOpen"
+      :resource-type="permissionTarget?.type ?? 'CONTENT'"
+      :resource-id="permissionTarget?.id ?? ''"
+      :resource-title="permissionTarget?.title"
+      @close="permissionsOpen = false"
+    />
 </template>
 
 <style scoped>

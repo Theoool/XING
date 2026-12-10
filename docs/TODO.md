@@ -117,7 +117,7 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 5.1 ✅ | `POST /ip-profiles/derive`：从最近 1–20 篇资产生成可编辑 Profile 草稿 | 不再是空白表单；字段和 voice 都有来源 |
+| 5.1 ✅ | `POST /ip-profiles/derive-evidence`：异步 Skill 从最近 1–20 篇资产生成带字段证据的 Profile 草稿 | 每个字段附 ≥2 条可回指原文的引文；缺口写入 evidence_gaps |
 | 5.2 ✅ | `GET /ip-profiles/opinion-map`：按内容时间返回 OPINION 原子与原文引文 | 可看出立场随时间的迁移 |
 | 5.3 ✅ | `POST /ip-profiles/style-profile`；`voice` 写入 Profile 当前版本 | 生成引擎可引用同一份风格档案 |
 

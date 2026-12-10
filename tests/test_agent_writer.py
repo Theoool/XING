@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.agents import reviewer, schemas, writer
 from xing.content.evidence import EvidenceLine
+from xing.content.length import guide_for
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
@@ -241,10 +242,23 @@ def test_length_guide_follows_content_type():
     assert writer._max_output_tokens(explicit, "ARTICLE") == 900
 
 
+def test_guide_for_applies_user_max_chars():
+    short = guide_for("ARTICLE", 1000)
+    assert short.ceiling == 1000
+    assert short.target == 1000
+    assert short.floor == 600
+    assert short.max_tokens == 1600
+
+    wide = guide_for("ARTICLE", 3000)
+    assert wide.ceiling == 3000
+    assert wide.target == 1800
+    assert wide.floor == 1400
+
+
 def test_reviewer_length_gate_catches_short_body():
     """篇幅机检：字数算得出来，不该交给 judge 估。
 
-    低于下限 80% 直接 FAIL（没写完），介于 80%~下限之间只记 issue 扣分
+    低于下限 70% 直接 FAIL（没写完），介于 70%~下限之间只记 issue 扣分
     （收尾仓促，补一句就能交）—— 两者的返工方式不同。
     """
     short = reviewer.Snapshot(
@@ -275,7 +289,7 @@ def test_reviewer_length_gate_catches_short_body():
         schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), almost
     )
     assert verdict.verdict == "PASS"
-    assert verdict.score == 73
+    assert verdict.score == 80
     assert len(verdict.issues) == 1
 
     # 达标：原样返回，不追加 issue
@@ -375,3 +389,77 @@ def test_grounding_flags_citation_out_of_range():
     report = writer._grounding(body=body, evidence=[line], chars=writer._body_chars(body))
     assert report["citation_range_ok"] is False
     assert report["out_of_range"] == [2]
+
+
+def _evidence_line(body: str) -> EvidenceLine:
+    return EvidenceLine(
+        index=1,
+        event_id=uuid4(),
+        role="PRIMARY",
+        title="来源",
+        body=body,
+        source="https://example.com",
+    )
+
+
+async def test_attribution_ratio_counts_unsupported_paragraphs(monkeypatch):
+    """两段里有一段找不到证据 → 0.5。只做机检，不判断写得好不好。"""
+    monkeypatch.setattr(settings, "grounding_attribution", True)
+    supported = (
+        "人工智能在制造业的落地速度，其实取决于一线主管敢不敢为停机负责，而不是模型的参数规模。"
+    )
+    unrelated = (
+        "这段讨论的是完全无关的话题，比如海边咖啡馆的座位安排，与季节客流变化之间的关系到底有多大。"
+    )
+    body = f"{supported}\n\n{unrelated}"
+    evidence = [_evidence_line("人工智能落地慢，是因为一线主管不敢为停机负责。")]
+
+    async def fake_embed(run_id, *, texts, step_no=0, provider=None):
+        assert len(texts) == 3
+        return [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
+
+    monkeypatch.setattr(writer.runtime, "embed_texts", fake_embed)
+    ratio = await writer._attribute_paragraphs(run_id=uuid4(), body=body, evidence=evidence)
+    assert ratio == 0.5
+
+
+async def test_attribution_disabled_skips_embedding(monkeypatch):
+    monkeypatch.setattr(settings, "grounding_attribution", False)
+    called: list = []
+
+    async def fake_embed(*args, **kwargs):
+        called.append(True)
+        return []
+
+    monkeypatch.setattr(writer.runtime, "embed_texts", fake_embed)
+    ratio = await writer._attribute_paragraphs(
+        run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
+    )
+    assert ratio is None
+    assert called == []
+
+
+async def test_attribution_failure_does_not_block_writing(monkeypatch):
+    monkeypatch.setattr(settings, "grounding_attribution", True)
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("embedding down")
+
+    monkeypatch.setattr(writer.runtime, "embed_texts", boom)
+    ratio = await writer._attribute_paragraphs(
+        run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
+    )
+    assert ratio is None
+
+
+def test_grounding_carries_unsupported_ratio():
+    line = _evidence_line("原文" * 30)
+    body = "这一段有依据[1]。" * 5
+    report = writer._grounding(
+        body=body,
+        evidence=[line],
+        chars=writer._body_chars(body),
+        unsupported_ratio=0.5,
+    )
+    assert report["unsupported_ratio"] == 0.5
+    assert "unsupported_ratio" in report

@@ -24,7 +24,7 @@ from sqlalchemy.orm import joinedload
 
 from xing.core.errors import ApiError
 from xing.models.decision import Decision, DecisionStatus, DecisionTrace, DecisionType, TraceType
-from xing.models.event import ExternalEvent
+from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
@@ -185,6 +185,8 @@ async def recommend(
                 literal(TopicStatus.CANDIDATE),
             ).where(
                 ExternalEvent.workspace_id == workspace_id,
+                # 研究检索结果（SEARCH）是证据，不是待调研线索。
+                ExternalEvent.source_type.in_(LEAD_SOURCE_TYPES),
                 func.coalesce(ExternalEvent.source_published_at, ExternalEvent.discovered_at)
                 >= cutoff,
                 ~covered,
@@ -384,6 +386,7 @@ async def select_topic(
     user_id: UUID,
     selected_option: str | None,
     rationale: str | None,
+    enqueue_chain: bool = True,
 ) -> tuple[TopicOut, UUID]:
     topic = await _lock_selectable_topic(session, workspace_id, topic_id)
     version_id = await _resolve_strategy_version(session, workspace_id)
@@ -437,17 +440,18 @@ async def select_topic(
     # 那一步标成 FAILED（``DEEPEN_NOT_ENQUEUED``）并允许重跑，重跑即补排。
     # 相比让决策记录与任务创建共享一个事务、却因为嵌套提交而半途失效，
     # 这个代价更小也更容易解释。
-    await create_task(
-        session,
-        workspace_id=workspace_id,
-        created_by=user_id,
-        payload=TaskCreate(
-            task_type="deepen_topic",
-            input={"topic_id": str(topic_id), "actor_id": str(user_id)},
-            assigned_agent="deepener",
-            dedup_key=f"{topic_id}:deepen",
-        ),
-    )
+    if enqueue_chain:
+        await create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            payload=TaskCreate(
+                task_type="deepen_topic",
+                input={"topic_id": str(topic_id), "actor_id": str(user_id)},
+                assigned_agent="deepener",
+                dedup_key=f"{topic_id}:deepen",
+            ),
+        )
 
     return (
         await get_topic(session, workspace_id=workspace_id, topic_id=topic_id),

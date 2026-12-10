@@ -81,3 +81,87 @@ def test_human_stage_uses_approval_verdict():
 
 def test_done_finishes():
     assert decide(_state(stage="done")).action == "finish"
+
+
+def _edge_gate(
+    *, name: str = "G6", code: str = "LOW_BANDWIDTH", repair: str = "revise"
+) -> GateResult:
+    return GateResult(
+        name=name,
+        passed=False,
+        blocking=True,
+        repairable=True,
+        repair_action=repair,
+        summary="只差一个指标",
+        findings=(GateFinding(code, "MAJOR", "低于阈值"),),
+        edge=True,
+    )
+
+
+def test_edge_with_editor_consults_once():
+    task = TaskView(id=uuid4(), task_type="write_content", status="SUCCEEDED")
+    decision = decide(_state(gate=_edge_gate(), task=task))
+    assert decision.action == "consult_editor"
+
+
+def test_editor_disabled_uses_conservative_branch():
+    task = TaskView(id=uuid4(), task_type="write_content", status="SUCCEEDED")
+    draft = decide(_state(gate=_edge_gate(), task=task, editor_enabled=False))
+    assert draft.action == "revise"
+    research = decide(
+        _state(
+            stage="research",
+            gate=_edge_gate(name="G3", code="NO_COUNTER", repair="research_more"),
+            task=TaskView(id=uuid4(), task_type="deepen_topic", status="SUCCEEDED"),
+            editor_enabled=False,
+        )
+    )
+    assert research.action == "research_more"
+
+
+def test_consult_limit_exhausted_asks_human():
+    task = TaskView(id=uuid4(), task_type="write_content", status="SUCCEEDED")
+    decision = decide(_state(gate=_edge_gate(), task=task, consult_count=2, consult_limit=2))
+    assert decision.action == "ask_human"
+    assert "用尽" in decision.reason
+
+
+def test_multiple_findings_never_consult():
+    gate = GateResult(
+        name="G6",
+        passed=False,
+        blocking=True,
+        repairable=True,
+        repair_action="revise",
+        findings=(
+            GateFinding("ZERO_ANCHORS", "BLOCKING", "没有锚点"),
+            GateFinding("LOW_BANDWIDTH", "MAJOR", "带宽偏低"),
+        ),
+        edge=False,
+    )
+    task = TaskView(id=uuid4(), task_type="write_content", status="SUCCEEDED")
+    assert decide(_state(gate=gate, task=task)).action == "revise"
+
+def test_auto_revision_no_change_advances_when_gate_is_ok():
+    task = TaskView(
+        id=uuid4(),
+        task_type="rewrite_content",
+        status="SUCCEEDED",
+        output={"no_change": True, "version_number": 1},
+    )
+    decision = decide(_state(stage="revise", task=task))
+    assert decision.action == "run_stage"
+    assert "没有产生变化" in decision.reason
+
+
+def test_auto_revision_no_change_asks_human_when_gate_blocks():
+    task = TaskView(
+        id=uuid4(),
+        task_type="rewrite_content",
+        status="SUCCEEDED",
+        output={"no_change": True, "version_number": 1},
+    )
+    gate = GateResult(name="G6", passed=False, blocking=True, summary="仍无证据")
+    decision = decide(_state(stage="revise", task=task, gate=gate))
+    assert decision.action == "ask_human"
+

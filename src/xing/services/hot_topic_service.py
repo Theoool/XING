@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.models.content import Content
-from xing.models.event import ExternalEvent, SourceType
+from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.taxonomy import ContentAssetTag, ContentTag
 from xing.schemas.event import HotTopicOut
 
@@ -44,9 +44,10 @@ async def list_hot_topics(
             select(ExternalEvent)
             .where(
                 ExternalEvent.workspace_id == workspace_id,
-                # 自有资产引文不是「外面发生了什么」。放进来会以 1.0 的
-                # 资产匹配度霸榜，用户看到的是自己昨天写过的句子。
-                ExternalEvent.source_type != SourceType.ASSET,
+                # 只把真正的外部线索放进发现页：
+                # - SEARCH 是研究检索产生的证据材料，不是线索；
+                # - ASSET 是自己的旧文引文，不是外部事件。
+                ExternalEvent.source_type.in_(LEAD_SOURCE_TYPES),
             )
             .order_by(ExternalEvent.discovered_at.desc())
             .limit(max(limit * 3, 20))

@@ -127,6 +127,13 @@ async def run_task(
             # 本次执行的代次。之后所有写入都必须带上它。
             generation = task.lease_generation
             task_type = task.task_type
+            # 释放 session.get 开启的读事务再跑 handler。
+            #
+            # 库上设了 ``idle_in_transaction_session_timeout = 60s``：抱着一个
+            # 空闲事务等 handler（批量抓全文可能跑几分钟）会被服务端掐断连接，
+            # 收尾时 finalize 拿到的就是一条已关闭的连接。先提交掉，handler
+            # 期间不占连接，finalize 时再按需取一条新的。
+            await session.commit()
 
             hb = asyncio.create_task(
                 _heartbeat_loop(task_id, worker_id, generation, lease_seconds, lost)
@@ -204,12 +211,78 @@ async def run_task(
                 log.warning("activity.task_succeeded_failed", task_id=str(task_id))
 
             log.info("worker.task_succeeded", task_id=str(task_id))
+            # 自动推进是旁路：它成功与否都不能改写「这个任务成功了」。
+            await _maybe_auto_advance(task)
             return Outcome("SUCCEEDED")
     finally:
         if hb is not None:
             hb.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await hb
+
+
+async def _maybe_auto_advance(task: Task) -> None:
+    """若这个任务属于一条编辑流程，成功后就推进一步。
+
+    三条约束：
+
+    1. 只有任务输入里带 ``editorial_run_id`` 才触发 —— 队列是全租户共享的，
+       「猜」某条 run 属于这个任务会把它推到别人身上。
+    2. 用新的 WorkerSession：当前连接刚 finalize 过，另开一条比赌可见性便宜。
+    3. 任何异常只记 ``editorial.auto_advance_failed``，绝不影响任务结果 ——
+       稿子已经写出来了，流程没推进是流程的事。
+    """
+    if not settings.editorial_auto_advance:
+        return
+    raw = (task.input or {}).get("editorial_run_id")
+    if not raw:
+        return
+    try:
+        run_id = UUID(str(raw))
+    except (TypeError, ValueError):
+        log.warning(
+            "editorial.auto_advance_bad_ref",
+            task_id=str(task.id),
+            value=str(raw)[:80],
+        )
+        return
+
+    from xing.services import editorial_service
+
+    try:
+        await editorial_service.auto_advance(run_id)
+        log.info("editorial.auto_advanced", editorial_run_id=str(run_id), task_id=str(task.id))
+    except Exception as exc:  # noqa: BLE001 —— 旁路失败不能污染任务结果
+        log.warning(
+            "editorial.auto_advance_failed",
+            editorial_run_id=str(run_id),
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        try:
+            async with WorkerSession() as session:
+                await activity_service.record(
+                    session,
+                    workspace_id=task.workspace_id,
+                    actor_id=None,
+                    source="EDITORIAL",
+                    event_type="editorial.auto_advance_failed",
+                    importance=3,
+                    entity_type="editorial_run",
+                    entity_id=run_id,
+                    task_id=task.id,
+                    payload={
+                        "task_type": task.task_type,
+                        "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                    },
+                    dedupe_key=f"editorial:{run_id}:auto_advance_failed:{task.id}",
+                    commit=True,
+                )
+        except Exception:
+            log.warning(
+                "editorial.auto_advance_failed_unlogged",
+                editorial_run_id=str(run_id),
+            )
 
 
 async def _record_failure(
@@ -344,9 +417,7 @@ async def _fail(
                 actor_id=task.created_by,
                 source="TASK",
                 event_type="task.failed",
-                importance=activity_service.task_importance(
-                    task.task_type, failed=True
-                ),
+                importance=activity_service.task_importance(task.task_type, failed=True),
                 entity_type="task",
                 entity_id=task.id,
                 task_id=task.id,

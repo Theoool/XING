@@ -37,8 +37,10 @@ class BriefDoc(BaseModel):
     #: 核心论点，一句话。写不出这一句就说明还没想清楚，不该开写。
     thesis: str = Field(min_length=1, max_length=400)
     keywords: list[str] = Field(default_factory=list)
-    #: 8~12 个候选标题。理由见模块文档。
-    title_options: list[str] = Field(min_length=8, max_length=12)
+    #: 候选标题。提示词仍要求 8~12 个，但下限放到 1：当账号的标题规则
+    #: （字数上限、禁用标点）把模板候选全部否掉时，宁可只给一个合规标题，
+    #: 也不要拿 8 个违反规则的句子凑数。
+    title_options: list[str] = Field(min_length=1, max_length=12)
     hook: str = Field(min_length=1, max_length=600)
     outline: list[BriefSection] = Field(min_length=3, max_length=6)
     story_beats: list[str] = Field(default_factory=list)

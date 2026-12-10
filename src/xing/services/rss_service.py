@@ -30,13 +30,11 @@ from xing.models.asset import ContentChunk
 from xing.models.content import Content
 from xing.models.event import ExternalEvent
 from xing.models.rss import RssFetchRun, RssSource
-from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
 from xing.models.task import Task, TaskStatus
 from xing.rss.parser import FeedItem
-from xing.services import asset_service
+from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
 from xing.schemas.rss import (
     RssCollectDueOut,
-    RssItemOut,
     RssRunOut,
     RssRunStatus,
     RssSourceCreate,
@@ -47,7 +45,7 @@ from xing.schemas.rss import (
 )
 from xing.schemas.task import TaskCreate, TaskOut
 from xing.search.sources import classify
-from xing.services import task_service
+from xing.services import asset_service, task_service
 
 COLLECT_TASK_TYPE = "collect_rss"
 _ACTIVE_TASK_STATUSES = (
@@ -62,9 +60,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-async def get_source(
-    session: AsyncSession, *, workspace_id: UUID, source_id: UUID
-) -> RssSource:
+async def get_source(session: AsyncSession, *, workspace_id: UUID, source_id: UUID) -> RssSource:
     source = (
         await session.execute(
             select(RssSource).where(
@@ -114,6 +110,8 @@ async def create_source(
         url=payload.url,
         site_url=payload.site_url,
         category=payload.category.strip() if payload.category else None,
+        source_platform=payload.source_platform.strip().upper(),
+        feed_kind=payload.feed_kind,
         status=payload.status,
         fetch_interval_minutes=payload.fetch_interval_minutes,
         include_keywords=payload.include_keywords,
@@ -167,12 +165,24 @@ async def update_source(
         source.site_url = payload.site_url
     if "category" in fields:
         source.category = payload.category.strip() if payload.category else None
+    if "source_platform" in fields and payload.source_platform is not None:
+        source.source_platform = payload.source_platform.strip().upper()
+    if "feed_kind" in fields and payload.feed_kind is not None:
+        source.feed_kind = payload.feed_kind
     if "include_keywords" in fields and payload.include_keywords is not None:
         source.include_keywords = payload.include_keywords
     if "exclude_keywords" in fields and payload.exclude_keywords is not None:
         source.exclude_keywords = payload.exclude_keywords
     if interval_changed and payload.fetch_interval_minutes is not None:
         source.fetch_interval_minutes = payload.fetch_interval_minutes
+
+    minimum = 10 if source.feed_kind == "HOT_LIST" else 60
+    if source.fetch_interval_minutes < minimum:
+        raise ApiError(
+            422,
+            "RSS_INTERVAL_TOO_SHORT",
+            f"{source.feed_kind} 源的最小抓取间隔是 {minimum} 分钟",
+        )
 
     if url_changed:
         # 换地址后旧的 ETag / Last-Modified 不再代表新源，必须清掉；
@@ -209,9 +219,7 @@ async def update_source(
     return RssSourceOut.model_validate(source, from_attributes=True)
 
 
-async def delete_source(
-    session: AsyncSession, *, workspace_id: UUID, source_id: UUID
-) -> None:
+async def delete_source(session: AsyncSession, *, workspace_id: UUID, source_id: UUID) -> None:
     source = await get_source(session, workspace_id=workspace_id, source_id=source_id)
     await session.delete(source)
     await session.commit()
@@ -266,12 +274,8 @@ async def list_runs(
         stmt = stmt.where(RssFetchRun.status == status)
     if cursor:
         cursor_ts, cursor_id = decode_cursor(cursor)
-        stmt = stmt.where(
-            tuple_(RssFetchRun.started_at, RssFetchRun.id) < (cursor_ts, cursor_id)
-        )
-    stmt = stmt.order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc()).limit(
-        limit + 1
-    )
+        stmt = stmt.where(tuple_(RssFetchRun.started_at, RssFetchRun.id) < (cursor_ts, cursor_id))
+    stmt = stmt.order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc()).limit(limit + 1)
     rows = (await session.execute(stmt)).all()
     has_more = len(rows) > limit
     rows = rows[:limit]
@@ -554,9 +558,7 @@ async def mark_run_skipped(
     await session.commit()
 
 
-async def fail_stale_runs(
-    session: AsyncSession, *, older_than_minutes: int = 30
-) -> int:
+async def fail_stale_runs(session: AsyncSession, *, older_than_minutes: int = 30) -> int:
     """把超过时限仍在 RUNNING 的运行记录标成失败。
 
     worker 在执行中被杀时，run 行没有机会收尾；任务本身会被租约回收，
@@ -579,6 +581,20 @@ async def fail_stale_runs(
     )
     await session.commit()
     return int(result.rowcount or 0)
+
+
+def _source_platform(source: RssSource) -> str:
+    configured = (source.source_platform or "").strip().upper()
+    if configured and configured != "RSS":
+        return configured
+    text = f"{source.name} {source.url}".lower()
+    if "zhihu" in text:
+        return "ZHIHU"
+    if "weibo" in text:
+        return "WEIBO"
+    if "wechat" in text or "anyfeeder.com/weixin" in text:
+        return "WECHAT"
+    return "RSS"
 
 
 async def bulk_upsert_events(
@@ -614,11 +630,16 @@ async def bulk_upsert_events(
                 "workspace_id": workspace_id,
                 "source_type": "RSS",
                 "source_kind": source_kind,
+                "source_platform": _source_platform(source),
+                "feed_kind": source.feed_kind,
                 "external_id": item.external_id,
                 "title": item.title,
                 "summary": item.summary,
                 "url": item.url,
                 "source_published_at": item.published_at,
+                "heat_rank": len(values) + 1 if source.feed_kind == "HOT_LIST" else None,
+                "heat_value": None,
+                "engagement": {},
                 "raw_payload": raw_payload,
                 "rss_source_id": source.id,
             }
@@ -644,6 +665,11 @@ async def bulk_upsert_events(
             "rss_source_id": func.coalesce(
                 ExternalEvent.rss_source_id, base.excluded.rss_source_id
             ),
+            "source_platform": func.coalesce(
+                base.excluded.source_platform, ExternalEvent.source_platform
+            ),
+            "feed_kind": func.coalesce(base.excluded.feed_kind, ExternalEvent.feed_kind),
+            "heat_rank": func.coalesce(base.excluded.heat_rank, ExternalEvent.heat_rank),
         },
     ).returning(literal_column("xmax = 0").label("inserted"))
     rows = (await session.execute(stmt)).all()
@@ -666,18 +692,20 @@ async def enqueue_due(
     反复重试同一次调度。
     """
     now = _now()
-    due_stmt = select(RssSource).where(
-        RssSource.status == "ACTIVE", RssSource.next_run_at <= now
-    )
+    due_stmt = select(RssSource).where(RssSource.status == "ACTIVE", RssSource.next_run_at <= now)
     if workspace_id is not None:
         due_stmt = due_stmt.where(RssSource.workspace_id == workspace_id)
     sources = (
-        await session.execute(
-            due_stmt.order_by(RssSource.next_run_at)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
+        (
+            await session.execute(
+                due_stmt.order_by(RssSource.next_run_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not sources:
         await session.commit()
         return RssCollectDueOut(enqueued=0, due=0)
@@ -712,11 +740,6 @@ async def enqueue_due(
     return RssCollectDueOut(enqueued=enqueued, due=len(sources))
 
 
-
-
-
-
-
 async def list_items(
     session: AsyncSession,
     *,
@@ -742,14 +765,10 @@ async def list_items(
         conditions.append(ExternalEvent.imported_content_id.is_(None))
     if query and query.strip():
         pattern = f"%{query.strip()}%"
-        conditions.append(
-            ExternalEvent.title.ilike(pattern) | ExternalEvent.summary.ilike(pattern)
-        )
+        conditions.append(ExternalEvent.title.ilike(pattern) | ExternalEvent.summary.ilike(pattern))
 
     total = int(
-        await session.scalar(
-            select(func.count()).select_from(ExternalEvent).where(*conditions)
-        )
+        await session.scalar(select(func.count()).select_from(ExternalEvent).where(*conditions))
         or 0
     )
     rows = (
@@ -908,3 +927,153 @@ async def _import_from_summary(
             source_ref=url,
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# RSSHub 热榜源
+# ---------------------------------------------------------------------------
+
+#: 一期只接两个平台。路径来自 RSSHub 路由，实例根地址由 XING_RSSHUB_BASE 提供。
+HOT_SOURCE_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "key": "zhihu",
+        "name": "知乎热榜",
+        "platform": "ZHIHU",
+        "path": "/zhihu/hotlist",
+    },
+    {
+        "key": "weibo",
+        "name": "微博热搜",
+        "platform": "WEIBO",
+        "path": "/weibo/search/hot",
+    },
+)
+
+
+def rsshub_base() -> str:
+    return settings.rsshub_base.strip().rstrip("/")
+
+
+def hot_source_urls() -> list[dict[str, str]]:
+    base = rsshub_base()
+    return [{**preset, "url": f"{base}{preset['path']}"} for preset in HOT_SOURCE_PRESETS]
+
+
+async def probe_feed_url(url: str) -> tuple[bool, int | None, str | None]:
+    """探测 feed 是否可用。只读，不入库。"""
+    from xing.rss.fetcher import FeedFetchError, fetch_feed
+
+    try:
+        fetched = await fetch_feed(url, timeout=min(settings.rss_fetch_timeout_seconds, 10.0))
+        return True, fetched.status_code, None
+    except FeedFetchError as exc:
+        return False, exc.status_code, str(exc)
+    except Exception as exc:  # noqa: BLE001 - 探测失败原因要原样回给运营页
+        return False, None, str(exc) or type(exc).__name__
+
+
+async def hot_source_health() -> list[dict[str, Any]]:
+    import asyncio
+
+    if not rsshub_base():
+        return [
+            {
+                "key": preset["key"],
+                "name": preset["name"],
+                "platform": preset["platform"],
+                "url": "",
+                "feed_kind": "HOT_LIST",
+                "reachable": None,
+                "http_status": None,
+                "error": "未配置 XING_RSSHUB_BASE",
+            }
+            for preset in HOT_SOURCE_PRESETS
+        ]
+    urls = hot_source_urls()
+    probes = await asyncio.gather(*(probe_feed_url(item["url"]) for item in urls))
+    return [
+        {
+            **item,
+            "feed_kind": "HOT_LIST",
+            "reachable": reachable,
+            "http_status": status,
+            "error": error,
+        }
+        for item, (reachable, status, error) in zip(urls, probes, strict=True)
+    ]
+
+
+async def provision_hot_sources(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+) -> dict[str, Any]:
+    """创建知乎/微博热榜源。
+
+    不可达的实例不写成 ACTIVE：保存为 PAUSED 并写入 last_error，让运营页
+    看见「已配置但实例不通」，而不是让调度器每 10 分钟打一次死地址。
+    """
+    if not rsshub_base():
+        raise ApiError(
+            409,
+            "RSSHUB_NOT_CONFIGURED",
+            "尚未配置 RSSHub 实例。请设置 XING_RSSHUB_BASE 后重试。",
+        )
+    now = _now()
+    created = 0
+    failed = 0
+    sources: list[RssSourceOut] = []
+    for item in await hot_source_health():
+        url = item["url"]
+        existing = (
+            await session.execute(
+                select(RssSource).where(
+                    RssSource.workspace_id == workspace_id,
+                    RssSource.url == url,
+                )
+            )
+        ).scalar_one_or_none()
+        reachable = bool(item["reachable"])
+        if existing is None:
+            source = RssSource(
+                workspace_id=workspace_id,
+                name=item["name"],
+                url=url,
+                site_url=None,
+                category="热榜",
+                source_platform=item["platform"],
+                feed_kind="HOT_LIST",
+                status="ACTIVE" if reachable else "PAUSED",
+                fetch_interval_minutes=10,
+                include_keywords=[],
+                exclude_keywords=[],
+                next_run_at=now if reachable else now + timedelta(minutes=10),
+                last_error=None if reachable else item["error"],
+                created_by=user_id,
+            )
+            session.add(source)
+            created += 1
+        else:
+            source = existing
+            source.name = item["name"]
+            source.category = "热榜"
+            source.source_platform = item["platform"]
+            source.feed_kind = "HOT_LIST"
+            source.fetch_interval_minutes = 10
+            if reachable and source.status == "PAUSED" and source.auto_paused:
+                source.status = "ACTIVE"
+                source.auto_paused = False
+                source.consecutive_failures = 0
+                source.next_run_at = now
+            if not reachable:
+                source.last_error = item["error"]
+        if not reachable:
+            failed += 1
+        sources.append(source)
+    await session.commit()
+    out: list[RssSourceOut] = []
+    for source in sources:
+        await session.refresh(source)
+        out.append(RssSourceOut.model_validate(source, from_attributes=True))
+    return {"created": created, "failed": failed, "sources": out}

@@ -187,10 +187,11 @@ export async function createContent(
 
 export async function listContents(
   workspaceId: string,
-  params: { status?: string; limit?: number } = {},
+  params: { status?: string; topic_id?: string; limit?: number } = {},
 ): Promise<ContentItem[]> {
   const qs = new URLSearchParams()
   if (params.status) qs.set('status', params.status)
+  if (params.topic_id) qs.set('topic_id', params.topic_id)
   if (params.limit) qs.set('limit', String(params.limit))
   return withDemo(
     () => http.get<ContentItem[]>(`${ws(workspaceId)}/contents${qs.toString() ? `?${qs}` : ''}`),

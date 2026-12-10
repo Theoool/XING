@@ -9,6 +9,7 @@ import {
   LibraryBig,
   Lightbulb,
   ListChecks,
+  LogOut,
   MessageSquare,
   PenLine,
   Radar,
@@ -26,27 +27,58 @@ const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
-const items = [
-  { to: '/', icon: Sun, label: '今天', hint: '待办与下一步' },
-  { to: '/library', icon: LibraryBig, label: '资产库', hint: '内容、知识与集合' },
-  { to: '/topics', icon: Lightbulb, label: '选题', hint: '推荐与七环链路' },
-  { to: '/studio', icon: PenLine, label: '创作台', hint: '简报 → 初稿 → 变体' },
+const primaryItems = [
+  { to: '/', icon: Sun, label: '今天', hint: '下一步与完成' },
+  { to: '/discover', icon: Radar, label: '发现', hint: '线索与写作资格' },
+  { to: '/topics', icon: Lightbulb, label: '选题', hint: '判断写不写' },
+  { to: '/work', icon: PenLine, label: '创作', hint: '研究、写作、终审' },
+  { to: '/library', icon: LibraryBig, label: '资产', hint: '素材、成稿、知识' },
+]
+
+const toolItems = [
   { to: '/ask', icon: MessageSquare, label: '问答', hint: '问资产，引用可回溯' },
   { to: '/agent', icon: Bot, label: '助手', hint: '状态感知与行动' },
   { to: '/memory', icon: Brain, label: '记忆', hint: '今天、摘要与长期事实' },
-  { to: '/insight', icon: Radar, label: '洞察', hint: '热点、画像与观点' },
-  { to: '/editorial', icon: ListChecks, label: '流程', hint: '从研究到终审的状态' },
   { to: '/operations', icon: Activity, label: '运营', hint: '战略、审核、RSS、决策' },
 ]
 
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 
 const wsOpen = ref(false)
+const userOpen = ref(false)
+const signingOut = ref(false)
 const runningCount = ref(0)
 const root = ref<HTMLElement | null>(null)
 
 function onDocClick(e: MouseEvent) {
-  if (root.value && !root.value.contains(e.target as Node)) wsOpen.value = false
+  if (root.value && !root.value.contains(e.target as Node)) {
+    wsOpen.value = false
+    userOpen.value = false
+  }
+}
+
+/** 切换工作区时，如果当前停在某个详情页（/library/:id 之类），
+ *  那个 id 属于旧工作区，URL 指的是一条不存在的记录。
+ *  先退回该栏目的列表根，再让 App 按新工作区重挂载页面。 */
+function switchWorkspace(id: string) {
+  wsOpen.value = false
+  userOpen.value = false
+  if (id === app.currentWorkspaceId) return
+  app.selectWorkspace(id)
+  const seg = route.path.split('/').filter(Boolean)
+  if (seg.length > 1) void router.push(`/${seg[0]}`)
+}
+
+async function signOut() {
+  if (signingOut.value) return
+  signingOut.value = true
+  userOpen.value = false
+  try {
+    await app.logout()
+    void router.push('/')
+  } finally {
+    signingOut.value = false
+  }
 }
 onMounted(async () => {
   document.addEventListener('mousedown', onDocClick)
@@ -83,7 +115,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
           :key="w.id"
           class="ws-menu__item"
           :class="{ 'is-on': w.id === app.currentWorkspaceId }"
-          @click="app.selectWorkspace(w.id); wsOpen = false"
+          @click="switchWorkspace(w.id)"
         >
           <i class="ws-switch__dot" />
           <span class="truncate">{{ w.name }}</span>
@@ -96,7 +128,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
     <nav class="nav">
       <div v-if="!app.railCollapsed" class="nav__label">工作</div>
       <RouterLink
-        v-for="item in items"
+        v-for="item in primaryItems"
         :key="item.to"
         :to="item.to"
         class="nav-item"
@@ -104,6 +136,21 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
         :title="app.railCollapsed ? item.label : item.hint"
       >
         <span class="nav-item__icon"><component :is="item.icon" :size="16" :stroke-width="1.7" /></span>
+        <template v-if="!app.railCollapsed">
+          <span>{{ item.label }}</span>
+        </template>
+      </RouterLink>
+
+      <div v-if="!app.railCollapsed" class="nav__label nav__label--tools">工具</div>
+      <RouterLink
+        v-for="item in toolItems"
+        :key="item.to"
+        :to="item.to"
+        class="nav-item nav-item--tool"
+        :class="{ 'is-active': isActive(item.to) }"
+        :title="app.railCollapsed ? item.label : item.hint"
+      >
+        <span class="nav-item__icon"><component :is="item.icon" :size="15" :stroke-width="1.7" /></span>
         <template v-if="!app.railCollapsed">
           <span>{{ item.label }}</span>
         </template>
@@ -131,15 +178,48 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
         <span v-else class="mono" style="color: var(--muted); font-size: var(--text-2xs)">空闲</span>
       </button>
 
-      <button class="rail__user" :title="userLabel">
-        <span class="avatar">{{ initials(userLabel) }}</span>
-        <span v-if="!app.railCollapsed" class="col" style="min-width: 0; gap: 0; text-align: left">
-          <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
-          <span class="truncate" style="font-size: var(--text-2xs); color: var(--muted)">
-            {{ app.currentWorkspace?.role ?? '—' }}
+      <div class="user-wrap">
+        <button class="rail__user" :class="{ 'is-open': userOpen }" :title="userLabel" @click="userOpen = !userOpen">
+          <span class="avatar">{{ initials(userLabel) }}</span>
+          <span v-if="!app.railCollapsed" class="col" style="min-width: 0; gap: 0; text-align: left">
+            <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
+            <span class="truncate" style="font-size: var(--text-2xs); color: var(--muted)">
+              {{ app.currentWorkspace?.role ?? '—' }}
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+
+        <div v-if="userOpen" class="user-menu">
+          <div class="user-menu__head">
+            <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
+            <span class="truncate user-menu__mail">{{ app.user?.email ?? '—' }}</span>
+          </div>
+
+          <div class="user-menu__label">工作区</div>
+          <button
+            v-for="w in app.workspaces"
+            :key="w.id"
+            class="user-menu__item"
+            :class="{ 'is-on': w.id === app.currentWorkspaceId }"
+            @click="switchWorkspace(w.id)"
+          >
+            <i class="ws-switch__dot" />
+            <span class="truncate">{{ w.name }}</span>
+            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ w.role }}</span>
+          </button>
+          <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
+
+          <div class="user-menu__sep" />
+          <button class="user-menu__item" @click="userOpen = false; router.push('/settings?tab=account')">
+            <Settings :size="14" :stroke-width="1.7" />
+            <span>账号设置</span>
+          </button>
+          <button v-if="!app.demoMode" class="user-menu__item is-danger" :disabled="signingOut" @click="signOut">
+            <LogOut :size="14" :stroke-width="1.7" />
+            <span>{{ signingOut ? '正在退出…' : '退出登录' }}</span>
+          </button>
+        </div>
+      </div>
 
       <button class="rail-collapse" @click="app.toggleRail()">
         <component :is="app.railCollapsed ? ChevronsRight : ChevronsLeft" :size="14" :stroke-width="1.7" />
@@ -203,6 +283,85 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   color: var(--muted);
 }
 
+.user-wrap {
+  position: relative;
+}
+
+.user-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  min-width: 200px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
+  padding: 4px;
+  animation: rise 120ms both;
+}
+
+.user-menu__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 8px 6px;
+}
+
+.user-menu__mail {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.user-menu__label {
+  padding: 6px 8px 4px;
+  font-size: var(--text-2xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.user-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  text-align: left;
+}
+
+.user-menu__item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.user-menu__item.is-on {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.user-menu__item.is-danger {
+  color: var(--bad);
+}
+
+.user-menu__item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.user-menu__sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.rail__user.is-open {
+  background: var(--surface-2);
+}
+
 .rail-task {
   display: flex;
   align-items: center;
@@ -260,4 +419,15 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   justify-content: center;
   padding: 4px;
 }
+
+.nav__label--tools {
+  margin-top: 6px;
+}
+
+.nav-item--tool {
+  height: 30px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
 </style>

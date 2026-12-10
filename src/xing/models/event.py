@@ -10,6 +10,7 @@
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     Uuid,
@@ -31,6 +34,19 @@ from xing.db.base import Base
 
 # 生成列的表达式必须与 DDL 逐字对齐，否则 autogenerate 会认为需要重建列
 _SEARCH_VECTOR_SQL = "to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(summary, ''))"
+
+
+#: 可以作为「发现页线索」的来源类型。
+#: SEARCH 是研究检索产生的证据材料，ASSET 是自己的旧文引文；
+#: 两者都不是外部线索，不能进入热点/匹配线索候选池。
+LEAD_SOURCE_TYPES: tuple[str, ...] = (
+    "RSS",
+    "NEWS",
+    "SOCIAL",
+    "API",
+    "MANUAL",
+    "OTHER",
+)
 
 
 class ExternalEvent(Base):
@@ -77,6 +93,20 @@ class ExternalEvent(Base):
             ondelete="SET NULL",
             name="external_events_rss_source_id_fkey",
         ),
+    )
+    #: 聚类归属。为空表示还未聚类。
+    cluster_id: Mapped[UUID | None] = mapped_column(Uuid)
+    #: RSS / ZHIHU / WEIBO / WECHAT；平台维度，不是接入方式。
+    source_platform: Mapped[str | None] = mapped_column(Text)
+    #: ARTICLE / HOT_LIST。
+    feed_kind: Mapped[str | None] = mapped_column(Text)
+    #: 热榜原始排名（1 = 最高）。
+    heat_rank: Mapped[int | None] = mapped_column(Integer)
+    #: 平台原始热度值。不同平台不可直接比较。
+    heat_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    #: 互动数据，如点赞/评论/转发；没有就为空对象。
+    engagement: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR, Computed(_SEARCH_VECTOR_SQL, persisted=True)
@@ -149,6 +179,11 @@ class ExternalEvent(Base):
             "workspace_id",
             "content_hash",
             postgresql_where=text("content_hash IS NOT NULL"),
+        ),
+        Index(
+            "idx_external_events_cluster",
+            "cluster_id",
+            postgresql_where=text("cluster_id IS NOT NULL"),
         ),
         Index(
             "idx_external_events_rss_source",

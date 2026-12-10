@@ -27,9 +27,10 @@ export interface EditorialRun {
   origin: 'TOPIC' | 'CONTENT'
   stage: string
   stage_label: string
-  status: 'RUNNING' | 'WAITING_HUMAN' | 'PASSED' | 'FAILED'
+  status: 'RUNNING' | 'WAITING_HUMAN' | 'PASSED' | 'FAILED' | 'CANCELLED'
   attempt: number
   max_rounds: number
+  max_chars?: number | null
   topic_id: string | null
   content_id: string | null
   next_action: string
@@ -59,6 +60,6 @@ export function advanceRun(workspaceId: string, runId: string) {
   return http.post<AdvanceResult>(`${ws(workspaceId)}/editorial/runs/${runId}/advance`, {})
 }
 
-export function createRun(workspaceId: string, body: { topic_id?: string; content_id?: string }) {
+export function createRun(workspaceId: string, body: { topic_id?: string; content_id?: string; max_chars?: number | null }) {
   return http.post<AdvanceResult>(`${ws(workspaceId)}/editorial/runs`, body)
 }

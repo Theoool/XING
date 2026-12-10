@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RefreshCw } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { advanceRun, createRun, fetchRuns, type EditorialRun } from '@/api/editorial'
 import { listTopics, type Topic } from '@/api/topics'
@@ -20,10 +20,17 @@ const error = ref('')
 
 const current = computed(() => runs.value.find((run) => run.id === selectedId.value) ?? null)
 
-async function load() {
+/** 轮询间隔。流程推进由 worker 完成，前端只负责「别让用户手动刷新」。 */
+const POLL_INTERVAL_MS = 5000
+let timer: ReturnType<typeof setInterval> | null = null
+
+async function load(silent = false) {
   const wsId = app.currentWorkspaceId
   if (!wsId) return
-  loading.value = true
+  // 页面被切到后台时不发请求：定时器还在，但没人看这份数据。
+  if (silent && document.visibilityState !== 'visible') return
+  if (silent && busy.value) return
+  if (!silent) loading.value = true
   error.value = ''
   try {
     runs.value = await fetchRuns(wsId)
@@ -35,7 +42,19 @@ async function load() {
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  timer = setInterval(() => void load(true), POLL_INTERVAL_MS)
+}
+
+function stopPolling() {
+  if (timer !== null) {
+    clearInterval(timer)
+    timer = null
   }
 }
 
@@ -70,7 +89,12 @@ async function advance() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  startPolling()
+})
+
+onBeforeUnmount(stopPolling)
 </script>
 
 <template>
@@ -82,7 +106,7 @@ onMounted(load)
         sub="从研究到终审的单一状态：每一步谁在做、卡在哪、下一步建议是什么。"
       >
         <template #actions>
-          <button class="btn btn--ghost" :disabled="loading" @click="load">
+          <button class="btn btn--ghost" :disabled="loading" @click="load()">
             <RefreshCw :size="13" :stroke-width="1.8" />刷新
           </button>
         </template>

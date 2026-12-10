@@ -50,6 +50,10 @@ PRICES: dict[str, ModelPrice] = {
     # 不是账单口径 —— 真实计费以供应商账单为准。留在这里是为了让
     # 「预留 → 结算」有确定的数字可算，而不是靠猜。
     "qwen3.7-flash": ModelPrice(Decimal("0.00005"), Decimal("0.00040"), 8192),
+    # 3.8 是同一档位的后续型号（当前网关上的可用型号，3.7 已下线）。
+    # 单价沿用 3.7-flash 的近似值：这里只服务于「预留 → 结算」的上界，
+    # 真实计费仍以供应商账单为准；拿到账单后按实际价格改这一行。
+    "qwen3.8-flash": ModelPrice(Decimal("0.00005"), Decimal("0.00040"), 8192),
     # 向量模型。两个 0 不是占位，是语义：
     #   output_per_1k = 0   —— embedding 没有输出 token，只有输入。
     #   max_output_tokens = 0 —— 于是 reserve_upper_bound(model, chars, None)

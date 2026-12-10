@@ -77,12 +77,10 @@ const visibleTopics = computed(() => {
   if (tab.value === 'selected') return topics.value.filter((t) => t.status === 'SELECTED')
   return topics.value
 })
-const hasTopicEvidence = computed(() => {
-  const brief = selected.value?.brief as Record<string, any> | null | undefined
-  return !!brief && (brief.opinion?.checked === true || (Array.isArray(brief.stances) && brief.stances.length > 0))
-})
 const isSelectableTopic = computed(() => !!selected.value && ['CANDIDATE', 'RECOMMENDED'].includes(selected.value.status))
-const canStartWriting = computed(() => selected.value?.status === 'SELECTED' || hasTopicEvidence.value)
+// 必须先「选定」：选题的 thesis/立场是创作台的唯一依据，绕过它会退化成
+// 「拿一句标题重新出题」——那正是语义跑偏的源头。
+const canStartWriting = computed(() => selected.value?.status === 'SELECTED')
 const blockedLabel = (reason: string | null | undefined) => {
   switch (reason) {
     case 'OPINION_PENDING': return '等待舆论检测完成'
@@ -225,6 +223,11 @@ async function refreshRecommendations() {
 function openSelect() {
   if (!selected.value) return
   if (!canSelectNow.value) {
+    // 以前这里静默地改开「补做调研」弹窗，看起来像点击没反应。
+    // 现在先说清为什么不能选定，再给补救入口。
+    const reason = blockedLabel(selectBlockReason.value)
+    const detail = selectBlockDetail.value ? `：${selectBlockDetail.value}` : ''
+    app.toast(`${reason}${detail}`, 'plain')
     prepareOpen.value = true
     return
   }
@@ -385,7 +388,7 @@ async function confirmDeleteTopic() {
 
 function startWriting() {
   if (!selected.value) return
-  if (selected.value.status !== 'SELECTED' && !hasTopicEvidence.value) {
+  if (selected.value.status !== 'SELECTED') {
     app.toast('先选定这条选题，再开创作', 'bad')
     return
   }
@@ -499,7 +502,12 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id) void op
                   <Sparkles :size="13" />用这条热点做调研
                 </button>
                 <button v-if="selected.seed_task_id" class="btn btn--sm" @click="openTrail">查看取证轨迹</button>
-                <button class="btn btn--sm" :disabled="!canStartWriting" @click="startWriting">
+                <button
+                  class="btn btn--sm"
+                  :disabled="!canStartWriting"
+                  :title="canStartWriting ? '' : '先在下方点「选定这条」，再开创作'"
+                  @click="startWriting"
+                >
                   从这条选题开创作 <ArrowRight :size="13" />
                 </button>
               </div>

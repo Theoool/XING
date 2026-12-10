@@ -6,13 +6,14 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.insights import handler as insight_handler
+from xing.models.capability import Skill, SkillVersion, Tool, ToolVersion
 from xing.models.task import Task
 from xing.worker import queue, runner
 from xing.worker.context import TaskContext
@@ -318,3 +319,62 @@ async def test_analytics_and_variant_params(client, temp_workspace):
         json={"skill_key": "variant.post", "params": {"instruction": "改短一点"}},
     )
     assert good.status_code == 202, good.text
+
+async def test_insight_skills_reference_registered_tools():
+    """Skill 的 allowlist 和 tool step 必须指向真实存在的 Tool。
+
+    0046 曾把 ``content.evidence_many`` 写成 allowlist，而工具实际叫
+    ``content.evidence_multi``。只 mock ``run_skill`` 的测试抓不到这种错误，
+    所以这里直接校验注册表。
+    """
+    async with WorkerSession() as session:
+        rows = (
+            await session.execute(
+                select(
+                    Skill.key,
+                    SkillVersion.tool_allowlist,
+                    SkillVersion.definition,
+                    SkillVersion.input_schema,
+                )
+                .join(
+                    SkillVersion,
+                    (SkillVersion.skill_id == Skill.id)
+                    & (SkillVersion.version == Skill.current_version),
+                )
+                .where(
+                    Skill.workspace_id.is_(None),
+                    Skill.key.in_(["ip.profile", "ip.opinion_map"]),
+                )
+            )
+        ).all()
+        assert {row[0] for row in rows} == {"ip.profile", "ip.opinion_map"}
+        tool_schema = await session.scalar(
+            select(ToolVersion.input_schema)
+            .join(Tool, Tool.id == ToolVersion.tool_id)
+            .where(
+                Tool.key == "content.evidence_multi",
+                ToolVersion.version == Tool.current_version,
+            )
+        )
+        assert tool_schema is not None
+        assert tool_schema["properties"]["asset_ids"]["maxItems"] == 20
+
+        for key, allowlist, definition, input_schema in rows:
+            assert input_schema["properties"]["asset_ids"]["maxItems"] == 20
+            tools = set(
+                (
+                    await session.execute(
+                        select(Tool.key).where(
+                            Tool.key.in_(allowlist), Tool.status == "ACTIVE"
+                        )
+                    )
+                ).scalars().all()
+            )
+            missing = set(allowlist) - tools
+            assert not missing, f"{key} allowlist 指向不存在的 Tool: {missing}"
+            step_tools = {
+                step.get("tool")
+                for step in definition.get("steps", [])
+                if step.get("type") == "tool"
+            }
+            assert step_tools <= tools, f"{key} steps 指向不存在的 Tool: {step_tools - tools}"

@@ -1,17 +1,26 @@
 # IP 证据、ACL、分析与重试
 
-本批后端新增五组能力，前端尚未接线。
+本批后端新增五组能力，前端已接入。
+
+接入位置：
+- 画像证据与观点分析：`desktop/src/views/InsightView.vue`
+- 任务原地重试：`desktop/src/views/SettingsView.vue`
+- 资产 / 集合 ACL：`desktop/src/components/ResourcePermissionsModal.vue`、`desktop/src/views/LibraryView.vue`
+- 质量 / 成本看板：`desktop/src/views/operations/DashboardPanel.vue`
+- 变体通用参数：`desktop/src/views/LibraryView.vue` 的派生变体弹窗
+
+旧的同步 `POST /ip-profiles/derive` 已删除；画像只走带证据的异步 Skill。
 
 ## 1. IP 画像字段证据
 
 - `ip_profiles.evidence` / `evidence_gaps`
 - `ip_profile_versions.evidence` / `evidence_gaps`
-- `POST /workspaces/{workspace_id}/ip-profiles/derive-evidence` → 202 TaskRef
+- `POST /workspaces/{workspace_id}/ip-profiles/derive-evidence` → 202 TaskRef（前端已接）
 - 任务：`derive_profile_evidence`
 - Skill：`ip.profile`
 
 Handler 会：
-- 调用 `content.evidence_many` 读取最近或指定资产；
+- 调用 `content.evidence_multi` 读取最近或指定资产（最多 20 篇）；
 - 用 `ip.profile` 生成字段与逐字段引文；
 - 逐条校验 quote 是否回指来源当前版本；
 - 每个字段有效证据不足 2 条时写入 `evidence_gaps`，但不伪造证据；
@@ -21,7 +30,7 @@ Handler 会：
 
 - 表：`ip_insight_snapshots`（`kind=OPINION_MAP`）
 - Skill：`ip.opinion_map`
-- `POST /workspaces/{workspace_id}/ip-profiles/opinion-analysis` → 202
+- `POST /workspaces/{workspace_id}/ip-profiles/opinion-analysis` → 202（前端已接）
 - `GET /workspaces/{workspace_id}/ip-profiles/opinion-analysis` → 最新快照
 
 输出包含 clusters、points、changes、warnings。模型只给 `asset_id + quote + statement`；时间、标题由服务端补齐，非法引文会被丢弃。

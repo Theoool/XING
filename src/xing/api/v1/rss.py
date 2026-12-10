@@ -12,9 +12,11 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import CurrentUserId, EventWrite, WorkspaceDb
-from xing.schemas.common import Page
 from xing.schemas.asset import AssetImportOut
+from xing.schemas.common import Page
 from xing.schemas.rss import (
+    HotSourceHealthOut,
+    HotSourceProvisionOut,
     RssCollectDueOut,
     RssItemOut,
     RssItemPage,
@@ -62,12 +64,8 @@ async def create_source(
 
 
 @router.get("/sources/{source_id}", response_model=RssSourceOut, summary="RSS 源详情")
-async def get_source(
-    workspace_id: UUID, source_id: UUID, session: WorkspaceDb
-) -> RssSourceOut:
-    source = await rss_service.get_source(
-        session, workspace_id=workspace_id, source_id=source_id
-    )
+async def get_source(workspace_id: UUID, source_id: UUID, session: WorkspaceDb) -> RssSourceOut:
+    source = await rss_service.get_source(session, workspace_id=workspace_id, source_id=source_id)
     return RssSourceOut.model_validate(source, from_attributes=True)
 
 
@@ -88,9 +86,7 @@ async def update_source(
 async def delete_source(
     workspace_id: UUID, source_id: UUID, session: WorkspaceDb, _perm: EventWrite
 ) -> Response:
-    await rss_service.delete_source(
-        session, workspace_id=workspace_id, source_id=source_id
-    )
+    await rss_service.delete_source(session, workspace_id=workspace_id, source_id=source_id)
     return Response(status_code=204)
 
 
@@ -145,9 +141,7 @@ async def list_items(
         limit=limit,
         offset=offset,
     )
-    return RssItemPage(
-        items=[RssItemOut(**row) for row in rows], total=total
-    )
+    return RssItemPage(items=[RssItemOut(**row) for row in rows], total=total)
 
 
 @router.post(
@@ -213,3 +207,36 @@ async def list_source_runs(
 @router.get("/stats", response_model=RssStatsOut, summary="新闻源监控摘要")
 async def stats(workspace_id: UUID, session: WorkspaceDb) -> RssStatsOut:
     return await rss_service.stats(session, workspace_id=workspace_id)
+
+
+@router.get(
+    "/hot-sources",
+    response_model=HotSourceHealthOut,
+    summary="知乎 / 微博热榜源健康检查",
+)
+async def hot_source_health(workspace_id: UUID) -> HotSourceHealthOut:
+    base = rss_service.rsshub_base()
+    presets = await rss_service.hot_source_health()
+    return HotSourceHealthOut(
+        configured=bool(base),
+        base=base,
+        presets=presets,
+    )
+
+
+@router.post(
+    "/hot-sources/provision",
+    response_model=HotSourceProvisionOut,
+    status_code=201,
+    summary="一键创建知乎 / 微博热榜源",
+)
+async def provision_hot_sources(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: EventWrite,
+) -> HotSourceProvisionOut:
+    result = await rss_service.provision_hot_sources(
+        session, workspace_id=workspace_id, user_id=user_id
+    )
+    return HotSourceProvisionOut(**result)

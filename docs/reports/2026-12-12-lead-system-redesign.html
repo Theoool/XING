@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>线索发现与匹配系统：诊断与重构方案</title>
+<style>
+  :root{
+    --bg:#fbfaf8; --panel:#ffffff; --ink:#1a1a1c; --ink-2:#4a4a52; --ink-3:#7a7a86;
+    --line:#e6e3dd; --line-2:#d5d1c8;
+    --accent:#b03a2e; --accent-soft:#f6e7e4;
+    --ok:#2f6b4f; --ok-soft:#e6f0ea;
+    --warn:#8a6a1f; --warn-soft:#f7efdc;
+    --bar:#c9603f; --bar-2:#8c8c96; --bar-3:#d9d5cc;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#141416; --panel:#1c1c1f; --ink:#eceae6; --ink-2:#b3b0a9; --ink-3:#85827c;
+      --line:#2c2c30; --line-2:#3a3a40;
+      --accent:#e0705f; --accent-soft:#33201d;
+      --ok:#6fb08c; --ok-soft:#1b2a22;
+      --warn:#d3b06a; --warn-soft:#2b2417;
+      --bar:#e0705f; --bar-2:#7a7a84; --bar-3:#33333a;
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:15px; line-height:1.75; letter-spacing:.01em;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:880px;margin:0 auto;padding:56px 28px 96px}
+  header.top{border-bottom:2px solid var(--ink);padding-bottom:22px;margin-bottom:44px}
+  .eyebrow{font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);font-weight:600;margin-bottom:14px}
+  h1{font-size:31px;line-height:1.32;margin:0 0 16px;font-weight:700;letter-spacing:-.01em}
+  .meta{font-size:12.5px;color:var(--ink-3);display:flex;flex-wrap:wrap;gap:6px 18px}
+  .meta b{color:var(--ink-2);font-weight:600}
+
+  h2{font-size:20px;margin:56px 0 18px;padding-top:22px;border-top:1px solid var(--line);font-weight:700;letter-spacing:-.005em}
+  h2 .num{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:10px;font-weight:600}
+  h3{font-size:15.5px;margin:32px 0 10px;font-weight:650;color:var(--ink)}
+  h4{font-size:13.5px;margin:20px 0 8px;font-weight:600;color:var(--ink-2);letter-spacing:.02em}
+  p{margin:0 0 14px;color:var(--ink-2)}
+  strong{color:var(--ink);font-weight:650}
+  em{font-style:normal;background:linear-gradient(transparent 62%,var(--accent-soft) 62%);color:var(--ink);font-weight:600;padding:0 1px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:var(--line);padding:1.5px 5px;border-radius:3px;color:var(--ink)}
+
+  .verdict{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);padding:22px 26px;margin:0 0 12px;border-radius:2px}
+  .verdict p{margin:0;font-size:16px;line-height:1.72;color:var(--ink)}
+  .verdict p+p{margin-top:12px;font-size:14px;color:var(--ink-2)}
+
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0 8px}
+  .card{background:var(--panel);border:1px solid var(--line);padding:16px 18px;border-radius:2px}
+  .card .k{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;font-weight:600}
+  .card .v{font-size:26px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .card .v small{font-size:13px;font-weight:500;color:var(--ink-3);margin-left:2px}
+  .card .n{font-size:12px;color:var(--ink-3);margin-top:7px;line-height:1.5}
+  .card.bad .v{color:var(--accent)}
+  .card.good .v{color:var(--ok)}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0 20px;font-size:13.5px}
+  th{text-align:left;font-weight:600;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);border-bottom:1.5px solid var(--line-2);padding:8px 10px 8px 0}
+  td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--ink-2)}
+  td:first-child{color:var(--ink)}
+  tr:last-child td{border-bottom:none}
+  .num-col{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td.num-col{color:var(--ink);font-weight:600}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:2px;font-weight:600;letter-spacing:.02em;white-space:nowrap}
+  .tag.gov{background:var(--accent-soft);color:var(--accent)}
+  .tag.ok{background:var(--ok-soft);color:var(--ok)}
+  .tag.mute{background:var(--line);color:var(--ink-3)}
+
+  .bars{margin:18px 0 6px}
+  .bar-row{display:grid;grid-template-columns:150px 1fr 62px;align-items:center;gap:12px;margin-bottom:9px;font-size:13px}
+  .bar-row .lab{color:var(--ink-2);text-align:right;line-height:1.4}
+  .bar-track{height:15px;background:var(--bar-3);border-radius:1px;overflow:hidden;position:relative}
+  .bar-fill{height:100%;background:var(--bar);border-radius:1px}
+  .bar-fill.dim{background:var(--bar-2)}
+  .bar-row .val{font-variant-numeric:tabular-nums;font-weight:600;font-size:12.5px;color:var(--ink)}
+
+  .weight{display:flex;gap:0;margin:20px 0 6px;height:34px;border-radius:2px;overflow:hidden;font-size:12px;font-weight:600;color:#fff}
+  .weight div{display:flex;align-items:center;justify-content:center;letter-spacing:.02em}
+  .w1{flex:70;background:#b03a2e}
+  .w2{flex:20;background:#c9603f}
+  .w3{flex:10;background:#a09585}
+  @media (prefers-color-scheme:dark){.w1{background:#e0705f;color:#141416}.w2{background:#a8503c;color:#f4f0ea}.w3{background:#5c5850;color:#f4f0ea}}
+
+  ul,ol{margin:0 0 16px;padding-left:22px;color:var(--ink-2)}
+  li{margin-bottom:8px}
+  li::marker{color:var(--ink-3)}
+  ol li::marker{color:var(--accent);font-weight:600}
+
+  .quote{border-left:2px solid var(--line-2);padding:2px 0 2px 18px;margin:18px 0;color:var(--ink-2);font-size:14px}
+  .callout{background:var(--warn-soft);border:1px solid var(--line);padding:16px 20px;border-radius:2px;margin:20px 0;font-size:14px}
+  .callout p{margin:0;color:var(--ink-2)}
+  .callout .h{font-weight:700;color:var(--warn);font-size:12px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+  .box{background:var(--panel);border:1px solid var(--line);padding:18px 20px;border-radius:2px}
+  .box h4{margin-top:0}
+  .box ul{margin-bottom:0}
+
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-3);line-height:1.8}
+
+  @media (max-width:640px){
+    .wrap{padding:36px 18px 64px}
+    h1{font-size:24px}
+    .cards,.grid2{grid-template-columns:1fr}
+    .bar-row{grid-template-columns:100px 1fr 46px;font-size:12px}
+    table{font-size:12.5px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">诊断报告 · 2026-12-12</div>
+  <h1>线索发现与匹配系统：为什么它给出的东西你一条都用不上</h1>
+  <div class="meta">
+    <span>数据来源：<b>生产库 xing-db</b>（真实工作区）</span>
+    <span>样本：<b>357 个源 / 17,420 条事件 / 29 篇资产</b></span>
+    <span>窗口：<b>近 7 天</b></span>
+  </div>
+</header>
+
+<div style="background:var(--warn-soft);border:1px solid var(--line);border-left:3px solid var(--warn);padding:18px 22px;border-radius:2px;margin:0 0 28px">
+  <div style="font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--warn);margin-bottom:8px">本文核心结论已作废</div>
+  <p style="margin:0;font-size:14px;color:var(--ink-2)">本报告把"源池不对"当成核心问题，并建议按时政／技术／生活给源打静态角色——这个前提错了。项目是通用的：同一个源在 A 工作区是核心素材、在 B 工作区是噪声，给源打静态角色等于把单个账号的偏好固化进产品。</p>
+  <p style="margin:10px 0 0;font-size:14px;color:var(--ink-2)">请以 <a href="2026-12-12-lead-algorithm-forensics.html" style="color:var(--accent);font-weight:600">《线索匹配算法：接入社媒前后的对比，与通用化改造》</a> 为准。本文中"通道体检"一节（anyfeeder 只收已收录号、公共 RSSHub 已限流、官方 RSS 覆盖面）仍然有效，保留参考。</p>
+</div>
+
+<div class="verdict">
+  <p>不是匹配算法不准。是<em>素材池里 98.9% 的内容，这个账号永远不会写</em>。</p>
+  <p>系统在用一份新闻编辑部的稿库，去喂一个写《地铁里的沉默》《减重的段位》《别变成老年人上网》的人。这两件事之间没有桥——靠调权重、加词表，都不会有桥。此前两轮修复（P0/P1）解决的是"算错了"，这一轮要解决的是"源就错了"。</p>
+</div>
+
+<h2><span class="num">一</span>两个现象，量化之后都不在算法层</h2>
+
+<h3>1.1 "热榜全是政治"——这是排序机制的必然结果</h3>
+
+<p>先看一个反直觉的数字：严格按政务通稿特征（要闻、社论、常委、审查调查、逝世讣告）去匹配，7 天 17,420 条里只有 <strong>833 条，占 4.8%</strong>。加上报纸版面标题（"03版要闻 - …"）540 条，也不过 8%。</p>
+
+<p>但热榜前 22 条是这样分布的：</p>
+
+<table>
+  <thead><tr><th>类型</th><th class="num-col">条数</th><th>典型标题</th></tr></thead>
+  <tbody>
+    <tr><td><span class="tag gov">政务 / 时政</span></td><td class="num-col">9</td><td>中国作协第十一次全国代表大会闭幕 / 卢小青接受审查调查 / 社论·不断续写"两大奇迹"新篇章 / 原沈阳军区空军政委马驰逝世</td></tr>
+    <tr><td>娱乐</td><td class="num-col">4</td><td>白玉兰视帝预测 / 霍启山娜然婚礼</td></tr>
+    <tr><td>应试</td><td class="num-col">4</td><td>2026 年 12 月英语六级考试 / 六级答案</td></tr>
+    <tr><td>财经</td><td class="num-col">2</td><td>金价 60 多年来罕见大跌</td></tr>
+    <tr><td>体育 / 汽车</td><td class="num-col">2</td><td>WTT 香港总决赛 孙颖莎晋级 / 尊界 V800 刹车踏板</td></tr>
+    <tr><td><span class="tag ok">生活（唯一对口）</span></td><td class="num-col">1</td><td>科学减重进入口服时代</td></tr>
+  </tbody>
+</table>
+
+<p>4.8% 的政务内容，占了热榜 41% 的位置。原因是热度公式：<code>hot = 覆盖度 + 社媒 + 扩散速度</code>。政务通稿同时进入新华社、人民日报、澎湃、经济日报、联合早报五个源，<strong>覆盖度直接顶格</strong>；而"科学减重进入口服时代"这种真正能写的，只有 1 个源。</p>
+
+<div class="callout">
+  <div class="h">结论</div>
+  <p>只要源池还是"新闻联播 + 财经科技"，排序越准，时政就越往顶部走。<em>这是数学必然，不是 bug。</em></p>
+</div>
+
+<h3>1.2 "匹配全是无干系的"——判据的语义单位错了</h3>
+
+<p>当前匹配页 18 条，其中 8 条被标为 <code>STRONG</code>。它们的命中词如下：</p>
+
+<table>
+  <thead><tr><th>线索</th><th>匹配到的资产</th><th>命中词</th></tr></thead>
+  <tbody>
+    <tr><td>具身最大自我欺骗：假装有商业模式</td><td>过度付出不是爱，而是低自尊的防御性控制</td><td><span class="tag mute">价值 · 自我</span></td></tr>
+    <tr><td>GLP-1 竞争存在一条"暗线"</td><td>其实所有人都在暗暗为你加油</td><td><span class="tag mute">其实 · 所有人</span></td></tr>
+    <tr><td>时间就是金钱，是现代人最深的认知陷阱</td><td>越热情越易分手？恋爱初期的反直觉陷阱</td><td><span class="tag mute">自我 · 陷阱</span></td></tr>
+    <tr><td>保险 AI 步入"产出期"，阳光保险长期布局价值兑现</td><td>讨好不是善良，而是自我吞噬的开始</td><td><span class="tag mute">价值 · 长期</span></td></tr>
+    <tr><td>AI 板块抛售潮让 Booking 出现买入机会</td><td>过度付出不是爱，而是低自尊的防御性控制</td><td><span class="tag mute">价值 · 成长</span></td></tr>
+    <tr><td>独立开发变现周刊：付费插队做到 3 万美元每月</td><td>讨好不是善良，而是自我吞噬的开始</td><td><span class="tag mute">价值 · 独立</span></td></tr>
+  </tbody>
+</table>
+
+<p>判据代码只有两行：</p>
+<pre style="background:var(--panel);border:1px solid var(--line);padding:14px 18px;border-radius:2px;overflow-x:auto;font-size:12.5px;line-height:1.7;color:var(--ink-2);margin:14px 0 18px"><code style="background:none;padding:0">score = (2 × 标题命中词数 + 摘要命中词数) / (2 × 标题总词数 + 摘要总词数)
+if matched_count &gt;= 2 and score &gt;= 0.05: return "STRONG"</code></pre>
+
+<p>一条 20 个词的标题，命中 2 个词，分数就是 0.05 —— <strong>刚好够 STRONG</strong>。而这两个词可以是"价值"和"自我"。</p>
+
+<p>更深的缺陷是<strong>没有 IDF 加权</strong>：<code>价值</code> 在 29 篇资产里出现于 6 篇，<code>讨好</code> 只出现于 1 篇，两者权重完全一样。于是一个词越常见、越没信息量，它带来的"匹配"反而越容易达成。</p>
+
+<div class="quote">这就是为什么 GLP-1 减肥药的行业竞争，会被判定为"和你的《其实所有人都在暗暗为你加油》有关"。它只看到了"其实"和"所有人"两个词。</div>
+
+<h2><span class="num">二</span>根因：三层，权重极不均匀</h2>
+
+<div class="weight">
+  <div class="w1">供给层 70%</div>
+  <div class="w2">判据层 20%</div>
+  <div class="w3">呈现层 10%</div>
+</div>
+
+<h3>2.1 供给层（决定性）：真正对口的源只占产出的 1.1%</h3>
+
+<p>357 个源里，与"吃 / 日常现场 / 读书观影 / 中年处境 / 网络与人 / 旧事"这六个支柱真正对得上的，只有 9 个：</p>
+
+<div class="bars">
+  <div class="bar-row"><div class="lab">新闻 / 时政 / 财经 / 科技</div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="val">17,228</div></div>
+  <div class="bar-row"><div class="lab">生活 / 书影音 / 故事</div><div class="bar-track"><div class="bar-fill dim" style="width:1.1%"></div></div><div class="val">192</div></div>
+</div>
+<p style="font-size:12.5px;color:var(--ink-3);margin-top:-4px">近 7 天事件数。对口源产出占比 <strong>1.1%</strong>。</p>
+
+<p>这 9 个源全部是 <code>ACTIVE</code> 状态，它们在正常工作，只是被 1.7 万条新闻彻底淹没：</p>
+
+<table>
+  <thead><tr><th>源</th><th class="num-col">7 天</th><th>对应支柱</th><th>状态</th></tr></thead>
+  <tbody>
+    <tr><td>三联生活周刊</td><td class="num-col">35</td><td>日常现场 / 中年处境</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>豆瓣最受欢迎的书评</td><td class="num-col">34</td><td>读书观影</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>十点读书</td><td class="num-col">33</td><td>读书观影 / 旧事</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>新京报书评周刊</td><td class="num-col">26</td><td>读书观影</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>理想生活实验室</td><td class="num-col">25</td><td>日常现场</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>知乎日报</td><td class="num-col">23</td><td>网络与人 / 日常</td><td><span class="tag ok">ACTIVE</span></td></tr>
+    <tr><td>张鑫旭 / 脑洞故事板 / 搬砖小组</td><td class="num-col">16</td><td>旧事 / 故事</td><td><span class="tag ok">ACTIVE</span></td></tr>
+  </tbody>
+</table>
+
+<p><strong>另有一批对口源已经死了，没人发现：</strong></p>
+
+<table>
+  <thead><tr><th>源</th><th>失败原因</th><th>状态</th></tr></thead>
+  <tbody>
+    <tr><td>真实故事计划</td><td>目标站点错误</td><td><span class="tag gov">PAUSED · 5 次失败</span></td></tr>
+    <tr><td>左岸读书</td><td>域名解析失败（zreading.cn 已停）</td><td><span class="tag gov">PAUSED · 5 次失败</span></td></tr>
+    <tr><td>知乎日报（3 个副本）</td><td>403 / 502 / feed 为空</td><td><span class="tag gov">PAUSED · 5 次失败</span></td></tr>
+    <tr><td>知乎每日精选</td><td>feed 内容为空</td><td><span class="tag gov">PAUSED · 5 次失败</span></td></tr>
+    <tr><td>知乎（主 feed）</td><td>目标站点 403</td><td><span class="tag gov">PAUSED · 5 次失败</span></td></tr>
+  </tbody>
+</table>
+
+<h3>2.2 判据层：用词袋去回答一个场景问题</h3>
+
+<p>选题需要的判断是——<strong>"这条素材能不能勾出我的一个具体经历"</strong>。现在的系统回答的是——<strong>"这条标题和我的 29 篇旧文共享几个词"</strong>。</p>
+
+<p>这是两个不同的问题。前者是场景，后者是词袋。词袋永远答不对场景题，无论词表多长、阈值多细。</p>
+
+<h3>2.3 呈现层：把一个失败直接摆在首页</h3>
+
+<p>热点页当前 100 条，<strong>全部是 NONE</strong>。页面其实在诚实地报告"这个池子里一条都不适合你"——但它被当成默认首页。用户看到的是"系统很差"，实际是"系统很准地告诉你：源错了"。</p>
+
+<h2><span class="num">三</span>方案：把选题来源从「新闻流」换成「素材流」</h2>
+
+<div class="verdict">
+  <p>核心思路：<em>不再试图让"热点"变得"相关"</em>。</p>
+  <p>把选题来源从新闻流换成生活素材流；新闻降级为「由头」（trigger），不再是「选题」。一个新闻事件能变成你的文章，靠的是"它勾出了我哪段经历"，这一步必须由人（或一个真正会判断的模型）完成一次转译，无法由词频计算替代。</p>
+</div>
+
+<h3>3.1 层一：重构供给</h3>
+
+<p>给每个源打一个 <code>role</code>，三种角色，职责互不重叠：</p>
+
+<div class="grid2">
+  <div class="box">
+    <h4>① 素材源 · 目标 ≥ 50% 产出</h4>
+    <ul>
+      <li>豆瓣小组（生活 / 职场 / 人际关系 / 中年人）</li>
+      <li>故事类：真实故事计划、每日人物、谷雨</li>
+      <li>三联生活周刊、人物、GQ 报道</li>
+      <li>即刻、小红书话题、知乎生活话题</li>
+    </ul>
+    <p style="font-size:12.5px;color:var(--ink-3);margin:10px 0 0">产出"具体的人 + 具体困境"，直接对应<strong>日常现场 / 中年处境 / 网络与人</strong>。</p>
+  </div>
+  <div class="box">
+    <h4>② 书影音源 · 目标 25%</h4>
+    <ul>
+      <li>豆瓣书评 / 影评、新京报书评</li>
+      <li>播客单集（TED Radio Hour、硅谷101、晚点聊，现有 940 条/周，但从没被当成「读书观影」用）</li>
+      <li>出版社 / 书店新书</li>
+    </ul>
+    <p style="font-size:12.5px;color:var(--ink-3);margin:10px 0 0">产出"由头"，对应<strong>读书观影</strong>。</p>
+  </div>
+  <div class="box">
+    <h4>③ 由头源 · 限 25%，严格筛选</h4>
+    <ul>
+      <li><strong>只留</strong>软性社会新闻：人物、城市、教育个案、医疗个案、消费、代际</li>
+      <li><strong>明确排除</strong>：要闻版、社论、常委/书记/部长任免、代表大会、逝世讣告、审查调查、军事外交</li>
+    </ul>
+    <p style="font-size:12.5px;color:var(--ink-3);margin:10px 0 0">这类已经是"新闻"，只需要它提供<strong>一个可侧写的现场</strong>。</p>
+  </div>
+  <div class="box">
+    <h4>④ 噪声源 · 直接 PAUSED</h4>
+    <ul>
+      <li>纯时政通稿类（新华社要闻、人民日报版面、省委市委发布）</li>
+      <li>纯财经数据类（股价、财报快讯）</li>
+      <li>与六支柱零交集的科技资讯</li>
+    </ul>
+    <p style="font-size:12.5px;color:var(--ink-3);margin:10px 0 0">估计可停用 <strong>30–40%</strong> 的现有源，采集成本同步下降。</p>
+  </div>
+</div>
+
+<h4>具体动作</h4>
+<ol>
+  <li><strong>修活 5 个死源</strong>：真实故事计划、左岸读书、知乎日报 ×3、知乎每日精选。这些是最对口的，却全停了。</li>
+  <li><strong>扩容的前提是先修通道</strong>：公共 RSSHub 已经限流（豆瓣小组 503），anyfeeder 只支持已收录的号。所以"加源"不能先加，详见<a href="#rss" style="color:var(--accent)">第五节 RSS 源专项</a>——先建通道，再谈名单。</li>
+  <li><strong>357 个源做一次全量审计</strong>，逐条打 <code>role</code>，<code>noise</code> 直接停。这一步不用写算法，是一次人工判断 + 一张表。</li>
+  <li><strong>按 role 分流</strong>：素材源进「可写线索」，由头源进「今日由头」，噪声源不进任何默认视图。</li>
+</ol>
+
+<h3>3.2 层二：换判据</h3>
+
+<p>三个改动，必须按顺序做，前两个是过滤器，第三个是判断器。</p>
+
+<h4>改法 1 · IDF 加权 + 提高门槛</h4>
+<p>词权重 = <code>log(资产总数 / 含该词的资产数)</code>。实际效果：</p>
+<table>
+  <thead><tr><th>词</th><th class="num-col">出现在几篇资产</th><th class="num-col">IDF 权重</th><th>性质</th></tr></thead>
+  <tbody>
+    <tr><td>价值</td><td class="num-col">6 / 29</td><td class="num-col">1.58</td><td><span class="tag mute">泛词</span></td></tr>
+    <tr><td>自我</td><td class="num-col">5 / 29</td><td class="num-col">1.76</td><td><span class="tag mute">泛词</span></td></tr>
+    <tr><td>边界</td><td class="num-col">2 / 29</td><td class="num-col">2.67</td><td><span class="tag ok">中信号</span></td></tr>
+    <tr><td>讨好</td><td class="num-col">1 / 29</td><td class="num-col">3.37</td><td><span class="tag ok">强信号</span></td></tr>
+  </tbody>
+</table>
+<p><code>STRONG</code> 的新条件：命中 ≥2 词 <strong>且</strong> 加权分 ≥0.35 <strong>且</strong> 至少有 1 个词 IDF &gt; 2.5。按现有数据，8 条 STRONG 会降到 0–1 条。<em>宁可空，不要假。</em></p>
+
+<h4>改法 2 · 支柱场景白名单（强信号通道）</h4>
+<p>每个支柱给 10–15 个"具体到能拍照"的场景词。命中一个，就是明确的"可写"信号，与词重叠是两条独立通道：</p>
+<table>
+  <thead><tr><th>支柱</th><th>场景词</th></tr></thead>
+  <tbody>
+    <tr><td>日常现场</td><td>地铁 · 理发 · 楼下小店 · 体检报告 · 快递站 · 物业 · 电梯 · 菜市场</td></tr>
+    <tr><td>中年处境</td><td>父母 · 体检 · 同学会 · 裁员 · 房贷 · 孩子 · 旧友 · 单位</td></tr>
+    <tr><td>读书观影</td><td>这本书 · 那部电影 · 重看 · 读到 · 片尾 · 台词</td></tr>
+    <tr><td>网络与人</td><td>评论区 · 私信 · 拉黑 · 互关 · 算法推荐 · 群聊</td></tr>
+    <tr><td>吃</td><td>菜市场 · 母亲做的 · 外卖 · 剩菜 · 做法 · 一个人吃</td></tr>
+    <tr><td>旧事</td><td>云南 · 少年 · 老房子 · 毕业 · 离开 · 那时候</td></tr>
+  </tbody>
+</table>
+
+<h4>改法 3 · 可写性判定（唯一能真正解决"毫无干系"的）</h4>
+<p>对通过前两关的候选（预计 50–150 条/天）批量跑一次判定，产出结构化结果：</p>
+<pre style="background:var(--panel);border:1px solid var(--line);padding:14px 18px;border-radius:2px;overflow-x:auto;font-size:12.5px;line-height:1.7;color:var(--ink-2);margin:14px 0 18px"><code style="background:none;padding:0">{
+  "writable": true,
+  "pillar": "日常现场",
+  "angle": "从体检报告上一个异常指标，写到中年人对身体的陌生感",
+  "evidence": "第 3 段提到 40 岁第一次体检",
+  "confidence": 0.72
+}</code></pre>
+<p>它判断的是<strong>"能不能勾出经历"</strong>，不是词像不像。按 100 条/天、可缓存估算，成本约 1–2 元/天。这是整个方案里唯一真正对得上问题的一步。</p>
+
+<h3>3.3 层三：换呈现</h3>
+
+<h4>首页从「热点」改为「今日可写」</h4>
+<p>每条线索给三样东西，缺一不可：</p>
+<ul>
+  <li><strong>一句事实</strong>——20 字以内，不加评论</li>
+  <li><strong>一个可写角度</strong>——"从 X 写到 Y"</li>
+  <li><strong>一句关联</strong>——"接近你的《地铁里的沉默》"，并说清是哪个场景像</li>
+</ul>
+
+<h4>热点降为第二 tab，政务折叠</h4>
+<p>默认只显示 <code>role = trigger</code> 的软新闻；政务类折叠进"政务参考"（几乎没人点，但保留可追溯）。</p>
+
+<h4>新增「素材箱」</h4>
+<p>这是个人随笔作者真正的工作台：随手记一句话、一张照片、一条读者评论、地铁上看到的一幕。热点线索可以"存进素材箱"，而不是直接变成选题。<strong>这是从"热点驱动"转向"素材驱动"的产品落点</strong>——没有它，这套系统永远只是个新闻阅读器。</p>
+
+<h2><span class="num">四</span>路线与验收</h2>
+
+<table>
+  <thead><tr><th>阶段</th><th>动作</th><th class="num-col">耗时</th><th>验收指标</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>P0</strong><br><span style="font-size:12px;color:var(--ink-3)">立刻可见</span></td>
+      <td>修活 5 个死源；340 源按四档打 <code>role</code>；STRONG 加 IDF 门槛；匹配页改为 fit 优先排序</td>
+      <td class="num-col">1 天</td>
+      <td>热榜政务占比 &lt;15%；STRONG 从 8 条降到 ≤2 条，且每条理由都能说清</td>
+    </tr>
+    <tr>
+      <td><strong>P1</strong><br><span style="font-size:12px;color:var(--ink-3)">解决数量</span></td>
+      <td>建公众号自建通道（或先上素材箱半自动）；支柱场景白名单；首页改「今日可写」</td>
+      <td class="num-col">2–3 天</td>
+      <td>可写线索 ≥15 条/天；素材源产出占比 ≥40%</td>
+    </tr>
+    <tr>
+      <td><strong>P2</strong><br><span style="font-size:12px;color:var(--ink-3)">解决质量</span></td>
+      <td>可写性判定接入；素材箱</td>
+      <td class="num-col">1 周</td>
+      <td>人工抽检 20 条，可写率 ≥70%</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="rss"><span class="num">五</span>RSS 源专项：账本、通道、处置</h2>
+
+<p>前面说的"供给层占 70%"，落到具体就是这 340 个源。这一节是逐条盘过的结果。</p>
+
+<h3>5.1 现状账本</h3>
+
+<table>
+  <thead><tr><th>分类</th><th class="num-col">源数</th><th class="num-col">ACTIVE</th><th class="num-col">7 天事件</th><th class="num-col">产出占比</th></tr></thead>
+  <tbody>
+    <tr><td>时政新闻</td><td class="num-col">58</td><td class="num-col">44</td><td class="num-col">5,100</td><td class="num-col">29.2%</td></tr>
+    <tr><td><strong>技术 / 个人博客</strong></td><td class="num-col">120</td><td class="num-col">56</td><td class="num-col">4,611</td><td class="num-col">26.4%</td></tr>
+    <tr><td>科技商业媒体</td><td class="num-col">81</td><td class="num-col">48</td><td class="num-col">4,292</td><td class="num-col">24.6%</td></tr>
+    <tr><td>播客</td><td class="num-col">17</td><td class="num-col">5</td><td class="num-col">1,875</td><td class="num-col">10.7%</td></tr>
+    <tr><td><span class="tag ok">生活 / 书影音 / 故事</span></td><td class="num-col">60</td><td class="num-col">46</td><td class="num-col">1,393</td><td class="num-col">8.0%</td></tr>
+    <tr><td>热榜</td><td class="num-col">4</td><td class="num-col">2</td><td class="num-col">187</td><td class="num-col">1.1%</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <div class="h">最大的单一异常</div>
+  <p>不是时政，是<strong>技术个人博客：120 个源、4,611 条、26.4%</strong>。Xuanwo 的博客 614 条、二丫讲梵 475 条、轶哥 195 条、胡涂说 145 条……这是一份程序员的阅读列表。<br><br>
+  你写的是《地铁里的沉默》，不是 React 19 的新特性。<em>如果把"读什么"直接当成"写什么"，源池就必然与定位无关。</em>这不是配置错了，这是两个不同的问题被合并成了一个。</p>
+</div>
+
+<p>生活组 1,393 条里还有水分：抽屉新热榜（249，社会新闻聚合）、简书（147，UGC）、机核（123，游戏亚文化）偏"由头"而非"随笔"。真正调性对得上的（三联、豆瓣书评、十点、青年文摘、新京报书评、单读、人物、看理想、张佳玮、槽边往事）合计约 300 条，<strong>日均 40 余条</strong>——这已经是一个个人随笔作者够用的量级，只是被 1.7 万条噪声淹没了。</p>
+
+<h3>5.2 通道体检：真正卡住扩容的不是"选哪些源"</h3>
+
+<p>实测了三条通道，结论是<strong>没有一条能支撑规模化接入生活类内容</strong>：</p>
+
+<table>
+  <thead><tr><th>通道</th><th>实测结果</th><th>判断</th></tr></thead>
+  <tbody>
+    <tr><td>公众号（anyfeeder）<br><span style="font-size:12px;color:var(--ink-3)">104 个源全走这一个服务</span></td><td>人物 <span class="tag ok">200</span> · 单读 <span class="tag ok">200</span> · 三联 <span class="tag ok">200</span> · 新京报书评 <span class="tag ok">200</span><br>真实故事计划 <span class="tag gov">404</span> · 谷雨 <span class="tag gov">404</span> · 读库 <span class="tag gov">404</span> · 正午 <span class="tag gov">404</span> · 每日人物 <span class="tag gov">404</span></td><td>只支持<strong>已收录</strong>的号，不能按需新增。且是<strong>单点依赖</strong>——这个服务停掉，104 个源同时归零（微博/知乎路由此前已经下线）</td></tr>
+    <tr><td>公共 RSSHub 镜像</td><td>豆瓣小组 <span class="tag gov">503</span> · 即刻 <span class="tag gov">000</span> · 知乎 <span class="tag gov">429</span> · 微博 <span class="tag gov">429</span></td><td>已限流，不可作为扩容通道。豆瓣小组这条最关键的源，恰好是 503</td></tr>
+    <tr><td>官方 RSS</td><td>豆瓣书评 <span class="tag ok">200</span> · 机核 <span class="tag ok">200/20 条</span> · 理想生活实验室 <span class="tag ok">200/20 条</span> · 少数派 <span class="tag ok">200</span><br>触乐 <span class="tag gov">502</span> · 单读 <span class="tag gov">404</span> · 三联 <span class="tag gov">404</span> · 虎嗅 <span class="tag gov">000</span></td><td>稳定但覆盖面小。<strong>有价值的中文生活类媒体，大多没有官方 RSS</strong></td></tr>
+  </tbody>
+</table>
+
+<p>所以"再加 60 个素材源"这句话在现有通道上是不成立的。要扩容，必须先解决通道。</p>
+
+<h3>5.3 处置：四档，按角色而不是按主题</h3>
+
+<p>不要按"时政/科技/生活"删，那会误杀。按<strong>这个源对写作的作用</strong>分四档，写进 <code>rss_sources.role</code>：</p>
+
+<table>
+  <thead><tr><th style="width:15%">role</th><th class="num-col" style="width:10%">源数</th><th>判定规则与典型名单</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>reading</strong><br><span style="font-size:12px;color:var(--ink-3)">只读，不进选题</span></td>
+      <td class="num-col">≈178</td>
+      <td><strong>120 个技术博客</strong>（Xuanwo / 二丫讲梵 / 轶哥 / 胡涂说 / GeekPlux / Anthony Fu / Dan Abramov / 云风 / 酷壳 / 阮一峰 / 掘金…）＋<strong>约 30 个时政通稿</strong>（新华社 / 人民日报 / 人民网 / 央视 / 参考消息 / 环球时报 / 求是 / 解放军报 / 半月谈 / 长安街知事 / 侠客岛 / 法广 / 端传媒…）＋ <strong>约 28 个纯财经快讯</strong>（雪球 / 叶檀 / 美股研究社 / 喷嚏财经…）<br>
+      <span style="color:var(--ink-3);font-size:12.5px">不删、不停采，只是不进"可写线索"。技术上给一个独立视图「今天我读了什么」，保住信息摄入，不污染素材池。</span></td>
+    </tr>
+    <tr>
+      <td><strong>trigger</strong><br><span style="font-size:12px;color:var(--ink-3)">只做由头</span></td>
+      <td class="num-col">≈45</td>
+      <td>能做"侧写"的社会与人物报道：南方周末 / 南都周刊 / Vista 看天下 / 抽屉新热榜 / 人物 / 新世相 / 喷嚏网 / 界面（部分）<br>有"人和公司故事"的科技商业：虎嗅 / 36氪 / 晚点 / 极客公园 / 爱范儿 / 钛媒体<br>
+      <span style="color:var(--ink-3);font-size:12.5px">这类源要过一道"软性筛选"：排除任免、讣告、通稿、财报快讯，只留具体场景和具体人。</span></td>
+    </tr>
+    <tr>
+      <td><strong>material</strong><br><span style="font-size:12px;color:var(--ink-3)">直接产线索</span></td>
+      <td class="num-col">≈35</td>
+      <td>三联生活周刊 / 豆瓣书评 / 十点读书 / 青年文摘 / 新京报书评 / 理想生活实验室 / 知乎日报 / Knowyourself / 看理想 / 单读 / 读库 / 张佳玮 / 槽边往事 / 书单来了 / 利维坦 / 虹膜 / 国家人文历史 / 地球知识局 / 丁香医生 / 果壳 / 连岳 / 有书 / 洞见 / 机核 / 触乐 / 简书 / 中国国家地理 / 物种日历<br>
+      <span style="color:var(--ink-3);font-size:12.5px">这才是"今日可写"的数据源。日均约 40–60 条，正好是日更需要的量。</span></td>
+    </tr>
+    <tr>
+      <td><strong>repair</strong><br><span style="font-size:12px;color:var(--ink-3)">先修活</span></td>
+      <td class="num-col">13</td>
+      <td>真实故事计划（站点错误）· 左岸读书（域名已停）· 知乎日报 ×3（403/502/空 feed）· 知乎每日精选（空 feed）· 知乎（403）· 煎蛋 · 每日一文 · 「ONE · 一个」· 糗事百科 · 湾区日报<br>
+      <span style="color:var(--ink-3);font-size:12.5px">全部 PAUSED，5 次失败后自动停的。其中真实故事计划、左岸读书是最对口的两个。</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>处置完的效果：采集量从 17,458 条/周降到约 <strong>6,000 条</strong>，其中 material + trigger 约 2,000 条，剩下一半是可以只看不写的。解析和存储成本同步下降 60%。</p>
+
+<h3>5.4 扩容：唯一可行的三条路</h3>
+
+<p><strong>首选 · 自建 wechat2rss</strong>（一个 docker 容器，按公众号 biz 参数抓）。这是中文生活类内容唯一的规模化入口——真实故事计划、人物、谷雨、GQ 报道、正午、人间、每日人物 全在公众号上，且大多没有官网 RSS。</p>
+
+<p><strong>次选 · 补官方 RSS</strong>。实测可用的只有 4 个：豆瓣书评（已有）、机核（已有）、理想生活实验室（已有）、少数派。新增收益有限，但零维护成本。</p>
+
+<p><strong>放弃 · 公共 RSSHub</strong>。豆瓣小组 503、知乎/微博 429，已经不能作为依赖。若确实需要豆瓣小组（它对"日常现场"是最直接的素材），唯一办法是自己跑一个 RSSHub 实例并配 cookie，等于又多一个需要维护的风控面。</p>
+
+<div class="callout">
+  <div class="h">一个需要你定的取舍</div>
+  <p>自建 wechat2rss 需要一台常驻机器 + 定期处理登录态，成本不高但需要维护。如果你不想背这个运维，替代方案是<strong>半自动</strong>：不做自动采集，改成"看到好文章一键存入素材箱"（浏览器插件 / 分享链接）。
+  <br><br>对日更作者来说，半自动往往比全自动更准——因为选题的第一步本来就是"我今天被什么击中了"，这一步很难由抓取代替。</p>
+</div>
+
+<h3>5.5 代码改动</h3>
+
+<ol>
+  <li><code>rss_sources</code> 加 <code>role text not null default 'material'</code>，取值 <code>material | trigger | reading | noise</code>。</li>
+  <li>写一个一次性迁移，按源名清单批量打标（这份清单就是上面四档，可以直接写成 SQL 的 <code>name in (...)</code>）。</li>
+  <li>采集侧：<code>role = 'noise'</code> 直接停采（保留历史数据）。这是省成本的主项。</li>
+  <li>读取侧：<code>lead_cluster_service</code> 只对 <code>material</code> 和 <code>trigger</code> 的成员事件建簇/打分；<code>reading</code> 的事件不进入线索池，走独立视图。</li>
+  <li>前端：发现页拆成三个 tab ——「今日可写」（material）／「今日由头」（trigger）／「我读过的」（reading）。</li>
+</ol>
+
+<h2><span class="num">六</span>明确不做什么</h2>
+
+<ul>
+  <li><strong>不再扩 <code>_MATCH_STOP</code> 这类黑名单。</strong>手工词表追不上噪声，这是 P0 之前的思路，已经到极限——补一个词，噪声就换一个词。</li>
+  <li><strong>不再调热点页的相关性权重。</strong>源不对，权重怎么调都只是在垃圾里排序。</li>
+  <li><strong>不做"热点 → 成稿"的全自动直通。</strong>个人随笔的选题必须经过人的一次转译。强行自动化，产出的一定是"AI 味"——这正是这个账号最不能有的东西。</li>
+</ul>
+
+<div class="callout" style="margin-top:32px">
+  <div class="h">一句话复述</div>
+  <p>前面两轮修的是<strong>算术</strong>（打分算错、状态机断链），这一轮要修的是<strong>供给</strong>。算术改了，页面从"错"变成"准确地错"；供给改了，页面才会从"准确地错"变成"真的有用"。</p>
+</div>
+
+<footer>
+  数据取自生产库 xing-db，工作区 <code>01a244d8</code>，时间窗口 2026-12-05 至 2026-12-12。<br>
+  事件口径：<code>external_events</code> 中 <code>source_type='RSS'</code> 且 7 天内入库；对口源按源名称与六支柱的语义对应人工判定。<br>
+  本报告只做诊断与方案，未修改任何代码或数据。
+</footer>
+
+</div>
+</body>
+</html>

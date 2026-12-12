@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>线索匹配算法：git 考证与通用化改造</title>
+<style>
+  :root{
+    --bg:#fbfaf8; --panel:#ffffff; --ink:#1a1a1c; --ink-2:#4a4a52; --ink-3:#7a7a86;
+    --line:#e6e3dd; --line-2:#d5d1c8;
+    --accent:#b03a2e; --accent-soft:#f6e7e4;
+    --ok:#2f6b4f; --ok-soft:#e6f0ea;
+    --warn:#8a6a1f; --warn-soft:#f7efdc;
+    --blue:#2c5c8f; --blue-soft:#e6edf6;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#141416; --panel:#1c1c1f; --ink:#eceae6; --ink-2:#b3b0a9; --ink-3:#85827c;
+      --line:#2c2c30; --line-2:#3a3a40;
+      --accent:#e0705f; --accent-soft:#33201d;
+      --ok:#6fb08c; --ok-soft:#1b2a22;
+      --warn:#d3b06a; --warn-soft:#2b2417;
+      --blue:#7aa7d6; --blue-soft:#1a2430;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:15px; line-height:1.75; letter-spacing:.01em;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:900px;margin:0 auto;padding:56px 28px 96px}
+  header.top{border-bottom:2px solid var(--ink);padding-bottom:22px;margin-bottom:40px}
+  .eyebrow{font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);font-weight:600;margin-bottom:14px}
+  h1{font-size:30px;line-height:1.32;margin:0 0 16px;font-weight:700;letter-spacing:-.01em}
+  .meta{font-size:12.5px;color:var(--ink-3);display:flex;flex-wrap:wrap;gap:6px 18px}
+  .meta b{color:var(--ink-2);font-weight:600}
+
+  h2{font-size:20px;margin:54px 0 18px;padding-top:22px;border-top:1px solid var(--line);font-weight:700}
+  h2 .num{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:10px;font-weight:600}
+  h3{font-size:15.5px;margin:30px 0 10px;font-weight:650}
+  h4{font-size:13.5px;margin:20px 0 8px;font-weight:600;color:var(--ink-2);letter-spacing:.02em}
+  p{margin:0 0 14px;color:var(--ink-2)}
+  strong{color:var(--ink);font-weight:650}
+  em{font-style:normal;background:linear-gradient(transparent 62%,var(--accent-soft) 62%);color:var(--ink);font-weight:600;padding:0 1px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:var(--line);padding:1.5px 5px;border-radius:3px;color:var(--ink)}
+
+  .retract{background:var(--warn-soft);border:1px solid var(--line);border-left:3px solid var(--warn);padding:18px 22px;border-radius:2px;margin:0 0 28px}
+  .retract .h{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--warn);margin-bottom:8px}
+  .retract p{margin:0;font-size:14px}
+  .retract p+p{margin-top:10px}
+
+  .verdict{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);padding:22px 26px;margin:0 0 12px;border-radius:2px}
+  .verdict p{margin:0;font-size:16px;line-height:1.72;color:var(--ink)}
+  .verdict p+p{margin-top:12px;font-size:14px;color:var(--ink-2)}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0 20px;font-size:13.5px}
+  th{text-align:left;font-weight:600;font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);border-bottom:1.5px solid var(--line-2);padding:8px 10px 8px 0}
+  td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--ink-2)}
+  td:first-child{color:var(--ink)}
+  tr:last-child td{border-bottom:none}
+  .num-col{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td.num-col{color:var(--ink);font-weight:600}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:2px;font-weight:600;white-space:nowrap}
+  .tag.bad{background:var(--accent-soft);color:var(--accent)}
+  .tag.ok{background:var(--ok-soft);color:var(--ok)}
+  .tag.mute{background:var(--line);color:var(--ink-3)}
+  .tag.blue{background:var(--blue-soft);color:var(--blue)}
+
+  pre{background:var(--panel);border:1px solid var(--line);padding:15px 18px;border-radius:2px;overflow-x:auto;font-size:12.5px;line-height:1.75;color:var(--ink-2);margin:14px 0 18px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  pre code{background:none;padding:0;font-size:inherit}
+  del{color:var(--accent);text-decoration:line-through;opacity:.85}
+  ins{color:var(--ok);text-decoration:none;font-weight:600}
+
+  ul,ol{margin:0 0 16px;padding-left:22px;color:var(--ink-2)}
+  li{margin-bottom:8px}
+  li::marker{color:var(--ink-3)}
+  ol li::marker{color:var(--accent);font-weight:600}
+
+  .callout{background:var(--panel);border:1px solid var(--line);padding:16px 20px;border-radius:2px;margin:20px 0;font-size:14px}
+  .callout .h{font-weight:700;color:var(--accent);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px}
+  .callout p{margin:0}
+  .callout p+p{margin-top:10px}
+
+  .chain{display:grid;gap:10px;margin:20px 0}
+  .step{display:grid;grid-template-columns:130px 1fr;gap:16px;align-items:start;background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:14px 18px}
+  .step .when{font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums;line-height:1.6}
+  .step .when b{display:block;color:var(--ink);font-size:13px;margin-bottom:2px}
+  .step .what{font-size:13.5px;color:var(--ink-2);line-height:1.65}
+  .step .what .t{display:block;color:var(--ink);font-weight:650;margin-bottom:4px;font-size:14px}
+
+  .flow{background:var(--panel);border:1px solid var(--line);padding:20px 22px;border-radius:2px;margin:18px 0;font-size:13px;line-height:2;color:var(--ink-2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .flow .hl{color:var(--accent);font-weight:600}
+  .flow .dim{color:var(--ink-3)}
+
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-3);line-height:1.8}
+
+  @media (max-width:640px){
+    .wrap{padding:36px 18px 64px}
+    h1{font-size:23px}
+    .step{grid-template-columns:1fr;gap:6px}
+    table{font-size:12.5px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">算法考证 · 2026-12-12</div>
+  <h1>线索匹配算法：接入社媒前后的对比，与通用化改造</h1>
+  <div class="meta">
+    <span>依据：<b>git 历史 + 设计文档 + 生产代码</b></span>
+    <span>对比点：<b>93758f6（社媒前）→ 当前工作区</b></span>
+  </div>
+</header>
+
+<div class="retract">
+  <div class="h">对上一份报告的更正</div>
+  <p>上一份报告把"源池不对"当成核心问题，建议按时政／技术／生活给源打静态角色、停掉一大半。这个方向错了，因为它默认了这个系统只服务一种账号。</p>
+  <p><strong>项目是通用的</strong>：每个工作区有自己的战略、IP 形象和资产，同一个源在 A 工作区是核心素材、在 B 工作区可能就是噪声。给源打静态 <code>role</code> 等于把某一个账号的偏好固化进产品。那份报告的核心结论作废，其中"通道体检"部分（anyfeeder 只收已收录号、公共 RSSHub 已限流）仍然有效，保留。</p>
+</div>
+
+<div class="verdict">
+  <p>真正的问题不在源，也不在权重，而在<em>判据的形态</em>：战略和 IP 画像被拆成了十几个词，<code>pillars.rule</code> 这种最有判断力的文本被整段丢弃。于是算法对"这个工作区认为什么值得写"几乎一无所知，只能靠词重叠猜。</p>
+  <p>接入社媒之前的那版算法反而更诚实：它只依赖工作区自己的资产（含人工标签），不做它做不到的判断。</p>
+</div>
+
+<h2><span class="num">一</span>git 考证：三个阶段</h2>
+
+<div class="chain">
+  <div class="step">
+    <div class="when"><b>2026-12-05</b>93758f6<br><span class="tag ok">已提交</span></div>
+    <div class="what">
+      <span class="t">feat(insights): add hot topics, reindex and IP insights</span>
+      引入 <code>hot_topic_service.py</code>（135 行）与 <code>tests/test_hot_topics.py</code>（138 行）。<strong>纯 RSS，无社媒，无聚类。</strong>
+    </div>
+  </div>
+  <div class="step">
+    <div class="when"><b>2026-12-11</b>54f4d8d<br><span class="tag mute">部分提交</span></div>
+    <div class="what">
+      <span class="t">feat: add lead cluster service for event clustering and asset matching</span>
+      提交说明声称加入了 <code>lead_cluster_service.py</code> 和 <code>test_lead_clustering.py</code>，但 <strong>实际只提交了 <code>models/event.py</code> 的 +35 行</strong>。聚类服务、4 个迁移、API、测试全部没有入库。<br>
+      同期写了设计文档 <code>docs/architecture/lead-clustering.md</code>，规定了完整公式。
+    </div>
+  </div>
+  <div class="step">
+    <div class="when"><b>当前</b>未提交<br><span class="tag bad">未跟踪</span></div>
+    <div class="what">
+      <span class="t">cluster_service.py + lead_cluster_service.py + lead_clusters.py + 迁移 0068–0071</span>
+      前端 <code>DiscoverView.vue</code> 已切到 <code>/lead-clusters</code>。这套代码<strong>跑在生产容器里，但不在 git 里</strong>——没有 review、无法 diff、无法回滚。旧算法 <code>hot_topic_service</code> 仍在被 <code>/hot-topics</code> 接口引用，但页面已经不用它了。
+    </div>
+  </div>
+</div>
+
+<div class="callout">
+  <div class="h">这解释了"为什么不如改版前"</div>
+  <p>改版前的那版有完整测试、有设计文档、进过代码审查。改版后的这版从未入库，等于一次没有对照组的重写。所以它不是"退步"，是<strong>没有基线的一次替换</strong>——两版之间从来没有被放在一起比过。</p>
+</div>
+
+<h2><span class="num">二</span>两版算法实际在算什么</h2>
+
+<h3>2.1 接入社媒前（93758f6，已提交）</h3>
+
+<pre><code>数据：external_events 单条事件，按 discovered_at 取最近 limit×3 条
+资产词：content.title + content.summary + <strong>ContentTag.name</strong>（人工标签）
+
+fit = |event_tokens ∩ asset_tokens| / |event_tokens|      # 覆盖率
+final = 0.6 × fit + 0.25 × freshness
+suitable = fit &gt; 0
+排序：sort(key = (suitable, final_score), reverse=True)</code></pre>
+
+<p>它的三个特征值得注意：</p>
+<ul>
+  <li><strong>用了人工标签。</strong>资产词不只有标题摘要，还有创作者自己打的 <code>ContentTag</code>。标签是人给的判断，信号强度远高于分词。</li>
+  <li><strong>只有一个判据：资产。</strong>不猜行业、不猜战略，只说"你写过类似的"。</li>
+  <li><strong>分母是事件自己的词数</strong>，所以分数含义是"这条线索有多少比例落在你写过的范围内"，可解释。</li>
+</ul>
+
+<h3>2.2 设计文档规定的（lead-clustering.md §6）</h3>
+
+<pre><code>coverage = min(1, Σ source_weight / 5)
+           权威媒体 1.0 / 行业媒体 0.9 / 社区论坛 0.75 / 个人博客 0.5 / 未知 0.4
+           同一来源多篇只算一次
+
+hot    = 0.30×coverage + 0.25×social + 0.20×velocity + 0.15×freshness + <strong>0.10×asset_match</strong>
+match  = 0.45×hot + 0.30×strategy_match + 0.25×asset_match
+
+<strong>没有 tier 三档</strong>。热点线用 sort=hot，匹配线用 sort=match，两条线互不压制。
+文档原文：「不追求全网热搜，只做与你相关、可写、可追溯的热点。」</code></pre>
+
+<h3>2.3 现在实际跑的（未提交）</h3>
+
+<pre><code>coverage = min(1, <del>Σ source_weight</del> <ins>source_count</ins> / 5)          # 来源权重整条丢失
+social   = max(1 - (rank-1)/50)
+velocity = 0.6×min(1, 近6h独立来源/3) + 0.4×min(1, 总来源/5)
+freshness= exp(-age_hours / 48)                                    # 文档是 /24
+
+hot  = 0.30×coverage + 0.25×social + 0.20×velocity + 0.15×freshness   # 少了 0.10×asset
+asset_match_score = Decimal("0")                                   # 建簇时直接写 0
+rank = 0.40×hot + 0.60×(0.3×strategy + 0.2×profile)                 # 写入用这套
+
+读取时另一套：relevance = 0.5×fit + 0.3×strategy + 0.2×profile        # 页面用这套</code></pre>
+
+<h3>2.4 六处偏离，逐条对照</h3>
+
+<table>
+  <thead><tr><th style="width:26%">设计／旧版</th><th style="width:34%">现状</th><th>后果</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>coverage = Σ source_weight / 5</code><br><span style="font-size:12px;color:var(--ink-3)">权威 1.0，个人博客 0.5</span></td>
+      <td><code>coverage = source_count / 5</code></td>
+      <td>个人博客转发与权威媒体同等计分。一篇通稿被 N 家转载，和不相关的 N 篇独立报道，得到同一个覆盖度</td>
+    </tr>
+    <tr>
+      <td>hot 含 <code>0.10 × asset_match</code></td>
+      <td>hot 只有 4 项，权重和 0.90</td>
+      <td>热度维度里没有"你能写"这一项。热度就是纯传播量</td>
+    </tr>
+    <tr>
+      <td>asset_match 建簇时计算</td>
+      <td><code>asset_match_score = Decimal("0")</code> 写死</td>
+      <td>资产匹配在建簇阶段完全没算，只在读取时补算一遍</td>
+    </tr>
+    <tr>
+      <td>旧版 <code>suitable = fit &gt; 0</code>，单一布尔</td>
+      <td>新增 STRONG / EXPLORE / NONE 三档，阈值"命中 ≥2 词且 score ≥0.05"</td>
+      <td>文档里没有这套分档。它隐含假设"资产与线索共享词汇"，对同题重写有效，对跨题材失效</td>
+    </tr>
+    <tr>
+      <td>两条排序线：hot / match</td>
+      <td>排序键先 <code>(tier, rank, hot)</code>，后被改成 <code>hot</code> 优先</td>
+      <td>排序被"分档"绑架；改成 hot 优先后，分档变成纯装饰</td>
+    </tr>
+    <tr>
+      <td>写入 / 读取同一套公式</td>
+      <td>写入 <code>0.40×hot + 0.60×relevance</code>；读取 <code>0.5×fit + 0.3×strat + 0.2×prof</code></td>
+      <td>SQL 预筛"相关性前 N"和页面显示的相关性不是同一个数，好线索在预筛阶段就被丢了</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2><span class="num">三</span>通用性是在哪一步丢的</h2>
+
+<p>系统的定位是通用的：每个工作区有自己的战略、IP 形象、资产，线索和选题都该按<strong>这个工作区自己的标准</strong>来匹配。这条链路上有一个环节被做坏了。</p>
+
+<div class="flow">
+正确形态<span class="dim">（通用）</span>
+
+  工作区配置  <span class="dim">strategy_config.pillars[{name, rule, share}]  +  ip_profile{domain, positioning, differentiation, audience_pain}</span>
+        │
+        ▼  编译成判定标准（自然语言 + 结构化）
+  <span class="hl">"食物只是引子，写的是人和时间。不写探店，不写测评。"</span>
+        │
+        ▼  逐条判定
+  线索 → { 能不能写, 对应哪个支柱, 可写角度, 依据 }
+</div>
+
+<div class="flow">
+现在形态<span class="dim">（对所有行业同一套）</span>
+
+  工作区配置
+        │
+        ▼  <span class="hl">拆成词</span>
+  词表  <span class="dim">「吃 / 日常现场 / 读书观影 / 中年处境 / 网络与人 / 旧事 / 个人成长 …」</span>
+        │
+        ▼  <span class="hl">字符串交集</span>
+  线索 → STRONG / EXPLORE / NONE
+</div>
+
+<p>差别的实质：<strong>前者保留了工作区之间的差异，后者把所有工作区都压成同一批通用词。</strong>一个写科技评论的工作区，和一个写生活随笔的工作区，走的是同一套词表交集，区别只剩词表里那几个词。这就是通用性丢失的地方——不是代码不通用，是<em>判据被降维之后，通用性没有了载体</em>。</p>
+
+<h3>3.1 结构化信息被浪费了多少</h3>
+
+<p>以当前生效的那份战略为例，<code>strategy_config</code> 里有 <code>pillars</code> 六条，每条三个字段：</p>
+
+<table>
+  <thead><tr><th>字段</th><th>内容示例</th><th>算法是否使用</th></tr></thead>
+  <tbody>
+    <tr><td><code>name</code></td><td>日常现场</td><td><span class="tag ok">用了</span> 作为整词</td></tr>
+    <tr><td><code>rule</code></td><td>地铁、理发店、楼下小店、体检报告。必须有一个具体到能拍照的画面。</td><td><span class="tag bad">完全丢弃</span></td></tr>
+    <tr><td><code>share</code></td><td>0.3</td><td><span class="tag bad">完全丢弃</span></td></tr>
+  </tbody>
+</table>
+
+<p><code>rule</code> 是这份配置里唯一带判断力的部分——它说了什么算、什么不算。<code>share</code> 说了各支柱该占多少比例。两个都被扔了，只留了一个名词。</p>
+
+<p>IP 画像同样：<code>positioning</code>（"以理性且略带自嘲的视角，剖析现代生活中的心理困境与技术异化"）、<code>differentiation</code>、<code>audience_pain</code> 三段长文本，算法只从里面抽出了引号内的短语。而 <code>audience_pain</code> 恰恰是最该用来找选题的——受众难受在哪，选题就写哪。</p>
+
+<h3>3.2 源的角色不该被静态写死</h3>
+
+<p>这是上一份报告错得最直接的地方。同一个源：</p>
+
+<table>
+  <thead><tr><th>源</th><th>工作区 A（科技评论）</th><th>工作区 B（生活随笔）</th></tr></thead>
+  <tbody>
+    <tr><td>IT 之家 / 36 氪</td><td><span class="tag ok">核心素材</span></td><td><span class="tag mute">背景噪声</span></td></tr>
+    <tr><td>人民日报 / 新华社</td><td><span class="tag ok">核心素材</span>（时评号）</td><td><span class="tag mute">背景噪声</span></td></tr>
+    <tr><td>三联生活周刊</td><td><span class="tag mute">背景噪声</span></td><td><span class="tag ok">核心素材</span></td></tr>
+  </tbody>
+</table>
+
+<p>所以正确的做法不是"停掉时政和技术博客"，而是<strong>算 <code>source × workspace</code> 的相关度</strong>：这个源在这个工作区的历史产出里，有多少比例是"能写"的。换一个工作区，这个分数完全不同。源池保持宽，权重按工作区算。</p>
+
+<h2><span class="num">四</span>通用化改造方案</h2>
+
+<p>四层，前两层是修复，后两层是补设计里承诺但没实现的东西。</p>
+
+<h3>层 1 · 把战略与画像编译成判定标准，而不是拆成词</h3>
+
+<p>输入是工作区的完整配置，输出是一份可执行的判定标准，对每条候选线索产出结构化结论：</p>
+
+<pre><code>输入：strategy_config（pillars[].name + rule + share, voice, risks.content）
+      ip_profile（domain, positioning, differentiation, target_audience, audience_pain）
+      候选线索（标题 + 摘要 + 来源）
+
+输出：{
+  "writable": true,
+  "pillar": "日常现场",
+  "angle": "从体检报告上一个异常指标，写到中年人对身体的陌生感",
+  "evidence": "摘要第 3 句提到 40 岁首次体检",
+  "confidence": 0.72
+}</code></pre>
+
+<p>这一步是行业无关的：科技号的标准来自它自己的 <code>rule</code>，生活号的标准来自它的 <code>rule</code>，跑的是同一段代码、同一个 prompt 模板。<strong>工作区的差异由配置承载，不由算法承载。</strong></p>
+
+<p>成本可控：只对已通过粗筛的候选跑（当前量级约 100–200 条/天），结果按 <code>(cluster_id, 配置版本)</code> 缓存，配置不变就不重算。</p>
+
+<h3>层 2 · 源级动态权重（补上设计里漏掉的 source_weight）</h3>
+
+<p>拆成两部分，静态的来自配置，动态的来自实际表现：</p>
+
+<table>
+  <thead><tr><th>部分</th><th>来源</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td>权威度 <code>authority</code></td><td>设计文档已定义：权威 1.0 / 行业 0.9 / 社区 0.75 / 个人博客 0.5 / 未知 0.4，可配</td><td>修正 coverage：一篇通稿被 5 家转载 ≠ 5 家独立报道</td></tr>
+    <tr><td>本区相关度 <code>local_fit</code></td><td>该源近 N 条产出中，层 1 判定为 <code>writable</code> 的比例（滚动窗口，每工作区独立）</td><td>决定这个源在当前工作区的排序权重与是否进默认视图</td></tr>
+  </tbody>
+</table>
+
+<p>落地方式：<strong>源不停采、不删除</strong>。<code>local_fit</code> 低只意味着"这个源在这个工作区不进默认流"，换一个工作区它可能立刻变成核心。这既保住了通用性，又解决了"首页全是无关内容"。</p>
+
+<h3>层 3 · 两条排序线分开，去掉 tier 的排序权</h3>
+
+<pre><code>热点线（回答"外面在发生什么"）
+  hot = 0.30×coverage(带 authority) + 0.25×social + 0.20×velocity + 0.15×freshness + 0.10×asset
+
+匹配线（回答"我今天写什么"）
+  match = 0.50×writable_score + 0.30×hot + 0.20×asset
+
+tier 保留为卡片标签（能写 / 能借 / 仅供参考），<strong>不参与排序计算</strong>。</code></pre>
+
+<p>理由：两条线回答的是两个问题，混在一个排序键里必然互相压制。文档原本就是这么设计的，实现时被合并成了 <code>tier</code> 优先。</p>
+
+<h3>层 4 · 统一写入与读取的公式</h3>
+
+<p>现在 <code>rank_score</code>（写入）和 <code>relevance_score</code>（读取）是两套公式，导致 SQL 预筛和页面显示不一致。存量改动只需让读取端复用写入端的系数，或反过来——但必须是同一套。</p>
+
+<h2><span class="num">五</span>立即要做的两件事</h2>
+
+<h3>5.1 先把这套代码提交进版本库</h3>
+
+<p>这比算法错误更基础。现在的情况是：</p>
+
+<pre><code>未跟踪：
+  src/xing/services/cluster_service.py
+  src/xing/services/lead_cluster_service.py
+  src/xing/api/v1/lead_clusters.py
+  alembic/versions/0068_lead_sources.py
+  alembic/versions/0069_event_clusters.py
+  alembic/versions/0070_event_cluster_tokens.py
+  alembic/versions/0071_event_cluster_relevance.py
+  tests/test_lead_clustering.py
+  tests/test_lead_matching.py</code></pre>
+
+<p>跑在生产容器里、被前端调用、建了 4 张表，但不在 git 里。这意味着：没法 review、没法回滚到"改版前"、没法对比两版跑同一批数据。改算法之前，先让它有版本。</p>
+
+<h3>5.2 补回设计里没实现的三项</h3>
+
+<ol>
+  <li><code>coverage</code> 加回 <code>source_weight</code>（文档 §6.2，实现漏了）</li>
+  <li>建簇时真的计算 <code>asset_match_score</code>（现在是 <code>Decimal("0")</code>）</li>
+  <li>统一 <code>rank_score</code> 与 <code>relevance_score</code> 的公式</li>
+</ol>
+
+<p>这三项都是确定性修复，不涉及新判断，改完热度排序立刻会变——转载通稿会掉下来，多源独立报道会升上去。这一步做完，再上层 1 的判定标准。</p>
+
+<div class="callout">
+  <div class="h">一句话</div>
+  <p>接入社媒之前那版不需要"通用化"，因为它只依赖工作区自己的资产，天然通用。后来引入战略和画像是对的——通用系统本来就该按工作区配置走——但把它们拆成词之后，<strong>通用性失去了载体</strong>。修复的方向不是回退，是把配置还原成它可以被执行的形态。</p>
+</div>
+
+<footer>
+  考证范围：<code>git log --all</code>、<code>git show 93758f6:src/xing/services/hot_topic_service.py</code>、<code>git diff 93758f6 HEAD</code>、<code>docs/architecture/lead-clustering.md</code>、生产代码 <code>cluster_service.py</code> / <code>lead_cluster_service.py</code>。<br>
+  未修改任何代码。上一份《线索发现与匹配系统：为什么它给出的东西你一条都用不上》的核心结论（按账号类型静态分级源）作废，其通道体检部分保留。
+</footer>
+
+</div>
+</body>
+</html>

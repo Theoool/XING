@@ -25,6 +25,7 @@ from xing.editorial.registry import FIRST_STAGE, STAGES
 from xing.editorial.state import EditorialState, GateFinding, GateResult, TaskView
 from xing.models.content import Approval, ApprovalStage, ApprovalStatus, Content, ContentVersion
 from xing.models.editorial import EditorialRun, EditorialRunStatus
+from xing.models.event import ExternalEvent
 from xing.models.runtime import AgentRun
 from xing.models.task import Task
 from xing.models.topic import Topic
@@ -321,14 +322,24 @@ async def _apply(
             task_id = await _enqueue_stage(session, run, nxt, user_id)
     elif decision.action in ("revise",):
         if run.attempt >= run.max_rounds:
-            return control.Decision("ask_human", "修订轮次用尽", run.stage), None
+            if not decision.note:
+                return control.Decision("ask_human", "修订轮次用尽", run.stage), None
+            # 人工驳回要追加一轮：轮次预算是给自动修订的，人的指令不该被它
+            # 挡在门外。每次驳回只追加一轮，不会无限循环。
+            run.max_rounds = run.attempt + 1
+            log.info(
+                "editorial.human_reject_extends_rounds",
+                run_id=str(run.id),
+                attempt=run.attempt,
+                max_rounds=run.max_rounds,
+            )
         run.attempt += 1
         run.stage = "revise"
         run.status = EditorialRunStatus.RUNNING
-        # 机检没过的修订必须带着「哪里没过」进 prompt。只拿上一条评审的
-        # issues，遇到零锚点/低带宽时改写根本不知道要补什么。
-        note = ""
-        if decision.stage in ("draft", "revise"):
+        # 机检没过的修订必须带着「哪里没过」进 prompt；人工驳回时则原样带上
+        # 人写的理由 —— 后者比任何机检摘要都更接近用户真正想要的修改。
+        note = decision.note
+        if not note and decision.stage in ("draft", "revise"):
             note = (
                 f"接地机检未通过：{decision.reason}。"
                 "请为每个事实性判断补上对应编号的引用；没有证据支撑的段落，"
@@ -364,7 +375,11 @@ async def _state(session: AsyncSession, run: EditorialRun) -> EditorialState:
     if task is not None and task.status == "SUCCEEDED" and spec.gate:
         gate = await _evaluate_gate(session, run, spec.gate)
 
-    human_approved = await _human_verdict(session, run) if run.stage == "human" else None
+    # 人工结论只在「等人」时才读：RUNNING 中的稿子不该被上一次的签字顶掉。
+    human_approved: bool | None = None
+    human_comment: str | None = None
+    if run.stage == "human" or run.status == EditorialRunStatus.WAITING_HUMAN:
+        human_approved, human_comment = await _human_verdict(session, run)
     return EditorialState(
         run_id=run.id,
         origin=run.origin,
@@ -374,6 +389,7 @@ async def _state(session: AsyncSession, run: EditorialRun) -> EditorialState:
         gate=gate,
         task=_to_view(task) if task else None,
         human_approved=human_approved,
+        human_comment=human_comment,
         consult_count=int((run.state or {}).get("consult_count") or 0),
         editor_enabled=settings.managing_editor_enabled,
     )
@@ -564,28 +580,64 @@ async def _gate_review(session: AsyncSession, run: EditorialRun) -> GateResult:
     )
 
 
-async def _human_verdict(session: AsyncSession, run: EditorialRun) -> bool | None:
+async def _human_verdict(
+    session: AsyncSession, run: EditorialRun
+) -> tuple[bool | None, str | None]:
+    """最近一次成稿审批的结论与理由。
+
+    只按 content_id 取最新一条，不要求 run 处于 human 阶段 —— 人工结论是
+    外部事实，控制面应该无条件看见它。
+    """
     content_id = await _content_id(session, run)
     if content_id is None:
-        return None
-    status = await session.scalar(
-        select(Approval.status)
-        .where(
-            Approval.content_id == content_id,
-            Approval.workspace_id == run.workspace_id,
-            Approval.stage == ApprovalStage.CONTENT,
+        return None, None
+    row = (
+        await session.execute(
+            select(Approval.status, Approval.comment)
+            .where(
+                Approval.content_id == content_id,
+                Approval.workspace_id == run.workspace_id,
+                Approval.stage == ApprovalStage.CONTENT,
+            )
+            .order_by(Approval.created_at.desc())
+            .limit(1)
         )
-        .order_by(Approval.created_at.desc())
-        .limit(1)
-    )
+    ).first()
+    if row is None:
+        return None, None
+    status, comment = row
     if status == ApprovalStatus.APPROVED:
-        return True
+        return True, comment
     if status == ApprovalStatus.REJECTED:
-        return False
-    return None
+        return False, comment
+    return None, None
 
 
 # ------------------------------------------------------------------ 排产
+
+
+async def _source_lead(session: AsyncSession, topic: Topic) -> dict[str, Any] | None:
+    """事件型选题的原始线索。写作必须知道「为什么现在写」。"""
+    if topic.seed_event_id is None:
+        return None
+    event = await session.scalar(
+        select(ExternalEvent).where(
+            ExternalEvent.id == topic.seed_event_id,
+            ExternalEvent.workspace_id == topic.workspace_id,
+        )
+    )
+    if event is None:
+        return None
+    return {
+        "id": str(event.id),
+        "title": event.title,
+        "summary": event.summary,
+        "url": event.url,
+        "source_type": event.source_type,
+        "source_published_at": event.source_published_at.isoformat()
+        if event.source_published_at
+        else None,
+    }
 
 
 async def _enqueue_stage(
@@ -624,6 +676,7 @@ async def _enqueue_stage(
         from xing.agents.deepener import render_brief
 
         brief_text = render_brief(topic.title, topic.brief or {})
+        lead = await _source_lead(session, topic)
         task = await _ensure_task(
             session,
             run,
@@ -634,6 +687,7 @@ async def _enqueue_stage(
                 "topic_id": str(topic.id),
                 "title": topic.title,
                 "brief": brief_text,
+                "source_lead": lead,
                 "actor_id": str(user_id),
                 "max_chars": (run.state or {}).get("max_chars"),
                 "editorial_run_id": str(run.id),
@@ -674,6 +728,12 @@ async def _enqueue_stage(
         )
         review = await _latest_task(session, run, "review_content")
         instruction = "；".join(part for part in (note, _instruction_from(review)) if part)
+        # 只改「受影响段落」时，篇幅/结构类问题是改不动的：删段落不属于
+        # 「改写受影响段落」。所以这类理由必须放开成全文重写，否则两轮修订
+        # 之后字数还是原样，最终只能落到人工。
+        structural = any(
+            key in instruction for key in ("篇幅", "字数", "结构", "重写", "太长", "太短")
+        )
         rewrite = await _ensure_task(
             session,
             run,
@@ -685,7 +745,7 @@ async def _enqueue_stage(
                 "base_version": int(version or 1),
                 "instruction": instruction,
                 "max_chars": (run.state or {}).get("max_chars"),
-                "affected_only": True,
+                "affected_only": not structural,
                 "auto_revision": True,
                 "editorial_run_id": str(run.id),
             },

@@ -77,6 +77,8 @@ class EditorialState:
     task: TaskView | None = None
     #: 人工终审的结论：True=通过，False=驳回，None=还在等。
     human_approved: bool | None = None
+    #: 人工驳回时写的理由。修订 prompt 直接用它，比「机检未通过」有用得多。
+    human_comment: str | None = None
     #: 本 run 已经问过 Managing Editor 几次。上限由 ``consult_limit`` 决定，
     #: 计数落在 ``run.state``（无新表），这样重启/重放都不会把上限丢掉。
     consult_count: int = 0

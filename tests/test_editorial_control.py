@@ -76,7 +76,38 @@ def test_human_stage_uses_approval_verdict():
     rejected = _state(stage="human", human_approved=False, attempt=0)
     assert decide(rejected).action == "revise"
     exhausted = _state(stage="human", human_approved=False, attempt=2, max_rounds=2)
-    assert decide(exhausted).action == "ask_human"
+    # 人工驳回不受轮次预算限制（预算由 _apply 追加），否则驳回等于无效
+    assert decide(exhausted).action == "revise"
+
+
+def test_human_verdict_wins_even_when_stage_stuck_at_review():
+    """轮次用尽时 stage 停在 review，人工结论仍必须被读到。
+
+    这条是「通过/驳回都没反应」的回归测试：旧实现只认 stage == "human"，
+    而 ask_human 从不改 stage，于是人工签字永远到不了决策面。
+    """
+    blocked = GateResult(
+        name="G7",
+        passed=False,
+        blocking=True,
+        repairable=True,
+        repair_action="revise",
+        summary="评审未通过",
+    )
+    approved = _state(stage="review", gate=blocked, human_approved=True, attempt=2)
+    assert decide(approved).action == "finish"
+
+    rejected = _state(
+        stage="review",
+        gate=blocked,
+        human_approved=False,
+        human_comment="第二段论据不成立，重写",
+        attempt=0,
+    )
+    decision = decide(rejected)
+    assert decision.action == "revise"
+    assert decision.note == "第二段论据不成立，重写"
+    assert "第二段论据不成立" in decision.reason
 
 
 def test_done_finishes():

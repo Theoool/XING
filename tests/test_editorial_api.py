@@ -248,3 +248,135 @@ async def test_run_driven_deepen_leaves_scheduling_to_the_control_plane(
             select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
         )
     assert int(count or 0) == 0
+
+
+async def _stuck_at_review(client: AsyncClient, workspace: dict) -> tuple[str, str]:
+    """造一条「轮次用尽、停在 review、WAITING_HUMAN」的作品。
+
+    这正是真实故障现场：ask_human 只改 status、不改 stage，
+    而旧代码只在 stage == "human" 时读人工结论。
+    """
+    content = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents",
+        json={
+            "title": "签字权的真空",
+            "body": "签字不是技术判断，是把风险转嫁给流程。" * 20,
+            "content_type": "ARTICLE",
+        },
+    )
+    assert content.status_code == 201, content.text
+    content_id = content.json()["id"]
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"content_id": content_id},
+    )
+    assert created.status_code == 201, created.text
+    run_id = created.json()["run"]["id"]
+    task_id = created.json()["task_id"]
+
+    async with WorkerSession() as session:
+        await session.execute(
+            update(Task)
+            .where(Task.id == UUID(task_id))
+            .values(
+                status="RUNNING",
+                locked_by="test-runner",
+                locked_at=text("now()"),
+                lease_expires_at=text("now() + interval '1 hour'"),
+                started_at=text("now()"),
+            )
+        )
+        await session.execute(
+            update(Task)
+            .where(Task.id == UUID(task_id))
+            .values(
+                status="SUCCEEDED",
+                completed_at=text("now()"),
+                output={
+                    "verdict": "FAIL",
+                    "score": 30,
+                    "issues": ["篇幅超出上限：正文 1614 字，上限 1300 字"],
+                },
+            )
+        )
+        # 轮次已用尽：再推进一次就是 ask_human
+        await session.execute(
+            text(
+                "update editorial_runs set stage='review', status='WAITING_HUMAN', "
+                "attempt=max_rounds where id=:id"
+            ),
+            {"id": run_id},
+        )
+        await session.commit()
+    return run_id, content_id
+
+
+async def test_human_approve_finishes_a_run_stuck_at_review(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """通过必须真的结束流程 —— 即使 stage 停在 review。"""
+    run_id, content_id = await _stuck_at_review(client, workspace)
+
+    approved = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content_id}/approve",
+        json={"comment": "可以发"},
+    )
+    assert approved.status_code == 200, approved.text
+
+    advanced = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs/{run_id}/advance"
+    )
+    assert advanced.status_code == 200, advanced.text
+    body = advanced.json()
+    assert body["action"] == "finish"
+    assert body["run"]["status"] == "PASSED"
+    assert body["run"]["stage"] == "done"
+
+
+async def test_human_reject_starts_revision_with_the_comment(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """驳回必须真的改动稿子，并且把人的理由带进修订。"""
+    run_id, content_id = await _stuck_at_review(client, workspace)
+
+    rejected = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents/{content_id}/reject",
+        json={"comment": "第二段的论据不成立，重写这一段"},
+    )
+    assert rejected.status_code == 200, rejected.text
+
+    advanced = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs/{run_id}/advance"
+    )
+    assert advanced.status_code == 200, advanced.text
+    body = advanced.json()
+    assert body["action"] == "revise"
+    assert body["run"]["status"] == "RUNNING"
+
+    async with WorkerSession() as session:
+        rewrite = await session.scalar(
+            select(Task)
+            .where(
+                Task.workspace_id == UUID(workspace["id"]),
+                Task.task_type == "rewrite_content",
+            )
+            .order_by(Task.created_at.desc())
+        )
+    assert rewrite is not None
+    assert "第二段的论据不成立" in rewrite.input["instruction"]
+    # 驳回只排这一条修订：run 内已经负责修订，content 侧不该再排一条旁路
+    async with WorkerSession() as session:
+        rewrites = list(
+            (
+                await session.execute(
+                    select(Task).where(
+                        Task.workspace_id == UUID(workspace["id"]),
+                        Task.task_type == "rewrite_content",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(rewrites) == 1

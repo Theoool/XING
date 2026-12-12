@@ -34,6 +34,7 @@ from xing.models.content import (
     ContentStatus,
     ContentVersion,
 )
+from xing.models.editorial import EditorialRun
 from xing.models.task import Task
 from xing.schemas.content import (
     ApprovalOut,
@@ -567,6 +568,22 @@ async def _record_approval(
     )
 
 
+async def _in_editorial_run(
+    session: AsyncSession, *, workspace_id: UUID, content_id: UUID
+) -> bool:
+    """这篇稿子是否挂着一条编辑流程（任意状态，含已中断）。"""
+    return (
+        await session.scalar(
+            select(EditorialRun.id)
+            .where(
+                EditorialRun.content_id == content_id,
+                EditorialRun.workspace_id == workspace_id,
+            )
+            .limit(1)
+        )
+    ) is not None
+
+
 async def approve_content(
     session: AsyncSession,
     *,
@@ -577,7 +594,15 @@ async def approve_content(
 ) -> ContentOut:
     content = await _lock_content(session, workspace_id, content_id)
     if content.status == ContentStatus.READY:
-        raise ApiError(409, "CONTENT_ALREADY_READY", "内容已定稿")
+        # 幂等：已定稿的稿子再点「通过」不该报错。前端顺序是「先 approve
+        # 再 advance」，这里一抛 409，后面那次推进就根本不会执行，
+        # 表现为「点了通过，状态纹丝不动」。
+        log.info(
+            "content.approve_noop",
+            workspace_id=str(workspace_id),
+            content_id=str(content_id),
+        )
+        return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 
     await _record_approval(
         session,
@@ -651,11 +676,14 @@ async def reject_content(
         dedupe_key=f"content:{content_id}:rejected:{user_id}",
     )
 
-    # 驳回不等于终点。带理由驳回时自动修订一次并复审：没有这一步，用户
-    # 只能自己再找到「重写」按钮，而多数人不会——稿子就死在这里。
-    # 只做一次：dedup_key 固定为 :1，重跑/重复驳回都返回同一对任务。
+    # 驳回不等于终点。带理由驳回时自动修订并复审 —— 但**只在这篇稿子不在
+    # 编辑流程里时**才这么做。挂在 editorial_run 上的稿子，修订由 run 内部
+    # 的 revise 阶段负责；这里再排一条 rewrite/review，同一篇稿会被两条链
+    # 同时改，而且这条旁路不带 editorial_run_id，跑完也不会推进作品。
     reason = (comment or "").strip()
-    if len(reason) >= _AUTO_REVISE_MIN_COMMENT:
+    if len(reason) >= _AUTO_REVISE_MIN_COMMENT and not await _in_editorial_run(
+        session, workspace_id=workspace_id, content_id=content_id
+    ):
         rewrite = await task_service.create_task(
             session,
             workspace_id=workspace_id,

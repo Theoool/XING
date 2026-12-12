@@ -40,6 +40,8 @@ class Decision:
     action: Action
     reason: str
     stage: str
+    #: 交给排产任务的补充说明（目前用于人工驳回理由）。空则走默认文案。
+    note: str = ""
 
     @property
     def label(self) -> str:
@@ -73,13 +75,24 @@ def decide(state: EditorialState) -> Decision:
             )
         return Decision("ask_human", "本轮修订没有产生变化，且门禁仍未通过", state.stage)
 
+    # 人工裁决优先于一切机检：签了字就该过，驳回了就该改。
+    # 这里**不再**要求 stage == "human"：轮次用尽时 stage 停在 review、
+    # status 是 WAITING_HUMAN，旧代码因此永远读不到人工结论，
+    # 表现就是「通过没反应，驳回也没反应」。
+    if state.human_approved is True:
+        return Decision("finish", "人工已通过，强制放行", state.stage)
+    if state.human_approved is False:
+        # 人工驳回不受机检轮次限制：轮次是给自动修订用的预算，而这是人的
+        # 明确指令。若在这里因为 attempt 用尽就转 ask_human，用户会看到
+        # 「驳回之后又回到待处理」，等于驳回无效。追加的轮次由 _apply 记账。
+        return Decision(
+            "revise",
+            state.human_comment or "人工驳回，进入修订",
+            state.stage,
+            note=state.human_comment or "",
+        )
+
     if state.stage == "human":
-        if state.human_approved is True:
-            return Decision("finish", "人工已通过", state.stage)
-        if state.human_approved is False:
-            if state.attempt < state.max_rounds:
-                return Decision("revise", "人工驳回，进入修订", state.stage)
-            return Decision("ask_human", "修订轮次用尽，请人工决定", state.stage)
         return Decision("ask_human", "等待人工终审", state.stage)
 
     gate = state.gate

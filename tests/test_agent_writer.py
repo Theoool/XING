@@ -323,6 +323,28 @@ def test_reviewer_length_gate_catches_short_body():
     )
 
 
+def test_reviewer_length_gate_warns_instead_of_failing_on_overrun():
+    """超出上限只扣分提醒，不判 FAIL。
+
+    判 FAIL 会让流程陷入死循环：修订默认只改受影响段落，删段落不算「改写
+    受影响段落」，字数永远降不下来，两轮之后只能落到人工。
+    """
+    long_body = reviewer.Snapshot(
+        id=uuid4(),
+        title="超长稿",
+        content_type="ARTICLE",
+        status="DRAFT",
+        body="字" * 1600,
+        meta={"length_floor": 1400, "length_ceiling": 1300},
+    )
+    verdict = reviewer._length_gate(
+        schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), long_body
+    )
+    assert verdict.verdict == "PASS"
+    assert verdict.score == 80
+    assert any("篇幅超出上限" in item for item in verdict.issues)
+
+
 # ---------------------------------------------------------------- 语义保真
 
 

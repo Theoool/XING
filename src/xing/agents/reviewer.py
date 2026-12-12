@@ -402,10 +402,12 @@ def _length_gate(verdict: schemas.ReviewVerdict, snapshot: Snapshot) -> schemas.
         failed = hard or score < 50
 
     if ceiling is not None and chars > ceiling:
-        over = chars > int(ceiling * 1.2)
-        issues.append(f"篇幅超出上限：正文 {chars} 字，上限 {ceiling} 字")
-        score = 0 if over else max(0, score - 8)
-        failed = failed or over or score < 50
+        # 超上限只提醒、扣分，不判 FAIL。旧实现把「1614 字 / 上限 1300」
+        # 直接判 0 分，系统于是陷入「篇幅超限 → 只改受影响段落 → 字数没变
+        # → 再判 FAIL」的死循环，直到轮次用尽。
+        issues.append(f"篇幅超出上限：正文 {chars} 字，上限 {ceiling} 字，建议压缩")
+        score = max(0, score - 8)
+        failed = failed or score < 50
 
     if not issues:
         return verdict

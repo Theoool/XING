@@ -58,3 +58,11 @@ evals/.cache/
 # 本地数据库转储
 *.dump
 *.sql.gz
+db-backup*.sql
+
+# 本地备份与快照（含数据库转储、前端页面快照，体积大且不可复现）
+backups/
+desktop/backups/
+
+# Agent 工具产物（技能包缓存等，可由 .agents 清单重建）
+desktop/.agents/

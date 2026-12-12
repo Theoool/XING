@@ -122,9 +122,13 @@ GitHub 返回的邮箱是平台验证过的，因此：
 - 用 GitHub 注册的账号 `password_hash` 为空：登录页提示「此账号使用 GitHub 登录」，
   并允许在设置里补设密码。
 
-授权流程手写（`state` 存 Redis，5 分钟有效），不引 `authlib`：
-一个 provider、三步 HTTP，引入框架的配置成本高于实现成本。不用 PKCE ——
-那是公开客户端（无法安全保存 client_secret）才需要的补偿，这里是机密客户端。
+授权流程由 `services/oauth.py` 统一封装，使用 Authlib 的 `AsyncOAuth2Client`。
+不引 `starlette_client` 集成层：它把 state / code_verifier 放进 `request.session`，
+需要额外 Cookie 与 `SessionMiddleware`；本项目继续用 Redis 存 state，5 分钟有效、
+`GETDEL` 一次性消费，多实例天然可用。
+
+GitHub 也开 PKCE（`S256`）。它是机密客户端，PKCE 不是必需，但成本为零，
+能多挡一层授权码拦截；`code_verifier` 与 state 存在同一个 Redis 值里。
 
 ### 2.7 邮件：provider 抽象，开发期进控制台
 
@@ -211,8 +215,8 @@ workspace_invites
 | POST | `/auth/reset-password` | 消费 RESET_PASSWORD token，撤销全部会话 |
 | GET | `/auth/sessions` | 我的登录设备 |
 | DELETE | `/auth/sessions/{id}` | 踢掉某个设备 |
-| GET | `/auth/oauth/github/start` | 302 到 GitHub |
-| GET | `/auth/oauth/github/callback` | 换 token、归并账号、建会话 |
+| GET | `/auth/oauth/{provider}/start` | 302 到第三方（当前 `github`） |
+| GET | `/auth/oauth/{provider}/callback` | 换 token、归并账号、建会话 |
 
 错误码（沿用 problem+json）：
 

@@ -12,11 +12,11 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import UTC, datetime
 from uuid import UUID
 
-import httpx
 import structlog
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import RedirectResponse
@@ -44,13 +44,14 @@ from xing.schemas.auth import (
     VerifyEmailRequest,
     WorkspaceMembership,
 )
-from xing.services import auth_service
+from xing.services import auth_service, oauth
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-GITHUB_STATE_PREFIX = "oauth:github:state:"
-GITHUB_STATE_TTL = 600
+#: 每个 provider 独立命名空间；state 里同时存 PKCE verifier。
+OAUTH_STATE_PREFIX = "oauth:"
+OAUTH_STATE_TTL = 600
 
 
 # ---------------------------------------------------------------- 辅助
@@ -289,131 +290,98 @@ async def reset_password(payload: ResetPasswordRequest) -> Response:
 
 @router.get("/providers", response_model=AuthProvidersOut, summary="可用的登录方式")
 async def providers() -> AuthProvidersOut:
-    return AuthProvidersOut(password=True, github=settings.github_enabled)
+    return AuthProvidersOut(password=True, github=oauth.is_enabled("github"))
 
 
-@router.get("/oauth/github/start", summary="跳转 GitHub 授权")
-async def github_start() -> RedirectResponse:
-    if not settings.github_enabled:
-        raise ApiError(404, "OAUTH_DISABLED", "未配置 GitHub 登录")
+@router.get("/oauth/{provider}/start", summary="跳转第三方授权")
+async def oauth_start(provider: str) -> RedirectResponse:
+    config = oauth.get_provider(provider)
+    if config is None:
+        raise ApiError(404, "OAUTH_DISABLED", "未配置该登录方式")
 
     state = secrets.token_urlsafe(24)
+    # GitHub 的 code_verifier 要求 43-128 字符；token_urlsafe(32) 正好 43 个。
+    # PKCE 的 verifier 必须和 state 一起存，回调时才能完成换取。
+    verifier = secrets.token_urlsafe(32)
+    payload = json.dumps({"provider": provider, "verifier": verifier})
     try:
-        await get_redis().setex(GITHUB_STATE_PREFIX + state, GITHUB_STATE_TTL, "1")
+        await get_redis().setex(_oauth_state_key(provider, state), OAUTH_STATE_TTL, payload)
     except Exception as exc:  # noqa: BLE001 - Redis 不可用时给出明确错误
-        log.error("oauth.state_store_failed", error=str(exc))
+        log.error("oauth.state_store_failed", provider=provider, error=str(exc))
         raise ApiError(503, "OAUTH_UNAVAILABLE", "登录服务暂时不可用") from exc
 
-    params = {
-        "client_id": settings.github_client_id,
-        "redirect_uri": settings.github_callback_url,
-        "scope": "read:user user:email",
-        "state": state,
-        "allow_signup": "true",
-    }
-    url = httpx.URL("https://github.com/login/oauth/authorize", params=params)
-    return RedirectResponse(str(url), status_code=302)
+    url = await oauth.authorization_url(config, state=state, code_verifier=verifier)
+    return RedirectResponse(url, status_code=302)
 
 
-@router.get("/oauth/github/callback", summary="GitHub 回调")
-async def github_callback(request: Request, code: str = "", state: str = "") -> RedirectResponse:
+@router.get("/oauth/{provider}/callback", summary="第三方登录回调")
+async def oauth_callback(
+    request: Request, provider: str, code: str = "", state: str = ""
+) -> RedirectResponse:
     """换取 token、归并账号、建会话，最后 302 回前端。
 
     失败也 302 回登录页并带 ``error``，而不是抛 JSON —— 这是浏览器主导航，
     直接展示一坨 problem+json 对用户没有意义。
     """
     base = settings.app_public_base_url.rstrip("/")
-    if not settings.github_enabled:
+    config = oauth.get_provider(provider)
+    if config is None:
         return RedirectResponse(f"{base}/login?error=oauth_disabled", status_code=302)
     if not code or not state:
         return RedirectResponse(f"{base}/login?error=oauth_cancelled", status_code=302)
 
     redis = get_redis()
     try:
-        key = GITHUB_STATE_PREFIX + state
         # GETDEL 是原子的：同一个 state 被重放第二次就取不到，天然一次性。
-        if await redis.getdel(key) is None:
-            return RedirectResponse(f"{base}/login?error=oauth_state", status_code=302)
+        raw = await redis.getdel(_oauth_state_key(provider, state))
     except Exception as exc:  # noqa: BLE001
-        log.error("oauth.state_read_failed", error=str(exc))
+        log.error("oauth.state_read_failed", provider=provider, error=str(exc))
         return RedirectResponse(f"{base}/login?error=oauth_unavailable", status_code=302)
 
+    verifier = _read_state(raw, provider)
+    if verifier is None:
+        return RedirectResponse(f"{base}/login?error=oauth_state", status_code=302)
+
     try:
-        profile, email = await _fetch_github_profile(code)
+        profile = await oauth.fetch_profile(config, code=code, code_verifier=verifier)
     except ApiError as exc:
-        log.warning("oauth.github_failed", code=exc.code)
+        log.warning("oauth.profile_failed", provider=provider, code=exc.code)
         return RedirectResponse(f"{base}/login?error=oauth_failed", status_code=302)
     except Exception as exc:  # noqa: BLE001
-        log.error("oauth.github_error", error=str(exc))
+        log.error("oauth.callback_error", provider=provider, error=str(exc))
         return RedirectResponse(f"{base}/login?error=oauth_failed", status_code=302)
 
-    avatar = profile.get("avatar_url")
-
     async with SessionLocal() as db:
-        user, issued = await auth_service.login_with_github(
+        user, issued = await auth_service.login_with_oauth(
             db,
-            provider_user_id=str(profile["id"]),
-            login=str(profile.get("login") or "github-user"),
-            email=email,
-            avatar_url=avatar if isinstance(avatar, str) else None,
+            provider=profile.provider,
+            provider_user_id=profile.provider_user_id,
+            login=profile.login,
+            email=profile.email,
+            avatar_url=profile.avatar_url,
             ip=client_ip(request),
             user_agent=request.headers.get("user-agent"),
         )
 
     response = RedirectResponse(f"{base}/", status_code=302)
     _set_session_cookie(response, issued)
-    log.info("oauth.github_ok", user_id=str(user.id))
+    log.info("oauth.login_ok", provider=provider, user_id=str(user.id))
     return response
 
 
-async def _fetch_github_profile(code: str) -> tuple[dict[str, object], str | None]:
-    """三步：换 token → 取用户 → 取邮箱。
+def _oauth_state_key(provider: str, state: str) -> str:
+    return f"{OAUTH_STATE_PREFIX}{provider}:state:{state}"
 
-    ``user:email`` scope 是必须的：GitHub 用户可以把邮箱设为私有，此时 ``/user``
-    返回的 email 是 null，只能走 ``/user/emails`` 找 primary + verified 的那条。
-    """
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        token_response = await client.post(
-            "https://github.com/login/oauth/access_token",
-            data={
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": code,
-                "redirect_uri": settings.github_callback_url,
-            },
-            headers={"Accept": "application/json"},
-        )
-        token_payload = token_response.json()
-        access_token = token_payload.get("access_token")
-        if not access_token:
-            raise ApiError(
-                401,
-                "OAUTH_TOKEN_FAILED",
-                "GitHub 授权失败",
-                details={"error": token_payload.get("error")},
-            )
 
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        user_response = await client.get("https://api.github.com/user", headers=headers)
-        if user_response.status_code != 200:
-            raise ApiError(502, "OAUTH_PROFILE_FAILED", "读取 GitHub 资料失败")
-        profile = user_response.json()
-
-        email = None
-        emails_response = await client.get("https://api.github.com/user/emails", headers=headers)
-        if emails_response.status_code == 200:
-            emails = emails_response.json()
-            primary = next(
-                (item for item in emails if item.get("primary") and item.get("verified")), None
-            )
-            fallback = next((item for item in emails if item.get("verified")), None)
-            chosen = primary or fallback
-            if chosen:
-                email = str(chosen["email"]).lower()
-
-        # 平台给的 primary email 优先；没有 verified 邮箱则为 None（由 service 拒绝）。
-        return profile, email
+def _read_state(raw: str | None, provider: str) -> str | None:
+    """校验 Redis 里的 state 载荷，返回 PKCE verifier。"""
+    if raw is None:
+        return None
+    try:
+        saved = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(saved, dict) or saved.get("provider") != provider:
+        return None
+    verifier = saved.get("verifier")
+    return verifier if isinstance(verifier, str) and verifier else None

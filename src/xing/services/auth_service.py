@@ -1,4 +1,4 @@
-"""注册、登录、会话、找回密码、GitHub 登录。
+"""注册、登录、会话、找回密码、第三方登录。
 
 ## 谁负责 commit
 
@@ -370,7 +370,7 @@ async def change_password(
 ) -> None:
     """改密。成功后踢掉其他所有设备，当前设备保留。
 
-    GitHub 注册的账号 ``password_hash`` 为空，此时不要求旧密码 —— 能拿出一个
+    第三方登录注册的账号 ``password_hash`` 为空，此时不要求旧密码 —— 能拿出一个
     有效会话，本身就证明了这个请求来自账号本人。
 
     接 ``user_id`` 而不是 ``User`` 对象：路由拿到的 user 来自认证用的那个会话，
@@ -520,12 +520,13 @@ async def request_password_reset(db: AsyncSession, *, email: str) -> None:
         log.warning("auth.reset_mail_failed", user_id=str(user.id))
 
 
-# ---------------------------------------------------------------- GitHub
+# ---------------------------------------------------------------- 第三方登录
 
 
-async def login_with_github(
+async def login_with_oauth(
     db: AsyncSession,
     *,
+    provider: str,
     provider_user_id: str,
     login: str,
     email: str | None,
@@ -534,13 +535,17 @@ async def login_with_github(
     user_agent: str | None,
     remember: bool = True,
 ) -> tuple[User, IssuedSession]:
-    """GitHub 登录的账号归并规则，见 docs/AUTH_DESIGN.md §2.6。"""
+    """第三方登录的账号归并规则，见 docs/AUTH_DESIGN.md §2.6。
+
+    先按 ``(provider, provider_user_id)`` 找已绑定账号；没有绑定时才看邮箱。
+    只有 provider 明确提供已验证邮箱时才允许按邮箱归并，避免未验证邮箱抢占账号。
+    """
     from xing.models.auth import UserOAuthAccount
 
     account = (
         await db.execute(
             select(UserOAuthAccount).where(
-                UserOAuthAccount.provider == "github",
+                UserOAuthAccount.provider == provider,
                 UserOAuthAccount.provider_user_id == provider_user_id,
             )
         )
@@ -556,8 +561,8 @@ async def login_with_github(
         if not email:
             raise ApiError(
                 403,
-                "GITHUB_EMAIL_REQUIRED",
-                "GitHub 没有提供已验证的邮箱，请先在 GitHub 设置公开邮箱",
+                "OAUTH_EMAIL_REQUIRED",
+                "该登录方式没有提供已验证的邮箱，请先在对应平台验证邮箱",
             )
         normalized = security.normalize_email(email)
         user = await _find_user_by_email(db, normalized)
@@ -566,8 +571,7 @@ async def login_with_github(
                 email=normalized,
                 display_name=login[:100],
                 avatar_url=avatar_url,
-                # GitHub 返回的 primary email 已经过平台验证，直接视为已验证。
-                # 否则用户注册完还要再点一封验证邮件，纯属多余。
+                # provider 返回的已验证邮箱直接视为已验证，省掉一次验证邮件。
                 email_verified_at=_now(),
             )
             db.add(user)
@@ -591,7 +595,7 @@ async def login_with_github(
         db.add(
             UserOAuthAccount(
                 user_id=user.id,
-                provider="github",
+                provider=provider,
                 provider_user_id=provider_user_id,
                 provider_login=login[:100],
                 email=email,
@@ -601,18 +605,18 @@ async def login_with_github(
             await db.flush()
         except IntegrityError as exc:
             await db.rollback()
-            # 同一个 GitHub 账号被两个并发回调同时绑定。
-            raise ApiError(409, "OAUTH_ALREADY_LINKED", "该 GitHub 账号已绑定其他用户") from exc
+            # 同一个第三方账号被两个并发回调同时绑定。
+            raise ApiError(409, "OAUTH_ALREADY_LINKED", "该第三方账号已绑定其他用户") from exc
 
     user.last_login_at = _now()
     issued = await _issue_session(
         db,
         user,
-        auth_method=AuthMethod.GITHUB,
+        auth_method=provider,
         ip=ip,
         user_agent=user_agent,
         remember=remember,
     )
     await db.commit()
-    log.info("auth.github_login", user_id=str(user.id), login=login)
+    log.info("auth.oauth_login", provider=provider, user_id=str(user.id), login=login)
     return user, issued

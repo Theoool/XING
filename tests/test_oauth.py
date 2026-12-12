@@ -8,19 +8,24 @@ token 请求的客户端认证方式、邮箱只取 verified 的那条。
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 import httpx2
 import pytest
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from httpx import ASGITransport, AsyncClient
 
+from xing.api.v1 import auth as auth_module
 from xing.api.v1.auth import _read_state
 from xing.cache.redis import get_redis
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.main import app
-from xing.services import oauth
+from xing.schemas.auth import MeOut, UserOut
+from xing.services import auth_service, oauth
 
 API = "/api/v1"
 
@@ -122,7 +127,47 @@ def test_read_state_rejects_missing_or_wrong_provider() -> None:
     assert _read_state("not-json", "github") is None
     assert _read_state(json.dumps({"provider": "google", "verifier": "v"}), "github") is None
     assert _read_state(json.dumps({"provider": "github"}), "github") is None
-    assert _read_state(json.dumps({"provider": "github", "verifier": "v"}), "github") == "v"
+
+    state = _read_state(json.dumps({"provider": "github", "verifier": "v"}), "github")
+    assert state is not None
+    assert state.verifier == "v"
+    assert state.desktop_redirect_uri is None
+
+    desktop = _read_state(
+        json.dumps(
+            {
+                "provider": "github",
+                "verifier": "v",
+                "desktop_redirect_uri": "http://127.0.0.1:43821/callback",
+            }
+        ),
+        "github",
+    )
+    assert desktop is not None
+    assert desktop.desktop_redirect_uri == "http://127.0.0.1:43821/callback"
+
+    assert (
+        _read_state(
+            json.dumps(
+                {
+                    "provider": "github",
+                    "verifier": "v",
+                    "desktop_redirect_uri": "http://evil.example/callback",
+                }
+            ),
+            "github",
+        )
+        is None
+    )
+
+
+def test_loopback_uri_validation() -> None:
+    assert oauth.is_loopback_redirect_uri("http://127.0.0.1:43821/callback")
+    assert not oauth.is_loopback_redirect_uri("http://localhost:43821/callback")
+    assert not oauth.is_loopback_redirect_uri("https://127.0.0.1:43821/callback")
+    assert not oauth.is_loopback_redirect_uri("http://127.0.0.1:43821/other")
+    assert not oauth.is_loopback_redirect_uri("http://127.0.0.1:43821/callback?x=1")
+    assert not oauth.is_loopback_redirect_uri("http://127.0.0.1/callback")
 
 
 async def test_start_stores_state_and_callback_consumes_it_once(
@@ -163,3 +208,118 @@ async def test_unknown_provider_is_404(anon: AsyncClient) -> None:
     response = await anon.get(f"{API}/auth/oauth/unknown/start")
     assert response.status_code == 404
     assert response.json()["code"] == "OAUTH_DISABLED"
+
+
+async def test_desktop_start_rejects_non_loopback(
+    anon: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_github(monkeypatch)
+
+    response = await anon.post(
+        f"{API}/auth/oauth/github/desktop/start",
+        json={"redirect_uri": "http://evil.example/callback"},
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_REDIRECT_URI"
+
+
+async def test_desktop_ticket_is_relayed_and_exchanged_once(
+    anon: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_github(monkeypatch)
+    redis = get_redis()
+    loopback = "http://127.0.0.1:43821/callback"
+
+    started = await anon.post(
+        f"{API}/auth/oauth/github/desktop/start",
+        json={"redirect_uri": loopback},
+    )
+    assert started.status_code == 200, started.text
+    authorize_url = started.json()["authorize_url"]
+    state = parse_qs(urlparse(authorize_url).query)["state"][0]
+
+    raw_state = await redis.get(f"oauth:github:state:{state}")
+    assert raw_state is not None
+    assert json.loads(raw_state)["desktop_redirect_uri"] == loopback
+
+    relayed = await anon.get(f"{API}/auth/oauth/github/callback?code=the-code&state={state}")
+    assert relayed.status_code == 302
+    location = relayed.headers["location"]
+    assert location.startswith(loopback + "?")
+    ticket = parse_qs(urlparse(location).query)["ticket"][0]
+    assert "set-cookie" not in relayed.headers
+    assert await redis.get(f"oauth:github:state:{state}") is None
+
+    monkeypatch.setattr(
+        oauth,
+        "fetch_profile",
+        lambda *args, **kwargs: _profile(),
+    )
+    monkeypatch.setattr(auth_service, "login_with_oauth", _fake_login)
+    monkeypatch.setattr(auth_module, "_build_me", _fake_me)
+
+    exchanged = await anon.post(
+        f"{API}/auth/oauth/github/desktop/exchange", json={"ticket": ticket}
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    assert settings.session_cookie_name in exchanged.headers.get("set-cookie", "")
+    assert exchanged.json()["user"]["email"] == "desktop@example.com"
+
+    replayed = await anon.post(f"{API}/auth/oauth/github/desktop/exchange", json={"ticket": ticket})
+    assert replayed.status_code == 400
+    assert replayed.json()["code"] == "OAUTH_STATE"
+
+
+async def _profile() -> oauth.OAuthProfile:
+    return oauth.OAuthProfile(
+        provider="github",
+        provider_user_id="42",
+        login="octocat",
+        email="desktop@example.com",
+        avatar_url=None,
+    )
+
+
+async def _fake_login(*args: object, **kwargs: object):
+    return SimpleNamespace(id=uuid4()), auth_service.IssuedSession(
+        token="desktop-session-token",
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+
+async def _fake_me(*args: object, **kwargs: object) -> MeOut:
+    now = datetime.now(UTC)
+    return MeOut(
+        user=UserOut(
+            id=uuid4(),
+            email="desktop@example.com",
+            display_name="octocat",
+            avatar_url=None,
+            email_verified_at=now,
+            status="ACTIVE",
+            created_at=now,
+        ),
+        workspaces=[],
+    )
+
+
+async def test_desktop_cancel_relays_error_to_loopback(
+    anon: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_github(monkeypatch)
+    loopback = "http://127.0.0.1:43822/callback"
+
+    started = await anon.post(
+        f"{API}/auth/oauth/github/desktop/start",
+        json={"redirect_uri": loopback},
+    )
+    assert started.status_code == 200
+    state = parse_qs(urlparse(started.json()["authorize_url"]).query)["state"][0]
+
+    cancelled = await anon.get(
+        f"{API}/auth/oauth/github/callback?state={state}&error=access_denied"
+    )
+    assert cancelled.status_code == 302
+    parsed = urlparse(cancelled.headers["location"])
+    assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == loopback
+    assert parse_qs(parsed.query)["error"] == ["access_denied"]

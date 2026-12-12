@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.httpx_client import AsyncOAuth2Client
@@ -64,6 +65,30 @@ def get_provider(name: str) -> ProviderConfig | None:
 
 def is_enabled(name: str) -> bool:
     return get_provider(name) is not None
+
+
+def is_loopback_redirect_uri(value: str) -> bool:
+    """桌面端回调只允许 ``http://127.0.0.1:<port>/callback``。
+
+    不接收 ``localhost``（RFC 8252 建议用字面量回环地址）、查询串或片段，
+    避免把票据重定向到不可控的位置。
+    """
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname == "127.0.0.1"
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path == "/callback"
+        and not parsed.query
+        and not parsed.fragment
+        and port is not None
+        and 1 <= port <= 65535
+    )
 
 
 def _client(provider: ProviderConfig) -> AsyncOAuth2Client:

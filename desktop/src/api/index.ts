@@ -141,6 +141,12 @@ export async function logout(): Promise<void> {
   await http.post('/auth/logout', {})
 }
 
+/** 桌面端：用后端回环回调签发的一次性 ticket 换会话。
+ *  请求必须走本地 /api 代理，Cookie 才会落在 Electron 的 origin 上。 */
+export async function exchangeGithubDesktop(ticket: string): Promise<Me> {
+  return http.post<Me>('/auth/oauth/github/desktop/exchange', { ticket })
+}
+
 /* ── 资产 ─────────────────────────────────────────────────────── */
 
 export interface AssetQuery {

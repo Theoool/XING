@@ -20,6 +20,7 @@ const path = require('node:path')
 const { URL } = require('node:url')
 
 const { rewriteSetCookieHeader } = require('./net.cjs')
+const { createGithubDesktopLogin } = require('./oauth.cjs')
 
 const isDev = Boolean(process.env.XING_DEV_URL)
 const DEFAULT_API = process.env.XING_API_BASE || 'http://localhost:8000'
@@ -135,6 +136,7 @@ function startServer(root) {
 /* ── 窗口 ─────────────────────────────────────────────────────── */
 
 let win = null
+let appPort = 0
 
 async function createWindow() {
   const saved = readSettings().window
@@ -173,8 +175,8 @@ async function createWindow() {
 
   let target = process.env.XING_DEV_URL
   if (!target) {
-    const port = await startServer(path.join(__dirname, '..', 'dist'))
-    target = `http://127.0.0.1:${port}/`
+    appPort = await startServer(path.join(__dirname, '..', 'dist'))
+    target = `http://127.0.0.1:${appPort}/`
   }
   win.loadURL(target)
 
@@ -242,6 +244,19 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+/* ── OAuth：系统浏览器 + 本机回环回调 ─────────────────────────── */
+
+/** 打包后走主进程代理（Cookie 会被改写到应用 origin）；开发期直连后端。 */
+function localApiBase() {
+  if (appPort) return `http://127.0.0.1:${appPort}`
+  return apiBase.replace(/\/$/, '')
+}
+
+const githubOauth = createGithubDesktopLogin({
+  getApiBase: localApiBase,
+  openExternal: (url) => shell.openExternal(url),
+})
+
 /* ── IPC ──────────────────────────────────────────────────────── */
 
 ipcMain.handle('app:info', () => ({
@@ -267,6 +282,8 @@ ipcMain.handle('shell:open-external', (_e, url) => {
 })
 
 ipcMain.handle('settings:get', () => readSettings())
+
+ipcMain.handle('oauth:github', () => githubOauth.login())
 
 ipcMain.handle('settings:set', (_e, patch) => {
   const next = writeSettings(patch || {})
@@ -332,4 +349,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
+
+  app.on('before-quit', () => githubOauth.cancel())
 }

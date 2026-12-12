@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('xing', {
     set: (patch) => ipcRenderer.invoke('settings:set', patch),
   },
 
+  oauth: {
+    github: () => ipcRenderer.invoke('oauth:github'),
+  },
+
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   saveFile: (name, data) => ipcRenderer.invoke('file:save', { name, data }),
   pickFiles: () => ipcRenderer.invoke('dialog:open-files'),

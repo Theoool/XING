@@ -633,7 +633,6 @@ const toolSideEffectLabel: Record<string, string> = {
                 <li><CircleDashed :size="12" />观点聚类与「过去 / 现在」自动对照</li>
                 <li><CircleDashed :size="12" />导入后自动生成六维分类候选</li>
                 <li><CircleDashed :size="12" />内容级 / 集合级权限</li>
-                <li><CircleDashed :size="12" />Electron 内 GitHub OAuth 深链回调</li>
               </ul>
             </div>
           </template>
@@ -676,8 +675,8 @@ const toolSideEffectLabel: Record<string, string> = {
 
             <div class="block">
               <h2 class="block__title">第三方登录</h2>
-              <p class="block__sub">桌面端暂不接 GitHub OAuth；浏览器预览可显示入口。</p>
-              <span class="chip chip--plain">GitHub：{{ app.isDesktop ? '桌面端暂不可用' : '取决于后端配置' }}</span>
+              <p class="block__sub">桌面端会打开系统浏览器，通过本机回环地址完成 GitHub 授权。</p>
+              <span class="chip chip--plain">GitHub：{{ app.isDesktop ? '系统浏览器 + 回环回调' : '取决于后端配置' }}</span>
             </div>
           </template>
 

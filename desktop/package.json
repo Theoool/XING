@@ -16,6 +16,7 @@
     "pack": "npm run build:only && electron-builder --dir",
     "dist": "npm run build:only && electron-builder",
     "test:proxy": "node scripts/proxy-test.cjs",
+    "test:oauth": "node scripts/oauth-test.cjs",
     "shot": "node scripts/shot.cjs"
   },
   "dependencies": {

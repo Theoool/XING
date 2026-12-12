@@ -130,6 +130,12 @@ GitHub 返回的邮箱是平台验证过的，因此：
 GitHub 也开 PKCE（`S256`）。它是机密客户端，PKCE 不是必需，但成本为零，
 能多挡一层授权码拦截；`code_verifier` 与 state 存在同一个 Redis 值里。
 
+桌面端不注册自定义协议。GitHub OAuth App 只有一个回调地址，所以桌面流程
+复用网页回调：`desktop/start` 把 `http://127.0.0.1:<随机端口>/callback` 记进
+state；网页回调不种 Cookie，而是把 `code + verifier` 封成 60 秒一次性 ticket，
+302 到该回环地址；桌面端再用 ticket 调 `desktop/exchange` 换服务端会话。
+ticket 只能消费一次，session token 从不出现在 URL 里。
+
 ### 2.7 邮件：provider 抽象，开发期进控制台
 
 `services/mail.py` 三个实现：`console`（打印链接 + 在 `/dev/mailbox` 可查）、
@@ -216,7 +222,9 @@ workspace_invites
 | GET | `/auth/sessions` | 我的登录设备 |
 | DELETE | `/auth/sessions/{id}` | 踢掉某个设备 |
 | GET | `/auth/oauth/{provider}/start` | 302 到第三方（当前 `github`） |
-| GET | `/auth/oauth/{provider}/callback` | 换 token、归并账号、建会话 |
+| GET | `/auth/oauth/{provider}/callback` | 网页回调；桌面流程在这里转成回环 ticket |
+| POST | `/auth/oauth/{provider}/desktop/start` | 桌面端生成授权 URL，登记回环地址 |
+| POST | `/auth/oauth/{provider}/desktop/exchange` | 桌面端用一次性 ticket 换会话 |
 
 错误码（沿用 problem+json）：
 

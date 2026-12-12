@@ -22,7 +22,7 @@ const token = ref('')
 const providers = ref<AuthProviders>({ password: true, github: false })
 const route = useRoute()
 
-const apiBase = computed(() => app.appInfo?.apiBase ?? 'localhost:8000')
+const apiBase = computed(() => app.appInfo?.apiBase ?? window.location.origin)
 
 const heading = computed(() => {
   if (mode.value === 'login') return ['欢迎回来', '回到你的资产']
@@ -91,11 +91,23 @@ watch(
 )
 
 async function githubLogin() {
-  if (app.isDesktop) {
-    app.toast('桌面端暂不支持 GitHub 登录，请在浏览器预览里完成', 'plain')
-    return
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try {
+    if (app.isDesktop) {
+      const start = window.xing?.oauth?.github
+      if (!start) throw new Error('桌面端 GitHub 登录桥接不可用')
+      const { ticket } = await start()
+      await app.loginWithGithubDesktop(ticket)
+    } else {
+      window.open(`${apiBase.value}/api/v1/auth/oauth/github/start`, '_blank')
+    }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'GitHub 登录失败'
+  } finally {
+    busy.value = false
   }
-  window.open(`${apiBase.value}/api/v1/auth/oauth/github/start`, '_blank')
 }
 </script>
 
@@ -209,7 +221,9 @@ async function githubLogin() {
 
         <template v-if="mode === 'login' || mode === 'register'">
           <div class="auth__or"><span>或</span></div>
-          <button v-if="providers.github" class="btn btn--block" @click="githubLogin">GitHub 登录</button>
+          <button v-if="providers.github" class="btn btn--block" :disabled="busy" @click="githubLogin">
+            {{ busy ? '等待 GitHub 授权…' : 'GitHub 登录' }}
+          </button>
           <button class="btn btn--block" @click="app.enterDemo()">
             <ShieldCheck :size="14" />
             用演示数据看看（不写入后端）

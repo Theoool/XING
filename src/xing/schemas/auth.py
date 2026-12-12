@@ -97,3 +97,18 @@ class AuthProvidersOut(BaseModel):
 
     password: bool = True
     github: bool = False
+
+
+class OAuthDesktopStartRequest(BaseModel):
+    """桌面端一次性回环地址，只允许 127.0.0.1。"""
+
+    redirect_uri: str = Field(min_length=1, max_length=300)
+
+
+class OAuthDesktopStartOut(BaseModel):
+    authorize_url: str
+
+
+class OAuthDesktopExchangeRequest(BaseModel):
+    #: GitHub 回调后，后端签发的一次性票据；不是 session token。
+    ticket: str = Field(min_length=20, max_length=200)

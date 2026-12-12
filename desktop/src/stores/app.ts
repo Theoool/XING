@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import {
   dataMode,
   demoIdentity,
+  exchangeGithubDesktop,
   fetchMe,
   isDemo,
   login as apiLogin,
@@ -40,6 +41,9 @@ interface DesktopBridge {
     onState: (cb: (p: { maximized: boolean }) => void) => () => void
   }
   settings: { get: () => Promise<Record<string, unknown>>; set: (p: unknown) => Promise<unknown> }
+  oauth?: {
+    github: () => Promise<{ ticket: string }>
+  }
   openExternal: (url: string) => Promise<void>
   saveFile?: (name: string, data: ArrayBuffer) => Promise<{ saved: boolean; path?: string } | null>
   pickFiles: () => Promise<{ path: string; name: string; size: number }[]>
@@ -177,6 +181,16 @@ export const useAppStore = defineStore('app', () => {
     authReady.value = true
   }
 
+  /** 桌面端 GitHub 登录：主进程用系统浏览器完成授权，renderer 用 ticket 换会话。 */
+  async function loginWithGithubDesktop(ticket: string) {
+    const me = await exchangeGithubDesktop(ticket)
+    setDataMode('live')
+    applyIdentity(me.user, me.workspaces)
+    authed.value = true
+    authReady.value = true
+    toast('GitHub 登录成功', 'ok')
+  }
+
   /** 演示模式：不碰后端，用内置样例把产品走一遍。
    *  登录页与「接口」设置里都能进；界面上始终有「演示数据」标记。 */
   function enterDemo(silent = false) {
@@ -228,6 +242,7 @@ export const useAppStore = defineStore('app', () => {
     refreshIdentity,
     login,
     register,
+    loginWithGithubDesktop,
     enterDemo,
     logout,
   }

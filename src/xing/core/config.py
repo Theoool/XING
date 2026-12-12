@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -173,10 +173,16 @@ class Settings(BaseSettings):
     rss_auto_pause_after_failures: int = 5
     #: 本地开发可能要订阅内网 RSS（例如公司 wiki）。生产保持 False。
     rss_allow_private_hosts: bool = False
-    rss_user_agent: str = "XING-RSSCollector/0.1 (+https://xing.local)"
+    rss_user_agent: str = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 XING-RSSCollector/0.1"
+    )
     #: 自建 RSSHub 实例的根地址，例如 https://rsshub.example.com。
     #: 为空时热榜探测直接返回「未配置」；不会把公共 rsshub.app 当成默认可信实例。
-    rsshub_base: str = ""
+    rsshub_base: str = Field(
+        default="",
+        validation_alias=AliasChoices("RSSHUB_BASE", "XING_RSSHUB_BASE"),
+    )
 
     # ---------------- 线索聚合 ----------------
     #: worker 维护协程是否周期性重建 event_clusters。

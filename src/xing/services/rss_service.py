@@ -939,7 +939,7 @@ HOT_SOURCE_PRESETS: tuple[dict[str, str], ...] = (
         "key": "zhihu",
         "name": "知乎热榜",
         "platform": "ZHIHU",
-        "path": "/zhihu/hotlist",
+        "path": "/zhihu/hot",
     },
     {
         "key": "weibo",
@@ -1034,6 +1034,21 @@ async def provision_hot_sources(
                 )
             )
         ).scalar_one_or_none()
+        if existing is None:
+            # 兼容旧的热榜地址（例如 /zhihu/hotlist）：复用同一平台的旧源，
+            # 更新 URL，而不是每次换实例就多一条僵尸源。
+            existing = (
+                await session.execute(
+                    select(RssSource)
+                    .where(
+                        RssSource.workspace_id == workspace_id,
+                        RssSource.source_platform == item["platform"],
+                        RssSource.feed_kind == "HOT_LIST",
+                    )
+                    .order_by(RssSource.created_at.asc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
         reachable = bool(item["reachable"])
         if existing is None:
             source = RssSource(
@@ -1056,17 +1071,26 @@ async def provision_hot_sources(
             created += 1
         else:
             source = existing
+            if source.url != url:
+                source.url = url
+                source.etag = None
+                source.last_modified = None
+                source.feed_title = None
+                source.consecutive_failures = 0
+                source.auto_paused = False
             source.name = item["name"]
             source.category = "热榜"
             source.source_platform = item["platform"]
             source.feed_kind = "HOT_LIST"
             source.fetch_interval_minutes = 10
-            if reachable and source.status == "PAUSED" and source.auto_paused:
+            if reachable:
                 source.status = "ACTIVE"
                 source.auto_paused = False
                 source.consecutive_failures = 0
+                source.last_error = None
                 source.next_run_at = now
-            if not reachable:
+            else:
+                source.status = "PAUSED"
                 source.last_error = item["error"]
         if not reachable:
             failed += 1

@@ -98,6 +98,8 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
     content_type = str(task.input.get("content_type") or ContentType.ARTICLE)
     if content_type not in VALID_CONTENT_TYPES:
         raise NonRetryableError(f"未知 content_type: {content_type}", code="BAD_CONTENT_TYPE")
+    raw_lead = task.input.get("source_lead")
+    source_lead = raw_lead if isinstance(raw_lead, dict) and raw_lead else None
 
     # 重跑幂等：这个任务已经产出过内容就直接复用，不再调模型、不再计费。
     reused = await _find_existing(task)
@@ -148,6 +150,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
                 title=title,
                 content_type=content_type,
                 brief=brief,
+                source_lead=source_lead,
                 research=research,
                 evidence=evidence,
                 brief_doc=brief_doc,
@@ -221,6 +224,7 @@ def _build_prompt(
     brief_doc: BriefDoc | None = None,
     context: WritingContext | None = None,
     max_chars: int | None = None,
+    source_lead: dict[str, Any] | None = None,
 ) -> str:
     """拼装写作提示词。
 
@@ -274,6 +278,20 @@ def _build_prompt(
         if profile:
             preface = profile + "\n\n"
 
+    lead_part = ""
+    if source_lead:
+        lead_parts = [
+            "原始线索（这篇内容必须回应的外部事件；不要求逐句引用，但正文至少涉及事件主体、时间或具体事实之一，不能写成与它无关的泛论）：",
+            f"标题：{source_lead.get('title') or ''}",
+        ]
+        if source_lead.get("summary"):
+            lead_parts.append(f"摘要：{source_lead.get('summary')}")
+        if source_lead.get("source_published_at"):
+            lead_parts.append(f"发布时间：{source_lead.get('source_published_at')}")
+        if source_lead.get("url"):
+            lead_parts.append(f"原文：{source_lead.get('url')}")
+        lead_part = "\n".join(lead_parts) + "\n\n"
+
     if brief_doc is not None:
         brief_part = render.brief_block(brief_text=brief, brief_doc=brief_doc) + "\n"
     else:
@@ -286,6 +304,7 @@ def _build_prompt(
         f"篇幅：正文 {guide.target} 字左右，不得少于 {guide.floor} 字，"
         f"超过 {guide.ceiling} 字就该收尾。少于 {guide.floor} 字视为没写完。\n"
         f"{preface}"
+        f"{lead_part}"
         f"{brief_part}"
         f"{material}\n"
         "请直接输出正文。"

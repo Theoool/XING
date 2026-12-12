@@ -85,10 +85,6 @@ from xing.agents import titles as _titles  # noqa: E402,F401
 from xing.agents import voice as _voice  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
 
-# RSS 采集不是 Agent：它不调模型，只做 HTTP + XML 解析 + 幂等 upsert。
-# 注册在 worker 侧是因为一次抓取是网络 I/O，不能压在请求里。
-from xing.cluster import handler as _cluster_handler  # noqa: E402,F401
-
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
 # 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。
 # 出题（generate_ideas）吃信号、产出 creative_ideas —— 它按「条」计价，

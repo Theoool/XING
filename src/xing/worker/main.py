@@ -39,7 +39,7 @@ from xing.cache import heartbeat
 from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
-from xing.services import cluster_service, digest_service, rss_service, trash_service
+from xing.services import digest_service, rss_service, trash_service
 from xing.worker import queue, reaper, runner
 from xing.worker.db import WorkerSession, dispose
 from xing.worker.handlers import registered_types
@@ -79,7 +79,6 @@ async def _maintenance(stop: asyncio.Event) -> None:
     last_rss_tick = 0.0
     last_rss_stale = 0.0
     last_digest_tick = 0.0
-    last_cluster_tick = 0.0
 
     while not stop.is_set():
         now = time.monotonic()
@@ -135,26 +134,6 @@ async def _maintenance(stop: asyncio.Event) -> None:
                     )
             except Exception:  # noqa: BLE001 - 调度失败不能带崩整个 worker
                 log.exception("worker.rss_schedule_failed")
-
-        if (
-            settings.cluster_scheduler_enabled
-            and now - last_cluster_tick >= settings.cluster_scheduler_interval_seconds
-        ):
-            last_cluster_tick = now
-            try:
-                async with WorkerSession() as session:
-                    stats = await cluster_service.rebuild_all(
-                        session, window_hours=settings.cluster_window_hours
-                    )
-                if stats["clusters"]:
-                    log.info(
-                        "worker.clusters_rebuilt",
-                        workspaces=stats["workspaces"],
-                        events=stats["events"],
-                        clusters=stats["clusters"],
-                    )
-            except Exception:  # noqa: BLE001 - 聚合失败不能带崩维护循环
-                log.exception("worker.cluster_rebuild_failed")
 
         if now - last_rss_stale >= RSS_STALE_RUN_INTERVAL:
             last_rss_stale = now

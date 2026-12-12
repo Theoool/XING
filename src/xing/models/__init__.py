@@ -28,7 +28,6 @@ from xing.models.capability import (
     ToolCallStatus,
     ToolVersion,
 )
-from xing.models.cluster import EventCluster
 from xing.models.content import (
     Approval,
     ApprovalStage,

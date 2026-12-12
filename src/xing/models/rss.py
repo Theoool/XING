@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     Uuid,
@@ -57,6 +59,10 @@ class RssSource(Base):
     source_platform: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RSS'"))
     #: ARTICLE = 普通文章源；HOT_LIST = 热榜源。热榜允许 10 分钟抓取。
     feed_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ARTICLE'"))
+
+    #: 来源权威度（0–1），参与覆盖度加权：coverage = min(1, Σ authority / 5)。
+    #: 为空时由 cluster_service._source_weight 按域名/分类推断，不在这里写死。
+    authority: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
 
     #: ACTIVE 才参与定时调度；PAUSED 可由用户暂停，也可因连续失败自动暂停。
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ACTIVE'"))

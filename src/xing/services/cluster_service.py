@@ -109,6 +109,131 @@ _MAX_EVENTS = 9000
 _MAX_COMPARE_CLUSTERS = 600
 
 
+# ---------------------------------------------------------------- 来源权威度
+
+#: 设计文档 §6.2 的五档权重。一条线索的覆盖度是「加权的独立来源数 / 5」，
+#: 而不是「来源条数 / 5」—— 后者让个人博客转发与权威媒体独立报道等权。
+AUTHORITY_AUTHORITATIVE = 1.0
+AUTHORITY_INDUSTRY = 0.9
+AUTHORITY_COMMUNITY = 0.75
+AUTHORITY_BLOG = 0.5
+AUTHORITY_UNKNOWN = 0.4
+
+#: 机构媒体：有编辑部、有事实核查义务，转载与原创都可作为「事情在发生」的证据。
+_AUTHORITY_HOSTS: dict[str, float] = {
+    # 大陆机构媒体
+    "xinhuanet.com": AUTHORITY_AUTHORITATIVE,
+    "news.cn": AUTHORITY_AUTHORITATIVE,
+    "people.com.cn": AUTHORITY_AUTHORITATIVE,
+    "thepaper.cn": AUTHORITY_AUTHORITATIVE,
+    "cctv.com": AUTHORITY_AUTHORITATIVE,
+    "chinadaily.com.cn": AUTHORITY_AUTHORITATIVE,
+    "chinanews.com": AUTHORITY_AUTHORITATIVE,
+    "gmw.cn": AUTHORITY_AUTHORITATIVE,
+    "ce.cn": AUTHORITY_AUTHORITATIVE,
+    "yicai.com": AUTHORITY_AUTHORITATIVE,
+    "caixin.com": AUTHORITY_AUTHORITATIVE,
+    "cls.cn": AUTHORITY_AUTHORITATIVE,
+    "stcn.com": AUTHORITY_AUTHORITATIVE,
+    "nbd.com.cn": AUTHORITY_AUTHORITATIVE,
+    "21jingji.com": AUTHORITY_AUTHORITATIVE,
+    "infzm.com": AUTHORITY_AUTHORITATIVE,
+    "lifeweek.com.cn": AUTHORITY_AUTHORITATIVE,
+    # 境外机构媒体
+    "reuters.com": AUTHORITY_AUTHORITATIVE,
+    "bloomberg.com": AUTHORITY_AUTHORITATIVE,
+    "ft.com": AUTHORITY_AUTHORITATIVE,
+    "ftchinese.com": AUTHORITY_AUTHORITATIVE,
+    "wsj.com": AUTHORITY_AUTHORITATIVE,
+    "nytimes.com": AUTHORITY_AUTHORITATIVE,
+    "bbc.com": AUTHORITY_AUTHORITATIVE,
+    "bbc.co.uk": AUTHORITY_AUTHORITATIVE,
+    "cnbc.com": AUTHORITY_AUTHORITATIVE,
+    "apnews.com": AUTHORITY_AUTHORITATIVE,
+    "zaobao.com": AUTHORITY_AUTHORITATIVE,
+    "scmp.com": AUTHORITY_AUTHORITATIVE,
+    "dw.com": AUTHORITY_AUTHORITATIVE,
+    "rfi.fr": AUTHORITY_AUTHORITATIVE,
+    "voanews.com": AUTHORITY_AUTHORITATIVE,
+    "abc.net.au": AUTHORITY_AUTHORITATIVE,
+    # 行业/科技商业媒体
+    "36kr.com": AUTHORITY_INDUSTRY,
+    "huxiu.com": AUTHORITY_INDUSTRY,
+    "ithome.com": AUTHORITY_INDUSTRY,
+    "jiqizhixin.com": AUTHORITY_INDUSTRY,
+    "pingwest.com": AUTHORITY_INDUSTRY,
+    "geekpark.net": AUTHORITY_INDUSTRY,
+    "qdaily.com": AUTHORITY_INDUSTRY,
+    "tmtpost.com": AUTHORITY_INDUSTRY,
+    "leiphone.com": AUTHORITY_INDUSTRY,
+    "ifanr.com": AUTHORITY_INDUSTRY,
+    "infoq.cn": AUTHORITY_INDUSTRY,
+    "oschina.net": AUTHORITY_INDUSTRY,
+    "cnbeta.com": AUTHORITY_INDUSTRY,
+    "solidot.org": AUTHORITY_INDUSTRY,
+    "chuapp.com": AUTHORITY_INDUSTRY,
+    "economist.com": AUTHORITY_INDUSTRY,
+    "hbr.org": AUTHORITY_INDUSTRY,
+    "techcrunch.com": AUTHORITY_INDUSTRY,
+    "theverge.com": AUTHORITY_INDUSTRY,
+    "wired.com": AUTHORITY_INDUSTRY,
+    "arstechnica.com": AUTHORITY_INDUSTRY,
+    "engadget.com": AUTHORITY_INDUSTRY,
+    # 社区/垂类平台
+    "douban.com": AUTHORITY_COMMUNITY,
+    "zhihu.com": AUTHORITY_COMMUNITY,
+    "weibo.com": AUTHORITY_COMMUNITY,
+    "sspai.com": AUTHORITY_COMMUNITY,
+    "gcores.com": AUTHORITY_COMMUNITY,
+    "toodaylab.com": AUTHORITY_COMMUNITY,
+    "jike.city": AUTHORITY_COMMUNITY,
+    "hupu.com": AUTHORITY_COMMUNITY,
+}
+
+#: 个人博客常见的托管后缀。这里的权重不是「内容差」，而是「没有编辑流程，
+#: 一条博客只能证明有人在写，不能证明事情在发生」。
+_BLOG_HOST_SUFFIXES = (
+    ".github.io",
+    ".gitlab.io",
+    ".netlify.app",
+    ".vercel.app",
+    ".pages.dev",
+    ".substack.com",
+    ".medium.com",
+    ".wordpress.com",
+    ".blogspot.com",
+    ".typlog.io",
+    ".hedgedoc.net",
+)
+
+
+def _source_weight(source: RssSource | None) -> float:
+    """来源权威度。显式配置优先，否则按平台/分类/域名推断。
+
+    推断只用于「没有人工标注」的源，规则全部可解释、可覆盖：把
+    ``rss_sources.authority`` 填上就立即生效，不需要改代码。
+    """
+    if source is None:
+        return AUTHORITY_UNKNOWN
+    if source.authority is not None:
+        return max(0.0, min(1.0, float(source.authority)))
+    # 热榜是社媒聚合，反映讨论量而非事实核实，按社区档计算覆盖。
+    if (source.feed_kind or "ARTICLE") == "HOT_LIST":
+        return AUTHORITY_COMMUNITY
+    if "播客" in (source.category or ""):
+        return AUTHORITY_BLOG
+    # 公众号的 url 是通道地址，域名判断没有意义；按行业媒体档起步。
+    if (source.source_platform or "RSS").upper() == "WECHAT":
+        return AUTHORITY_INDUSTRY
+    host = (urlparse(source.url or "").hostname or "").lower()
+    for suffix, weight in _AUTHORITY_HOSTS.items():
+        if host == suffix or host.endswith("." + suffix):
+            return weight
+    if any(host.endswith(suffix) for suffix in _BLOG_HOST_SUFFIXES):
+        return AUTHORITY_BLOG
+    return AUTHORITY_UNKNOWN
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -391,6 +516,8 @@ def _cluster_values(
     now: datetime,
     strategy_terms: set[str],
     profile_terms: set[str],
+    asset_tokens: dict[UUID, set[str]] | None = None,
+    asset_titles: dict[UUID, str] | None = None,
 ) -> dict[str, Any]:
     representative = _representative(draft.events)
     platforms: set[str] = set()
@@ -415,7 +542,13 @@ def _cluster_values(
             )
 
     source_count = max(len(source_ids), len(source_names), 1)
-    coverage = min(1.0, source_count / 5.0)
+    # 覆盖度按权威度加权：5 家个人博客转载 ≠ 5 家机构媒体独立报道。
+    # 没有 rss_source_id 的事件（极少）按未知档计入，不静默忽略。
+    if source_ids:
+        weight_sum = sum(_source_weight(source_by_id.get(source_id)) for source_id in source_ids)
+    else:
+        weight_sum = AUTHORITY_UNKNOWN * len(platforms)
+    coverage = min(1.0, weight_sum / 5.0)
     social = 0.0
     for rank in heat_ranks.values():
         social = max(social, 1.0 - max(0, rank - 1) / 50.0)
@@ -438,7 +571,6 @@ def _cluster_values(
     )
     age_hours = max(0.0, (now - last_seen).total_seconds() / 3600.0)
     freshness = math.exp(-age_hours / 48.0)
-    hot = 0.30 * coverage + 0.25 * social + 0.20 * velocity + 0.15 * freshness
     title_token_set = _tokens(representative.title or "")
     summary_token_set = _tokens(representative.summary or "") - title_token_set
     title_tokens = sorted(title_token_set)
@@ -459,8 +591,24 @@ def _cluster_values(
         summary_token_set,
         profile_terms,
     )
-    relevance = _dec(0.3 * strategy_score + 0.2 * profile_score)
-    rank = _dec(0.40 * hot + 0.60 * float(relevance))
+    # 资产匹配在写入阶段就要算：设计文档 §6.6 的 hot 含 0.10 × asset_match，
+    # 而实现一直是 Decimal("0")，等于热度里没有「你能写」这一维。
+    fit_score = 0.0
+    if asset_tokens:
+        from xing.services.lead_cluster_service import _fit
+
+        fit_score, _asset_id, _terms, _reason, _tier = _fit(
+            representative.title,
+            representative.summary,
+            asset_tokens,
+            asset_titles or {},
+        )
+
+    from xing.services.lead_cluster_service import compose_hot, compose_rank, compose_relevance
+
+    relevance = compose_relevance(fit_score, strategy_score, profile_score)
+    hot = compose_hot(coverage, social, velocity, freshness, fit_score)
+    rank = compose_rank(hot, relevance)
 
     return {
         "workspace_id": workspace_id,
@@ -472,8 +620,8 @@ def _cluster_values(
         "summary_tokens": summary_tokens,
         "strategy_match_score": _dec(strategy_score),
         "profile_match_score": _dec(profile_score),
-        "relevance_score": relevance,
-        "rank_score": rank,
+        "relevance_score": _dec(relevance),
+        "rank_score": _dec(rank),
         "first_seen_at": first_seen,
         "last_seen_at": last_seen,
         "event_count": len(draft.events),
@@ -485,7 +633,7 @@ def _cluster_values(
         "coverage_score": _dec(coverage),
         "social_score": _dec(social),
         "velocity_score": _dec(velocity),
-        "asset_match_score": Decimal("0"),
+        "asset_match_score": _dec(fit_score),
         "hot_score": _dec(hot),
         "status": "ACTIVE",
         "updated_at": now,
@@ -538,9 +686,13 @@ async def rebuild_workspace(
     )
     source_by_id = {source.id: source for source in sources}
 
-    from xing.services.lead_cluster_service import _relevance_vocab
+    from xing.services.lead_cluster_service import _asset_tokens, _relevance_vocab
 
     strategy_terms, profile_terms, _profile_domain = await _relevance_vocab(session, workspace_id)
+    # 资产词要在写入阶段就拿到：hot_score 含 0.10 × asset_match（文档 §6.6），
+    # 而 reads 侧的 relevance 也含 0.5 × asset。写入不算这一项，
+    # SQL 预筛排序（order by rank_score）和页面显示就不是一件事。
+    asset_tokens, asset_titles = await _asset_tokens(session, workspace_id)
 
     # 必须在 commit 之前读：簇归属是「上一轮的事实」，重建过程中会被改掉。
     key_by_event = await existing_cluster_keys(
@@ -555,7 +707,16 @@ async def rebuild_workspace(
     # 不再「先删窗口内的旧簇」：那一步会连带删掉马上要被复用的行，
     # 每次重建都换一批 id，前端打开中的详情会 404。改为写完再删空簇。
     values = [
-        _cluster_values(workspace_id, draft, source_by_id, now, strategy_terms, profile_terms)
+        _cluster_values(
+            workspace_id,
+            draft,
+            source_by_id,
+            now,
+            strategy_terms,
+            profile_terms,
+            asset_tokens,
+            asset_titles,
+        )
         for draft in drafts
     ]
     # 单条 INSERT 的参数上限是 32767，按 400 行一批写。
@@ -586,6 +747,7 @@ async def rebuild_workspace(
                 "coverage_score": excluded.coverage_score,
                 "social_score": excluded.social_score,
                 "velocity_score": excluded.velocity_score,
+                "asset_match_score": excluded.asset_match_score,
                 "hot_score": excluded.hot_score,
                 "status": "ACTIVE",
                 "updated_at": now,
@@ -616,9 +778,7 @@ async def rebuild_workspace(
     await session.execute(
         delete(EventCluster).where(
             EventCluster.workspace_id == workspace_id,
-            ~select(ExternalEvent.id)
-            .where(ExternalEvent.cluster_id == EventCluster.id)
-            .exists(),
+            ~select(ExternalEvent.id).where(ExternalEvent.cluster_id == EventCluster.id).exists(),
         )
     )
 

@@ -109,6 +109,43 @@ def _clamp(value: float) -> float:
     return round(max(0.0, min(1.0, value)), 4)
 
 
+# ---------------------------------------------------------------- 打分公式
+#
+# 写入（聚类重建）与读取（列表/详情）必须用同一套公式。旧的实现是两套：
+# 写入 rank = 0.4*hot + 0.6*(0.3*strategy + 0.2*profile)（不含资产，上限 0.5），
+# 读取 relevance = 0.5*fit + 0.3*strategy + 0.2*profile。结果是 SQL 按写入分
+# 预筛 300 条、页面按读取分排序，好线索在预筛阶段就被丢掉了。
+#
+# 三个函数集中在这里，cluster_service 写入时直接 import，不允许各写一份。
+
+
+def compose_relevance(fit: float, strategy: float, profile: float) -> float:
+    """相关性 = 0.5 资产 + 0.3 战略 + 0.2 画像。"""
+    return _clamp(0.5 * fit + 0.3 * strategy + 0.2 * profile)
+
+
+def compose_hot(
+    coverage: float,
+    social: float,
+    velocity: float,
+    freshness: float,
+    asset_match: float,
+) -> float:
+    """热度 = 覆盖 0.30 + 社媒 0.25 + 速度 0.20 + 时效 0.15 + 资产 0.10。
+
+    资产这一维是设计文档 §6.6 的定义，不是新增：它回答「你能写」，
+    缺了它热度就只是「媒体发了多少」。
+    """
+    return _clamp(
+        0.30 * coverage + 0.25 * social + 0.20 * velocity + 0.15 * freshness + 0.10 * asset_match
+    )
+
+
+def compose_rank(hot: float, relevance: float) -> float:
+    """综合排序分 = 0.4 热度 + 0.6 相关性。热度线和匹配线共用它。"""
+    return _clamp(0.40 * hot + 0.60 * relevance)
+
+
 def _token_pair(title: str | None, summary: str | None) -> tuple[set[str], set[str]]:
     key = (title or "", summary or "")
     cached = _TOKEN_CACHE.get(key)
@@ -512,7 +549,7 @@ async def _present(
         profile_score, profile_terms = _vocab_score(
             cluster.title, cluster.summary, title_tokens, summary_tokens, profile_tokens
         )
-        relevance = _clamp(0.5 * fit_score + 0.3 * strategy_score + 0.2 * profile_score)
+        relevance = compose_relevance(fit_score, strategy_score, profile_score)
         combined_terms = len(asset_terms) + len(strategy_terms) + len(profile_terms)
         specific_terms = (strategy_terms | profile_terms) - _WEAK_RELEVANCE_TERMS
         specific_count = len(asset_terms) + len(specific_terms)
@@ -622,15 +659,13 @@ async def _present(
         social = float(cluster.social_score)
         velocity = float(cluster.velocity_score)
         effective_relevance = relevance if tier != "NONE" else 0.0
-        hot = _clamp(
-            0.30 * coverage
-            + 0.25 * social
-            + 0.20 * velocity
-            + 0.15 * freshness
-            + 0.10 * effective_relevance
-        )
-        match = _clamp(0.45 * hot + 0.55 * effective_relevance)
-        rank = _clamp(0.40 * hot + 0.60 * effective_relevance)
+        # 资产项也按 tier 归零：NONE 表示「与任何资产都没有可用的交集」，
+        # 让 fit 的小数尾巴进热度，等于把噪声重新放回排序里。
+        effective_asset = fit_score if tier != "NONE" else 0.0
+        hot = compose_hot(coverage, social, velocity, freshness, effective_asset)
+        rank = compose_rank(hot, effective_relevance)
+        # match_score 与 rank_score 统一：同一条线索不该有两个综合分。
+        match = rank
         member_ids = members_by_cluster.get(cluster.id, [])
         topic_id = next(
             (topic_by_event[event_id] for event_id in member_ids if event_id in topic_by_event),

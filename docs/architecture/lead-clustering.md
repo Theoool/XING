@@ -310,6 +310,14 @@ coverage_score = min(1, Σ source_weight / 5)
 
 同一来源多篇只算一次。
 
+权重来源：`rss_sources.authority`（`numeric(3,2)`，可为空）。为空时由
+`cluster_service._source_weight` 推断，顺序是「热榜→社区档，播客→博客档，
+公众号→行业档，域名命中媒体表→对应档，命中博客托管后缀→博客档，
+其余→未知档」。填了显式值就以显式值为准，不需要改代码。
+
+> 实现修正：这一段曾长期未实现，代码里是 `source_count / 5`，导致个人博客
+> 转发与权威媒体独立报道等权。这是「转载通稿霸占热榜」的机制之一。
+
 ### 6.3 速度
 
 ```text
@@ -348,6 +356,25 @@ hot_score =
 - 速度：这是“正在升温”
 - 时效：这是“还值得写”
 - 资产匹配：这是“你能写”
+
+### 6.7 统一公式
+
+相关性、热度、综合分各只有一个实现，在 `lead_cluster_service` 里：
+
+```text
+compose_relevance(fit, strategy, profile) = 0.5*fit + 0.3*strategy + 0.2*profile
+compose_hot(coverage, social, velocity, freshness, asset)  # 见 6.6
+compose_rank(hot, relevance) = 0.4*hot + 0.6*relevance
+```
+
+聚类重建（写入）与列表/详情（读取）都调这三个函数，不允许各写一份。
+`match_score` 与 `rank_score` 现在相等 —— 同一条线索不该有两个综合分。
+
+> 实现修正：曾有两套公式。写入是 `0.4*hot + 0.6*(0.3*strategy + 0.2*profile)`
+> （不含资产，上限只有 0.5），读取是 `0.5*fit + 0.3*strategy + 0.2*profile`。
+> SQL 按写入分预筛 300 条、页面按读取分排序，好线索在预筛阶段就被丢掉了。
+> 另外 `asset_match_score` 在写入时是写死的 `Decimal("0")`，所以 hot 里
+> 一直没有「你能写」这一维。
 
 ---
 

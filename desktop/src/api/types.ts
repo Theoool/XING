@@ -102,7 +102,12 @@ export interface LeadCluster {
   velocity_score: number
   freshness_score: number
   asset_match_score: number
+  strategy_match_score: number
+  profile_match_score: number
+  relevance_score: number
   match_score: number
+  rank_score: number
+  match_tier: 'STRONG' | 'EXPLORE' | 'NONE'
   suitable: boolean
   fit_reason: string
   matched_asset_ids: string[]

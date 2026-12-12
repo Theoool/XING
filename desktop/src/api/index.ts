@@ -348,13 +348,53 @@ export async function fetchHotTopics(workspaceId: string, limit = 20): Promise<H
   )
 }
 
+function normalizeLeadCluster(item: Partial<LeadCluster>): LeadCluster {
+  return {
+    id: String(item.id ?? ''),
+    title: item.title ?? '未命名线索',
+    summary: item.summary ?? null,
+    representative_event_id: item.representative_event_id ?? null,
+    evidence_url: item.evidence_url ?? null,
+    event_count: item.event_count ?? 1,
+    source_count: item.source_count ?? 1,
+    platform_count: item.platform_count ?? 0,
+    source_names: item.source_names ?? [],
+    platforms: item.platforms ?? [],
+    heat_ranks: item.heat_ranks ?? {},
+    first_seen_at: item.first_seen_at ?? new Date().toISOString(),
+    last_seen_at: item.last_seen_at ?? new Date().toISOString(),
+    hot_score: item.hot_score ?? 0,
+    coverage_score: item.coverage_score ?? 0,
+    social_score: item.social_score ?? 0,
+    velocity_score: item.velocity_score ?? 0,
+    freshness_score: item.freshness_score ?? 0,
+    asset_match_score: item.asset_match_score ?? 0,
+    strategy_match_score: item.strategy_match_score ?? 0,
+    profile_match_score: item.profile_match_score ?? 0,
+    relevance_score: item.relevance_score ?? 0,
+    match_score: item.match_score ?? 0,
+    rank_score: item.rank_score ?? 0,
+    match_tier: item.match_tier ?? (item.suitable ? 'STRONG' : 'NONE'),
+    suitable: item.suitable ?? false,
+    fit_reason: item.fit_reason ?? '还没有匹配结论',
+    matched_asset_ids: item.matched_asset_ids ?? [],
+    matched_terms: item.matched_terms ?? [],
+    already_researched: item.already_researched ?? false,
+    topic_id: item.topic_id ?? null,
+  }
+}
+
 export async function fetchLeadClusters(
   workspaceId: string,
   kind: 'hot' | 'match' = 'hot',
   limit = 30,
+  tier: 'strong' | 'all' = 'strong',
 ): Promise<LeadCluster[]> {
-  return withDemo(
-    () => http.get<LeadCluster[]>(`${ws(workspaceId)}/lead-clusters?kind=${kind}&limit=${limit}`),
+  const rows = await withDemo(
+    () =>
+      http.get<LeadCluster[]>(
+        `${ws(workspaceId)}/lead-clusters?kind=${kind}&tier=${tier}&limit=${limit}`,
+      ),
     () =>
       demo.demoHotTopics.slice(0, limit).map((item) => ({
         id: item.event_id,
@@ -376,7 +416,12 @@ export async function fetchLeadClusters(
         velocity_score: item.freshness_score,
         freshness_score: item.freshness_score,
         asset_match_score: item.asset_match_score,
+        strategy_match_score: 0,
+        profile_match_score: 0,
+        relevance_score: item.asset_match_score,
         match_score: item.final_score,
+        rank_score: item.final_score,
+        match_tier: (item.suitable ? 'STRONG' : 'NONE') as 'STRONG' | 'NONE',
         suitable: item.suitable,
         fit_reason: item.fit_reason,
         matched_asset_ids: item.matched_asset_ids,
@@ -385,6 +430,7 @@ export async function fetchLeadClusters(
         topic_id: null,
       })),
   )
+  return rows.map(normalizeLeadCluster)
 }
 
 export async function fetchProfile(workspaceId: string): Promise<Profile | null> {

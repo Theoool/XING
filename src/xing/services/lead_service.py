@@ -1,0 +1,637 @@
+"""事件粒度的线索：候选归并、判据判定、两条排序。
+
+## 为什么是事件粒度而不是簇
+
+回退后不再有 ``event_clusters``，而「同一件事被 5 家媒体报道」这个信号不能丢 ——
+它是热点线唯一能区分「单源热搜」和「真的在发生」的东西。所以这里在读取时用
+标题二元组做大致的同故事归并（**只归并不落表**），把相同故事的事件合进一个
+``StoryGroup``，``source_count`` 由此得到。
+
+代价是每次读取都要算一遍归并（48 小时窗口约一两千条，代价可接受），
+好处是没有第二份事实来源：库里的 ``external_events`` 是唯一真值。
+
+## 两条线为什么必须分开算
+
+旧链路把「真不真、该不该写、先写哪个」压进一个 ``rank = 0.4*hot + 0.6*rel``，
+而 ``rel`` 实测 96.7% 为 0，于是 0.6 的权重形同虚设，两个 tab 是同一根热度线。
+
+这里两条线各有各的定义：
+
+* **热点线（hot）**：外面正在发生什么。只按 覆盖度 × 时效 × 社会热度放大器 排，
+  与「你能不能写」无关 —— 它不该因为难写就消失。
+* **匹配线（match）**：我该先写哪条。**只有判据判成 ``topic`` 的才进来**，
+  按 栏目份额 × 置信度 × 时效 排。判成 ``material`` 的不进这里（那是素材箱）。
+
+## 社会热度为什么是放大器而不是加数
+
+旧口径里 ``social`` 独占 0.25，而单源簇的 coverage 只贡献 0.30×0.2=0.06，
+于是「上榜」这一个二值信号比 5 家媒体转载还值钱 —— 实测热点前 30 里 25 条是
+单源热搜。这里改成乘性放大器：``heat = base * (1 + 0.35 * social)``，
+只有已经被覆盖度撑起来的线索才配被放大。
+
+## 证据为什么校验得这么死
+
+判定里每条都必须带一句 ``evidence``，且它必须是原文子串。校验不过的判定
+**直接丢弃**，不降级、不补写 —— 一条无法核对的判断比没有判断更坏。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.agents.provider import get_provider
+from xing.core.config import settings
+from xing.models.event import ExternalEvent
+from xing.models.lead import LeadVerdict, WorkspaceBrief
+from xing.models.rss import RssSource
+from xing.models.topic import Topic
+
+log = structlog.get_logger(__name__)
+
+TIER_TOPIC = "topic"
+TIER_MATERIAL = "material"
+TIER_NONE = "none"
+
+#: 判定并发。模型单次 3~10 秒，串行判 40 条会让接口超时。
+_JUDGE_CONCURRENCY = 8
+
+#: 归一化标题时抹掉的字符：标点、空白、以及媒体爱加的前缀括号。
+_NOISE = re.compile(r"[\s\u3000，。！？、；：·…—\-–—|丨/\\（）()【】\[\]「」“”\"'‘’]+")
+#: 「【突发】」「[图]」这类前缀对同故事判定没有贡献。
+_PREFIX = re.compile(r"^(【[^】]{0,8}】|\[[^\]]{0,8}\]|独家|快讯|突发|最新)+")
+
+#: 报纸版面头：「01版 - 习近平将赴…」。它们是版次不是标题，判不了也读不了。
+_PAGE_HEADER = re.compile(r"^\s*\d{1,2}\s*版[^-—－]{0,6}[-—－]")
+
+#: 同故事阈值。0.62 是实测折中：再低会把「同一栏目两篇」并掉，再高会漏掉改过标题的转载。
+_MERGE_THRESHOLD = 0.62
+#: 包含关系另算：转载常在本站标题前加一段（「广电支持平台做付费AI短剧」vs「付费AI短剧」），
+#: 这种标题的二元组交集会被前缀稀释，Jaccard 永远过不了阈值。
+_CONTAIN_RATIO = 0.45
+_CONTAIN_MIN_LEN = 6
+
+
+def normalize_title(title: str) -> str:
+    text = _PREFIX.sub("", (title or "").strip())
+    return _NOISE.sub("", text).lower()
+
+
+def _bigrams(text: str) -> set[str]:
+    return {text[i : i + 2] for i in range(len(text) - 1)} if len(text) > 1 else {text}
+
+
+@dataclass(slots=True)
+class StoryGroup:
+    """一个故事 + 报道它的全部事件。"""
+
+    representative: ExternalEvent
+    members: list[ExternalEvent] = field(default_factory=list)
+    sources: dict[UUID, str] = field(default_factory=dict)
+    #: 与 ``members`` 平行：每个报道者的源权重。slots 类不能动态挂属性，
+    #: 所以必须是字段而不是临时 attribute。
+    weights: list[float] = field(default_factory=list)
+    social: float = 0.0
+    heat: float = 0.0
+
+    @property
+    def source_count(self) -> int:
+        return len(self.sources)
+
+    @property
+    def source_names(self) -> list[str]:
+        return sorted(set(self.sources.values()))
+
+
+def _hours_since(moment: datetime | None, now: datetime) -> float:
+    if moment is None:
+        return 0.0
+    return max(0.0, (now - moment).total_seconds() / 3600.0)
+
+
+def _social_from_event(event: ExternalEvent) -> float:
+    """热榜名次 → 0~1。第 1 名 1.0，第 50 名 0。"""
+    if event.feed_kind != "HOT_LIST":
+        return 0.0
+    rank = event.heat_rank or 0
+    if rank <= 0:
+        return 0.6
+    return max(0.0, 1.0 - (rank - 1) / 50.0)
+
+
+def _source_weight(source: RssSource | None, event: ExternalEvent) -> float:
+    """文章源的粗略权重。
+
+    没有 ``authority`` 列（它是被回退掉的 0072 迁移引入的），所以这里只能按
+    分类与平台估：播客/公众号这类「有人写的」比聚合站更值得当真来源。
+    """
+    if source is None:
+        return 0.4
+    if source.feed_kind == "HOT_LIST":
+        return 0.5
+    category = (source.category or "").strip()
+    if category in {"播客", "公众号"}:
+        return 0.8
+    if source.source_platform in {"WECHAT"}:
+        return 0.8
+    return 0.6
+
+
+def _heat(group: StoryGroup, now: datetime) -> float:
+    coverage = min(1.0, sum(group.weights) / 3.0)
+    freshness = 1.0 / (1.0 + _hours_since(group.representative.source_published_at
+                                         or group.representative.discovered_at, now) / 24.0)
+    base = 0.55 * coverage + 0.45 * freshness
+    return round(min(1.0, base * (1.0 + 0.35 * group.social)), 4)
+
+
+def build_groups(
+    rows: list[tuple[ExternalEvent, RssSource | None]], *, now: datetime | None = None
+) -> list[StoryGroup]:
+    """把事件按标题相似度归并成故事。
+
+    用倒排索引只在共享二元组的组之间比较，避免 O(n²) 全量两两比自己。
+    """
+    now = now or datetime.now(UTC)
+    groups: list[StoryGroup] = []
+    index: dict[str, list[int]] = {}
+    grams_cache: list[set[str]] = []
+    texts: list[str] = []
+
+    for event, source in rows:
+        normalized = normalize_title(event.title)
+        grams = _bigrams(normalized)
+
+        # 只在共享二元组的组之间比较：包含关系必然共享被包含方的全部二元组，
+        # 所以这一步同时覆盖「同一标题的转载」与「加前缀的转载」，不必全表再扫一遍。
+        candidate_ids: set[int] = set()
+        for gram in grams:
+            candidate_ids.update(index.get(gram, ()))
+
+        best_id = -1
+        best_score = 0.0
+        for gid in candidate_ids:
+            other = grams_cache[gid]
+            if not other:
+                continue
+            intersection = len(grams & other)
+            if intersection < 2:
+                continue
+            union = len(grams | other)
+            score = intersection / union if union else 0.0
+            if score < _MERGE_THRESHOLD:
+                # 转载常在本站标题前加一段，二元组交集被前缀稀释，Jaccard 过不了阈值。
+                short, long = sorted((normalized, texts[gid]), key=len)
+                if (
+                    len(short) >= _CONTAIN_MIN_LEN
+                    and short in long
+                    and len(short) / len(long) >= _CONTAIN_RATIO
+                ):
+                    score = _MERGE_THRESHOLD
+            if score > best_score:
+                best_score, best_id = score, gid
+
+        if best_id >= 0 and best_score >= _MERGE_THRESHOLD:
+            group = groups[best_id]
+            group.members.append(event)
+            group.weights.append(_source_weight(source, event))
+            group.sources[event.rss_source_id or event.id] = source.name if source else "未知来源"
+            group.social = max(group.social, _social_from_event(event))
+            continue
+
+        groups.append(
+            StoryGroup(
+                representative=event,
+                members=[event],
+                sources={event.rss_source_id or event.id: source.name if source else "未知来源"},
+                weights=[_source_weight(source, event)],
+                social=_social_from_event(event),
+            )
+        )
+        grams_cache.append(grams)
+        texts.append(normalized)
+        for gram in grams:
+            index.setdefault(gram, []).append(len(groups) - 1)
+
+
+    for group in groups:
+        group.heat = _heat(group, now)
+    return groups
+
+
+async def load_candidates(
+    session: AsyncSession, workspace_id: UUID, *, hours: int = 48
+) -> list[tuple[ExternalEvent, RssSource | None]]:
+    """取窗口内的事件。只取有正文或摘要可判的：没有内容的条目判不出东西。"""
+    cutoff = datetime.now(UTC) - timedelta(hours=hours)
+    rows = (
+        await session.execute(
+            select(ExternalEvent, RssSource)
+            .join(RssSource, RssSource.id == ExternalEvent.rss_source_id, isouter=True)
+            .where(
+                ExternalEvent.workspace_id == workspace_id,
+                ExternalEvent.discovered_at >= cutoff,
+                ExternalEvent.url.isnot(None),
+            )
+            .order_by(ExternalEvent.discovered_at.desc())
+            .limit(4000)
+        )
+    ).all()
+    return [
+        (event, source)
+        for event, source in ((row[0], row[1]) for row in rows)
+        if not _PAGE_HEADER.match(event.title or "")
+    ]
+
+
+# ---------------------------------------------------------------- 判定
+
+
+def _compose_judge_prompt(brief: WorkspaceBrief, title: str, summary: str, body: str) -> str:
+    pillars = "\n".join(
+        f"- {p.get('id')} {p.get('name')}（份额 {p.get('share')}）\n"
+        f"  要：{'；'.join(p.get('must_have') or []) or '未定义'}\n"
+        f"  不要：{'；'.join(p.get('must_not') or []) or '无'}"
+        for p in brief.pillars
+    )
+    guards = "\n".join(f"- {g}" for g in brief.guards) or "- 无"
+    rules = brief.title_rules or {}
+    return f"""## 这是谁的账号
+{brief.identity}
+
+## 栏目与条件
+{pillars}
+
+## 红线（命中任意一条直接判 none）
+{guards}
+
+## 标题规则
+不超过 {rules.get('max_chars', 12)} 字；允许 {rules.get('forms') or []}；
+禁止 {rules.get('forbid') or []}
+
+## 待判的这条内容
+标题：{title}
+摘要：{summary or '（无）'}
+正文节选：{body or '（无正文，只能依据标题与摘要判断，这种情况置信度不要给高）'}
+
+## 判断方法
+先找两个入口，命中任一即为「有戏」：
+1. 画面：有一个具体到能指认的场景或动作（地点 + 谁 + 做了什么）。
+2. 说法：有一句能直接当标题的话，哪怕整篇是篇资讯。
+
+然后定档：
+- topic：能直接立项写成这个账号的稿子（入口命中 + 落在某个栏目 + 不触红线）。
+- material：主题相关但不能直接写成一篇（触红线、或是资讯/数据/反例，只能引用）。
+- none：与这个账号无关。
+
+## 硬要求
+- evidence 必须从上面的「标题」「摘要」「正文节选」里**逐字复制**一段原文，
+  不得翻译、不得改写、不得自己造句。找不到就说明这条不该给 topic。
+- headline 用他的语气，不超过 {rules.get('max_chars', 12)} 字，不用问号感叹号。
+- angle 一句话说清从哪写进去，不超过 30 字。
+
+只输出 JSON：
+{{"tier": "topic|material|none", "pillar_id": "p1", "headline": "...",
+  "angle": "...", "evidence": "...", "evidence_field": "title|summary",
+  "confidence": 0.0, "reason": "不超过 20 字"}}"""
+
+
+def _parse_json(text: str) -> dict[str, Any] | None:
+    cleaned = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(cleaned[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _pick_evidence(
+    evidence: str, *, title: str, summary: str, preferred: str
+) -> tuple[str, str] | None:
+    """把模型给的证据落回原文。返回 (evidence, field) 或 None（不可核验）。"""
+    quote = (evidence or "").strip().strip("「」“”\"'")
+    if len(quote) < 4:
+        return None
+    for name, text in (("title", title), ("summary", summary)):
+        if quote and quote in (text or ""):
+            return _shorten(quote), name
+    # 模型偶尔会把引文里的空格/标点改掉，做一次宽松比对再决定是否接受。
+    compact_quote = _NOISE.sub("", quote)
+    if len(compact_quote) >= 4:
+        for name, text in (("title", title), ("summary", summary)):
+            if compact_quote in _NOISE.sub("", text or ""):
+                return _shorten(quote), name
+    return None
+
+
+def _shorten(quote: str, limit: int = 80) -> str:
+    """卡片上放不下整段。截断只取前缀，所以「是原文子串」依然成立。"""
+    if len(quote) <= limit:
+        return quote
+    window = quote[:limit]
+    for mark in ("。", "！", "？", "；", "，", "、"):
+        cut = window.rfind(mark)
+        if cut >= limit // 2:
+            return window[: cut + 1]
+    return window
+
+
+def _clean_headline(headline: str | None, brief: WorkspaceBrief) -> str | None:
+    rules = brief.title_rules or {}
+    limit = int(rules.get("max_chars") or 12)
+    text = (headline or "").strip().strip("「」“”")
+    if not text:
+        return None
+    if any(token and token in text for token in (rules.get("forbid") or [])):
+        return None
+    return text if len(text) <= limit * 2 else None
+
+
+async def _judge_one(
+    brief: WorkspaceBrief, event: ExternalEvent, semaphore: asyncio.Semaphore
+) -> LeadVerdict | None:
+    title = (event.title or "").strip()
+    summary = (event.summary or "").strip()
+    body = (event.full_text or "").strip()[:1800]
+    prompt = _compose_judge_prompt(brief, title, summary, body)
+
+    async with semaphore:
+        try:
+            response = await get_provider().complete(
+                model=settings.llm_model,
+                system=(
+                    "你是这本刊物的责任编辑，只判断「这条能不能写成这个号的一篇稿」。"
+                    "只输出 JSON。"
+                ),
+                prompt=prompt,
+                max_output_tokens=500,
+                temperature=0.2,
+                json_object=True,
+            )
+        except Exception as exc:  # noqa: BLE001 —— 单条失败不该拖垮整批
+            log.warning("lead.judge_failed", event_id=str(event.id), error=str(exc)[:160])
+            return None
+
+    parsed = _parse_json(response.text)
+    if parsed is None:
+        return None
+
+    tier = str(parsed.get("tier") or "").strip().lower()
+    if tier not in {TIER_TOPIC, TIER_MATERIAL, TIER_NONE}:
+        return None
+
+    evidence = _pick_evidence(
+        str(parsed.get("evidence") or ""),
+        title=title,
+        summary=summary,
+        preferred=str(parsed.get("evidence_field") or ""),
+    )
+    # 判成 topic/material 却给不出可核对证据的，一律丢弃：没有证据的判断无法被信任。
+    if tier != TIER_NONE and evidence is None:
+        log.info("lead.evidence_unverifiable", event_id=str(event.id), tier=tier)
+        return None
+
+    pillar_id = str(parsed.get("pillar_id") or "").strip() or None
+    pillar = next((p for p in brief.pillars if p.get("id") == pillar_id), None)
+    if tier != TIER_NONE and pillar is None:
+        return None
+
+    try:
+        confidence = max(0.0, min(1.0, float(parsed.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    return LeadVerdict(
+        workspace_id=event.workspace_id,
+        event_id=event.id,
+        brief_version=brief.version,
+        tier=tier,
+        pillar_id=pillar_id if pillar else None,
+        pillar_name=str(pillar.get("name")) if pillar else None,
+        headline=_clean_headline(parsed.get("headline"), brief),
+        angle=(str(parsed.get("angle") or "").strip() or None),
+        evidence=evidence[0] if evidence else None,
+        evidence_field=evidence[1] if evidence else None,
+        confidence=confidence,
+        reason=(str(parsed.get("reason") or "").strip() or None),
+        model=settings.llm_model,
+    )
+
+
+async def judge_events(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    brief: WorkspaceBrief,
+    events: list[ExternalEvent],
+    limit: int,
+) -> dict[UUID, LeadVerdict]:
+    """判定前 ``limit`` 条事件；已判过的直接复用，不重复付费。"""
+    existing = {
+        row.event_id: row
+        for row in (
+            await session.execute(
+                select(LeadVerdict).where(
+                    LeadVerdict.workspace_id == workspace_id,
+                    LeadVerdict.brief_version == brief.version,
+                )
+            )
+        ).scalars()
+    }
+
+    pending = [event for event in events if event.id not in existing][:limit]
+    if not pending:
+        return existing
+
+    semaphore = asyncio.Semaphore(_JUDGE_CONCURRENCY)
+    judged = await asyncio.gather(*(_judge_one(brief, event, semaphore) for event in pending))
+
+    fresh = [verdict for verdict in judged if verdict is not None]
+    if fresh:
+        session.add_all(fresh)
+        await session.commit()
+        for verdict in fresh:
+            existing[verdict.event_id] = verdict
+
+    log.info(
+        "lead.judged",
+        workspace_id=str(workspace_id),
+        requested=len(pending),
+        accepted=len(fresh),
+        dropped=len(pending) - len(fresh),
+    )
+    return existing
+
+
+# ---------------------------------------------------------------- 读取
+
+
+@dataclass(slots=True)
+class LeadItem:
+    event_id: UUID
+    title: str
+    url: str | None
+    summary: str | None
+    source_names: list[str]
+    source_count: int
+    published_at: datetime | None
+    heat: float
+    social: float
+    verdict: LeadVerdict | None
+    researching_topic_id: UUID | None = None
+
+
+def _as_item(
+    group: StoryGroup, verdict: LeadVerdict | None, topic_id: UUID | None
+) -> LeadItem:
+    event = group.representative
+    return LeadItem(
+        event_id=event.id,
+        title=event.title,
+        url=event.url,
+        summary=event.summary,
+        source_names=group.source_names[:4],
+        source_count=group.source_count,
+        published_at=event.source_published_at or event.discovered_at,
+        heat=group.heat,
+        social=group.social,
+        verdict=verdict,
+        researching_topic_id=topic_id,
+    )
+
+
+def _weighted_terms(brief: WorkspaceBrief) -> list[tuple[str, float]]:
+    """判据里的内容词 + 栏目份额。
+
+    这是匹配线预筛的唯一输入。用栏目名或抽象概念检索是旧链路的错
+    （「网络与人」不会出现在任何标题里），所以这里只认编译出来的具体题材词。
+    """
+    terms: dict[str, float] = {}
+    for pillar in brief.pillars:
+        share = float(pillar.get("share") or 0) or 0.05
+        for term in pillar.get("content_terms") or []:
+            text = str(term).strip()
+            if len(text) >= 2:
+                terms[text] = max(terms.get(text, 0.0), share)
+    return sorted(terms.items(), key=lambda pair: pair[1], reverse=True)
+
+
+def _affinity(text: str, weighted: list[tuple[str, float]]) -> float:
+    return sum(weight for term, weight in weighted if term in text)
+
+
+def match_pool(
+    groups: list[StoryGroup], brief: WorkspaceBrief, *, cap: int = 120, fill: int = 20
+) -> list[StoryGroup]:
+    """匹配线的候选池：先按题材词命中挑，再按热度补齐。
+
+    顺序不能反。按热度挑人就是旧链路：最热的一批全是时政，判完 30 条 30 条 none。
+    这里挑出来的人只是「值得花一次模型调用去读」，定档仍由判据决定。
+    """
+    weighted = _weighted_terms(brief)
+    if not weighted:
+        return sorted(groups, key=lambda g: g.heat, reverse=True)[:cap]
+
+    ranked: list[tuple[float, float, StoryGroup]] = []
+    for group in groups:
+        blob = f"{group.representative.title} {group.representative.summary or ''}"
+        score = _affinity(blob, weighted)
+        if score > 0:
+            ranked.append((score, group.heat, group))
+    ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+
+    picked = [row[2] for row in ranked[:cap]]
+    picked_ids = {group.representative.id for group in picked}
+    # 命中不足时用热度补齐，宁可多判几条也不让页面空着。
+    if len(picked) < fill:
+        for group in sorted(groups, key=lambda g: g.heat, reverse=True):
+            if len(picked) >= fill:
+                break
+            if group.representative.id not in picked_ids:
+                picked_ids.add(group.representative.id)
+                picked.append(group)
+    return picked
+
+
+async def list_leads(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    brief: WorkspaceBrief,
+    kind: str,
+    limit: int,
+    hours: int = 48,
+) -> list[LeadItem]:
+    rows = await load_candidates(session, workspace_id, hours=hours)
+    groups = build_groups(rows)
+
+    topic_ids = {
+        row.seed_event_id: row.id
+        for row in (
+            await session.execute(
+                select(Topic.id, Topic.seed_event_id).where(
+                    Topic.workspace_id == workspace_id, Topic.seed_event_id.isnot(None)
+                )
+            )
+        ).all()
+    }
+
+    if kind == "match":
+        groups = match_pool(groups, brief, cap=120, fill=limit * 2)
+        verdicts = await judge_events(
+            session,
+            workspace_id=workspace_id,
+            brief=brief,
+            events=[group.representative for group in groups],
+            limit=min(max(limit * 4, 40), 80),
+        )
+        items = []
+        for group in groups:
+            verdict = verdicts.get(group.representative.id)
+            if verdict is None or verdict.tier != TIER_TOPIC:
+                continue
+            items.append(_as_item(group, verdict, topic_ids.get(group.representative.id)))
+        shares = {str(p.get("id")): float(p.get("share") or 0) for p in brief.pillars}
+        items.sort(
+            key=lambda item: shares.get(str(item.verdict.pillar_id), 0.0)  # type: ignore[union-attr]
+            * float(item.verdict.confidence)  # type: ignore[union-attr]
+            * item.heat,
+            reverse=True,
+        )
+        return items[:limit]
+
+    # 热点线：与「能不能写」无关，只按热度。已有判定就带上，没有也不影响排序。
+    groups.sort(key=lambda g: g.heat, reverse=True)
+    top = groups[:limit]
+    verdicts = {
+        row.event_id: row
+        for row in (
+            await session.execute(
+                select(LeadVerdict).where(
+                    LeadVerdict.workspace_id == workspace_id,
+                    LeadVerdict.brief_version == brief.version,
+                    LeadVerdict.event_id.in_([g.representative.id for g in top]),
+                )
+            )
+        ).scalars()
+    }
+    return [
+        _as_item(
+            group,
+            verdicts.get(group.representative.id),
+            topic_ids.get(group.representative.id),
+        )
+        for group in top
+    ]

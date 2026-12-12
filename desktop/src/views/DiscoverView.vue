@@ -17,8 +17,8 @@ import { NButton, NEmpty, NProgress, NSkeleton, NTag } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { fetchLeadClusters, fetchProfile, waitForTask } from '@/api'
-import type { LeadCluster, Profile } from '@/api/types'
+import { fetchLeadBrief, fetchLeads, fetchProfile, judgeLeads, waitForTask } from '@/api'
+import type { Lead, LeadBrief, Profile } from '@/api/types'
 import { createTopicResearch } from '@/api/topics'
 import MeterBar from '@/components/MeterBar.vue'
 import PageHead from '@/components/PageHead.vue'
@@ -32,29 +32,35 @@ const queryClient = useQueryClient()
 
 type Tab = 'hot' | 'match'
 const tab = ref<Tab>(route.query.tab === 'match' ? 'match' : 'hot')
-const onlySuitable = ref(false)
+/* 只看「与我有关」：素材（material）也算有关，因为它能当引文用。 */
+const onlyRelevant = ref(false)
 const onlyUnresearched = ref(true)
-const includeExplore = ref(false)
 const researchingKey = ref('')
 const researchStatus = ref('')
 const researchError = ref('')
 
 const wsId = computed(() => app.currentWorkspaceId)
 
+/*
+ * 两条线各查各的，查询键不共用。
+ * 热点线判过的不影响匹配线 —— 它们对「值不值得写」的取法不同：
+ * 热点看外面在发生什么，匹配只看判据给出的 topic。
+ */
 const hotQuery = useQuery({
-  queryKey: computed(() => ['lead-clusters', 'hot', wsId.value]),
-  // 热点页要的是「外面在发生什么」，所以显式要 all：默认值会随 kind 变化，
-  // 这里写清楚，避免以后改默认值把热点页变成空列表。
-  queryFn: () => fetchLeadClusters(wsId.value, 'hot', 50, 'all'),
+  queryKey: computed(() => ['leads', 'hot', wsId.value]),
+  queryFn: () => fetchLeads(wsId.value, 'hot', 40, 48),
   enabled: computed(() => !!wsId.value),
 })
 const matchQuery = useQuery({
-  queryKey: computed(() => ['lead-clusters', 'match', wsId.value, includeExplore.value]),
-  queryFn: () =>
-    fetchLeadClusters(wsId.value, 'match', 30, includeExplore.value ? 'all' : 'strong'),
-  // 匹配分支要扫全量 cluster 并逐条算资产交集（冷启动 ~2s）。用户不点这个
-  // tab 就不该付这笔钱 —— 之前 enabled 只看 wsId，进页面两个查询一起发。
+  queryKey: computed(() => ['leads', 'match', wsId.value]),
+  // 匹配线首次要现判一批（约 8 秒），所以只在切到这个 tab 时才发请求。
+  queryFn: () => fetchLeads(wsId.value, 'match', 12, 48),
   enabled: computed(() => !!wsId.value && tab.value === 'match'),
+})
+const briefQuery = useQuery({
+  queryKey: computed(() => ['lead-brief', wsId.value]),
+  queryFn: () => fetchLeadBrief(wsId.value),
+  enabled: computed(() => !!wsId.value),
 })
 const profileQuery = useQuery({
   queryKey: computed(() => ['profile', wsId.value]),
@@ -62,56 +68,76 @@ const profileQuery = useQuery({
   enabled: computed(() => !!wsId.value),
 })
 
-const hot = computed<LeadCluster[]>(() => hotQuery.data.value ?? [])
-const matchLeads = computed<LeadCluster[]>(() => matchQuery.data.value ?? [])
+const hot = computed<Lead[]>(() => hotQuery.data.value ?? [])
+const matchLeads = computed<Lead[]>(() => matchQuery.data.value ?? [])
+const brief = computed<LeadBrief | null>(() => briefQuery.data.value ?? null)
 const profile = computed<Profile | null>(() => profileQuery.data.value ?? null)
+
 const visibleHot = computed(() =>
-  // 「只看我能写」= 与战略/画像/资产有交集（STRONG 或 EXPLORE），不是只留 STRONG。
-  // 旧实现用 suitable（只等于 STRONG），一开开关整页就空了。
-  onlySuitable.value
-    ? hot.value.filter((item) => item.match_tier !== 'NONE')
-    : hot.value,
+  onlyRelevant.value ? hot.value.filter((item) => isRelevant(item)) : hot.value,
 )
 const visibleMatch = computed(() =>
   onlyUnresearched.value
-    ? matchLeads.value.filter((item) => !item.already_researched)
+    ? matchLeads.value.filter((item) => !item.researching_topic_id)
     : matchLeads.value,
 )
 
-const PLATFORM_LABEL: Record<string, string> = {
-  ZHIHU: '知乎',
-  WEIBO: '微博',
-  WECHAT: '微信',
-  RSS: 'RSS',
+function isRelevant(item: Lead) {
+  const tier = item.verdict?.tier
+  return tier === 'topic' || tier === 'material'
 }
 
-function platformLabel(platform: string) {
-  return PLATFORM_LABEL[platform] ?? platform
+function headline(item: Lead) {
+  // 判据给的标题是按 strategy.titles 改过的；没有就退回原文标题。
+  return item.verdict?.headline || item.title
 }
 
-function sourceSummary(item: LeadCluster) {
+function angleLine(item: Lead) {
+  return item.verdict?.angle || item.summary || '来源没有提供摘要，打开原文核对。'
+}
+
+function sourceSummary(item: Lead) {
   if (item.source_count > 1) return `${item.source_count} 家报道`
-  return item.source_names?.[0] ?? `${item.event_count || 1} 条来源`
+  return item.source_names?.[0] ?? '单一来源'
 }
 
-const TIER_LABEL: Record<LeadCluster['match_tier'], string> = {
-  STRONG: '我能写',
-  EXPLORE: '可探索',
-  NONE: '与你无关',
+const TIER_LABEL: Record<string, string> = {
+  topic: '能写',
+  material: '可当素材',
+  none: '与你无关',
 }
 
-function tierLabel(item: LeadCluster) {
-  return TIER_LABEL[item.match_tier] ?? '与你无关'
+function tierLabel(item: Lead) {
+  const tier = item.verdict?.tier
+  return tier ? (TIER_LABEL[tier] ?? tier) : '未判定'
 }
 
-function tierTagType(item: LeadCluster): 'success' | 'info' | 'default' {
-  if (item.match_tier === 'STRONG') return 'success'
-  if (item.match_tier === 'EXPLORE') return 'info'
+function tierTagType(item: Lead): 'success' | 'info' | 'default' {
+  const tier = item.verdict?.tier
+  if (tier === 'topic') return 'success'
+  if (tier === 'material') return 'info'
   return 'default'
 }
 
+function pillarShare(item: Lead) {
+  const id = item.verdict?.pillar_id
+  if (!id || !brief.value) return 0
+  return (brief.value.pillars.find((p) => p.id === id)?.share ?? 0) * 100
+}
+
+const judgeMutation = useMutation({
+  mutationFn: (kind: Tab) => judgeLeads(wsId.value, kind, kind === 'hot' ? 30 : 40, 48),
+  onSuccess: async (result) => {
+    await queryClient.invalidateQueries({ queryKey: ['leads'] })
+    app.toast(`已判 ${result.judged} 条：能写 ${result.topic} / 素材 ${result.material}`, 'ok')
+  },
+  onError: (error) => {
+    app.toast(error instanceof Error ? error.message : '判定失败', 'bad')
+  },
+})
+
 const researchMutation = useMutation({
-  mutationFn: async (input: { key: string; cluster: LeadCluster }) => {
+  mutationFn: async (input: { key: string; item: Lead }) => {
     researchingKey.value = input.key
     researchStatus.value = '正在创建调研任务…'
     researchError.value = ''
@@ -119,10 +145,11 @@ const researchMutation = useMutation({
       .then((api) => api.getQueueStatus(wsId.value))
       .catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
-    const eventId = input.cluster.representative_event_id
-    const ref = eventId
-      ? await createTopicResearch(wsId.value, { seed_type: 'event', event_id: eventId })
-      : await createTopicResearch(wsId.value, { seed_type: 'direction', direction: input.cluster.title })
+    // 线索是事件粒度，直接拿 event_id 当种子；没有事件才退化成方向。
+    const ref = await createTopicResearch(wsId.value, {
+      seed_type: 'event',
+      event_id: input.item.event_id,
+    })
     researchStatus.value = '正在检索材料、抽取立场…'
     const task = await waitForTask(
       wsId.value,
@@ -140,9 +167,7 @@ const researchMutation = useMutation({
     )
     if (task.status === 'FAILED') throw new Error(task.error?.message ?? '调研任务失败')
     const ids = Array.isArray(task.output?.topic_ids) ? (task.output.topic_ids as string[]) : []
-    // 前缀失效：查询键是 ['lead-clusters','hot'|'match',ws…]，
-    // 用 ['lead-clusters', wsId] 做前缀是匹配不上的，等于什么也没刷。
-    await queryClient.invalidateQueries({ queryKey: ['lead-clusters'] })
+    await queryClient.invalidateQueries({ queryKey: ['leads'] })
     return ids
   },
   onSuccess: (ids) => {
@@ -163,8 +188,8 @@ const researchMutation = useMutation({
   },
 })
 
-function researchCluster(item: LeadCluster) {
-  researchMutation.mutate({ key: `${tab.value}:${item.id}`, cluster: item })
+function research(item: Lead) {
+  researchMutation.mutate({ key: `${tab.value}:${item.event_id}`, item })
 }
 
 function openResearched(topicId: string | null) {
@@ -172,12 +197,11 @@ function openResearched(topicId: string | null) {
 }
 
 async function refresh() {
-  // 两个 tab 都刷：用户点「刷新线索」时并不关心当前在哪个 tab，
-  // 只刷一半会让切过去看到的是旧数据。
   await Promise.all([
     hotQuery.refetch(),
+    briefQuery.refetch(),
     profileQuery.refetch(),
-    matchQuery.refetch(),
+    tab.value === 'match' ? matchQuery.refetch() : Promise.resolve(),
   ])
   app.toast('线索已刷新', 'ok')
 }
@@ -210,7 +234,7 @@ const matchError = computed(() => {
   const error = matchQuery.error.value
   if (!error) return ''
   const message = error instanceof Error ? error.message : ''
-  if (/战略|strategy/i.test(message)) return '需要先创建并激活战略，匹配线索才有评分依据。'
+  if (/战略|strategy/i.test(message)) return '需要先创建并激活战略，判据才有输入。'
   return message || '匹配线索读取失败'
 })
 </script>
@@ -221,7 +245,7 @@ const matchError = computed(() => {
       <PageHead
         eyebrow="发现"
         title="外面在发生什么，什么与你有关"
-        sub="这里只有线索，没有选题。热点线索看跨源覆盖与社媒热度，匹配线索看你的资产交集；调研完成后，候选才进入选题池。"
+        sub="这里只有线索，没有选题。热点线索按报道广度与社媒热度排，匹配线索只列判据判成「能写」的；调研完成后才进入选题池。"
       >
         <template #actions>
           <NButton secondary :loading="hotQuery.isFetching.value" @click="refresh">
@@ -239,7 +263,7 @@ const matchError = computed(() => {
           <span class="summary-card__icon"><Flame :size="16" /></span>
           <span class="summary-card__copy">
             <b>热点线索</b>
-            <small>同题聚合后按覆盖、社媒热度、扩散速度排序；资产交集只是参考</small>
+            <small>同一件事的多家报道会并成一条；社媒只放大覆盖度，单源热搜压不过多源报道</small>
           </span>
           <span class="summary-card__count mono">{{ hotQuery.isLoading.value ? '—' : hot.length }}</span>
         </button>
@@ -247,7 +271,7 @@ const matchError = computed(() => {
           <span class="summary-card__icon"><Target :size="16" /></span>
           <span class="summary-card__copy">
             <b>匹配线索</b>
-            <small>热点聚类中与你的资产有交集、但还没有调研的线索</small>
+            <small>只有判据判成「能写」的才在这里；每条都带栏目、角度和一句原文证据</small>
           </span>
           <span class="summary-card__count mono">{{ matchQuery.isLoading.value ? '—' : matchLeads.length }}</span>
         </button>
@@ -281,21 +305,27 @@ const matchError = computed(() => {
           <div class="list-head">
             <div>
               <span class="eyebrow">{{ tab === 'hot' ? '热点线索' : '匹配线索' }}</span>
-              <h2>{{ tab === 'hot' ? '正在扩散的事件' : '与你的资产交叉的线索' }}</h2>
+              <h2>{{ tab === 'hot' ? '正在扩散的事件' : '判据认为你能写的' }}</h2>
             </div>
-            <label v-if="tab === 'hot'" class="check-label">
-              <input v-model="onlySuitable" type="checkbox" />
-              只看「我能写」
-            </label>
+            <div v-if="tab === 'hot'" class="row gap-3" style="align-items: center">
+              <label class="check-label">
+                <input v-model="onlyRelevant" type="checkbox" />
+                只看与我有关
+              </label>
+              <NButton size="tiny" secondary :loading="judgeMutation.isPending.value"
+                @click="judgeMutation.mutate('hot')">
+                判定前 30 条
+              </NButton>
+            </div>
             <div v-else class="row gap-3" style="align-items: center">
               <label class="check-label">
                 <input v-model="onlyUnresearched" type="checkbox" />
                 只看未调研
               </label>
-              <label class="check-label">
-                <input v-model="includeExplore" type="checkbox" />
-                包含可探索
-              </label>
+              <NButton size="tiny" secondary :loading="judgeMutation.isPending.value"
+                @click="judgeMutation.mutate('match')">
+                再判一批
+              </NButton>
             </div>
           </div>
 
@@ -305,14 +335,10 @@ const matchError = computed(() => {
             </div>
 
             <div v-else-if="!visibleHot.length" class="empty card">
-              <NEmpty :description="onlySuitable ? '当前没有与你相交的热点' : '还没有热点线索'">
+              <NEmpty :description="onlyRelevant ? '这一屏还没有判定过，打开「只看与我有关」前先点「判定前 30 条」' : '还没有热点线索'">
                 <template #extra>
                   <span class="muted" style="font-size: var(--text-xs)">
-                    {{
-                      onlySuitable
-                        ? '取消「只看我能写」可以看全部热点；也可以去匹配线索里按资产交集找。'
-                        : '需要 RSS 采集器持续入库；同一事件的多个来源会自动合成一条。'
-                    }}
+                    需要 RSS 采集器持续入库；同一件事的多家报道会自动并成一条。
                   </span>
                 </template>
               </NEmpty>
@@ -321,76 +347,67 @@ const matchError = computed(() => {
             <div v-else class="lead-list">
               <article
                 v-for="(item, index) in visibleHot"
-                :key="item.id"
+                :key="item.event_id"
                 class="hot-lead"
-                :class="{ 'is-dim': item.match_tier === 'NONE' }"
+                :class="{ 'is-dim': item.verdict?.tier === 'none' }"
                 :style="{ animationDelay: `${index * 25}ms` }"
               >
                 <div class="hot-lead__score">
-                  <span class="display">{{ Math.round(item.hot_score * 100) }}</span>
+                  <span class="display">{{ Math.round(item.heat * 100) }}</span>
                   <small>热度</small>
                 </div>
 
                 <div class="hot-lead__body">
                   <div class="row gap-2" style="flex-wrap: wrap">
-                    <NTag :type="tierTagType(item)" size="small">
-                      {{ tierLabel(item) }}
+                    <NTag :type="tierTagType(item)" size="small">{{ tierLabel(item) }}</NTag>
+                    <NTag v-if="item.verdict?.pillar_name" size="small">
+                      {{ item.verdict.pillar_name }}
                     </NTag>
-                    <NTag v-if="item.already_researched" type="info" size="small">已出题</NTag>
+                    <NTag v-if="item.researching_topic_id" type="info" size="small">已出题</NTag>
                     <NTag type="warning" size="small">{{ sourceSummary(item) }}</NTag>
-                    <NTag
-                      v-for="(rank, platform) in item.heat_ranks"
-                      :key="platform"
-                      type="error"
-                      size="small"
-                    >
-                      {{ platformLabel(String(platform)) }}第{{ rank }}
-                    </NTag>
-                    <span class="mono muted">{{ relativeTime(item.last_seen_at) }}更新</span>
+                    <span class="mono muted">{{ relativeTime(item.published_at) }}</span>
                   </div>
 
-                  <h3>{{ item.title }}</h3>
-                  <p class="hot-lead__summary">{{ item.summary || '来源没有提供摘要，打开原文核对。' }}</p>
+                  <h3>{{ headline(item) }}</h3>
+                  <p v-if="headline(item) !== item.title" class="mono muted" style="font-size: var(--text-xs)">
+                    原文：{{ item.title }}
+                  </p>
+                  <p class="hot-lead__summary">{{ angleLine(item) }}</p>
 
-                  <div class="hot-lead__fit">
+                  <div v-if="item.verdict?.evidence" class="hot-lead__fit">
                     <Quote :size="11" />
-                    <span>{{ item.fit_reason }}</span>
+                    <span>{{ item.verdict.evidence }}</span>
                   </div>
 
                   <div class="hot-lead__bars">
                     <div>
-                      <span>覆盖度</span>
-                      <MeterBar :value="item.coverage_score * 100" :height="3" />
-                      <em class="mono">{{ Math.round(item.coverage_score * 100) }}</em>
+                      <span>热度</span>
+                      <MeterBar :value="item.heat * 100" :height="3" />
+                      <em class="mono">{{ Math.round(item.heat * 100) }}</em>
                     </div>
                     <div>
-                      <span>社媒热度</span>
-                      <MeterBar :value="item.social_score * 100" tone="info" :height="3" />
-                      <em class="mono">{{ Math.round(item.social_score * 100) }}</em>
+                      <span>社媒</span>
+                      <MeterBar :value="item.social * 100" tone="info" :height="3" />
+                      <em class="mono">{{ Math.round(item.social * 100) }}</em>
                     </div>
                     <div>
-                      <span>相关性</span>
-                      <MeterBar :value="item.relevance_score * 100" tone="ok" :height="3" />
-                      <em class="mono">{{ Math.round(item.relevance_score * 100) }}</em>
+                      <span>信源</span>
+                      <MeterBar :value="Math.min(100, item.source_count * 20)" tone="ok" :height="3" />
+                      <em class="mono">{{ item.source_count }}</em>
                     </div>
                   </div>
                 </div>
 
                 <div class="hot-lead__actions">
                   <NButton
-                    v-if="item.already_researched && item.topic_id"
+                    v-if="item.researching_topic_id"
                     size="small"
                     type="primary"
-                    @click="openResearched(item.topic_id)"
+                    @click="openResearched(item.researching_topic_id)"
                   >
                     查看已有选题 <ArrowUpRight :size="12" />
                   </NButton>
-                  <NButton
-                    v-else
-                    size="small"
-                    :disabled="!!researchingKey"
-                    @click="researchCluster(item)"
-                  >
+                  <NButton v-else size="small" :disabled="!!researchingKey" @click="research(item)">
                     <template #icon><Radar :size="13" /></template>
                     调研这条线索
                   </NButton>
@@ -402,56 +419,57 @@ const matchError = computed(() => {
           <template v-else>
             <div v-if="matchQuery.isLoading.value" class="col gap-3">
               <NSkeleton v-for="i in 4" :key="i" height="140px" />
+              <span class="muted" style="font-size: var(--text-xs)">
+                首次进入要现判一批（约 8 秒），之后走缓存。
+              </span>
             </div>
 
             <div v-else-if="matchError" class="empty card">
               <NEmpty :description="matchError">
                 <template #extra>
-                  <NButton size="small" type="primary" @click="router.push('/operations?tab=strategy')">先建战略</NButton>
+                  <NButton size="small" type="primary" @click="router.push('/operations?tab=strategy')">
+                    先建战略
+                  </NButton>
                 </template>
               </NEmpty>
             </div>
 
             <div v-else-if="!visibleMatch.length" class="empty card">
-              <NEmpty description="没有待调研的匹配线索">
+              <NEmpty description="这一批里没有判成「能写」的">
                 <template #extra>
                   <span class="muted" style="font-size: var(--text-xs)">
-                    匹配线索来自热点聚合与你的资产交集；补一篇资产或调整战略后再看。
+                    这是供给问题，不是排序问题：48 小时内真正能写成一篇的通常只有个位数。
+                    点「再判一批」扩大范围。
                   </span>
                 </template>
               </NEmpty>
             </div>
 
             <div v-else class="match-list">
-              <article v-for="item in visibleMatch" :key="item.id" class="match-lead">
+              <article v-for="item in visibleMatch" :key="item.event_id" class="match-lead">
                 <div class="match-lead__head">
                   <div class="match-lead__score">
-                    <span class="display">{{ Math.round(item.match_score * 100) }}</span>
-                    <small>匹配</small>
+                    <span class="display">{{ Math.round((item.verdict?.confidence ?? 0) * 100) }}</span>
+                    <small>置信</small>
                   </div>
                   <div class="grow" style="min-width: 0">
                     <div class="row gap-2" style="flex-wrap: wrap">
-                      <NTag
-                        :type="item.match_tier === 'STRONG' ? 'success' : 'default'"
-                        size="small"
-                      >
-                        {{ item.match_tier === 'STRONG' ? '强匹配' : '可探索' }}
-                      </NTag>
+                      <NTag type="success" size="small">{{ item.verdict?.pillar_name ?? '未定栏目' }}</NTag>
                       <NTag type="warning" size="small">{{ sourceSummary(item) }}</NTag>
-                      <span class="mono muted">{{ relativeTime(item.last_seen_at) }}</span>
+                      <span class="mono muted">{{ relativeTime(item.published_at) }}</span>
                     </div>
-                    <h3>{{ item.title }}</h3>
-                    <p>{{ item.summary || '还没有摘要' }}</p>
+                    <h3>{{ headline(item) }}</h3>
+                    <p>{{ angleLine(item) }}</p>
                   </div>
                   <NButton
-                    v-if="item.already_researched && item.topic_id"
+                    v-if="item.researching_topic_id"
                     size="small"
                     type="primary"
-                    @click="openResearched(item.topic_id)"
+                    @click="openResearched(item.researching_topic_id)"
                   >
                     查看已有选题
                   </NButton>
-                  <NButton v-else size="small" :disabled="!!researchingKey" @click="researchCluster(item)">
+                  <NButton v-else size="small" :disabled="!!researchingKey" @click="research(item)">
                     <template #icon><Radar :size="13" /></template>
                     调研成选题
                   </NButton>
@@ -459,25 +477,25 @@ const matchError = computed(() => {
 
                 <div class="match-lead__scores">
                   <div>
+                    <span>置信</span>
+                    <MeterBar :value="(item.verdict?.confidence ?? 0) * 100" tone="ok" :height="3" />
+                    <em class="mono">{{ Math.round((item.verdict?.confidence ?? 0) * 100) }}</em>
+                  </div>
+                  <div>
+                    <span>栏目份额</span>
+                    <MeterBar :value="pillarShare(item)" :height="3" />
+                    <em class="mono">{{ Math.round(pillarShare(item)) }}</em>
+                  </div>
+                  <div>
                     <span>热度</span>
-                    <MeterBar :value="item.hot_score * 100" :height="3" />
-                    <em class="mono">{{ Math.round(item.hot_score * 100) }}</em>
-                  </div>
-                  <div>
-                    <span>相关性</span>
-                    <MeterBar :value="item.relevance_score * 100" tone="info" :height="3" />
-                    <em class="mono">{{ Math.round(item.relevance_score * 100) }}</em>
-                  </div>
-                  <div>
-                    <span>综合</span>
-                    <MeterBar :value="item.match_score * 100" tone="ok" :height="3" />
-                    <em class="mono">{{ Math.round(item.match_score * 100) }}</em>
+                    <MeterBar :value="item.heat * 100" tone="info" :height="3" />
+                    <em class="mono">{{ Math.round(item.heat * 100) }}</em>
                   </div>
                 </div>
 
-                <div class="match-lead__why">
+                <div v-if="item.verdict?.evidence" class="match-lead__why">
                   <Quote :size="11" />
-                  <span>{{ item.fit_reason }}</span>
+                  <span>{{ item.verdict.evidence }}</span>
                 </div>
               </article>
             </div>
@@ -487,13 +505,32 @@ const matchError = computed(() => {
         <aside class="discover-aside">
           <section class="aside-card">
             <div class="aside-card__head">
-              <span class="eyebrow">写作资格</span>
+              <span class="eyebrow">判据（写作资格怎么用）</span>
+              <UserRound :size="15" style="color: var(--muted)" />
+            </div>
+            <p class="aside-card__headline">
+              {{ brief?.identity ?? '还没有判据：先建战略与画像，机器才知道你的尺子。' }}
+            </p>
+            <div v-if="brief" class="profile-fields">
+              <div v-for="pillar in brief.pillars.slice(0, 6)" :key="pillar.id">
+                <span>{{ pillar.name }} · {{ Math.round(pillar.share * 100) }}%</span>
+                <p>{{ pillar.must_have[0] ?? '—' }}</p>
+              </div>
+            </div>
+            <p v-if="brief?.guards.length" class="aside-note">
+              红线：{{ brief.guards.slice(0, 2).join('；') }}
+            </p>
+          </section>
+
+          <section class="aside-card">
+            <div class="aside-card__head">
+              <span class="eyebrow">画像</span>
               <UserRound :size="15" style="color: var(--muted)" />
             </div>
             <h3 class="display">{{ profile?.display_name ?? '还没有画像' }}</h3>
-            <p class="aside-card__headline">{{ profile?.headline ?? '先反推一次画像，匹配线索才有风格依据。' }}</p>
+            <p class="aside-card__headline">{{ profile?.headline ?? '先反推一次画像，判据才有风格依据。' }}</p>
             <div v-if="profileFields.length" class="profile-fields">
-              <div v-for="field in profileFields.slice(0, 3)" :key="field.label">
+              <div v-for="field in profileFields.slice(0, 2)" :key="field.label">
                 <span>{{ field.label }}</span>
                 <p>{{ field.value }}</p>
               </div>
@@ -518,7 +555,9 @@ const matchError = computed(() => {
               <GitBranch :size="15" style="color: var(--muted)" />
             </div>
             <p class="aside-note">你的立场变化会决定什么线索值得追。打开观点地图，看你最近在反复讲什么。</p>
-            <NButton size="small" secondary block @click="router.push('/insight?tab=opinion')">打开观点地图</NButton>
+            <NButton size="small" secondary block @click="router.push('/insight?tab=opinion')">
+              打开观点地图
+            </NButton>
           </section>
         </aside>
       </div>

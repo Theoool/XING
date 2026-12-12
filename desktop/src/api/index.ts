@@ -14,7 +14,8 @@ import type {
   Idea,
   ImportedAsset,
   KnowledgeAsset,
-  LeadCluster,
+  Lead,
+  LeadBrief,
   Me,
   OpinionAnalysis,
   OpinionPoint,
@@ -348,89 +349,44 @@ export async function fetchHotTopics(workspaceId: string, limit = 20): Promise<H
   )
 }
 
-function normalizeLeadCluster(item: Partial<LeadCluster>): LeadCluster {
-  return {
-    id: String(item.id ?? ''),
-    title: item.title ?? '未命名线索',
-    summary: item.summary ?? null,
-    representative_event_id: item.representative_event_id ?? null,
-    evidence_url: item.evidence_url ?? null,
-    event_count: item.event_count ?? 1,
-    source_count: item.source_count ?? 1,
-    platform_count: item.platform_count ?? 0,
-    source_names: item.source_names ?? [],
-    platforms: item.platforms ?? [],
-    heat_ranks: item.heat_ranks ?? {},
-    first_seen_at: item.first_seen_at ?? new Date().toISOString(),
-    last_seen_at: item.last_seen_at ?? new Date().toISOString(),
-    hot_score: item.hot_score ?? 0,
-    coverage_score: item.coverage_score ?? 0,
-    social_score: item.social_score ?? 0,
-    velocity_score: item.velocity_score ?? 0,
-    freshness_score: item.freshness_score ?? 0,
-    asset_match_score: item.asset_match_score ?? 0,
-    strategy_match_score: item.strategy_match_score ?? 0,
-    profile_match_score: item.profile_match_score ?? 0,
-    relevance_score: item.relevance_score ?? 0,
-    match_score: item.match_score ?? 0,
-    rank_score: item.rank_score ?? 0,
-    match_tier: item.match_tier ?? (item.suitable ? 'STRONG' : 'NONE'),
-    suitable: item.suitable ?? false,
-    fit_reason: item.fit_reason ?? '还没有匹配结论',
-    matched_asset_ids: item.matched_asset_ids ?? [],
-    matched_terms: item.matched_terms ?? [],
-    already_researched: item.already_researched ?? false,
-    topic_id: item.topic_id ?? null,
-  }
-}
-
-export async function fetchLeadClusters(
+/*
+ * 线索是只读的：GET 不会建 topics 行。
+ * 旧实现每次刷新都调 POST /topics/recommend，往库里塞一批没有 brief/thesis 的
+ * 占位选题，靠前端过滤掉 —— 只读页面不该有这种副作用。
+ */
+export async function fetchLeads(
   workspaceId: string,
   kind: 'hot' | 'match' = 'hot',
   limit = 30,
-  tier: 'strong' | 'all' = 'strong',
-): Promise<LeadCluster[]> {
-  const rows = await withDemo(
-    () =>
-      http.get<LeadCluster[]>(
-        `${ws(workspaceId)}/lead-clusters?kind=${kind}&tier=${tier}&limit=${limit}`,
-      ),
-    () =>
-      demo.demoHotTopics.slice(0, limit).map((item) => ({
-        id: item.event_id,
-        title: item.title,
-        summary: item.summary,
-        representative_event_id: item.event_id,
-        evidence_url: item.url,
-        event_count: 1,
-        source_count: 1,
-        platform_count: 1,
-        source_names: ['演示源'],
-        platforms: ['RSS'],
-        heat_ranks: {},
-        first_seen_at: item.discovered_at,
-        last_seen_at: item.discovered_at,
-        hot_score: item.final_score,
-        coverage_score: 0.2,
-        social_score: 0,
-        velocity_score: item.freshness_score,
-        freshness_score: item.freshness_score,
-        asset_match_score: item.asset_match_score,
-        strategy_match_score: 0,
-        profile_match_score: 0,
-        relevance_score: item.asset_match_score,
-        match_score: item.final_score,
-        rank_score: item.final_score,
-        match_tier: (item.suitable ? 'STRONG' : 'NONE') as 'STRONG' | 'NONE',
-        suitable: item.suitable,
-        fit_reason: item.fit_reason,
-        matched_asset_ids: item.matched_asset_ids,
-        matched_terms: item.matched_terms,
-        already_researched: false,
-        topic_id: null,
-      })),
+  hours = 48,
+): Promise<Lead[]> {
+  return withDemo(
+    () => http.get<Lead[]>(`${ws(workspaceId)}/leads?kind=${kind}&limit=${limit}&hours=${hours}`),
+    () => demo.demoLeads.slice(0, limit),
   )
-  return rows.map(normalizeLeadCluster)
+}
+
+export async function fetchLeadBrief(workspaceId: string): Promise<LeadBrief> {
+  return withDemo(
+    () => http.get<LeadBrief>(`${ws(workspaceId)}/leads/brief`),
+    () => demo.demoLeadBrief,
+  )
+}
+
+/** 主动判定一批。这是唯一会花钱的线索接口，所以只在用户点了才调。 */
+export async function judgeLeads(
+  workspaceId: string,
+  kind: 'hot' | 'match' = 'match',
+  limit = 20,
+  hours = 48,
+): Promise<{ judged: number; topic: number; material: number; none: number }> {
+  return withDemo(
+    () =>
+      http.post<{ judged: number; topic: number; material: number; none: number }>(
+        `${ws(workspaceId)}/leads/judge?kind=${kind}&limit=${limit}&hours=${hours}`,
+      ),
+    () => ({ judged: 0, topic: 0, material: 0, none: 0 }),
+  )
 }
 
 export async function fetchProfile(workspaceId: string): Promise<Profile | null> {
@@ -960,7 +916,7 @@ export async function waitForTask(
   }
 }
 
-export type { Asset, Brief, Draft, HotTopic, Idea, LeadCluster, OpinionPoint, Profile, Session, Task, Workspace }
+export type { Asset, Brief, Draft, HotTopic, Idea, Lead, LeadBrief, OpinionPoint, Profile, Session, Task, Workspace }
 
 
 /* ── 导入：文本 / 文件 / URL / 预签名原件 ─────────────────────── */

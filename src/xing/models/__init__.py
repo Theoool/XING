@@ -71,10 +71,11 @@ from xing.models.decision import (
 )
 from xing.models.digest import DailyDigest
 from xing.models.editorial import EditorialRun, EditorialRunStatus
-from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
 from xing.models.insight import IpInsightSnapshot
 from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
+from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.memory import MemoryItem
 from xing.models.metrics import AgeBucket, Feedback, FeedbackType, PerformanceSnapshot
 from xing.models.production import (
@@ -120,6 +121,8 @@ from xing.models.voice import (
 
 __all__ = [
     "AgeBucket",
+    "LeadVerdict",
+    "WorkspaceBrief",
     "AgentRun",
     "AgentRunStatus",
     "Approval",

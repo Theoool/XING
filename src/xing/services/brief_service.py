@@ -1,0 +1,459 @@
+"""把工作区配置编译成判据（``workspace_briefs``）。
+
+这里要解决的是旧链路的根因：``strategy_config`` 被整体当成关键词表，
+于是「不喊口号，不写「在这个时代」」这样的整句、账号名「云中旧时」、
+标题格式术语「感叹号」「数字列表」全部进了词表，命中数恒为 0。
+实测 9400 条待调研线索相关性均值 0.0071，排序 98.6% 由新鲜度决定。
+
+编译做的是**翻译**：把 ``pillar.rule`` 里那句「必须有一个具体到能拍照的画面」
+翻成可核对的条件（「有一个可指认的场景：地点 + 动作」），把「不写探店不写测评」
+翻成禁令。这样判据才是内容级的，而不是栏目名级的。
+
+``share`` 一律取配置原值，不采信模型给的比例 —— 份量是用户的决定，
+模型只负责把规则说清楚。
+
+模型不可用时退回规则版（按标点切分 rule，否定句进 must_not）。
+规则版明显更粗，但它是确定性的，能让整条链路在没有 key 的环境里跑通。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any
+from uuid import UUID
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.agents.provider import get_provider
+from xing.core.config import settings
+from xing.models.content import Content
+from xing.models.core import Workspace
+from xing.models.lead import WorkspaceBrief
+from xing.models.profile import IpProfile
+from xing.models.strategy import Strategy, StrategyStatus
+from xing.models.topic import Topic, TopicStatus
+
+log = structlog.get_logger(__name__)
+
+#: 编译 prompt 的版本。改 prompt 等于换判据，旧 brief 必须失效。
+_COMPILER_VERSION = "c2"
+
+#: 资产与历史选题只取最近这些条喂给模型：再多也只是重复同类，不增加信息。
+_ASSET_SAMPLE = 30
+_TOPIC_SAMPLE = 20
+
+_NEGATION = re.compile(r"^(不|别|勿|禁|避免|不要|不能|不得|拒绝)")
+
+_SHAPE_HINT = """{
+  "identity": "一句话：替谁、用什么口吻、写什么、不写什么，不超过 60 字",
+  "pillars": [
+    {
+      "id": "配置里的 id，原样返回",
+      "name": "配置里的栏目名，原样返回",
+      "must_have": ["2~4 条：这条素材里必须存在什么，要能在原文里指认出来"],
+      "must_not": ["1~3 条：这个栏目明确不要的东西"],
+      "example_angles": ["1~2 个角度：从这个栏目写这条素材会怎么写，不超过 25 字"],
+      "content_terms": ["5~10 个具体的题材词，会出现在标题里的那种，不要栏目名"]
+    }
+  ],
+  "guards": ["全局内容红线，逐条可核对"]
+}"""
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _fingerprint(payload: dict[str, Any]) -> str:
+    """输入快照的指纹。配置一动，判据版本就变，旧判定自然失效。"""
+    digest = hashlib.sha256(f"{_COMPILER_VERSION}\x00{_dumps(payload)}".encode())
+    return f"b{_COMPILER_VERSION}-{digest.hexdigest()[:16]}"
+
+
+def _split_clauses(text: str) -> list[str]:
+    parts = re.split(r"[。；;\n]+", text or "")
+    return [p.strip(" ，,、") for p in parts if p.strip(" ，,、")]
+
+
+def _rule_pillar(raw: dict[str, Any], index: int) -> dict[str, Any]:
+    """没有模型时的兜底：按标点把 rule 切成条件，否定句进 must_not。"""
+    rule = str(raw.get("rule") or "")
+    must_have = [c for c in _split_clauses(rule) if not _NEGATION.match(c)]
+    must_not = [c for c in _split_clauses(rule) if _NEGATION.match(c)]
+    if not must_have and rule:
+        must_have = [rule]
+    return {
+        "id": str(raw.get("id") or f"p{index + 1}"),
+        "name": str(raw.get("name") or ""),
+        "must_have": must_have,
+        "must_not": must_not,
+        "example_angles": [],
+        "content_terms": [],
+    }
+
+
+def _compose_prompt(
+    *, config: dict[str, Any], profile: IpProfile | None, assets: list[str], topics: list[str]
+) -> str:
+    pillars = [p for p in (config.get("pillars") or []) if isinstance(p, dict)]
+    lines = ["## 账号", f"栏目体裁：{(config.get('account') or {}).get('genre') or '未知'}"]
+
+    if profile is not None:
+        lines += [
+            f"定位：{profile.positioning or '未填'}",
+            f"差异化：{profile.differentiation or '未填'}",
+            f"目标读者：{profile.target_audience or '未填'}",
+        ]
+        if profile.audience_pain:
+            pains = [ln.strip() for ln in profile.audience_pain.splitlines() if ln.strip()]
+            lines.append("读者痛点：")
+            lines.extend(f"- {ln}" for ln in pains)
+
+    voice = config.get("voice") or {}
+    if voice:
+        lines.append("## 口吻与写法")
+        lines.extend(f"- 要：{x}" for x in voice.get("do") or [])
+        lines.extend(f"- 不要：{x}" for x in voice.get("dont") or [])
+        for key in ("syntax", "diction", "stance", "ending"):
+            if voice.get(key):
+                lines.append(f"- {key}：{voice[key]}")
+
+    rhythm = config.get("rhythm") or {}
+    titles = config.get("titles") or {}
+    lines.append("## 形态")
+    if rhythm.get("structure"):
+        lines.append(f"- 结构：{rhythm['structure']}")
+    if rhythm.get("length"):
+        lines.append(f"- 篇幅：{rhythm['length']}")
+    if titles:
+        lines.append(f"- 标题：≤{titles.get('max_chars', 12)} 字，允许 {titles.get('forms')}")
+        lines.append(f"- 标题禁止：{titles.get('forbid')}")
+
+    lines.append("## 栏目（份额与名称原样保留，只补充可核对的条件）")
+    lines.append(
+        _dumps(
+            [
+                {
+                    "id": f"p{i + 1}",
+                    "name": p.get("name"),
+                    "share": p.get("share"),
+                    "rule": p.get("rule"),
+                }
+                for i, p in enumerate(pillars)
+            ]
+        )
+    )
+
+    if assets:
+        lines.append("## 他最近写过的资产标题（用来校准什么叫「他会写」）")
+        lines.extend(f"- {t}" for t in assets)
+    if topics:
+        lines.append("## 他亲自选中的选题（最强的口味样本）")
+        lines.extend(f"- {t}" for t in topics)
+
+    lines.append("## 输出")
+    lines.append("只输出 JSON，不要解释。结构如下：")
+    lines.append(_SHAPE_HINT)
+    lines.append(
+        "must_have 必须具体到能在原文里指认（例如「有一个地点 + 一个动作」），"
+        "不能写「有共鸣」「有价值」「有深度」这类无法核对的空话。"
+        "must_not 从 rule 的否定句与全局红线里来。"
+        "example_angles 用他的语气，不要模仿他的旧标题句式。"
+        "content_terms 是给检索用的：具体的、会出现在新闻标题或生活场景里的名词或动词短语"
+        "（例如「地铁」「理发店」「体检」「父母」「外卖」「算法」「云南」），"
+        "不要放栏目名、不要放抽象概念、不要放「有共鸣」这类无法检索的词。"
+    )
+    return "\n".join(lines)
+
+
+def _parse_json(text: str) -> dict[str, Any] | None:
+    cleaned = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(cleaned[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _merge_pillars(
+    config_pillars: list[dict[str, Any]], model_pillars: list[Any] | None
+) -> list[dict[str, Any]]:
+    """模型给的条件要落回配置里的栏目；对不上的栏目走规则兜底，不丢。"""
+    by_id = {}
+    by_name = {}
+    for item in model_pillars or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("id"):
+            by_id[str(item["id"])] = item
+        if item.get("name"):
+            by_name[str(item["name"]).strip()] = item
+
+    merged: list[dict[str, Any]] = []
+    for index, raw in enumerate(config_pillars):
+        pid = f"p{index + 1}"
+        name = str(raw.get("name") or "").strip()
+        fallback = _rule_pillar(raw, index)
+        candidate = by_id.get(pid) or by_name.get(name) or {}
+
+        must_have = [str(x).strip() for x in candidate.get("must_have") or [] if str(x).strip()]
+        must_not = [str(x).strip() for x in candidate.get("must_not") or [] if str(x).strip()]
+        angles = [
+            str(x).strip() for x in candidate.get("example_angles") or [] if str(x).strip()
+        ]
+        terms = [str(x).strip() for x in candidate.get("content_terms") or [] if str(x).strip()]
+
+        merged.append(
+            {
+                "id": pid,
+                "name": name,
+                # 份额只认配置：模型不参与分配份量。
+                "share": float(raw.get("share") or 0),
+                "rule": str(raw.get("rule") or ""),
+                "must_have": must_have or fallback["must_have"],
+                "must_not": must_not or fallback["must_not"],
+                "example_angles": angles,
+                "content_terms": terms,
+            }
+        )
+    return merged
+
+
+async def _snapshot(
+    session: AsyncSession, workspace_id: UUID
+) -> tuple[dict[str, Any], dict[str, Any], IpProfile | None, list[str], list[str]]:
+    strategy = (
+        await session.execute(
+            select(Strategy).where(
+                Strategy.workspace_id == workspace_id,
+                Strategy.status == StrategyStatus.ACTIVE,
+            )
+        )
+    ).scalar_one_or_none()
+    config = {}
+    if strategy is not None and strategy.current_version is not None:
+        config = strategy.current_version.strategy_config or {}
+
+    profile = (
+        await session.execute(select(IpProfile).where(IpProfile.workspace_id == workspace_id))
+    ).scalar_one_or_none()
+
+    assets = list(
+        (
+            await session.execute(
+                select(Content.title)
+                .where(Content.workspace_id == workspace_id, Content.deleted_at.is_(None))
+                .order_by(Content.created_at.desc())
+                .limit(_ASSET_SAMPLE)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    picked = list(
+        (
+            await session.execute(
+                select(Topic.title)
+                .where(Topic.workspace_id == workspace_id, Topic.status == TopicStatus.SELECTED)
+                .order_by(Topic.selected_at.desc().nullslast())
+                .limit(_TOPIC_SAMPLE)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    snapshot = {
+        "strategy": config,
+        "profile": {
+            field: getattr(profile, field, None)
+            for field in ("headline", "positioning", "differentiation", "target_audience",
+                          "audience_pain", "domain")
+        }
+        if profile is not None
+        else {},
+        "assets": assets,
+        "topics": picked,
+    }
+    return snapshot, config, profile, assets, picked
+
+
+async def get_brief(
+    session: AsyncSession, workspace_id: UUID, *, refresh: bool = False
+) -> WorkspaceBrief:
+    """取当前判据；配置没变就复用，变了就重编（旧版自动停用）。"""
+    snapshot, config, profile, assets, picked = await _snapshot(session, workspace_id)
+    version = _fingerprint(snapshot)
+
+    existing = (
+        await session.execute(
+            select(WorkspaceBrief).where(
+                WorkspaceBrief.workspace_id == workspace_id,
+                WorkspaceBrief.version == version,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None and not refresh:
+        if not existing.is_active:
+            await _deactivate_all(session, workspace_id)
+            existing.is_active = True
+            await session.commit()
+        return existing
+
+    return await _compile(
+        session,
+        workspace_id=workspace_id,
+        version=version,
+        snapshot=snapshot,
+        config=config,
+        profile=profile,
+        assets=assets,
+        topics=picked,
+    )
+
+
+async def _deactivate_all(session: AsyncSession, workspace_id: UUID) -> None:
+    """停用该工作区所有生效版。
+
+    必须发生在插入新行之前：``workspace_briefs_one_active`` 是部分唯一索引，
+    两行同时 ``is_active`` 会在 flush 期直接冲突，而不是等到 commit。
+    """
+    rows = (
+        await session.execute(
+            select(WorkspaceBrief).where(
+                WorkspaceBrief.workspace_id == workspace_id, WorkspaceBrief.is_active.is_(True)
+            )
+        )
+    ).scalars()
+    for row in rows:
+        row.is_active = False
+    await session.flush()
+
+
+async def _compile(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    version: str,
+    snapshot: dict[str, Any],
+    config: dict[str, Any],
+    profile: IpProfile | None,
+    assets: list[str],
+    topics: list[str],
+) -> WorkspaceBrief:
+    config_pillars = [p for p in (config.get("pillars") or []) if isinstance(p, dict)]
+    compiled_by = "rule"
+    model_name: str | None = None
+    identity = _fallback_identity(profile)
+    guards = [str(x) for x in (config.get("risks") or {}).get("content") or []]
+    pillars = [_rule_pillar(p, i) for i, p in enumerate(config_pillars)]
+
+    # 没有生效战略时不去问模型：它只会编一份没有依据的判据。
+    if config_pillars:
+        parsed = await _ask_model(config=config, profile=profile, assets=assets, topics=topics)
+        if parsed is not None:
+            model_name = settings.llm_model
+            compiled_by = "llm"
+            identity = str(parsed.get("identity") or identity)[:200]
+            pillars = _merge_pillars(config_pillars, parsed.get("pillars"))
+            extra = [str(g).strip() for g in parsed.get("guards") or [] if str(g).strip()]
+            guards = list(dict.fromkeys([*guards, *extra]))
+
+    titles = config.get("titles") or {}
+    brief = WorkspaceBrief(
+        workspace_id=workspace_id,
+        version=version,
+        identity=identity,
+        pillars=pillars,
+        guards=guards,
+        title_rules={
+            "max_chars": titles.get("max_chars", 12),
+            "forms": titles.get("forms") or [],
+            "forbid": titles.get("forbid") or [],
+            "samples": titles.get("samples") or [],
+        },
+        source_snapshot={
+            "pillars": len(config_pillars),
+            "assets": len(assets),
+            "topics": len(topics),
+            "has_profile": profile is not None,
+            "compiled_by": compiled_by,
+        },
+        is_active=True,
+        compiled_by=compiled_by,
+        model=model_name,
+    )
+    await _deactivate_all(session, workspace_id)
+    session.add(brief)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # 并发编译：另一路已经写进同一版本，复用它。
+        await session.rollback()
+        found = (
+            await session.execute(
+                select(WorkspaceBrief).where(
+                    WorkspaceBrief.workspace_id == workspace_id,
+                    WorkspaceBrief.version == version,
+                )
+            )
+        ).scalar_one()
+        return found
+
+    log.info(
+        "lead.brief_compiled",
+        workspace_id=str(workspace_id),
+        version=version,
+        pillars=len(pillars),
+        compiled_by=compiled_by,
+    )
+    return brief
+
+
+def _fallback_identity(profile: IpProfile | None) -> str:
+    if profile is None:
+        return "第一人称，写具体的事，落到一个不讨好的判断。"
+    parts = [p for p in (profile.positioning, profile.differentiation) if p]
+    return ("；".join(parts) or "第一人称，写具体的事，落到一个不讨好的判断。")[:200]
+
+
+async def _ask_model(
+    *,
+    config: dict[str, Any],
+    profile: IpProfile | None,
+    assets: list[str],
+    topics: list[str],
+) -> dict[str, Any] | None:
+    """问模型要判据。任何失败都返回 None，由调用方退回规则版。"""
+    prompt = _compose_prompt(config=config, profile=profile, assets=assets, topics=topics)
+    try:
+        response = await get_provider().complete(
+            model=settings.llm_model,
+            system=(
+                "你是中文非虚构编辑。把账号配置里的写作规则，翻译成可核对的上稿条件。"
+                "只输出 JSON，不要解释。"
+            ),
+            prompt=prompt,
+            max_output_tokens=1400,
+            temperature=0.2,
+            json_object=True,
+        )
+    except Exception as exc:  # noqa: BLE001 —— 任何故障都应退回规则版而不是拖垮请求
+        log.warning("lead.brief_compile_failed", error=str(exc)[:200])
+        return None
+    return _parse_json(response.text)
+
+
+async def workspace_exists(session: AsyncSession, workspace_id: UUID) -> bool:
+    return (
+        await session.execute(select(Workspace.id).where(Workspace.id == workspace_id))
+    ).scalar_one_or_none() is not None

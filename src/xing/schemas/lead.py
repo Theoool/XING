@@ -1,0 +1,81 @@
+"""线索：判据与判定的对外结构。
+
+三个刻意的取舍：
+
+1. **不暴露任何综合分。** 旧卡片上那行 ``hot 0.41 / cov 0.31 / src 5 / STRONG``
+   是算法内部量，用户没法据此做决定。对外只给判断（档位、栏目、角度、证据）
+   和一个能解释得清的 ``heat``（热点线排序用）。
+2. **``evidence`` 与 ``evidence_field`` 一起出。** 前端要能把这个片段在原文里
+   标出来；只给字符串而不给出处，就没法核对。
+3. **``tier`` 三档而不是布尔。** ``material`` 是「主题对但不能直接写成稿」，
+   它不该消失，也不该混进可以立项的那一档。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel
+
+LeadKind = Literal["hot", "match"]
+LeadTier = Literal["topic", "material", "none"]
+
+
+class LeadVerdictOut(BaseModel):
+    tier: LeadTier
+    pillar_id: str | None
+    pillar_name: str | None
+    #: 按标题规则改写过的标题；为空表示模型没给出合规标题，前端回落到原文标题。
+    headline: str | None
+    angle: str | None
+    evidence: str | None
+    evidence_field: Literal["title", "summary"] | None
+    confidence: float
+    reason: str | None
+
+
+class LeadOut(BaseModel):
+    event_id: UUID
+    title: str
+    url: str | None
+    summary: str | None
+    #: 同一故事的报道源（最多四个），用于说明「这件事有几家在报」。
+    source_names: list[str]
+    source_count: int
+    published_at: datetime | None
+    heat: float
+    social: float
+    #: 没有判定时为空 —— 空不等于「不能写」，只表示还没读过。
+    verdict: LeadVerdictOut | None = None
+    #: 已经由这条线索展开出的选题。不为空时前端直接跳选题详情。
+    researching_topic_id: UUID | None = None
+
+
+class BriefPillarOut(BaseModel):
+    id: str
+    name: str
+    share: float
+    must_have: list[str]
+    must_not: list[str]
+    example_angles: list[str]
+
+
+class BriefOut(BaseModel):
+    """判据本身也对外：用户要能看见「机器拿什么尺子量我」。"""
+
+    version: str
+    identity: str
+    pillars: list[BriefPillarOut]
+    guards: list[str]
+    title_rules: dict[str, object]
+    compiled_by: str
+    created_at: datetime
+
+
+class JudgeResult(BaseModel):
+    judged: int
+    topic: int
+    material: int
+    none: int

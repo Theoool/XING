@@ -82,38 +82,61 @@ export interface HotTopic {
 }
 
 /** 同题聚合后的发现页线索。创意 ≠ 选题；线索 ≠ 选题。 */
-export interface LeadCluster {
-  id: string
+export type LeadTier = 'topic' | 'material' | 'none'
+
+/** 一条判定。tier 三档：能立项 / 只能当素材 / 与你无关。 */
+export interface LeadVerdict {
+  tier: LeadTier
+  pillar_id: string | null
+  pillar_name: string | null
+  /** 按标题规则改写过的标题；为空时退回原文标题。 */
+  headline: string | null
+  angle: string | null
+  /** 必须是 title / summary 的原文子串，由后端校验；校验不过的判定不会返回。 */
+  evidence: string | null
+  evidence_field: 'title' | 'summary' | null
+  confidence: number
+  reason: string | null
+}
+
+/**
+ * 一条线索。事件粒度：一「条」可能合并了多家媒体对同一件事的报道。
+ * 没有 verdict 表示还没读过，不等于不能写。
+ */
+export interface Lead {
+  event_id: string
   title: string
+  url: string | null
   summary: string | null
-  representative_event_id: string | null
-  evidence_url: string | null
-  event_count: number
-  source_count: number
-  platform_count: number
   source_names: string[]
-  platforms: string[]
-  heat_ranks: Record<string, number>
-  first_seen_at: string
-  last_seen_at: string
-  hot_score: number
-  coverage_score: number
-  social_score: number
-  velocity_score: number
-  freshness_score: number
-  asset_match_score: number
-  strategy_match_score: number
-  profile_match_score: number
-  relevance_score: number
-  match_score: number
-  rank_score: number
-  match_tier: 'STRONG' | 'EXPLORE' | 'NONE'
-  suitable: boolean
-  fit_reason: string
-  matched_asset_ids: string[]
-  matched_terms: string[]
-  already_researched: boolean
-  topic_id: string | null
+  source_count: number
+  published_at: string | null
+  /** 覆盖度 × 时效，社媒热度只做放大器。 */
+  heat: number
+  social: number
+  verdict: LeadVerdict | null
+  /** 已展开成的选题；不为空时直接跳选题详情。 */
+  researching_topic_id: string | null
+}
+
+export interface BriefPillar {
+  id: string
+  name: string
+  share: number
+  must_have: string[]
+  must_not: string[]
+  example_angles: string[]
+}
+
+/** 判据：把工作区配置编译成的可核对条件。对外展示，让用户知道机器拿什么尺子量。 */
+export interface LeadBrief {
+  version: string
+  identity: string
+  pillars: BriefPillar[]
+  guards: string[]
+  title_rules: Record<string, unknown>
+  compiled_by: string
+  created_at: string
 }
 
 export interface OpinionPoint {

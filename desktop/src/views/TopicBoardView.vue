@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowLeft,
   ArrowRight,
-  FileSearch,
   Loader2,
   Plus,
   RefreshCw,
@@ -22,7 +21,6 @@ import { createTopicResearch, deleteTopic, getTopicDecision, getTopicReadiness, 
 import TopicChainPanel from '@/components/TopicChainPanel.vue'
 import TopicEvidencePanel from '@/components/TopicEvidencePanel.vue'
 import { cancelWork, createWorkFromSelectedTopic, fetchWorkList, startWorkFromTopic } from '@/api/work'
-import WorkflowStrip from '@/components/WorkflowStrip.vue'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime } from '@/lib/format'
 import { isTopicCandidate, nextActionLabel, topicDisplayStatus, topicFacts, verdictLabel } from '@/lib/workflow'
@@ -218,9 +216,6 @@ const facts = computed(() => topicFacts(selected.value))
 const status = computed(() => (selected.value ? topicDisplayStatus(selected.value, selectedRun.value) : null))
 const isSelectable = computed(() => !!selected.value && ['CANDIDATE', 'RECOMMENDED'].includes(selected.value.status) && !selectedRun.value)
 const isSelectedWaiting = computed(() => selected.value?.status === 'SELECTED' && !selectedRun.value)
-const flowActive = computed(() =>
-  route.params.id && (isSelectedWaiting.value || selectedRun.value) ? 'work' : 'topic',
-)
 
 const readinessQuery = useQuery({
   queryKey: computed(() => ['topic-readiness', wsId.value, selectedId.value]),

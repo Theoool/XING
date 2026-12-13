@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 AssetStatus = Literal["PENDING", "PARSING", "READY", "FAILED"]
 ItemKind = Literal["EXPERIENCE", "KNOWLEDGE", "OPINION", "CASE", "PRODUCT", "BRAND"]
@@ -143,6 +143,102 @@ class ItemUpdate(BaseModel):
     #: 显式确认。没有「取消确认」的入参：确认是对「这条是真的」的背书，
     #: 撤回它应该删掉这条重来，而不是留一条「曾经确认过」的记录。
     confirmed: bool | None = None
+
+
+class BulkArchive(BaseModel):
+    """一次把多条原子归到同一个栏目（或换分区）。
+
+    为什么是显式 id 列表而不是「按筛选条件全改」：``WHERE kind = 'OPINION'``
+    这样的批量更新在误操作时无法撤销，而人手上没有「刚才改了哪 251 条」的
+    名单。显式 id 让前端必须把人看到的那一页 id 交上来，动作范围就等于
+    人看见的范围。
+    """
+
+    item_ids: list[UUID] = Field(min_length=1, max_length=200)
+    #: 换分区。``None`` = 不动。
+    library: ItemLibrary | None = None
+    #: 归栏目。``None`` = 不动。
+    pillar_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _need_a_target(self) -> BulkArchive:
+        if self.library is None and self.pillar_id is None:
+            raise ValueError("library 与 pillar_id 至少要给一个")
+        return self
+
+
+class BulkArchiveOut(BaseModel):
+    #: 真改到的行数。
+    updated: int
+    #: 传上来但不属于本 workspace（或已被删）的 id 数。
+    #: 单独返回，而不是让 ``updated`` 少几个 —— 前端要能区分「改成功了 3 条」
+    #: 和「你说改 5 条，其实只找到 3 条」。
+    missing: int
+
+
+class LibraryUsage(BaseModel):
+    """一个分区的一行。"""
+
+    library: ItemLibrary
+    items: int
+    #: 其中已归栏目的。
+    archived: int
+    #: 其中被真正用过的（INJECTED 或 CITED）。
+    used: int
+    #: 被召回次数，**仅供参考**。召回不等于采用：搜得越勤它越大，
+    #: 所以它不参与调用率分子。
+    retrieved: int
+
+
+class PillarUsage(BaseModel):
+    pillar_id: UUID
+    name: str
+    items: int
+    used: int
+
+
+class PillarOption(BaseModel):
+    id: UUID
+    name: str
+    weight: float
+
+
+class UsageSummary(BaseModel):
+    """知识库调用报表。回答「存的这些东西有没有被用」。
+
+    口径固定，不随查询参数漂移：
+
+    - **分母** ``eligible``：入库满 ``stale_days`` 天**且**已归栏目的原子。
+      两个条件缺一不可 —— 刚入库的还没来得及用，没归栏目的人根本找不到它，
+      把这两类算进分母，等于用「还没开始」去惩罚调用率。
+    - **分子** ``used_eligible``：上述集合里有过 INJECTED 或 CITED 的。
+      RETRIEVED 不算：它只说明被搜到了。
+    - ``eligible == 0`` 时 ``usage_rate`` 为 0.0，但这**不代表 0%**。
+      前端必须看 ``eligible`` 决定显示「暂无数据」还是百分比。
+    """
+
+    stale_days: int
+    total_items: int
+    #: 已归栏目的总数。
+    archived: int
+    #: 已归栏目但还没满 ``stale_days`` 天的。它们将来会进分母，现在不算 ——
+    #: 没有这个数，页面上「可评估 0」会被读成「一条都没归档」。
+    maturing: int
+    #: 已归档条目里最老的那条入库了几天。前端用它算「还差几天」。
+    oldest_archived_days: int | None
+    eligible: int
+    used_eligible: int
+    usage_rate: float
+    #: 当前 profile。栏目为空时前端要能直接去建，所以顺手带上。
+    profile_id: UUID | None
+    by_library: list[LibraryUsage]
+    by_pillar: list[PillarUsage]
+    #: 零调用清单：已归栏目、满 ``stale_days`` 天、从没进过 prompt 的原子。
+    #: 只列已归栏目的 —— 没归档的属于「待归档」问题，不是「没被用」问题。
+    unused: list[ItemBrief]
+    unused_total: int
+    #: 归档下拉的选项。
+    pillars: list[PillarOption]
 
 
 class UrlImport(BaseModel):

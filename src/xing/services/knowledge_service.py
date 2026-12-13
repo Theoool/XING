@@ -13,22 +13,31 @@
 from __future__ import annotations
 
 import mimetypes
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
-from xing.knowledge import parser
-from xing.models.knowledge import KnowledgeAsset, KnowledgeItem, KnowledgeTemplate
+from xing.knowledge import parser, usage
+from xing.models.knowledge import (
+    KnowledgeAsset,
+    KnowledgeItem,
+    KnowledgeTemplate,
+    KnowledgeUsageDaily,
+)
+from xing.models.profile import IpContentPillar, IpProfile, PillarStatus
 from xing.schemas.knowledge import (
     AssetCommitOut,
     AssetOut,
     AssetPresign,
     AssetPresignOut,
+    BulkArchive,
+    BulkArchiveOut,
     ItemBrief,
     ItemKind,
     ItemOut,
@@ -36,7 +45,11 @@ from xing.schemas.knowledge import (
     KnowledgeTemplateCreate,
     KnowledgeTemplateOut,
     KnowledgeTemplateUpdate,
+    LibraryUsage,
+    PillarOption,
+    PillarUsage,
     UrlImport,
+    UsageSummary,
 )
 from xing.schemas.task import TaskCreate
 from xing.services import task_service
@@ -361,6 +374,7 @@ async def list_items(
     kind: ItemKind | None = None,
     library: str | None = None,
     pillar_id: UUID | None = None,
+    unarchived: bool = False,
     confirmed: bool | None = None,
     asset_id: UUID | None = None,
     limit: int = _DEFAULT_LIMIT,
@@ -372,6 +386,9 @@ async def list_items(
         stmt = stmt.where(KnowledgeItem.library == library)
     if pillar_id is not None:
         stmt = stmt.where(KnowledgeItem.pillar_id == pillar_id)
+    #: 「待归档」是 pillar_id IS NULL，不是某个魔法 uuid。
+    if unarchived:
+        stmt = stmt.where(KnowledgeItem.pillar_id.is_(None))
     if confirmed is not None:
         stmt = stmt.where(KnowledgeItem.confirmed_by_user.is_(confirmed))
     if asset_id is not None:
@@ -380,25 +397,27 @@ async def list_items(
     rows = (
         await session.execute(stmt.order_by(KnowledgeItem.created_at.desc()).limit(limit))
     ).scalars()
-    return [
-        ItemBrief(
-            id=row.id,
-            asset_id=row.asset_id,
-            source_asset_id=row.source_asset_id,
-            kind=row.kind,  # type: ignore[arg-type]
-            library=row.library,  # type: ignore[arg-type]
-            pillar_id=row.pillar_id,
-            granularity=row.granularity,  # type: ignore[arg-type]
-            origin=row.origin,  # type: ignore[arg-type]
-            title=row.title,
-            excerpt=_excerpt(row.body),
-            char_count=len(row.body),
-            confirmed_by_user=row.confirmed_by_user,
-            visibility=row.visibility,  # type: ignore[arg-type]
-            created_at=row.created_at,
-        )
-        for row in rows
-    ]
+    return [_brief(row) for row in rows]
+
+
+def _brief(row: KnowledgeItem) -> ItemBrief:
+    """行 → 列表项。列表和「零调用清单」共用，免得两处字段各漏一个。"""
+    return ItemBrief(
+        id=row.id,
+        asset_id=row.asset_id,
+        source_asset_id=row.source_asset_id,
+        kind=row.kind,  # type: ignore[arg-type]
+        library=row.library,  # type: ignore[arg-type]
+        pillar_id=row.pillar_id,
+        granularity=row.granularity,  # type: ignore[arg-type]
+        origin=row.origin,  # type: ignore[arg-type]
+        title=row.title,
+        excerpt=_excerpt(row.body),
+        char_count=len(row.body),
+        confirmed_by_user=row.confirmed_by_user,
+        visibility=row.visibility,  # type: ignore[arg-type]
+        created_at=row.created_at,
+    )
 
 
 def _excerpt(body: str, limit: int = 160) -> str:
@@ -442,6 +461,224 @@ async def update_item(
     await session.commit()
     await session.refresh(item)
     return ItemOut.model_validate(item)
+
+
+async def usage_summary(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    stale_days: int = usage.DEFAULT_STALE_DAYS,
+    limit: int = 50,
+    offset: int = 0,
+) -> UsageSummary:
+    """知识库调用报表。
+
+    先把 ``knowledge_usage_daily`` 折叠成「每条原子一行」，再和原子 join。
+    不折叠的话，一条原子有 RETRIEVED + INJECTED + CITED 三行，``count(*)``
+    会把它数成三条，而库里根本没有三条。
+    """
+    folded = (
+        select(
+            KnowledgeUsageDaily.item_id.label("item_id"),
+            func.bool_or(KnowledgeUsageDaily.stage.in_(("INJECTED", "CITED"))).label("used"),
+            func.coalesce(
+                func.sum(KnowledgeUsageDaily.hits).filter(
+                    KnowledgeUsageDaily.stage == "RETRIEVED"
+                ),
+                0,
+            ).label("retrieved"),
+        )
+        .where(KnowledgeUsageDaily.workspace_id == workspace_id)
+        .group_by(KnowledgeUsageDaily.item_id)
+        .subquery()
+    )
+    used = func.coalesce(folded.c.used, False)
+    retrieved = func.coalesce(folded.c.retrieved, 0)
+    join_folded = folded.c.item_id == KnowledgeItem.id
+
+    library_rows = (
+        await session.execute(
+            select(
+                KnowledgeItem.library,
+                func.count().label("items"),
+                func.count().filter(KnowledgeItem.pillar_id.is_not(None)).label("archived"),
+                func.count().filter(used).label("used"),
+                func.coalesce(func.sum(retrieved), 0).label("retrieved"),
+            )
+            .outerjoin(folded, join_folded)
+            .where(KnowledgeItem.workspace_id == workspace_id)
+            .group_by(KnowledgeItem.library)
+            .order_by(KnowledgeItem.library)
+        )
+    ).all()
+
+    cutoff = datetime.now(UTC) - timedelta(days=stale_days)
+    #: 「本可以被用」的集合：已归栏目 + 入库满期。这两个条件写在两处会漂移，
+    #: 所以合并成一个元组，分子、分母、清单都从这里取。
+    eligible_where = (
+        KnowledgeItem.workspace_id == workspace_id,
+        KnowledgeItem.pillar_id.is_not(None),
+        KnowledgeItem.created_at < cutoff,
+    )
+    eligible_row = (
+        await session.execute(
+            select(
+                func.count().label("eligible"),
+                func.count().filter(used).label("used"),
+            )
+            .select_from(KnowledgeItem)
+            .outerjoin(folded, join_folded)
+            .where(*eligible_where)
+        )
+    ).one()
+
+    #: 已归档里最老的那条入库多久。用来把「可评估 0」翻译成「还差 N 天」——
+    #: 这两个数字对同一个空分母给出完全不同的结论。
+    oldest_archived = await session.scalar(
+        select(func.min(KnowledgeItem.created_at)).where(
+            KnowledgeItem.workspace_id == workspace_id,
+            KnowledgeItem.pillar_id.is_not(None),
+        )
+    )
+    archived_total = sum(int(row.archived) for row in library_rows)
+    oldest_archived_days = (
+        (datetime.now(UTC) - oldest_archived).days if oldest_archived is not None else None
+    )
+
+    unused_where = (*eligible_where, ~used)
+    unused_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(KnowledgeItem)
+            .outerjoin(folded, join_folded)
+            .where(*unused_where)
+        )
+        or 0
+    )
+    unused_rows = (
+        await session.execute(
+            select(KnowledgeItem)
+            .outerjoin(folded, join_folded)
+            .where(*unused_where)
+            .order_by(KnowledgeItem.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).scalars()
+
+    pillar_rows = (
+        await session.execute(
+            select(
+                IpContentPillar.id,
+                IpContentPillar.name,
+                func.count(KnowledgeItem.id).label("items"),
+                func.count(KnowledgeItem.id).filter(used).label("used"),
+            )
+            .select_from(IpContentPillar)
+            .join(KnowledgeItem, KnowledgeItem.pillar_id == IpContentPillar.id)
+            .outerjoin(folded, join_folded)
+            .where(IpContentPillar.workspace_id == workspace_id)
+            .group_by(IpContentPillar.id, IpContentPillar.name)
+            .order_by(func.count(KnowledgeItem.id).desc(), IpContentPillar.name)
+        )
+    ).all()
+
+    pillar_options = (
+        await session.execute(
+            select(IpContentPillar.id, IpContentPillar.name, IpContentPillar.weight)
+            .where(
+                IpContentPillar.workspace_id == workspace_id,
+                IpContentPillar.status == PillarStatus.ACTIVE,
+            )
+            .order_by(IpContentPillar.weight.desc(), IpContentPillar.name)
+        )
+    ).all()
+
+    profile_id = await session.scalar(
+        select(IpProfile.id).where(IpProfile.workspace_id == workspace_id)
+    )
+
+    eligible = int(eligible_row.eligible or 0)
+    used_eligible = int(eligible_row.used or 0)
+    return UsageSummary(
+        stale_days=stale_days,
+        total_items=sum(int(row.items) for row in library_rows),
+        archived=archived_total,
+        #: 已归档但未满期。不可能为负：eligible 是 archived 的子集，同一条
+        #: 时间条件只是方向相反，用 max() 兜住时钟漂移或时区误差。
+        maturing=max(archived_total - eligible, 0),
+        oldest_archived_days=oldest_archived_days,
+        eligible=eligible,
+        used_eligible=used_eligible,
+        usage_rate=usage.usage_rate(used_eligible, eligible),
+        profile_id=profile_id,
+        by_library=[
+            LibraryUsage(
+                library=row.library,  # type: ignore[arg-type]
+                items=int(row.items),
+                archived=int(row.archived),
+                used=int(row.used),
+                retrieved=int(row.retrieved),
+            )
+            for row in library_rows
+        ],
+        by_pillar=[
+            PillarUsage(
+                pillar_id=row.id,
+                name=row.name,
+                items=int(row.items),
+                used=int(row.used),
+            )
+            for row in pillar_rows
+        ],
+        unused=[_brief(row) for row in unused_rows],
+        unused_total=int(unused_total),
+        pillars=[
+            PillarOption(id=row.id, name=row.name, weight=float(row.weight))
+            for row in pillar_options
+        ],
+    )
+
+
+async def bulk_archive(
+    session: AsyncSession, *, workspace_id: UUID, payload: BulkArchive
+) -> BulkArchiveOut:
+    """一次把多条原子归到同一栏目（或换分区）。
+
+    只改 ``library`` / ``pillar_id``，不碰正文：批量改正文是另一种危险的
+    操作，需要单独的确认流程，不该混在「归类」里。
+    """
+    ids = list(dict.fromkeys(payload.item_ids))
+    if payload.pillar_id is not None:
+        pillar = await session.get(IpContentPillar, payload.pillar_id)
+        # 先查一次再更新，是为了给出「没有这个栏目」而不是「违反外键约束」。
+        # 后者在前端只会显示成一串英文约束名。
+        if pillar is None or pillar.workspace_id != workspace_id:
+            raise ApiError(404, "PILLAR_NOT_FOUND", "没有这个栏目")
+
+    values: dict[str, object] = {"updated_at": func.now()}
+    if payload.library is not None:
+        values["library"] = payload.library
+    if payload.pillar_id is not None:
+        values["pillar_id"] = payload.pillar_id
+
+    result = await session.execute(
+        update(KnowledgeItem)
+        .where(KnowledgeItem.workspace_id == workspace_id, KnowledgeItem.id.in_(ids))
+        .values(**values)
+        .returning(KnowledgeItem.id)
+    )
+    await session.commit()
+    #: 用 RETURNING 数命中行，而不是 ``rowcount``：``rowcount`` 在 ORM 的
+    #: ``Result`` 上类型不保证存在，也依赖驱动的实现细节。
+    updated = len(result.all())
+    log.info(
+        "knowledge.bulk_archive",
+        workspace_id=str(workspace_id),
+        requested=len(ids),
+        updated=updated,
+    )
+    return BulkArchiveOut(updated=updated, missing=len(ids) - updated)
 
 
 async def list_templates(

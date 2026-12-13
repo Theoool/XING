@@ -300,8 +300,8 @@ editorial_runs   一次编辑流程（本篇作品走到哪）
 第五段是"证明它被用过"。
 
 ```
-K4 调用层   usage（记账 + 事件）                    ✅ 三档 + 人工事件
-K3 组织层   library · tags · topic_knowledge · pillar  ✅ 0074 分区 + 0075 连接
+K4 调用层   usage（记账 + 事件 + 报表）                ✅ 三档 + 事件 + `GET /usage`
+K3 组织层   library · tags · topic_knowledge · pillar  ✅ 0074/0075 + 批量归档出口
 K2 切片层   knowledge_chunks（512/64 + 向量 + tsv）   ✅
 K1 原子层   knowledge_items（判断 + 引文 + 时效）      ✅ 但导入资料不抽原子
 K0 资产层   knowledge_assets（文件 + sha256 + 状态机） ✅
@@ -346,9 +346,10 @@ FAILED`，`READY` 由索引完成置位。
 | 要回答的问题 | 需要的字段 | 现状（0074 之后） |
 |---|---|---|
 | 这是干什么用的 | `library`（INBOX/OPINION/MATERIAL/FACT） | ✅ 列 + CHECK + 回填 |
-| 属于哪个栏目 | `pillar_id` → `ip_content_pillars` | ✅ 列 + 部分索引 |
+| 属于哪个栏目 | `pillar_id` → `ip_content_pillars` | ✅ 列 + 部分索引 + 6 个栏目（212/213 条已归） |
 | 主题是什么 | `knowledge_item_tags`（复用六维词表） | ✅ 表已建（`content_tags`） |
 | 它和哪个选题有关 | `topic_knowledge`（含 `relation` / `state` / `weight`） | ✅ 0075 |
+| 它有没有被用过 | `knowledge_usage_daily` + `GET /knowledge/usage` | ✅ 三档记账 + 报表出口 |
 
 **六库 = K3 的视图，不是六张表。** 映射：
 
@@ -366,6 +367,12 @@ FAILED`，`READY` 由索引完成置位。
 和 `editorial_runs` 上，但**和 `knowledge_items` 不通**。系统里有事实核查，
 知识库里的事实却不受它保护。
 
+**K3 的问题已经从「缺字段」变成「缺动作」。** 0074 之后 `pillar_id` 非空
+**0 / 411**，而 `ip_content_pillars` 本身是空的（4 个 profile、0 个栏目）——
+有列不等于有数据。P7 因此补了 `POST /knowledge/items/bulk-archive`
+（一次 ≤200 条）与页面上的「待归档」视图；栏目为空时前端把「起名 → 创建 →
+归档」做成一步，否则这个数永远是 0。
+
 ### 10.5 K4 调用层（三档 + 人工事件）
 
 检索曾经是纯读：`retrieval/service.py` 不写任何计数，所以"不看存了多少、
@@ -382,6 +389,12 @@ FAILED`，`READY` 由索引完成置位。
 
 三档都不调模型（`CITED` 用 `quote` 字段做子串匹配），第四档才需要人工动作。
 **先做三档，`REJECTED` 单独留表** —— 它是最值钱的信号（"被召回但被人否掉"）。
+
+**记账之后必须有出口。** 三档曾经只写不读：`knowledge_usage_daily` 在
+`api/v1` 里零端点，「调用率 40%」这条验收指标根本没法算。P7 补的
+`GET /knowledge/usage` 把分母（入库 ≥30 天且已归栏目）、分子（`INJECTED`
+或 `CITED`，`RETRIEVED` 不算）和「零调用清单」一次返回。口径写在
+`UsageSummary` 的 docstring 里，不靠调用方记。
 
 ### 10.6 K3/K4 核心 DDL
 
@@ -718,6 +731,76 @@ side_effect），因为这是唯一能让 13 个进程内工具进 `tool_version
 
 P3–P6 全量：**689 passed / 2 failed**，两条仍为 P1 已登记的既有失败（`test_business_chain` 战略关键词 relevance=0；`test_github_button_hidden_without_credentials` 因本机 `.env` 配了 GitHub 凭据）。
 
+**P7（无迁移，补两个出口）— 已完成**
+
+P1–P6 让表和动作都存在了，但数据没长起来：`pillar_id` 非空 **0 / 411**、
+`CITED` **0**、`knowledge_usage_daily` 在 `api/v1` 里零端点。缺的不是表，
+是「让人把数据填进去」和「把它读出来」。
+
+| 文件 | 改动 |
+|---|---|
+| `knowledge/usage.py` | `DEFAULT_STALE_DAYS = 30`、`usage_rate()`（分母 0 返回 0.0 且不除零） |
+| `services/knowledge_service.py` | `usage_summary()`（分库 / 分栏目聚合 + 零调用清单）、`bulk_archive()`（一次 ≤200 条）；`list_items()` 增 `unarchived` |
+| `schemas/knowledge.py` | `UsageSummary` / `LibraryUsage` / `PillarUsage` / `PillarOption` / `BulkArchive` / `BulkArchiveOut` |
+| `api/v1/knowledge.py` | `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`；列表增 `unarchived` |
+| `desktop/src/api/knowledge.ts` | 类型补齐 0074 之后的 7 个字段；`listKnowledgeItems` 支持 `library` / `pillar_id` / `unarchived`；新增 `getKnowledgeUsage` / `bulkArchiveKnowledgeItems` |
+| `desktop/src/views/KnowledgeView.vue` | 顶部统计条（总量 / 已归栏目 / 可评估 / 调用率）；`全部 / 待归档 / 零调用` 三视图；详情面板加分区 + 栏目；行首多选 + 底部批量归档条；栏目为空时可直接创建并归档 |
+
+五条取舍：
+
+1. **分母是两个条件的交集**（入库满 `stale_days` **且** 已归栏目）。只取其一，
+   就会用「刚入库还没轮到」或「人根本找不到」去惩罚调用率。
+2. **`RETRIEVED` 不进分子。** 召回只说明被搜到了；算进调用率，搜得越勤指标越高。
+   它单独作为 `by_library.retrieved` 展示。
+3. **零调用清单只列已归档的。** 把 400 条未归档的也列进去，「哪条素材该淘汰」
+   就永远被淹没 —— 那是「待归档」问题，不是「没被用」问题。
+4. **批量归档传显式 id 列表，不传筛选条件。** `WHERE kind='OPINION'` 这样的
+   批量更新在误选时无法收场；显式 id 让动作范围等于人看见的范围。
+5. **`updated` 用 `RETURNING` 数行，不用 `rowcount`。** 前者是真实命中，
+   后者依赖驱动实现（mypy 也不认）。`missing` 单独返回，前端才能区分
+   「改成功 3 条」和「你说 5 条，其实只找到 3 条」。
+
+**顺带发现，值得记下来：** 库里 `ip_content_pillars` 是**空的**（4 个 profile，
+0 个栏目）。所以 `pillar_id 0/411` 不只是「人没点」——根本没有可归的栏目。
+前端因此在栏目为空时把「起个名字 → 创建 → 归档」做成一步，否则这批改完
+数据还是 0。
+
+验收：`tests/test_knowledge_usage.py`（12 条：分母两条件、`RETRIEVED` 不算用、
+一条原子多档只算一次、空库不除零、`maturing` 区分「没归档」与「没满期」、
+零调用清单只收已归档、批量归档后 `archived` 真的变、只改分区、`missing` 计数、
+未知栏目 404、无目标 422、超 200 条 422）。
+
+**P8（无迁移，数据回填 + 口径修正）— 已完成**
+
+出口做完，库里还是 `archived 0`，因为 `ip_content_pillars` 是空表。这一批把
+「栏目」真正建起来并回填：
+
+| 文件 | 改动 |
+|---|---|
+| `scripts/backfill_pillars.py` | 按战略 `pillars[].name/rule` 建 6 个栏目；按**来源稿件**（41 篇）把 212 条原子归进去；默认 dry-run |
+| `schemas/knowledge.py` | `UsageSummary` 增 `archived` / `maturing` / `oldest_archived_days` |
+| `services/knowledge_service.py` | 报表算出上述三个数 |
+| `desktop/src/api/knowledge.ts` | 类型同步 |
+| `desktop/src/views/KnowledgeView.vue` | 「可评估」提示改成「满 30 天后才可评估，还差 N 天」 |
+
+四条取舍：
+
+1. **按来源稿件归类，不按句子关键词。** 一条原子只有 30–60 字，单句里的
+   「电影」「医院」都是噪声；它来自哪篇文章是确定的。41 篇文章 → 41 个可复核
+   的判断；212 条原子 → 212 个没人能复核的猜测。映射表写死在脚本里，改一次
+   可全量重放。
+2. **栏目名与说明逐字取自战略的 `pillars[].name/rule`，不另起名字。** 新名字
+   会让「栏目」和「战略」成为两套互不相干的分类。
+3. **`maturing` 是必需的，不是装饰。** 212 条全部归档后 `eligible` 仍是 0
+   （最老的才入库 7 天）。只看 `eligible`，页面会显示「暂无数据」，人会以为
+   归档没生效而重做一遍。
+4. **测试工作区不回填。** XING Dev 那 165 条原子只有 **6 种不同正文**，是
+   E2E 测试留下的样本。给它们造栏目等于往指标里灌假数据。
+
+结果：`archived 212 / maturing 212 / oldest_archived_days 7 / eligible 0`。
+另外，`ip_content_pillars` 有数据之后 `builder._pillar_section` 第一次非空
+（6 个栏目、138 token 进 prompt），成稿前的写作指引里终于有「内容方向」这一段。
+
 ---
 
 ## 15. 验收
@@ -803,3 +886,6 @@ P3–P6 全量：**689 passed / 2 failed**，两条仍为 P1 已登记的既有�
 | `agents/tools/read_tools.py` | ✅ 新增 `task.wait`（见 §14.1） | 让等待不烧决策步 |
 | `retrieval/service.py` | ✅ 命中后 upsert `knowledge_usage_daily`；检索支持 `libraries` / `max_rank` | 调用率的分母与分子 |
 | `knowledge/handler.py` | ✅ 导入资料标 `DOCUMENT` + `INBOX`（按 `granularity` 抽原子仍属 P4） | 一条 PDF 不是一条原子 |
+| `services/knowledge_service.py` | ✅ `usage_summary()` + `bulk_archive()`（见 §14.1 P7） | 记了账要能读，有栏目要能归 |
+| `api/v1/knowledge.py` | ✅ `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`、列表 `unarchived` | 两个出口 |
+| `desktop/src/views/KnowledgeView.vue` | ✅ 分库 / 待归档 / 零调用视图 + 批量归档 + 详情归栏目 | 人从界面上能归档、能看调用率 |

@@ -41,6 +41,11 @@ STAGES = frozenset({"RETRIEVED", "INJECTED", "CITED"})
 #: 人工事件的两种结果。它们不进球赛计数：接受 / 否掉是判断，不是命中次数。
 EVENT_TYPES = frozenset({"ACCEPTED", "REJECTED"})
 
+#: 调用率的分母门槛：入库满这么多天才算「本可以被用」。
+#: 改这个数会让历史报表口径漂移，所以它是常量而不是请求参数 —— 请求参数只是
+#: 覆盖它，默认值必须写死在这里。
+DEFAULT_STALE_DAYS = 30
+
 _UPSERT = text(
     """
     INSERT INTO knowledge_usage_daily (workspace_id, item_id, day, stage, hits)
@@ -245,7 +250,20 @@ async def record_event(
     return event.id
 
 
+def usage_rate(used: int, eligible: int) -> float:
+    """调用率。分母为 0 时返回 0.0。
+
+    ``0.0`` 在这里有两种含义（「一条可评估的都没有」和「一条都没用过」），
+    返回值表达不了这个区别。所以调用方**必须**同时看 ``eligible``：
+    ``eligible == 0`` 时该显示「暂无数据」，而不是「0%」。
+    """
+    if eligible <= 0:
+        return 0.0
+    return round(used / eligible, 4)
+
+
 __all__ = [
+    "DEFAULT_STALE_DAYS",
     "EVENT_TYPES",
     "MIN_CITED_CHARS",
     "STAGES",
@@ -253,4 +271,5 @@ __all__ = [
     "record_event",
     "record",
     "record_detached",
+    "usage_rate",
 ]

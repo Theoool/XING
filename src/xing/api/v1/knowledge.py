@@ -21,6 +21,8 @@ from xing.schemas.knowledge import (
     AssetOut,
     AssetPresign,
     AssetPresignOut,
+    BulkArchive,
+    BulkArchiveOut,
     ItemBrief,
     ItemKind,
     ItemLibrary,
@@ -32,6 +34,7 @@ from xing.schemas.knowledge import (
     KnowledgeTemplateUpdate,
     SearchHit,
     UrlImport,
+    UsageSummary,
 )
 from xing.services import knowledge_service, query_record_service, topic_knowledge_service
 
@@ -273,6 +276,7 @@ async def list_items(
     kind: ItemKind | None = None,
     library: ItemLibrary | None = None,
     pillar_id: UUID | None = None,
+    unarchived: bool = False,
     confirmed: bool | None = None,
     asset_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -283,9 +287,53 @@ async def list_items(
         kind=kind,
         library=library,
         pillar_id=pillar_id,
+        unarchived=unarchived,
         confirmed=confirmed,
         asset_id=asset_id,
         limit=limit,
+    )
+
+
+@router.get(
+    "/usage",
+    response_model=UsageSummary,
+    summary="知识调用报表",
+    description=(
+        "回答「存的东西有没有被用」。`eligible` 是分母（入库满 stale_days 天且已归栏目），"
+        "`used_eligible` 是分子（有过 INJECTED 或 CITED）。`eligible = 0` 时前端应显示"
+        "「暂无数据」而不是 0% —— 那代表素材还没进入可评估状态，不代表一条没被用过。"
+    ),
+)
+async def usage_summary(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    stale_days: Annotated[int, Query(ge=1, le=365)] = 30,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> UsageSummary:
+    return await knowledge_service.usage_summary(
+        session,
+        workspace_id=workspace_id,
+        stale_days=stale_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/items/bulk-archive",
+    response_model=BulkArchiveOut,
+    summary="批量归栏目 / 换分区",
+    description="只改 library 与 pillar_id，不碰正文。一次最多 200 条。",
+)
+async def bulk_archive(
+    workspace_id: UUID,
+    payload: BulkArchive,
+    session: WorkspaceDb,
+    _perm: KnowledgeWrite,
+) -> BulkArchiveOut:
+    return await knowledge_service.bulk_archive(
+        session, workspace_id=workspace_id, payload=payload
     )
 
 

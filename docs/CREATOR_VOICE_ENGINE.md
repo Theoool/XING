@@ -7,7 +7,7 @@
 > 结论：方向采纳；数据模型从 9 张表压到 4 张；实施顺序改为"先接线、再建库"，
 > 因为采集与装配都不依赖新表，而它们决定后面有没有东西可学。
 >
-> **当前实现状态见 [`CREATOR_VOICE_ENGINE_STATUS.md`](./CREATOR_VOICE_ENGINE_STATUS.md)**：
+> **实现状态文档已归档（2026-12-14 清理），如需追溯见 git 历史中的 `docs/CREATOR_VOICE_ENGINE_STATUS.md`**：
 > 四条主线已打通，剩余项均标注了原因与时机。
 
 ---

@@ -100,7 +100,7 @@ onMounted(load)
         <p class="muted" style="font-size: var(--text-sm); line-height: 1.7; margin-top: 10px">{{ selected.rationale || '没有记录理由' }}</p>
         <div class="decision-meta">
           <div><span class="mono">{{ selected.score == null ? '—' : Math.round(selected.score * 100) }}</span><em>评分</em></div>
-          <div><span class="mono">{{ selected.strategy_version_id.slice(0, 8) }}</span><em>战略版本</em></div>
+          <div><span class="mono">{{ (selected.strategy_version_id ?? '').slice(0, 8) }}</span><em>战略版本</em></div>
           <div><span class="mono">{{ fullDate(selected.created_at) }}</span><em>记录时间</em></div>
         </div>
         <div class="row gap-2" style="margin-top: 12px">

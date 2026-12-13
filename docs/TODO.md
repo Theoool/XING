@@ -16,7 +16,7 @@
 | P-1 | 一次提问只 embedding 一次（workspace 范围从 2 次降到 1 次） | `tests/test_api_ask.py::test_ask_workspace_embeds_once` |
 | 测试入口 | `./dev.sh test`（容器内）、`./dev.sh test-local`（宿主机，带协议级自检） | `dev.sh`、`README.md` |
 | `0022_status_three` | `contents.status` 7 值 → 3 值（`DRAFT`/`READY`/`ARCHIVED`），两个触发器重写 | `alembic/versions/0022_status_three.py`、`tests/test_content_status.py`（9 用例） |
-| H1 第一轮 | 10 篇旧文 → 24 原子 / 17 信号 / 6 创意；31 条 quote 全部机检命中原文 | `docs/H1_VALIDATION.md` |
+| H1 第一轮 | 10 篇旧文 → 24 原子 / 17 信号 / 6 创意；31 条 quote 全部机检命中原文 | 原 `docs/H1_VALIDATION.md`（已归档，见 git 历史） |
 | `0023_query_records` | 查询台账（5 约束 + 4 索引 + RLS + 列级授权只允许改 `outcome`），双向可迁移，`alembic check` 无 diff | `alembic/versions/0023_query_records.py`、`src/xing/models/query_record.py` |
 | 查询埋点 | 三处：ASK `_retrieve`、`GET /knowledge/search`、`save_answer_as_asset` 回填结局；**只写不读** | `src/xing/services/query_record_service.py`、`tests/test_query_records.py`（29 用例） |
 | 待审可见 | `ContentOut.pending_approval`，列表批量查、详情单查；前端写作台标「待审」 | `src/xing/services/content_service.py`、`WritingView.vue` |
@@ -36,7 +36,7 @@
 
 | # | 事项 | 验收 | 依赖 |
 |---|---|---|---|
-| 1.1a | **待作者填 `docs/H1_VALIDATION.md` §6 打分表** | A（该写但没想到）≥2 → S2 按原方案推进；≤1 → 换自己的 10 篇旧文重跑 | 无 |
+| 1.1a | **待作者填 §6 打分表**（原 `docs/H1_VALIDATION.md`，已归档） | A（该写但没想到）≥2 → S2 按原方案推进；≤1 → 换自己的 10 篇旧文重跑 | 无 |
 | 1.6 | **人工创建的内容没有「提交待审」入口**：`reviewer._request_approval` 会给流水线产出的内容建 PENDING，手写内容只能直接 approve / reject | 手写内容的 `pending_approval` 恒为 false。要么补提交动作，要么在 §4.12 里明确「待审只属于机器产出」。**此前记为「库里不存在 PENDING」是错的**，已更正 | 与 4.12 同一个决定 |
 | 1.7 | 埋点跑满两周后统计 `intent_hash` 重复率（V1） | 得出一个数字；<10% 则 L1/L2 不做，只留台账与导出 | 已有数据积累 |
 
@@ -86,7 +86,7 @@
 
 ### S3 多形态与创作能力层（3–4 周）
 
-> 设计见 `docs/S3_PLAN.md`。顺序不能反：**先能力层，再变体**。不要把四种形态写成四个硬编码 handler。
+> 设计见 `docs/S3_PLAN.md`（已归档，见 git 历史）。顺序不能反：**先能力层，再变体**。不要把四种形态写成四个硬编码 handler。
 
 | # | 事项 | 验收 |
 |---|---|---|

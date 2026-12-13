@@ -2,5 +2,12 @@ node_modules/
 dist/
 release/
 .shots/
+.shots-v3/
+.electron-qa*/
+.tmp-shot/
+.audit-xing/
+.agents/
+backups/
+*.log
 *.local
 .DS_Store

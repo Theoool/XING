@@ -39,14 +39,14 @@ class Decision(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE", name="decisions_workspace_id_fkey"),
         nullable=False,
     )
-    strategy_version_id: Mapped[UUID] = mapped_column(
+    strategy_version_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey(
             "strategy_versions.id",
             ondelete="RESTRICT",
             name="decisions_strategy_version_id_fkey",
         ),
-        nullable=False,
+        nullable=True,
     )
     topic_id: Mapped[UUID | None] = mapped_column(
         Uuid,
@@ -81,7 +81,7 @@ class Decision(Base):
         Index("idx_decisions_strategy_version", "strategy_version_id"),
         {
             "comment": (
-                "Business decisions made by human or AI, bound to an exact strategy version."
+                "Business decisions made by human or AI; bound to a strategy version when one applies."
             )
         },
     )

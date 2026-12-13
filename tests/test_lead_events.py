@@ -281,8 +281,8 @@ async def test_judge_one_drops_unverifiable_evidence(
     monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdict = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
-    assert verdict is None
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    assert verdicts == []
 
 
 @pytest.mark.asyncio
@@ -296,11 +296,13 @@ async def test_judge_one_keeps_verifiable_verdict(
     monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdict = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
-    assert verdict is not None
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    assert len(verdicts) == 1
+    verdict = verdicts[0]
     assert verdict.tier == "topic"
     assert verdict.pillar_name == "日常现场"
     assert verdict.evidence == "我把交接确认单投到大屏幕"
+    assert verdict.clue_index == 0
 
 
 @pytest.mark.asyncio
@@ -314,5 +316,25 @@ async def test_judge_one_rejects_unknown_pillar(
     monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdict = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
-    assert verdict is None
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    assert verdicts == []
+
+
+@pytest.mark.asyncio
+async def test_judge_one_returns_multiple_clues_with_indexes(
+    monkeypatch: pytest.MonkeyPatch, brief: Any
+) -> None:
+    payload = (
+        '{"clues":['
+        '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
+        '"evidence":"我把交接确认单投到大屏幕","evidence_field":"summary","confidence":0.9},'
+        '{"tier":"material","pillar_id":"p1","headline":"离职交接","angle":"写流程",'
+        '"evidence":"离职四个月","evidence_field":"title","confidence":0.6}'
+        ']}'
+    )
+    monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
+    event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
+
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    assert [verdict.clue_index for verdict in verdicts] == [0, 1]
+    assert [verdict.tier for verdict in verdicts] == ["topic", "material"]

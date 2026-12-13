@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
 
-from xing.api.deps import KnowledgeWrite, WorkspaceCtx, WorkspaceDb
+from xing.api.deps import CurrentUserId, KnowledgeWrite, WorkspaceCtx, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.knowledge.parser import ParseFailed
 from xing.retrieval import service as retrieval
@@ -23,12 +23,17 @@ from xing.schemas.knowledge import (
     AssetPresignOut,
     ItemBrief,
     ItemKind,
+    ItemLibrary,
     ItemOut,
+    ItemTopicRef,
     ItemUpdate,
+    KnowledgeTemplateCreate,
+    KnowledgeTemplateOut,
+    KnowledgeTemplateUpdate,
     SearchHit,
     UrlImport,
 )
-from xing.services import knowledge_service, query_record_service
+from xing.services import knowledge_service, query_record_service, topic_knowledge_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/knowledge", tags=["knowledge"])
 
@@ -186,11 +191,88 @@ async def search_knowledge(
     return hits
 
 
+@router.get(
+    "/templates",
+    response_model=list[KnowledgeTemplateOut],
+    summary="结构模板列表",
+)
+async def list_templates(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    kind: str | None = None,
+    status: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[KnowledgeTemplateOut]:
+    return await knowledge_service.list_templates(
+        session, workspace_id=workspace_id, kind=kind, status=status, limit=limit
+    )
+
+
+@router.post(
+    "/templates",
+    response_model=KnowledgeTemplateOut,
+    status_code=201,
+    summary="新建结构模板",
+)
+async def create_template(
+    workspace_id: UUID,
+    payload: KnowledgeTemplateCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: KnowledgeWrite,
+) -> KnowledgeTemplateOut:
+    return await knowledge_service.create_template(
+        session, workspace_id=workspace_id, payload=payload, user_id=user_id
+    )
+
+
+@router.patch(
+    "/templates/{template_id}",
+    response_model=KnowledgeTemplateOut,
+    summary="更新结构模板",
+)
+async def update_template(
+    workspace_id: UUID,
+    template_id: UUID,
+    payload: KnowledgeTemplateUpdate,
+    session: WorkspaceDb,
+    _perm: KnowledgeWrite,
+) -> KnowledgeTemplateOut:
+    return await knowledge_service.update_template(
+        session, workspace_id=workspace_id, template_id=template_id, payload=payload
+    )
+
+
+@router.delete("/templates/{template_id}", status_code=204, summary="删除结构模板")
+async def delete_template(
+    workspace_id: UUID, template_id: UUID, session: WorkspaceDb, _perm: KnowledgeWrite
+) -> Response:
+    await knowledge_service.delete_template(
+        session, workspace_id=workspace_id, template_id=template_id
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/templates/{template_id}/use",
+    response_model=KnowledgeTemplateOut,
+    summary="记一次模板使用",
+)
+async def use_template(
+    workspace_id: UUID, template_id: UUID, session: WorkspaceDb, _perm: KnowledgeWrite
+) -> KnowledgeTemplateOut:
+    return await knowledge_service.use_template(
+        session, workspace_id=workspace_id, template_id=template_id
+    )
+
+
 @router.get("/items", response_model=list[ItemBrief], summary="知识条目列表")
 async def list_items(
     workspace_id: UUID,
     session: WorkspaceDb,
     kind: ItemKind | None = None,
+    library: ItemLibrary | None = None,
+    pillar_id: UUID | None = None,
     confirmed: bool | None = None,
     asset_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -199,6 +281,8 @@ async def list_items(
         session,
         workspace_id=workspace_id,
         kind=kind,
+        library=library,
+        pillar_id=pillar_id,
         confirmed=confirmed,
         asset_id=asset_id,
         limit=limit,
@@ -208,6 +292,23 @@ async def list_items(
 @router.get("/items/{item_id}", response_model=ItemOut, summary="知识条目详情")
 async def get_item(workspace_id: UUID, item_id: UUID, session: WorkspaceDb) -> ItemOut:
     return await knowledge_service.get_item(session, workspace_id=workspace_id, item_id=item_id)
+
+
+@router.get(
+    "/items/{item_id}/topics",
+    response_model=list[ItemTopicRef],
+    summary="这条知识被哪些选题引用",
+    description="反查连接层：给定原子，回答「它支撑谁、被谁否掉」。",
+)
+async def list_item_topics(
+    workspace_id: UUID,
+    item_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[ItemTopicRef]:
+    return await topic_knowledge_service.list_topics_for_item(
+        session, workspace_id=workspace_id, item_id=item_id, limit=limit
+    )
 
 
 @router.patch(

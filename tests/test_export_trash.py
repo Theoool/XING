@@ -134,7 +134,7 @@ async def test_workspace_zip_contains_manifest_relations_and_assets(
         assert len(md_files) == 3
 
         manifest = json.loads(archive.read("manifest.json"))
-        assert manifest["format"] == "xing.export.v1"
+        assert manifest["format"] == "xing.export.v2"
         assert manifest["asset_count"] == 3
         assert {row["id"] for row in manifest["assets"]} == {
             parent["id"],
@@ -143,7 +143,7 @@ async def test_workspace_zip_contains_manifest_relations_and_assets(
         }
 
         relations = json.loads(archive.read("relations.json"))
-        assert relations["format"] == "xing.relations.v1"
+        assert relations["format"] == "xing.relations.v2"
         assert {
             "from": child["id"],
             "type": "DERIVED_FROM",
@@ -395,8 +395,45 @@ async def test_wechat_html_export_has_inline_styles(
     assert 'data-xing-export="wechat-html"' in body
     assert "<h1" in body and "公众号排版测试" in body
     assert "<h2" in body and "先说结论" in body
-    assert "<strong>加粗</strong>" in body
+    assert "<strong" in body and "加粗" in body
     assert "https://example.com" in body
     assert "<ul" in body and "<li" in body
     assert "<blockquote" in body
     assert "font-size:16px" in body
+
+async def test_wechat_html_export_supports_market_templates(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    asset = await _create_asset(
+        client,
+        workspace_id,
+        title="模板测试",
+        body="## 第一章节\n\n正文。\n\n## 第二章节\n\n正文。",
+    )
+
+    templates = await client.get(f"{API}/workspaces/{workspace_id}/wechat/templates")
+    assert templates.status_code == 200, templates.text
+    catalog = templates.json()
+    assert len(catalog) >= 6
+    ids = {row["id"] for row in catalog}
+    assert {"paper", "minimal", "business", "tech", "warm", "festival", "notes"} <= ids
+    assert all(row["accent"].startswith("#") and row["paper"].startswith("#") for row in catalog)
+
+    exported = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/export/wechat",
+        params={"template": "business"},
+    )
+    assert exported.status_code == 200, exported.text
+    body = exported.text
+    assert 'data-template="business"' in body
+    assert "background:#eef4fb" in body
+    assert ">01</span>" in body and ">02</span>" in body
+
+    unknown = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets/{asset['id']}/export/wechat",
+        params={"template": "does-not-exist"},
+    )
+    assert unknown.status_code == 400, unknown.text
+    assert unknown.json()["code"] == "UNKNOWN_WECHAT_TEMPLATE"
+

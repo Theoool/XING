@@ -1,13 +1,13 @@
 # XING 后端 API 全量清单
 
-> 生成日期：2026-12-11  
+> 生成日期：2026-12-12  
 > 来源：`src/xing/api/v1/*.py` 的 FastAPI 路由声明（源码派生，不是手工维护）。  
 > 说明：路径均带 `/api/v1` 前缀；`/workspaces/{workspace_id}` 为工作区作用域。
 
 ## 总览
 
-- 端点总数：**231**
-- 业务模块：**31**
+- 端点总数：**242**
+- 业务模块：**33**
 - SSE 端点：
   - `POST /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream`
   - `GET /api/v1/workspaces/{workspace_id}/works/{work_id}/events`（阶段级）
@@ -26,8 +26,10 @@
 | `workspaces` | 工作区 | 4 |
 | `strategies` | 战略 | 8 |
 | `ip_profiles` | IP 画像 | 14 |
-| `events` | 外部事件 | 3 |
+| `events` | 外部事件 | 5 |
 | `hot_topics` | 热点线索 | 1 |
+| `leads` | 线索推荐 | 4 |
+| `recommendations` | 发现页混合推荐 | 1 |
 | `topics` | 选题 | 9 |
 | `decisions` | 决策记录 | 5 |
 | `contents` | 内容与版本 | 12 |
@@ -38,12 +40,12 @@
 | `collections` | 集合 | 10 |
 | `taxonomy` | 标签体系 | 4 |
 | `conversations` | 对话修订 | 9 |
-| `creative` | 创意链（旧/角度实验） | 18 |
+| `creative` | 创意链（旧/角度实验） | 20 |
 | `digests` | 摘要 | 3 |
 | `knowledge` | 知识文件 | 9 |
 | `members` | 工作区成员 | 8 |
 | `memories` | 记忆 | 7 |
-| `rss` | RSS 采集 | 12 |
+| `rss` | RSS 采集 | 14 |
 | `skills` | Skill / Tool | 5 |
 | `tasks` | 任务队列 | 8 |
 | `voice` | 文风档案 | 7 |
@@ -128,7 +130,7 @@
 | 7 | `POST` | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions` | 新增战略版本 | `add_strategy_version` |
 | 8 | `POST` | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/activate` | 激活战略 | `activate_strategy` |
 
-## IP 画像（`ip_profiles`，15）
+## IP 画像（`ip_profiles`，14）
 
 | # | 方法 | 路径 | 摘要 | 处理函数 |
 |---:|---|---|---|---|
@@ -147,19 +149,36 @@
 | 13 | `PATCH` | `/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` | 修改内容支柱 | `update_pillar` |
 | 14 | `DELETE` | `/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` | 归档内容支柱（不删行） | `archive_pillar` |
 
-## 外部事件（`events`，3）
+## 外部事件（`events`，5）
 
 | # | 方法 | 路径 | 摘要 | 处理函数 |
 |---:|---|---|---|---|
 | 1 | `POST` | `/api/v1/workspaces/{workspace_id}/events/ingest` | 采集事件（幂等） | `ingest_event` |
 | 2 | `GET` | `/api/v1/workspaces/{workspace_id}/events` | 事件列表（键集分页） | `list_events` |
 | 3 | `GET` | `/api/v1/workspaces/{workspace_id}/events/{event_id}` | 事件详情 | `get_event` |
+| 4 | `POST` | `/api/v1/workspaces/{workspace_id}/events/{event_id}/fetch` | 按需抓取正文（lazy fetch） | `fetch_event` |
+| 5 | `POST` | `/api/v1/workspaces/{workspace_id}/events/{event_id}/clues` | 按需生成线索（单条事件，返回 0–3 条，带 `clue_index`） | `generate_event_clues` |
 
 ## 热点线索（`hot_topics`，1）
 
 | # | 方法 | 路径 | 摘要 | 处理函数 |
 |---:|---|---|---|---|
 | 1 | `GET` | `/api/v1/workspaces/{workspace_id}/hot-topics` | 与资产匹配的热点 | `list_hot_topics` |
+
+## 线索推荐（`leads`，4）
+
+| # | 方法 | 路径 | 摘要 | 处理函数 |
+|---:|---|---|---|---|
+| 1 | `GET` | `/api/v1/workspaces/{workspace_id}/leads` | 线索列表 | `list_leads` |
+| 2 | `GET` | `/api/v1/workspaces/{workspace_id}/leads/brief` | 当前判据 | `get_brief` |
+| 3 | `POST` | `/api/v1/workspaces/{workspace_id}/leads/judge` | 重新判定 | `judge` |
+| 4 | `PATCH` | `/api/v1/workspaces/{workspace_id}/leads/verdicts/{verdict_id}/status` | 更新线索状态 | `update_verdict_status` |
+
+## 发现页混合推荐（`recommendations`，1）
+
+| # | 方法 | 路径 | 摘要 | 处理函数 |
+|---:|---|---|---|---|
+| 1 | `GET` | `/api/v1/workspaces/{workspace_id}/recommendations` | 发现页混合推荐（资产派生 / 匹配 / 热点） | `recommendations` |
 
 ## 选题（`topics`，9）
 
@@ -306,10 +325,11 @@
 | 8 | `POST` | `/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts` | 按简报写正文 | `enqueue_draft` |
 | 9 | `POST` | `/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/segments/{index}/rewrite` | 重写第 N 段 | `rewrite_segment` |
 
-## 创意链（旧/角度实验）（`creative`，18）
+## 创意链（旧/角度实验）（`creative`，20）
 
 | # | 方法 | 路径 | 摘要 | 处理函数 |
 |---:|---|---|---|---|
+| 0 | `GET` | `/api/v1/workspaces/{workspace_id}/creative/asset-pipeline` | 资产派生链路体检（资产/原子/信号/创意） | `asset_pipeline` |
 | 1 | `POST` | `/api/v1/workspaces/{workspace_id}/creative/scope/preview` | 预览资产范围 | `preview_scope` |
 | 2 | `POST` | `/api/v1/workspaces/{workspace_id}/creative/sessions` | 创建创作会话 | `create_session` |
 | 3 | `GET` | `/api/v1/workspaces/{workspace_id}/creative/sessions` | 会话列表 | `list_sessions` |
@@ -326,8 +346,10 @@
 | 14 | `GET` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` | 创意简报 | `get_brief` |
 | 15 | `PATCH` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` | 修改简报（留一个新版本） | `update_brief` |
 | 16 | `GET` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback` | 创意评价历史 | `list_feedback` |
-| 17 | `DELETE` | `/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` | 删除创作会话 | `delete_session` |
-| 18 | `DELETE` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` | 删除创意 | `delete_idea` |
+| 17 | `GET` | `/api/v1/workspaces/{workspace_id}/creative/asset-candidates` | 资产派生候选 | `list_asset_candidates` |
+| 18 | `POST` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/promote-to-topic` | 创意提升为选题 | `promote_idea_to_topic` |
+| 19 | `DELETE` | `/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` | 删除创作会话 | `delete_session` |
+| 20 | `DELETE` | `/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` | 删除创意 | `delete_idea` |
 
 ## 摘要（`digests`，3）
 
@@ -376,7 +398,7 @@
 | 6 | `DELETE` | `/api/v1/workspaces/{workspace_id}/memories/{memory_id}` | 删除记忆（软删除） | `delete_memory` |
 | 7 | `POST` | `/api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback` | 记忆反馈 | `memory_feedback` |
 
-## RSS 采集（`rss`，12）
+## RSS 采集（`rss`，14）
 
 | # | 方法 | 路径 | 摘要 | 处理函数 |
 |---:|---|---|---|---|
@@ -392,6 +414,8 @@
 | 10 | `GET` | `/api/v1/workspaces/{workspace_id}/rss/runs` | 采集运行记录 | `list_runs` |
 | 11 | `GET` | `/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs` | 单个源的采集运行记录 | `list_source_runs` |
 | 12 | `GET` | `/api/v1/workspaces/{workspace_id}/rss/stats` | 新闻源监控摘要 | `stats` |
+| 13 | `GET` | `/api/v1/workspaces/{workspace_id}/rss/hot-sources` | 知乎 / 微博热榜源健康检查 | `hot_source_health` |
+| 14 | `POST` | `/api/v1/workspaces/{workspace_id}/rss/hot-sources/provision` | 一键创建知乎 / 微博热榜源 | `provision_hot_sources` |
 
 ## Skill / Tool（`skills`，5）
 

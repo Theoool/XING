@@ -253,7 +253,7 @@ function workStatus(work: { run: { status: string; stage_label: string; stage: s
               <button @click="router.push('/topics')"><Lightbulb :size="14" />判断选题</button>
               <button @click="router.push('/discover')"><Radar :size="14" />调研线索</button>
               <button @click="router.push('/work')"><Sparkles :size="14" />打开作品</button>
-              <button @click="router.push('/studio?new=1')"><Plus :size="14" />角度实验室</button>
+              <button @click="router.push('/discover?tab=asset')"><Plus :size="14" />资产派生</button>
             </section>
           </aside>
         </div>

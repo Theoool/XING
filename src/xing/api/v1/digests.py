@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query
 from xing.api.deps import CurrentUserId, DigestRead, WorkspaceDb
 from xing.core.config import settings
 from xing.schemas.digest import DigestOut, DigestRebuildIn
-from xing.services import digest_service
+from xing.services import digest_service, retro_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/digests", tags=["digests"])
 
@@ -27,6 +27,32 @@ async def list_digests(
 ) -> list[DigestOut]:
     return await digest_service.list_digests(
         session, workspace_id=workspace_id, user_id=user_id, limit=limit
+    )
+
+
+@router.post(
+    "/weekly",
+    response_model=DigestOut,
+    summary="生成周复盘",
+    description=(
+        "四段：本周表现 / 未闭环 / 可复用段落候选 / 一条建议。"
+        "候选原子只进 INBOX，origin=RETRO，等人确认。"
+    ),
+)
+async def weekly_review(
+    workspace_id: UUID,
+    payload: DigestRebuildIn,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: DigestRead,
+) -> DigestOut:
+    tz = payload.timezone or settings.digest_timezone
+    return await retro_service.build_weekly_review(
+        session,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        week_start=payload.day,
+        tz_name=tz,
     )
 
 

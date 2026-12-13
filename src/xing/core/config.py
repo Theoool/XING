@@ -110,12 +110,20 @@ class Settings(BaseSettings):
 
     # ---------------- Embedding ----------------
     #
-    # 与 chat 同源（同一网关、同一 key）是刻意的：少一套 key、少一套故障域，
-    # 也少一个「为什么这两段文字的向量不同源」的解释。
+    # 平台默认 embedding。用户也可以在「模型与 API」里配置工作区级 BYOK
+    # 连接，但同一工作区必须固定使用一个 1024 维向量空间。
     embedding_model: str = "text-embedding-v3"
     #: **写死在迁移与 HNSW 索引里**。改这一行要重算全量向量并重建索引，
     #: 不是改个配置就生效的事。
     embedding_dim: int = 1024
+    # ---------------- 用户模型连接（BYOK） ----------------
+    #: 开启后，运行时优先使用用户/工作区配置的模型连接；关闭则完全回退平台配置。
+    model_connections_enabled: bool = True
+    #: 加密模型 API Key 的主密钥，base64 编码的 32 字节。开发环境可留空。
+    model_credential_key: str = ""
+    #: 测试连接的超时时间。
+    model_connection_test_timeout: float = 20.0
+
     #: 单次请求最多几条文本 —— 这是**模型的硬限制**，不是调优参数。
     #: text-embedding-v3 / v4 是 10 行，v1 / v2 是 25 行。发多了直接 400，
     #: 而且报错只写「超出最大行数」，看不出该改成几。
@@ -184,6 +192,24 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RSSHUB_BASE", "XING_RSSHUB_BASE"),
     )
 
+    # ---------------- 热榜（newsnow 聚合） ----------------
+    #: 公共数据，采集一次全租户共享。关闭后 /hotlist 仍可读已有数据，
+    #: 但 worker 不再刷新。
+    hotlist_scheduler_enabled: bool = True
+    #: 采集协程的扫描间隔。单个源的实际刷新间隔由 newsnow 的缓存决定
+    #: （默认 10 分钟刷新、30 分钟 TTL），这里给 15 分钟足够跟上。
+    hotlist_tick_seconds: float = 60.0
+    hotlist_batch: int = 4
+    hotlist_default_interval_minutes: int = 15
+    hotlist_fetch_timeout_seconds: float = 10.0
+    #: 连续失败多少次自动停用该源。0 = 不自动停用。
+    hotlist_auto_pause_after_failures: int = 5
+    #: newsnow 服务地址。为空时视为未配置：采集跳过，接口照常返回已有数据。
+    #: 本地 docker compose 用 host.docker.internal 指向宿主机上的 newsnow。
+    newsnow_base: str = Field(
+        default="",
+        validation_alias=AliasChoices("NEWSNOW_BASE", "XING_NEWSNOW_BASE"),
+    )
     # ---------------- 线索聚合 ----------------
     #: worker 维护协程是否周期性重建 event_clusters。
     cluster_scheduler_enabled: bool = True
@@ -227,6 +253,46 @@ class Settings(BaseSettings):
     #: 这部分字符不在我们发出的 prompt 里。预算预留必须把它算进去，否则
     #: 「预留额是真实花费的上界」这条不变式会被打破，结算时触发预算 CHECK。
     search_context_chars: int = 24000
+
+    # ---------------- 图片素材库 ----------------
+    #: Pexels 只做图片发现；下载后统一写本地 MinIO。
+    pexels_api_key: str = ""
+    pexels_base_url: str = "https://api.pexels.com/v1"
+    pexels_timeout: float = 25.0
+    pexels_per_page: int = 12
+    #: Tavily 图片搜索作为 Pexels 的补充；复用 SEARCH_API_KEY。
+    tavily_image_search_enabled: bool = True
+    tavily_image_max_results: int = 6
+    #: 允许授权不明(UNKNOWN)的图片自动挂载；显式 ALL_RIGHTS_RESERVED 仍阻止。
+    illustration_allow_unknown_license: bool = True
+    #: 素材库只写本地存储（MinIO），不做云同步/外部图床。
+    media_local_only: bool = True
+    media_max_download_bytes: int = 10 * 1024 * 1024
+    media_thumb_max_px: int = 480
+    illustration_auto_attach_score: float = 0.72
+    #: 一篇文章最多用几张 AI 生图；超出后只能从素材库/网络里选。
+    illustration_max_ai_per_content: int = 1
+
+    # ---------------- AI 生图（兜底） ----------------
+    image_model: str = "qwen-image-3.0-pro"
+    image_base_url: str = (
+        "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/"
+        "multimodal-generation/generation"
+    )
+    #: 留空回退 OPENAI_API_KEY（同一个网关）。
+    image_api_key: str = ""
+    image_timeout: float = 180.0
+    image_negative_prompt: str = (
+        "text, watermark, logo, oversaturated, cartoon, deformed hands"
+    )
+
+    # ---------------- 视觉复核 ----------------
+    vision_enabled: bool = True
+    vision_model: str = "qwen3.8-max"
+    vision_timeout: float = 60.0
+    vision_max_tokens: int = 400
+    #: 每个槽位最多复核几张候选（库 + 网合计）。
+    vision_max_candidates: int = 4
 
     @field_validator("llm_enable_thinking", mode="before")
     @classmethod

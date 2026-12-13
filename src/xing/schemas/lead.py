@@ -24,16 +24,26 @@ LeadTier = Literal["topic", "material", "none"]
 
 
 class LeadVerdictOut(BaseModel):
+    id: UUID
+    event_id: UUID
     tier: LeadTier
+    kind: Literal["scene", "phrase"] | None = None
+    status: Literal["NEW", "SAVED", "RESEARCHING", "TOPIC", "IGNORED"] = "NEW"
+    #: 同一事件可有多条线索，0 是最推荐的一条；仅用于展示与排序。
+    clue_index: int = 0
     pillar_id: str | None
     pillar_name: str | None
     #: 按标题规则改写过的标题；为空表示模型没给出合规标题，前端回落到原文标题。
     headline: str | None
     angle: str | None
     evidence: str | None
-    evidence_field: Literal["title", "summary"] | None
+    evidence_field: Literal["title", "summary", "full_text"] | None
     confidence: float
     reason: str | None
+
+
+class LeadVerdictStatusUpdate(BaseModel):
+    status: Literal["NEW", "SAVED", "RESEARCHING", "TOPIC", "IGNORED"]
 
 
 class LeadOut(BaseModel):
@@ -47,6 +57,13 @@ class LeadOut(BaseModel):
     published_at: datetime | None
     heat: float
     social: float
+    #: 相关性拆成 IP / 战略 / 资产 / 风格四项，便于解释为什么推荐这条。
+    profile_match_score: float = 0.0
+    strategy_match_score: float = 0.0
+    asset_match_score: float = 0.0
+    style_match_score: float = 0.0
+    match_reasons: list[str] = []
+    context_missing: bool = False
     #: 没有判定时为空 —— 空不等于「不能写」，只表示还没读过。
     verdict: LeadVerdictOut | None = None
     #: 已经由这条线索展开出的选题。不为空时前端直接跳选题详情。

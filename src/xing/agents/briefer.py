@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -86,7 +87,14 @@ async def generate_brief(task: TaskContext) -> dict[str, Any]:
     evidence = await load_citable_evidence(
         workspace_id=task.workspace_id, topic_id=conversation.topic_id
     )
-    context = await _load_context(task, goal=goal)
+    # 背景段同样要按选题取：这个会话挂着选题时，简报看到的「外部事实」如果
+    # 是按时间取的最近几条，大纲就会围绕一批与选题无关的材料设计节次。
+    context = await _load_context(
+        task,
+        goal=goal,
+        topic_id=conversation.topic_id,
+        cited_event_ids=[item.event_id for item in evidence],
+    )
 
     run_id = await runtime.start_run(
         runtime.RunSpec(
@@ -226,8 +234,19 @@ async def _save_brief(
     return message_id
 
 
-async def _load_context(task: TaskContext, *, goal: str):
-    """写简报时也要知道「我是谁」。失败降级 —— 简报比背景材料重要。"""
+async def _load_context(
+    task: TaskContext,
+    *,
+    goal: str,
+    topic_id: UUID | str | None = None,
+    cited_event_ids: Sequence[UUID] = (),
+):
+    """写简报时也要知道「我是谁」。失败降级 —— 简报比背景材料重要。
+
+    ``topic_id`` 是会话挂着的选题。它决定背景段装谁的证据：给了就只用这道
+    选题采过的材料，没给才是「按时间取最近几条」。简报阶段的编号证据来自
+    ``load_citable_evidence``，所以 ``cited_event_ids`` 要把那批排掉。
+    """
     try:
         async with WorkerSession() as session:
             return await context_builder.build(
@@ -235,6 +254,8 @@ async def _load_context(task: TaskContext, *, goal: str):
                 workspace_id=task.workspace_id,
                 query=goal,
                 purpose="brief",
+                topic_id=_uuid(str(topic_id)) if topic_id else None,
+                exclude_event_ids=cited_event_ids,
             )
     except Exception as exc:  # noqa: BLE001
         log.warning("agent.brief_context_unavailable", task_id=str(task.id), error=str(exc)[:200])

@@ -10,6 +10,9 @@ import {
   FolderPlus,
   Import,
   Link,
+  Copy,
+  LayoutTemplate,
+  PenLine,
   MessageSquare,
   Archive,
   RefreshCw,
@@ -31,7 +34,6 @@ import {
   deleteCollection,
   emptyTrash,
   exportAssetMarkdown,
-  exportAssetWechatHtml,
   exportWorkspaceZip,
   fetchAssetTags,
   fetchCollections,
@@ -46,6 +48,8 @@ import {
   markReady,
   presignKnowledge,
   purgeAsset,
+  fetchVariants,
+  detachVariant,
   restoreTrash,
   trashAsset,
   updateAsset,
@@ -68,6 +72,7 @@ import {
   type Tag as TagRecord,
 } from '@/api/assets-advanced'
 import { chooseTitle, fetchTitleCandidates, type TitleCandidateSet } from '@/api/titles'
+import { createRun } from '@/api/editorial'
 import type { Asset, Collection, FactCheckItem, TrashedAsset } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -75,10 +80,14 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ResourcePermissionsModal from '@/components/ResourcePermissionsModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import PublicationPanel from '@/components/publication/PublicationPanel.vue'
+import WechatExportModal from '@/components/WechatExportModal.vue'
 import { on } from '@/lib/bus'
-import { saveBlob } from '@/lib/download'
+import { copyHtmlToClipboard, saveBlob } from '@/lib/download'
 import { KIND_LABEL, TYPE_LABEL, fullDate, relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
+import { WECHAT_THEMES, getWechatTheme, type WechatTemplate } from '@/wechat/themes'
+import { buildArticleHtml, buildExportDocument, buildPreviewDocument, inlineWechatHtml } from '@/wechat/render'
 
 const app = useAppStore()
 const route = useRoute()
@@ -97,7 +106,7 @@ const collections = ref<Collection[]>([])
 const detail = ref<Asset | null>(null)
 const checks = ref<FactCheckItem[]>([])
 const loading = ref(true)
-const detailTab = ref<'body' | 'titles' | 'meta' | 'check'>('body')
+const detailTab = ref<'body' | 'titles' | 'meta' | 'check' | 'variants' | 'publish'>('body')
 const titleCandidates = ref<TitleCandidateSet | null>(null)
 
 const q = ref('')
@@ -125,12 +134,34 @@ const trashOpen = ref(false)
 const trashLoading = ref(false)
 const trashRows = ref<TrashedAsset[]>([])
 const exporting = ref('')
+
+const wechatOpen = ref(false)
+const wechatTemplates: WechatTemplate[] = WECHAT_THEMES
+const wechatTemplate = ref(
+  getWechatTheme(
+    (typeof localStorage === 'undefined' ? '' : localStorage.getItem('xing:wechat-theme')) ?? '',
+  ).id,
+)
+const wechatPreview = ref('')
+const wechatPreviewLoading = ref(false)
+const wechatBusy = ref<'' | 'copy' | 'download'>('')
+const wechatWithTitle = ref(true)
+const wechatFrame = ref<HTMLIFrameElement | null>(null)
+const wechatFrameHeight = ref(520)
+const wechatCache = new Map<string, string>()
+const currentWechat = computed(() => getWechatTheme(wechatTemplate.value))
+const wechatPreviewDoc = computed(() =>
+  wechatPreview.value ? buildPreviewDocument(wechatPreview.value, currentWechat.value.css) : '',
+)
 const extraBusy = ref('')
 const canWrite = computed(
   () => app.currentWorkspace?.permissions?.includes('content:write') || app.currentWorkspace?.role === 'OWNER',
 )
 
 const versionsOpen = ref(false)
+const variantRows = ref<Asset[]>([])
+const variantLoading = ref(false)
+const backendWechatOpen = ref(false)
 const assetVersions = ref<{ id: string; version_number: number; body: string; created_at: string; created_by: string | null }[]>([])
 const versionForm = ref({ title: '', body: '', summary: '' })
 
@@ -243,6 +274,14 @@ async function selectTitle(title: string) {
     app.toast(e instanceof Error ? e.message : '切换标题失败', 'bad')
   }
 }
+
+watch(
+  () => detail.value?.id,
+  () => {
+    wechatCache.clear()
+    wechatPreview.value = ''
+  },
+)
 
 watch(
   () => route.params.id,
@@ -507,18 +546,111 @@ async function exportOne() {
   }
 }
 
-async function exportWechat() {
-  if (!detail.value) return
-  const wsId = app.currentWorkspaceId
-  exporting.value = 'wechat'
+function wechatBody(): string {
+  return detail.value?.current_version?.body ?? ''
+}
+
+async function openWechat() {
+  if (!detail.value) {
+    app.toast('先打开一篇成稿', 'bad')
+    return
+  }
+  wechatOpen.value = true
+  wechatCache.clear()
+  wechatFrameHeight.value = 520
+  loadWechatPreview()
+}
+
+function loadWechatPreview() {
+  const asset = detail.value
+  if (!asset) {
+    wechatPreview.value = ''
+    return
+  }
+  const key = `${asset.id}:${asset.current_version_number}:${wechatTemplate.value}:${wechatWithTitle.value ? 1 : 0}`
+  const cached = wechatCache.get(key)
+  if (cached !== undefined) {
+    wechatPreview.value = cached
+    return
+  }
+  wechatPreviewLoading.value = true
   try {
-    const { blob, filename } = await exportAssetWechatHtml(wsId, detail.value.id)
-    const saved = await saveBlob(blob, filename)
-    app.toast(saved ? `已导出公众号 HTML：${saved}` : '已取消导出', 'ok')
-  } catch (e) {
-    app.toast(e instanceof Error ? e.message : '导出失败', 'bad')
+    const html = buildArticleHtml({
+      title: asset.title,
+      summary: asset.summary,
+      body: wechatBody(),
+      themeId: wechatTemplate.value,
+      withTitle: wechatWithTitle.value,
+    })
+    wechatCache.set(key, html)
+    wechatPreview.value = html
   } finally {
-    exporting.value = ''
+    wechatPreviewLoading.value = false
+  }
+}
+
+function pickWechatTemplate(id: string) {
+  if (wechatTemplate.value === id) return
+  wechatTemplate.value = id
+  try {
+    localStorage.setItem('xing:wechat-theme', id)
+  } catch {
+    // localStorage 不可用就不记忆，不影响排版
+  }
+  wechatFrameHeight.value = 520
+  wechatPreview.value = ''
+  loadWechatPreview()
+}
+
+function reloadWechatPreview() {
+  wechatCache.clear()
+  wechatFrameHeight.value = 520
+  wechatPreview.value = ''
+  loadWechatPreview()
+}
+
+function resizeWechatFrame() {
+  const doc = wechatFrame.value?.contentDocument
+  if (!doc) return
+  wechatFrameHeight.value = Math.max(420, doc.documentElement.scrollHeight)
+  wechatFrame.value?.contentWindow?.scrollTo(0, 0)
+}
+
+async function copyWechat() {
+  if (!detail.value) return
+  if (!wechatPreview.value) loadWechatPreview()
+  if (!wechatPreview.value) {
+    app.toast('这篇成稿还没有正文', 'bad')
+    return
+  }
+  wechatBusy.value = 'copy'
+  try {
+    const inlined = inlineWechatHtml(wechatPreview.value, currentWechat.value.css)
+    const ok = await copyHtmlToClipboard(inlined)
+    if (!ok) throw new Error('系统拒绝了剪贴板写入，请改用「下载 HTML」')
+    app.toast(`已复制「${currentWechat.value.name}」排版，去公众号编辑器 Ctrl/⌘+V 粘贴`, 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '复制失败', 'bad')
+  } finally {
+    wechatBusy.value = ''
+  }
+}
+
+async function downloadWechat() {
+  if (!detail.value) return
+  if (!wechatPreview.value) loadWechatPreview()
+  if (!wechatPreview.value) return
+  wechatBusy.value = 'download'
+  try {
+    const inlined = inlineWechatHtml(wechatPreview.value, currentWechat.value.css)
+    const doc = buildExportDocument(inlined, detail.value.title)
+    const safe = detail.value.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || '公众号排版'
+    const saved = await saveBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), `${safe}.html`)
+    app.toast(saved ? `已下载：${saved}` : '已取消下载', 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '下载失败', 'bad')
+  } finally {
+    wechatBusy.value = ''
   }
 }
 
@@ -643,6 +775,41 @@ async function moveToCollection(value: string) {
   }
 }
 
+async function startWorkFromContent() {
+  if (!detail.value) return
+  try {
+    const result = await createRun(app.currentWorkspaceId, { content_id: detail.value.id })
+    router.push(`/work/${result.run.id}`)
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '创建作品失败', 'bad')
+  }
+}
+
+async function openVariants() {
+  if (!detail.value) return
+  detailTab.value = 'variants'
+  variantLoading.value = true
+  try {
+    variantRows.value = await fetchVariants(app.currentWorkspaceId, detail.value.id)
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '读取变体失败', 'bad')
+  } finally {
+    variantLoading.value = false
+  }
+}
+
+async function detachVariantRow(asset: Asset) {
+  if (!detail.value) return
+  if (!window.confirm(`让「${asset.title}」脱离母资产？正文与版本都会保留。`)) return
+  try {
+    await detachVariant(app.currentWorkspaceId, asset.id)
+    await openVariants()
+    app.toast('变体已脱钩', 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '脱钩失败', 'bad')
+  }
+}
+
 async function openVersions() {
   if (!detail.value) return
   versionsOpen.value = true
@@ -746,6 +913,7 @@ async function submitVariant() {
     await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1500, 180000)
     app.toast('变体已生成，可在创作台或资产库查看', 'ok')
     await load()
+    if (detailTab.value === 'variants') await openVariants()
   } catch (e) { app.toast(e instanceof Error ? e.message : '生成失败', 'bad') }
   finally { extraBusy.value = '' }
 }
@@ -935,6 +1103,8 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
               事实检查
               <span v-if="checks.length" class="mono">{{ checks.length }}</span>
             </button>
+            <button :class="{ 'is-on': detailTab === 'variants' }" @click="openVariants">变体</button>
+            <button :class="{ 'is-on': detailTab === 'publish' }" @click="detailTab = 'publish'">发布</button>
             <button :class="{ 'is-on': detailTab === 'meta' }" @click="detailTab = 'meta'">元数据</button>
           </div>
 
@@ -1008,6 +1178,35 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
               </div>
             </template>
 
+            <template v-else-if="detailTab === 'variants'">
+              <div v-if="variantLoading" class="muted" style="font-size: var(--text-xs)">读取变体中…</div>
+              <div v-else-if="!variantRows.length" class="empty" style="padding: var(--s8) var(--s4)">
+                <GitBranch :size="18" :stroke-width="1.6" />
+                <span style="font-size: var(--text-sm)">还没有派生变体</span>
+                <span class="empty__body">用「派生变体」把这篇长文压成帖子、脚本或清单。</span>
+                <button class="btn btn--sm" :disabled="!canWrite" @click="openVariant">派生第一个变体</button>
+              </div>
+              <div v-else class="col gap-2">
+                <article v-for="item in variantRows" :key="item.id" class="card card--pad">
+                  <div class="row gap-2" style="flex-wrap: wrap">
+                    <span class="chip chip--plain">{{ TYPE_LABEL[item.asset_type] ?? item.asset_type }}</span>
+                    <StatusChip :status="item.status" />
+                    <span class="mono muted">第 {{ item.current_version_number }} 版</span>
+                  </div>
+                  <strong style="display: block; margin-top: 8px">{{ item.title }}</strong>
+                  <p v-if="item.summary" class="muted" style="font-size: var(--text-xs); margin: 6px 0 0">{{ item.summary }}</p>
+                  <div class="row gap-2" style="margin-top: 10px">
+                    <button class="btn btn--sm" @click="router.push(`/library/${item.id}`)">打开</button>
+                    <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="detachVariantRow(item)">脱钩</button>
+                  </div>
+                </article>
+              </div>
+            </template>
+
+            <template v-else-if="detailTab === 'publish'">
+              <PublicationPanel :workspace-id="app.currentWorkspaceId" :content-id="detail.id" />
+            </template>
+
             <template v-else>
               <dl class="meta-list">
                 <div><dt>ID</dt><dd class="mono">{{ detail.id }}</dd></div>
@@ -1045,6 +1244,9 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <button class="btn btn--sm" @click="reviseCurrent">
               <MessageSquare :size="13" />对话修订
             </button>
+            <button v-if="detail.status === 'READY'" class="btn btn--sm" @click="startWorkFromContent">
+              <PenLine :size="13" />用这篇开作品
+            </button>
             <button class="btn btn--sm btn--ghost" @click="openVersions">
               <History :size="13" />版本
             </button>
@@ -1054,8 +1256,11 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <button class="btn btn--sm btn--ghost" :disabled="exporting === 'one'" @click="exportOne">
               <Download :size="13" />{{ exporting === 'one' ? '导出中…' : '导出' }}
             </button>
-            <button class="btn btn--sm btn--ghost" :disabled="exporting === 'wechat'" @click="exportWechat">
-              <Download :size="13" />{{ exporting === 'wechat' ? '生成中…' : '公众号 HTML' }}
+            <button class="btn btn--sm btn--ghost" @click="openWechat">
+              <LayoutTemplate :size="13" />排版导出
+            </button>
+            <button class="btn btn--sm btn--ghost" @click="backendWechatOpen = true">
+              <LayoutTemplate :size="13" />服务端公众号
             </button>
             <button v-if="detail.status !== 'ARCHIVED'" class="btn btn--sm btn--ghost" :disabled="!canWrite || extraBusy === 'archive'" @click="archiveCurrent">
               <Archive :size="13" />归档
@@ -1264,6 +1469,87 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       </template>
     </BaseModal>
 
+    <BaseModal
+      :open="wechatOpen"
+      title="公众号排版"
+      subtitle="左侧为文颜开源主题，点一下右侧立刻换版；复制后到公众号编辑器粘贴，图片需在编辑器里重新上传。"
+      :width="1040"
+      @close="wechatOpen = false"
+    >
+      <div class="wechat-layout">
+        <div class="wechat-list">
+          <div class="wechat-list__head">
+            <span>选择模板</span>
+            <span>{{ wechatTemplates.length }} 套</span>
+          </div>
+          <button
+            v-for="tpl in wechatTemplates"
+            :key="tpl.id"
+            class="wechat-card"
+            :class="{ 'is-active': wechatTemplate === tpl.id }"
+            :style="
+              wechatTemplate === tpl.id
+                ? { borderColor: tpl.accent, boxShadow: `inset 0 0 0 1px ${tpl.accent}` }
+                : undefined
+            "
+            @click="pickWechatTemplate(tpl.id)"
+          >
+            <span class="wechat-card__swatch" :style="{ background: tpl.paper, borderColor: tpl.accent }">
+              <b :style="{ color: tpl.accent }">Aa</b>
+            </span>
+            <span class="wechat-card__meta">
+              <strong>{{ tpl.name }}</strong>
+              <em>{{ tpl.tagline }}</em>
+            </span>
+          </button>
+        </div>
+        <div class="wechat-preview">
+          <div class="wechat-preview__bar">
+            <span>{{ currentWechat?.name ?? '模板' }} · 预览</span>
+            <label class="wechat-toggle">
+              <input v-model="wechatWithTitle" type="checkbox" @change="reloadWechatPreview" />
+              正文含标题
+            </label>
+          </div>
+          <div class="wechat-preview__stage">
+            <div class="wechat-preview__paper" :style="{ borderTop: `4px solid ${currentWechat?.accent ?? '#d9d4c8'}` }">
+              <div v-if="wechatPreviewLoading" class="wechat-empty">正在生成排版…</div>
+              <iframe
+                v-else-if="wechatPreview"
+                :key="`${wechatTemplate}:${wechatWithTitle ? 1 : 0}`"
+                ref="wechatFrame"
+                :srcdoc="wechatPreviewDoc"
+                sandbox="allow-same-origin"
+                :style="{ height: `${wechatFrameHeight}px` }"
+                title="公众号排版预览"
+                @load="resizeWechatFrame"
+              />
+              <div v-else class="wechat-empty">选择模板后生成预览</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <span class="muted" style="font-size: var(--text-xs); margin-right: auto">
+          复制后到编辑器里 Ctrl/⌘+V；链接会保留，图片需重新上传。
+        </span>
+        <button
+          class="btn btn--sm btn--ghost"
+          :disabled="wechatBusy !== '' || wechatPreviewLoading"
+          @click="downloadWechat"
+        >
+          <Download :size="13" />下载 HTML
+        </button>
+        <button
+          class="btn btn--sm btn--primary"
+          :disabled="wechatBusy !== '' || wechatPreviewLoading || !wechatPreview"
+          @click="copyWechat"
+        >
+          <Copy :size="13" />{{ wechatBusy === 'copy' ? '复制中…' : '复制到公众号' }}
+        </button>
+      </template>
+    </BaseModal>
+
     <ConfirmDialog
       :open="pending !== null"
       :title="pendingCopy.title"
@@ -1272,6 +1558,14 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       :danger="pendingCopy.danger"
       :on-confirm="runPending"
       @close="closePending"
+    />
+
+    <WechatExportModal
+      :workspace-id="app.currentWorkspaceId"
+      :asset-id="detail?.id ?? ''"
+      :title="detail?.title ?? '公众号导出'"
+      :open="backendWechatOpen && !!detail"
+      @close="backendWechatOpen = false"
     />
 
     <BaseModal :open="versionsOpen" title="版本历史" subtitle="每次人工修改都新增一版，旧版永远保留。" :width="760" @close="versionsOpen = false">
@@ -1778,6 +2072,190 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
   font-style: normal;
   color: var(--muted);
   font-size: var(--text-2xs);
+}
+
+
+
+.wechat-layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: var(--s4);
+  min-height: 500px;
+}
+
+.wechat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 520px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+
+.wechat-list__head {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px 3px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.wechat-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.wechat-card:hover {
+  border-color: var(--line-strong);
+}
+
+.wechat-card.is-active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.wechat-card__swatch {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 44px;
+  padding-bottom: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+}
+
+.wechat-card__swatch b {
+  font-family: Georgia, 'Songti SC', serif;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.5px;
+}
+
+.wechat-card__meta {
+  min-width: 0;
+}
+
+.wechat-card__meta strong {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.wechat-card__meta em {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-style: normal;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wechat-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.wechat-preview__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+
+.wechat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--ink-3);
+  font-size: var(--text-2xs);
+}
+
+.wechat-toggle input {
+  accent-color: var(--accent);
+}
+
+.wechat-preview__stage {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 16px;
+  background: #ece9e2;
+}
+
+.wechat-preview__paper {
+  width: min(100%, 677px);
+  min-height: 460px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(23 19 15 / 0.12);
+}
+
+.wechat-preview__paper iframe {
+  display: block;
+  width: 100%;
+  height: 470px;
+  border: 0;
+  background: #fff;
+}
+
+.wechat-empty {
+  padding: 80px 20px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+
+
+@media (max-width: 820px) {
+  .wechat-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .wechat-list {
+    flex-direction: row;
+    max-height: none;
+    padding-bottom: 4px;
+    overflow-x: auto;
+  }
+
+  .wechat-list__head {
+    display: none;
+  }
+
+  .wechat-card {
+    flex: 0 0 200px;
+  }
+
+  .wechat-preview__stage {
+    padding: 12px;
+  }
 }
 
 </style>

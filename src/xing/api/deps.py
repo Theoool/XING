@@ -24,6 +24,7 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.agents.actor import set_model_actor
 from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
 from xing.core.errors import ApiError
@@ -61,6 +62,7 @@ async def get_current_user(request: Request) -> User:
     request.state.user = user
     request.state.session_id = user_session.id
     request.state.session_token = token
+    set_model_actor(user_id=user.id)
     return user
 
 
@@ -122,6 +124,7 @@ async def get_workspace_context(
 
     if role is None:
         raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+    set_model_actor(user_id=user_id, workspace_id=workspace_id)
     return WorkspaceContext(workspace_id=workspace_id, user_id=user_id, role=role)
 
 
@@ -166,6 +169,40 @@ async def workspace_db(
 
 
 WorkspaceDb = Annotated[AsyncSession, Depends(workspace_db)]
+
+
+async def user_db(user_id: CurrentUserId) -> AsyncIterator[AsyncSession]:
+    """只绑定用户上下文的会话，给 /me 下的个人资源用。
+
+    model_connections 的 RLS 同时认 ``app.current_user_id()`` 和
+    ``app.current_workspace_id()``；个人连接只需要前者。绑定后即使
+    service 忘记加 owner 过滤，数据库也不会把别人的连接读出来。
+    """
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=user_id)
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+async def public_db() -> AsyncIterator[AsyncSession]:
+    """不绑定租户上下文的会话，只给公共数据（热榜）用。
+
+    热榜表没有 ``workspace_id``、不开 RLS，所以不需要租户上下文；反过来，
+    这个会话读任何 RLS 表都会是空集，不能拿它查业务数据。
+    """
+    async with SessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+PublicDb = Annotated[AsyncSession, Depends(public_db)]
+UserDb = Annotated[AsyncSession, Depends(user_db)]
 
 # ---------------------------------------------------------------- 权限别名
 #

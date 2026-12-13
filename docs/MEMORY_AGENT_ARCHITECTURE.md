@@ -53,6 +53,14 @@ L4 skills / tools / tasks 程序记忆
 
 `(workspace_id, user_id, digest_date)` 唯一。`highlights` 永远由事件派生，模型只写叙述摘要，避免伪造 `event_id`。
 
+### agent_run_notes
+
+`run_id` / `workspace_id` / `kind` / `content` / `ref_id` / `pinned` / `created_at`。
+
+五类：`FACT` / `DECISION` / `REJECTED` / `GAP` / `INSTRUCTION`。它不是对话历史，
+也不是长期记忆，而是「这次 run 做到哪」的底稿；`GAP` 自动去重，`INSTRUCTION`
+由 `POST /agent/runs/{id}/interrupt` 写入并 pinned。
+
 ### memory_items
 
 关键字段：
@@ -109,9 +117,11 @@ Agent 消息 `mode`：
 system.read_state
 activity.read
 task.list
+task.wait        （等任务结束，不占决策步；超时返回 partial）
 approval.list
 memory.recall
 knowledge.search
+topic.context     （一次取回选题证据包：证据 / 反方 / 缺口）
 content.search
 profile.get
 analytics.quality
@@ -124,6 +134,7 @@ analytics.cost   （需要 analytics:cost）
 task.create     （task_type 白名单）
 task.retry
 task.cancel
+knowledge.link  （挂选题，写 PENDING 关系；人确认才 CONFIRMED）
 ```
 
 工具审计写入 `tool_calls`：`run_id` + `tool_key` + `input/output/error/latency`。`skill_run_id` / `tool_id` 可为空。

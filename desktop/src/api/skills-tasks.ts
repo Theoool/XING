@@ -159,22 +159,6 @@ export async function getQueueStatus(workspaceId: string): Promise<QueueStatus> 
   )
 }
 
-/** 任务列表。会话诊断要用它找出「上次为什么没有生成创意」。 */
-export async function listTasks(
-  workspaceId: string,
-  params: { status?: string; task_type?: string; limit?: number } = {},
-): Promise<Task[]> {
-  const q = new URLSearchParams()
-  if (params.status) q.set('status', params.status)
-  if (params.task_type) q.set('task_type', params.task_type)
-  if (params.limit) q.set('limit', String(params.limit))
-  const suffix = q.size ? `?${q.toString()}` : ''
-  return withDemo(
-    () => http.get<Task[]>(`${ws(workspaceId)}/tasks${suffix}`),
-    () => [],
-  )
-}
-
 export async function retryTask(workspaceId: string, taskId: string, reason?: string): Promise<Task> {
   return withDemo(
     () => http.post<Task>(`${ws(workspaceId)}/tasks/${taskId}/retry${reason ? `?reason=${encodeURIComponent(reason)}` : ''}`, {}),

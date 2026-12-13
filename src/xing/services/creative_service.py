@@ -18,7 +18,7 @@ import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.creative.handoff import TitleRule, title_rule_of
-from xing.models.content import Content
+from xing.models.content import Content, ContentVersion
 from xing.models.conversation import ConversationMessage
 from xing.models.creative import (
     CreativeBrief,
@@ -41,6 +41,7 @@ from xing.models.creative import (
     SessionStatus,
 )
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.knowledge import KnowledgeItem
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.task import Task, TaskStatus
 from xing.models.taxonomy import ContentAssetTag, ContentCollectionItem
@@ -49,6 +50,8 @@ from xing.schemas.brief import BriefDoc, BriefSection
 from xing.schemas.conversation import BriefEdit, ConversationCreate, DraftRequest, TaskRef
 from xing.schemas.creative import (
     MAX_SCOPE_ASSETS,
+    AssetCandidateOut,
+    AssetPipelineOut,
     CreativeBriefOut,
     CreativeBriefUpdate,
     CreativeFeedbackOut,
@@ -509,11 +512,12 @@ async def enqueue_mining(
             payload=TaskCreate(
                 task_type=TASK_TYPE,
                 priority=_PRIORITY,
-                input={"session_id": str(session_id)},
+                input={"session_id": str(session_id), "force": force},
                 dedup_key=await task_service.retry_aware_key(
                     session,
                     workspace_id=workspace_id,
-                    base=f"mine:{session_id}" + (":force" if force else ""),
+                    base=f"mine:{session_id}"
+                    + (f":f{uuid4().hex[:8]}" if force else ""),
                 ),
                 assigned_agent="signal_miner",
             ),
@@ -521,6 +525,10 @@ async def enqueue_mining(
     except BaseException:
         await _restore_status(session, row, previous)
         raise
+    if task.status == TaskStatus.SUCCEEDED:
+        await _restore_status(session, row, SessionStatus.SIGNALS_READY)
+    elif task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+        await _restore_status(session, row, previous)
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
 
 
@@ -593,11 +601,16 @@ async def enqueue_generation(
             payload=TaskCreate(
                 task_type=IDEA_TASK_TYPE,
                 priority=_PRIORITY,
-                input={"session_id": str(session_id), "from_status": previous},
+                input={
+                    "session_id": str(session_id),
+                    "from_status": previous,
+                    "force": force,
+                },
                 dedup_key=await task_service.retry_aware_key(
                     session,
                     workspace_id=workspace_id,
-                    base=f"ideas:{session_id}" + (":force" if force else ""),
+                    base=f"ideas:{session_id}"
+                    + (f":f{uuid4().hex[:8]}" if force else ""),
                 ),
                 assigned_agent="idea_generator",
             ),
@@ -605,6 +618,10 @@ async def enqueue_generation(
     except BaseException:
         await _restore_status(session, row, previous)
         raise
+    if task.status == TaskStatus.SUCCEEDED:
+        await _restore_status(session, row, SessionStatus.IDEAS_READY)
+    elif task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+        await _restore_status(session, row, previous)
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
 
 
@@ -1045,29 +1062,14 @@ def _cta_from_strategy(config: dict[str, Any]) -> str:
     return ""
 
 
-def _structure_beats(config: dict[str, Any]) -> list[str]:
-    """战略里的叙事结构，比如「场景 → 跑题 → 判断 → 落回场景」。
-
-    结构来自用户的战略，不是模板。拆不开（少于 3 段）就当没有。
-    """
-    value = config.get("rhythm")
-    rhythm: dict[str, Any] = value if isinstance(value, dict) else {}
-    raw = str(rhythm.get("structure") or "").strip()
-    if not raw:
-        return []
-    for sep in ("→", "->", "—>", "＞"):
-        if sep in raw:
-            parts = [item.strip() for item in raw.split(sep) if item.strip()]
-            return parts if len(parts) >= 3 else []
-    return []
-
-
 def _split_head(text: str, cap: int) -> str:
     """取标题的第一个短句，并压到 cap 字以内。"""
     clean = "".join(str(text or "").split())
     if not clean:
         return ""
     for sep in ("，", "。", "：", "；", "、", "！", "？", ",", "."):
+        if sep not in clean:
+            continue
         head = clean.split(sep, 1)[0]
         if head:
             clean = head
@@ -1125,8 +1127,9 @@ def _outline_from(
     if len(beats) >= 3:
         total = 1500
         each = max(200, total // len(beats))
+        hook = getattr(idea, "hook", "") or idea.one_liner or idea.title
         keys = [
-            idea.hook if hasattr(idea, "hook") else idea.one_liner,
+            hook,
             idea.angle,
             idea.thesis,
             idea.first_step,
@@ -1135,11 +1138,16 @@ def _outline_from(
         ]
         sections: list[BriefSection] = []
         for index, beat in enumerate(beats[:6]):
-            points = [item for item in (keys[index % len(keys)], idea.one_liner) if item]
+            focus = keys[index % len(keys)] if keys else ""
+            heading = _split_head(focus or idea.title, 22) or f"第 {index + 1} 节"
+            points = [item for item in (focus, idea.one_liner) if item]
             sections.append(
                 BriefSection(
-                    heading=beat[:80],
-                    purpose=f"这一节要解决的问题：{beat[:120]}",
+                    heading=heading,
+                    purpose=(
+                        f"按「{beat[:120]}」这个叙事节拍推进："
+                        f"{focus[:120] or idea.one_liner[:120]}"
+                    ),
                     key_points=points[:5] or [idea.thesis[:120]],
                     evidence_refs=refs[index : index + 1] or refs,
                     est_chars=each,
@@ -1147,23 +1155,26 @@ def _outline_from(
             )
         return sections
 
+    why = _split_head(idea.why_now or idea.angle or "现在的位置", 22) or "现在的位置"
+    thesis = _split_head(idea.thesis or "核心判断", 22) or "核心判断"
+    action = _split_head(idea.first_step or "一个动作", 22) or "一个动作"
     return [
         BriefSection(
-            heading="为什么现在写",
+            heading=why,
             purpose="读者会问：这件事为什么现在值得看？",
             key_points=[idea.why_now, idea.one_liner][:5],
             evidence_refs=refs,
             est_chars=500,
         ),
         BriefSection(
-            heading="核心判断",
+            heading=thesis,
             purpose="读者会问：这个判断凭什么成立？",
             key_points=[idea.thesis, idea.differentiation][:5],
             evidence_refs=refs,
             est_chars=900,
         ),
         BriefSection(
-            heading="怎么用",
+            heading=action,
             purpose="读者会问：我明天能做什么？",
             key_points=[idea.first_step, f"注意：{idea.risk}"][:5],
             evidence_refs=[],
@@ -1449,7 +1460,6 @@ async def create_brief(
         style=_style_from_strategy(strategy_config),
         cta=_cta_from_strategy(strategy_config),
         topic_brief=topic_brief,
-        structure=_structure_beats(strategy_config),
         rule=title_rule_of(strategy_config),
     )
     conversation = await conversation_service.create(
@@ -1558,3 +1568,332 @@ async def delete_idea(session: AsyncSession, *, workspace_id: UUID, idea_id: UUI
         )
     await session.delete(row)
     await session.commit()
+
+
+def _default_goal(config: dict[str, Any]) -> str:
+    positioning = config.get("positioning")
+    if isinstance(positioning, str) and positioning.strip():
+        return f"从已有资产里找到能继续写的选题：{positioning.strip()[:120]}"
+    account = config.get("account")
+    if isinstance(account, dict):
+        genre = account.get("genre")
+        if isinstance(genre, str) and genre.strip():
+            return f"从已有资产里找到能继续写的{genre.strip()}选题"
+    return "从已有资产里找到能继续写、且有原文证据支撑的选题"
+
+
+async def asset_pipeline_stats(
+    session: AsyncSession, *, workspace_id: UUID
+) -> AssetPipelineOut:
+    """资产派生链路的体检数据。
+
+    ``asset_signals / asset_ideas`` 只统计 ASSET / HYBRID 会话；TOPIC 调研产出的
+    信号和创意不属于资产派生，混进来会让用户误以为旧文已经被用上了。
+    """
+    live_assets = (
+        select(Content.id)
+        .where(
+            Content.workspace_id == workspace_id,
+            Content.status != "ARCHIVED",
+            Content.deleted_at.is_(None),
+        )
+    )
+    assets_total = int(
+        await session.scalar(select(func.count()).select_from(live_assets.subquery())) or 0
+    )
+    assets_with_body = int(
+        await session.scalar(
+            select(func.count(func.distinct(Content.id)))
+            .select_from(Content)
+            .join(
+                ContentVersion,
+                (ContentVersion.content_id == Content.id)
+                & (ContentVersion.version_number == Content.current_version_number),
+            )
+            .where(
+                Content.workspace_id == workspace_id,
+                Content.status != "ARCHIVED",
+                Content.deleted_at.is_(None),
+            )
+        )
+        or 0
+    )
+
+    atom_rows = (
+        await session.execute(
+            select(KnowledgeItem.source_asset_id, func.count())
+            .join(Content, Content.id == KnowledgeItem.source_asset_id)
+            .where(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.source_asset_id.isnot(None),
+                Content.deleted_at.is_(None),
+                Content.status != "ARCHIVED",
+            )
+            .group_by(KnowledgeItem.source_asset_id)
+        )
+    ).all()
+    assets_with_atoms = len({row[0] for row in atom_rows if row[1]})
+    atoms_total = sum(int(row[1]) for row in atom_rows)
+
+    atom_ids = select(KnowledgeItem.source_asset_id).where(
+        KnowledgeItem.workspace_id == workspace_id,
+        KnowledgeItem.source_asset_id.isnot(None),
+    )
+    missing_condition = (
+        Content.workspace_id == workspace_id,
+        Content.status != "ARCHIVED",
+        Content.deleted_at.is_(None),
+        Content.id.not_in(atom_ids),
+    )
+    missing_atom_count = int(
+        await session.scalar(
+            select(func.count()).select_from(Content).where(*missing_condition)
+        )
+        or 0
+    )
+    missing_rows = (
+        (
+            await session.execute(
+                select(Content.id)
+                .where(*missing_condition)
+                .order_by(Content.updated_at.desc())
+                .limit(200)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    missing_ids = [str(value) for value in missing_rows]
+
+    asset_session_ids = select(CreativeSession.id).where(
+        CreativeSession.workspace_id == workspace_id,
+        CreativeSession.research_mode.in_(("ASSET", "HYBRID")),
+    )
+    asset_sessions = int(
+        await session.scalar(select(func.count()).select_from(asset_session_ids.subquery())) or 0
+    )
+    asset_signals = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(CreativeSignal)
+            .where(
+                CreativeSignal.workspace_id == workspace_id,
+                CreativeSignal.session_id.in_(asset_session_ids),
+            )
+        )
+        or 0
+    )
+    asset_ideas = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(CreativeIdea)
+            .where(
+                CreativeIdea.workspace_id == workspace_id,
+                CreativeIdea.status.in_((IdeaStatus.PROPOSED, IdeaStatus.SELECTED)),
+                CreativeIdea.session_id.in_(asset_session_ids),
+            )
+        )
+        or 0
+    )
+    latest = (
+        await session.execute(
+            select(CreativeSession.id, CreativeSession.status)
+            .where(
+                CreativeSession.workspace_id == workspace_id,
+                CreativeSession.research_mode.in_(("ASSET", "HYBRID")),
+            )
+            .order_by(CreativeSession.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+
+    config = await _strategy_config(session, workspace_id)
+    audience = _audience_from_strategy(config) or None
+    return AssetPipelineOut(
+        assets_total=assets_total,
+        assets_with_body=assets_with_body,
+        assets_with_atoms=assets_with_atoms,
+        atoms_total=atoms_total,
+        missing_atom_count=missing_atom_count,
+        missing_atom_asset_ids=missing_ids,
+        asset_sessions=asset_sessions,
+        asset_signals=asset_signals,
+        asset_ideas=asset_ideas,
+        latest_session_id=latest[0] if latest else None,
+        latest_session_status=latest[1] if latest else None,
+        default_audience=audience,
+        default_goal=_default_goal(config),
+    )
+
+
+async def list_asset_candidates(
+    session: AsyncSession, *, workspace_id: UUID, limit: int = 20
+) -> list[AssetCandidateOut]:
+    """把创意聚合成发现页可读的“资产派生候选”。
+
+    只读 creative_ideas / creative_signals / topics，不新建生产任务。
+    """
+    ideas = (
+        await session.execute(
+            select(CreativeIdea)
+            .join(CreativeSession, CreativeSession.id == CreativeIdea.session_id)
+            .where(
+                CreativeIdea.workspace_id == workspace_id,
+                CreativeIdea.status.in_((IdeaStatus.PROPOSED, IdeaStatus.SELECTED)),
+                # TOPIC 调研的创意属于选题线，不能算作资产派生。
+                CreativeSession.research_mode.in_(("ASSET", "HYBRID")),
+            )
+            .order_by(CreativeIdea.fit_score.desc(), CreativeIdea.created_at.desc())
+            .limit(max(limit * 4, 40))
+        )
+    ).scalars().all()
+    if not ideas:
+        return []
+
+    content_ids: set[UUID] = set()
+    for idea in ideas:
+        for raw in idea.source_asset_ids or []:
+            try:
+                content_ids.add(UUID(str(raw)))
+            except (TypeError, ValueError):
+                continue
+    titles: dict[UUID, str] = {}
+    if content_ids:
+        titles = {
+            row.id: row.title
+            for row in (
+                await session.execute(
+                    select(Content).where(
+                        Content.id.in_(content_ids), Content.deleted_at.is_(None)
+                    )
+                )
+            ).scalars()
+        }
+
+    promoted = {
+        str(idea_id): topic_id
+        for topic_id, idea_id in (
+            await session.execute(
+                select(Topic.id, Topic.brief["idea_id"].as_string()).where(
+                    Topic.workspace_id == workspace_id,
+                    Topic.brief.isnot(None),
+                )
+            )
+        ).all()
+        if idea_id
+    }
+
+    rows: list[AssetCandidateOut] = []
+    for idea in ideas:
+        basis = idea.basis if isinstance(idea.basis, dict) else {}
+        signal_types = [str(item) for item in (basis.get("types") or [])]
+        sources = [
+            {"id": str(raw), "title": titles[UUID(str(raw))]}
+            for raw in (idea.source_asset_ids or [])
+            if _is_uuid(raw) and UUID(str(raw)) in titles
+        ]
+        # 来源资产全部已删除的创意不能继续当作「你的旧文派生」。
+        if not sources:
+            continue
+        score = round(
+            0.45 * idea.fit_score
+            + 0.25 * idea.novelty_score
+            + 0.15 * (100 - idea.risk_score)
+            + 0.15 * (100 - idea.effort_score),
+            2,
+        )
+        rows.append(
+            AssetCandidateOut(
+                id=idea.id,
+                session_id=idea.session_id,
+                title=idea.title,
+                one_liner=idea.one_liner,
+                thesis=idea.thesis,
+                angle=idea.angle,
+                why_now=idea.why_now,
+                audience=idea.audience,
+                fit_score=idea.fit_score,
+                novelty_score=idea.novelty_score,
+                risk_score=idea.risk_score,
+                effort_score=idea.effort_score,
+                score=score,
+                signal_types=signal_types,
+                evidence_count=len(idea.evidence_refs or []),
+                source_assets=sources,
+                status=idea.status,
+                promoted_topic_id=promoted.get(str(idea.id)),
+            )
+        )
+    rows.sort(key=lambda item: item.score, reverse=True)
+    return rows[:limit]
+
+
+def _is_uuid(value: Any) -> bool:
+    try:
+        UUID(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+async def promote_idea_to_topic(
+    session: AsyncSession, *, workspace_id: UUID, idea_id: UUID
+) -> UUID:
+    """把一条创意提升为选题。幂等：同一 idea 只产生一条 topic。
+
+    资产派生选题的证据来自作者旧文，不是外部舆论；因此 ``brief.opinion``
+    标记为 ASSET，并保留 evidence_refs，让选题闸门与工作台都能看到出处。
+    """
+    idea = await _get_idea_row(session, workspace_id=workspace_id, idea_id=idea_id)
+    if idea.status == IdeaStatus.REJECTED:
+        raise ApiError(409, "IDEA_REJECTED", "已拒绝的创意不能提升为选题")
+
+    existing = await session.scalar(
+        select(Topic.id).where(
+            Topic.workspace_id == workspace_id,
+            Topic.brief["idea_id"].as_string() == str(idea_id),
+        )
+    )
+    if existing is not None:
+        return existing
+
+    brief = {
+        "stage": "ASSET",
+        "origin": "ASSET",
+        "idea_id": str(idea.id),
+        "session_id": str(idea.session_id),
+        "thesis": idea.thesis,
+        "angle": idea.angle,
+        "audience": idea.audience,
+        "why_now": idea.why_now,
+        "source_asset_ids": list(idea.source_asset_ids or []),
+        "evidence_refs": list(idea.evidence_refs or []),
+        "stances": [],
+        "opinion": {
+            "checked": True,
+            "verdict": "GROUNDED",
+            "source": "ASSET",
+            "coverage": {
+                "asset_count": len(idea.source_asset_ids or []),
+                "evidence_count": len(idea.evidence_refs or []),
+            },
+        },
+    }
+    topic = Topic(
+        workspace_id=workspace_id,
+        seed_task_id=None,
+        seed_event_id=None,
+        primary_event_id=None,
+        title=idea.title[:500],
+        description=idea.one_liner or idea.angle,
+        status=TopicStatus.RECOMMENDED,
+        trend_score=None,
+        relevance_score=Decimal(str(idea.fit_score)) / 100,
+        potential_score=Decimal(str(idea.novelty_score)) / 100,
+        risk_score=Decimal(str(idea.risk_score)) / 100,
+        brief=brief,
+    )
+    session.add(topic)
+    await session.commit()
+    await session.refresh(topic)
+    return topic.id

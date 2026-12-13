@@ -4,7 +4,7 @@ COMPOSE := docker compose
 
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
         migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
-        lint fmt typecheck tools health reset desktop desktop-install desktop-build
+        lint fmt typecheck tools health reset desktop desktop-install desktop-build frontend-api-check
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -80,6 +80,9 @@ test: ## 运行测试（容器内，推荐）
 test-local: ## 在宿主机跑测试（需先 make up）
 	./dev.sh test-local
 
+backup: ## 全量备份：pg_dump + workspace 导出（需 XING_TOKEN）
+	./scripts/backup.sh
+
 lint: ## 静态检查
 	$(COMPOSE) exec api ruff check src tests
 
@@ -110,3 +113,6 @@ desktop: ## 启动桌面端开发服务器（http://localhost:5174）
 
 desktop-build: ## 构建桌面端渲染层（先跑类型检查）
 	cd desktop && npm run build
+
+frontend-api-check: ## 校验桌面端 API 调用与后端 OpenAPI 是否一致（宿主机 Python）
+	python scripts/check_frontend_api.py

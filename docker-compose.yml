@@ -56,7 +56,15 @@ x-app-env: &app-env
   RSS_AUTO_PAUSE_AFTER_FAILURES: ${RSS_AUTO_PAUSE_AFTER_FAILURES:-5}
   RSS_ALLOW_PRIVATE_HOSTS: ${RSS_ALLOW_PRIVATE_HOSTS:-false}
   RSS_USER_AGENT: ${RSS_USER_AGENT:-XING-RSSCollector/0.1 (+https://xing.local)}
-  # 检索后端。stub = 确定性假结果（离线测试）；tavily = 显式搜索 API；
+  # 热榜聚合（newsnow）。默认指向宿主机上的 4444 —— 本地开发时 newsnow
+  # 通常用 `pnpm dev` 跑在宿主；采集在 worker 里，所以这里走 host.docker.internal。
+  # 若把 newsnow 也放进本 compose，改成 http://newsnow:4444。
+  NEWSNOW_BASE: ${NEWSNOW_BASE:-http://host.docker.internal:4444}
+  HOTLIST_SCHEDULER_ENABLED: ${HOTLIST_SCHEDULER_ENABLED:-true}
+  HOTLIST_TICK_SECONDS: ${HOTLIST_TICK_SECONDS:-60}
+  HOTLIST_DEFAULT_INTERVAL_MINUTES: ${HOTLIST_DEFAULT_INTERVAL_MINUTES:-15}
+  HOTLIST_BATCH: ${HOTLIST_BATCH:-4}
+  HOTLIST_AUTO_PAUSE_AFTER_FAILURES: ${HOTLIST_AUTO_PAUSE_AFTER_FAILURES:-5}  # 检索后端。stub = 确定性假结果（离线测试）；tavily = 显式搜索 API；
   # qwen = 模型端联网搜索（复用上面的 OPENAI_*，需 LLM_PROVIDER=openai）。
   #
   # 默认为 stub 的理由和 LLM_PROVIDER 一样：没有 key 也要能把链路跑通。
@@ -65,6 +73,13 @@ x-app-env: &app-env
   SEARCH_API_KEY: ${SEARCH_API_KEY:-}
   SEARCH_BASE_URL: ${SEARCH_BASE_URL:-https://api.tavily.com}
   SEARCH_MAX_RESULTS: ${SEARCH_MAX_RESULTS:-4}
+  # 图片素材库。Pexels 只做发现；下载后写本地 MinIO。
+  PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+  PEXELS_BASE_URL: ${PEXELS_BASE_URL:-https://api.pexels.com/v1}
+  PEXELS_TIMEOUT: ${PEXELS_TIMEOUT:-25}
+  PEXELS_PER_PAGE: ${PEXELS_PER_PAGE:-12}
+  ILLUSTRATION_ALLOW_UNKNOWN_LICENSE: ${ILLUSTRATION_ALLOW_UNKNOWN_LICENSE:-true}
+  MEDIA_LOCAL_ONLY: ${MEDIA_LOCAL_ONLY:-true}
   # 对象存储。容器内走服务名 minio:9000；预签名 URL 里的 Host 也来自这里，
   # 所以浏览器直传时这个地址必须能从宿主机访问 —— 本地开发要映射 9000 端口。
   S3_ENDPOINT: ${S3_ENDPOINT:-minio:9000}
@@ -75,12 +90,16 @@ x-app-env: &app-env
   S3_SECRET_KEY: ${S3_SECRET_KEY:-xing_minio_dev_pwd}
   S3_BUCKET: ${S3_BUCKET:-xing}
   S3_SECURE: ${S3_SECURE:-false}
-  # 向量化。与 chat 同一网关、同一 key。
+  # 平台默认向量化；工作区可在「模型与 API」里覆盖为 BYOK 连接。
   # EMBEDDING_DIM 写死在迁移与 HNSW 索引里：改它要重算全量向量并重建索引。
   # EMBEDDING_BATCH 是模型硬限制（v3/v4 每次最多 10 行），不是调优参数。
   EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
   EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
   EMBEDDING_BATCH: ${EMBEDDING_BATCH:-10}
+  # 用户模型连接（BYOK）。MODEL_CREDENTIAL_KEY 生产必须配置。
+  MODEL_CONNECTIONS_ENABLED: ${MODEL_CONNECTIONS_ENABLED:-true}
+  MODEL_CREDENTIAL_KEY: ${MODEL_CREDENTIAL_KEY:-}
+  MODEL_CONNECTION_TEST_TIMEOUT: ${MODEL_CONNECTION_TEST_TIMEOUT:-20}
 
 services:
   db:
@@ -189,6 +208,8 @@ services:
       PROCESS_ROLE: api
     ports:
       - "${API_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # 只挂源码，venv 在 /opt/venv，不会被宿主目录覆盖
       - ./src:/app/src
@@ -228,6 +249,8 @@ services:
       <<: *app-env
       RUN_MIGRATIONS: "0"
       PROCESS_ROLE: worker
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./src:/app/src
       - ./alembic:/app/alembic

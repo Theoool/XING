@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
 from xing.api.deps import AgentUse, CurrentUserId, WorkspaceDb
 from xing.schemas.agent import (
     AgentConversationCreate,
+    AgentInterruptCreate,
     AgentMessageCreate,
+    AgentRunNoteCreate,
+    AgentRunNoteOut,
     AgentRunOut,
     AgentSendOut,
 )
@@ -117,6 +121,72 @@ async def stream_message(
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get(
+    "/runs/{run_id}/notes",
+    response_model=list[AgentRunNoteOut],
+    summary="查看 run 工作记忆",
+    description="按 pinned、时间倒序返回。GAP / REJECTED / INSTRUCTION 是回喂模型的底稿。",
+)
+async def list_run_notes(
+    workspace_id: UUID,
+    run_id: UUID,
+    session: WorkspaceDb,
+    _: AgentUse,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[AgentRunNoteOut]:
+    return await agent_service.list_run_notes(
+        session, workspace_id=workspace_id, run_id=run_id, limit=limit
+    )
+
+
+@router.post(
+    "/runs/{run_id}/notes",
+    response_model=AgentRunNoteOut,
+    status_code=201,
+    summary="写一条 run 工作记忆",
+    description="人可写 INSTRUCTION / REJECTED；工具自动写 GAP / DECISION。",
+)
+async def add_run_note(
+    workspace_id: UUID,
+    run_id: UUID,
+    payload: AgentRunNoteCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: AgentUse,
+) -> AgentRunNoteOut:
+    return await agent_service.add_run_note(
+        session,
+        workspace_id=workspace_id,
+        run_id=run_id,
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/runs/{run_id}/interrupt",
+    response_model=AgentRunNoteOut,
+    status_code=201,
+    summary="中途插一句话",
+    description="落成 pinned INSTRUCTION；运行中的下一次决策会读到它。",
+)
+async def interrupt_run(
+    workspace_id: UUID,
+    run_id: UUID,
+    payload: AgentInterruptCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: AgentUse,
+) -> AgentRunNoteOut:
+    return await agent_service.interrupt_run(
+        session,
+        workspace_id=workspace_id,
+        run_id=run_id,
+        user_id=user_id,
+        payload=payload,
     )
 
 

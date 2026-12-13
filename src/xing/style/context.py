@@ -170,7 +170,10 @@ def constraints_of(
 def _exemplar_block(exemplars: tuple[tuple[str, str], ...] | list[tuple[str, str]]) -> str | None:
     if not exemplars:
         return None
-    lines = ["【语感参照】（照这个语感写，不要照抄内容）"]
+    lines = [
+        "【语感参照】（只学句长、段落节奏和叙事距离；不得复用其中的具体场景、物件、"
+        "人物、动作或连续 8 个字以上的表达）"
+    ]
     for role, text in exemplars:
         body = " ".join(str(text).split())
         if not body:

@@ -20,6 +20,7 @@ class DigestOut(BaseModel):
 
     id: UUID
     digest_date: date
+    period: str = "DAY"
     timezone: str
     summary_md: str
     highlights: list[DigestHighlightOut] = Field(default_factory=list)

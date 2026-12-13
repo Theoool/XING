@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import orchestrator, router
+from xing.agents import orchestrator, router, run_notes
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
 from xing.db.worker import WorkerSession
@@ -32,7 +32,10 @@ from xing.models.conversation import (
 from xing.models.runtime import AgentRun
 from xing.schemas.agent import (
     AgentConversationCreate,
+    AgentInterruptCreate,
     AgentMessageCreate,
+    AgentRunNoteCreate,
+    AgentRunNoteOut,
     AgentRunOut,
     AgentSendOut,
 )
@@ -253,6 +256,59 @@ async def get_run(*, workspace_id: UUID, run_id: UUID) -> AgentRunOut:
 
 
 
+async def list_run_notes(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    run_id: UUID,
+    limit: int = 50,
+) -> list[AgentRunNoteOut]:
+    notes = await run_notes.list_notes(
+        session, workspace_id=workspace_id, run_id=run_id, limit=limit
+    )
+    return [AgentRunNoteOut.model_validate(note) for note in notes]
+
+
+async def add_run_note(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    run_id: UUID,
+    user_id: UUID,
+    payload: AgentRunNoteCreate,
+) -> AgentRunNoteOut:
+    note = await run_notes.add_note(
+        session,
+        workspace_id=workspace_id,
+        run_id=run_id,
+        kind=payload.kind,
+        content=payload.content,
+        ref_id=payload.ref_id,
+        pinned=payload.pinned,
+        created_by=user_id,
+    )
+    return AgentRunNoteOut.model_validate(note)
+
+
+async def interrupt_run(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    run_id: UUID,
+    user_id: UUID,
+    payload: AgentInterruptCreate,
+) -> AgentRunNoteOut:
+    return await add_run_note(
+        session,
+        workspace_id=workspace_id,
+        run_id=run_id,
+        user_id=user_id,
+        payload=AgentRunNoteCreate(
+            kind="INSTRUCTION", content=payload.instruction, pinned=True
+        ),
+    )
+
+
 async def stream_message(
     *,
     workspace_id: UUID,
@@ -382,10 +438,13 @@ async def stream_message(
 
 
 __all__ = [
+    "add_run_note",
     "create_conversation",
     "get_conversation",
     "get_run",
+    "interrupt_run",
     "list_conversations",
+    "list_run_notes",
     "send_message",
     "stream_message",
 ]

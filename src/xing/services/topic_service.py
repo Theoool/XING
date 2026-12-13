@@ -1,7 +1,7 @@
 """选题服务（ORM 版）。
 
-recommend 是 AIXING 第一个真正的业务算法接口，这一版不含 LLM：
-    近期未被覆盖的事件 -> 生成候选选题 -> 按战略关键词命中度/新鲜度打分 -> 排序
+recommend 是规则版匹配线索接口，这一版不含 LLM：
+    近期未被覆盖的事件 -> 生成候选选题 -> 按 IP/战略/资产相关性打分 -> 排序
 
 打分逻辑仍是纯函数（``_score``）：它是接 AI 之前唯一可解释的东西，
 坏掉时必须能单独测出来。
@@ -30,7 +30,7 @@ from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
 from xing.schemas.task import TaskCreate
 from xing.schemas.topic import TopicOut, TopicReadiness, TopicRecommendation
-from xing.services import topic_gate
+from xing.services import activity_service, lead_relevance, topic_gate
 from xing.services.task_service import create_task
 
 # 时效性权重：社交平台上的东西半衰期更短，权重给高
@@ -48,84 +48,6 @@ _SOURCE_WEIGHT = {
 def _as_float(value: Any) -> float | None:
     """numeric 列在驱动层是 Decimal，写进 jsonb 前必须转成 float。"""
     return None if value is None else float(value)
-
-
-def _collect_phrases(config: dict[str, Any]) -> list[str]:
-    """把战略配置里所有字符串当成关键词。
-
-    支持 ``Decimal`` 在内的非字符串一律跳过：``strategy_config`` 里可能有
-    ``goals.monthly_publish = 8`` 这类数字，它们不是关键词。
-    """
-    phrases: list[str] = []
-
-    def walk(value: Any) -> None:
-        if isinstance(value, str):
-            normalized = value.strip().lower()
-            if len(normalized) >= 2:
-                phrases.append(normalized)
-        elif isinstance(value, list | tuple):
-            for item in value:
-                walk(item)
-        elif isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-
-    walk(config)
-    return list(dict.fromkeys(phrases))
-
-
-def _score(
-    *,
-    title: str,
-    summary: str | None,
-    source_type: str | None,
-    occurred_at: datetime | None,
-    url: str | None,
-    phrases: list[str],
-    now: datetime,
-) -> dict[str, float]:
-    """返回 trend / relevance / potential 三个 0~1 的分值。
-
-    三个信号的语义必须是可解释的，否则调参就是玄学：
-      trend      —— 事件多新（24 小时衰减），乘平台权重
-      relevance  —— 命中战略关键词的条数，3 条即满分
-      potential  —— 素材完备度（有摘要/有链接/有发布时间），
-                    它是「能不能立刻开工」的代理指标，不是传播预测
-    """
-    blob = f"{title} {summary or ''}".lower()
-
-    hits = sum(1 for phrase in phrases if phrase in blob)
-    relevance = min(1.0, hits / 3.0) if phrases else 0.0
-
-    if occurred_at is None:
-        trend = 0.0
-    else:
-        age_hours = max(0.0, (now - occurred_at).total_seconds() / 3600.0)
-        decay = 1.0 / (1.0 + age_hours / 24.0)
-        trend = min(1.0, decay * _SOURCE_WEIGHT.get(source_type or "OTHER", 0.5))
-
-    potential = 0.0
-    if summary:
-        potential += 0.4
-    if url:
-        potential += 0.3
-    if occurred_at is not None:
-        potential += 0.3
-
-    return {
-        "trend_score": round(trend, 4),
-        "relevance_score": round(relevance, 4),
-        "potential_score": round(potential, 4),
-    }
-
-
-def _overall(scores: dict[str, float]) -> float:
-    return round(
-        0.55 * scores["relevance_score"]
-        + 0.30 * scores["trend_score"]
-        + 0.15 * scores["potential_score"],
-        4,
-    )
 
 
 async def _active_strategy(session: AsyncSession, workspace_id: UUID) -> Strategy:
@@ -155,8 +77,8 @@ async def recommend(
     limit: int = 10,
     lookback_days: int = 14,
 ) -> list[TopicRecommendation]:
-    strategy = await _active_strategy(session, workspace_id)
-    phrases = _collect_phrases(strategy.current_version.strategy_config or {})
+    await _active_strategy(session, workspace_id)
+    ctx = await lead_relevance.load_context(session, workspace_id=workspace_id)
 
     # 1) 把近期还没被任何选题覆盖的事件转成候选。
     #    集合插入 + ON CONFLICT DO NOTHING：并发调用时后到的那个不会插重复行，
@@ -224,19 +146,27 @@ async def recommend(
         if event is not None:
             occurred_at = event.source_published_at or event.discovered_at
 
-        scores = _score(
+        score = lead_relevance.score_lead(
+            ctx=ctx,
             title=topic.title,
             summary=event.summary if event is not None else topic.description,
             source_type=event.source_type if event is not None else None,
+            source_kind=event.source_kind if event is not None else None,
             occurred_at=occurred_at,
             url=event.url if event is not None else None,
-            phrases=phrases,
             now=now,
         )
+        scores = {
+            "trend_score": score.freshness,
+            "relevance_score": score.match_score,
+            "potential_score": score.material,
+        }
         updates.append({**scores, "id": topic.id})
         results.append(
             TopicRecommendation(
                 id=topic.id,
+                seed_task_id=topic.seed_task_id,
+                seed_event_id=topic.seed_event_id,
                 primary_event_id=topic.primary_event_id,
                 title=topic.title,
                 description=topic.description,
@@ -247,7 +177,13 @@ async def recommend(
                 risk_score=_as_float(topic.risk_score),
                 discovered_at=topic.discovered_at,
                 selected_at=topic.selected_at,
-                overall_score=_overall(scores),
+                overall_score=score.match_score,
+                profile_match_score=score.profile_match,
+                strategy_match_score=score.strategy_match,
+                asset_match_score=score.asset_match,
+                style_match_score=score.style_match,
+                match_reasons=score.reasons,
+                context_missing=score.context_missing,
             )
         )
 
@@ -353,7 +289,9 @@ async def readiness(session: AsyncSession, *, workspace_id: UUID, topic_id: UUID
     )
 
 
-async def _resolve_strategy_version(session: AsyncSession, workspace_id: UUID) -> UUID:
+async def _resolve_strategy_version(
+    session: AsyncSession, workspace_id: UUID, *, required: bool = True
+) -> UUID | None:
     """决策必须绑定到某一版战略，版本由服务端解析，不接受客户端传。
 
     ``app.current_strategy_version`` 是数据库函数：它按 ``current_version_number``
@@ -369,7 +307,7 @@ async def _resolve_strategy_version(session: AsyncSession, workspace_id: UUID) -
         )
     ).scalar()
 
-    if version_id is None:
+    if version_id is None and required:
         raise ApiError(
             409,
             "NO_ACTIVE_STRATEGY",
@@ -390,6 +328,7 @@ async def select_topic(
 ) -> tuple[TopicOut, UUID]:
     topic = await _lock_selectable_topic(session, workspace_id, topic_id)
     version_id = await _resolve_strategy_version(session, workspace_id)
+    assert version_id is not None
     _require_opinion(topic)
 
     topic.status = TopicStatus.SELECTED
@@ -426,6 +365,24 @@ async def select_topic(
                 "risk_score": _as_float(topic.risk_score),
             },
         )
+    )
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="TOPIC",
+        event_type="topic.selected",
+        importance=4,
+        entity_type="topic",
+        entity_id=topic_id,
+        payload={
+            "decision_id": str(decision.id),
+            "title": topic.title,
+            "rationale": rationale,
+            "selected_option": decision.selected_option,
+            "status": TopicStatus.SELECTED,
+        },
+        dedupe_key=f"topic.selected:{decision.id}",
     )
     await session.commit()
 
@@ -468,21 +425,65 @@ async def reject_topic(
     reason: str | None,
 ) -> TopicOut:
     topic = await _lock_selectable_topic(session, workspace_id, topic_id)
-    version_id = await _resolve_strategy_version(session, workspace_id)
+    # 拒绝不需要战略依据：没有 ACTIVE 战略时也允许放弃，并把战略版本留空。
+    version_id = await _resolve_strategy_version(session, workspace_id, required=False)
 
     topic.status = TopicStatus.REJECTED
+    facts = topic_gate.brief_facts(topic.brief)
 
+    decision = Decision(
+        workspace_id=workspace_id,
+        strategy_version_id=version_id,
+        topic_id=topic_id,
+        decision_type=DecisionType.TOPIC_SELECTION,
+        status=DecisionStatus.REJECTED,
+        rationale=reason,
+        decided_by=user_id,
+        decided_at=func.now(),
+    )
+    session.add(decision)
+    await session.flush()
+
+    # 放弃也要留下可复核的证据：为什么放弃、当时的判断材料与分数。
     session.add(
-        Decision(
+        DecisionTrace(
             workspace_id=workspace_id,
-            strategy_version_id=version_id,
-            topic_id=topic_id,
-            decision_type=DecisionType.TOPIC_SELECTION,
-            status=DecisionStatus.REJECTED,
-            rationale=reason,
-            decided_by=user_id,
-            decided_at=func.now(),
+            decision_id=decision.id,
+            trace_type=TraceType.RULE,
+            source_type="TOPIC",
+            source_id=topic_id,
+            data={
+                "reason": reason,
+                "stage": facts.stage,
+                "thesis": facts.thesis,
+                "verdict": facts.verdict,
+                "stance_count": facts.stance_count,
+                "evidence_count": facts.evidence_count,
+                "seed_event_id": str(topic.seed_event_id) if topic.seed_event_id else None,
+                "trend_score": _as_float(topic.trend_score),
+                "relevance_score": _as_float(topic.relevance_score),
+                "potential_score": _as_float(topic.potential_score),
+                "risk_score": _as_float(topic.risk_score),
+            },
         )
+    )
+
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="TOPIC",
+        event_type="topic.rejected",
+        importance=4,
+        entity_type="topic",
+        entity_id=topic_id,
+        payload={
+            "decision_id": str(decision.id),
+            "title": topic.title,
+            "reason": reason,
+            "status": TopicStatus.REJECTED,
+        },
+        dedupe_key=f"topic.rejected:{decision.id}",
     )
     await session.commit()
 

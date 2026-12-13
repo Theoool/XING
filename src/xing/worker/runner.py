@@ -27,6 +27,7 @@ from uuid import UUID
 
 import structlog
 
+from xing.agents.actor import set_model_actor
 from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
 from xing.services import activity_service
@@ -127,6 +128,9 @@ async def run_task(
             # 本次执行的代次。之后所有写入都必须带上它。
             generation = task.lease_generation
             task_type = task.task_type
+            # 把任务发起人带进 ContextVar：runtime.start_run 会把它写进
+            # agent_runs.created_by，模型解析据此选择该用户的 BYOK 连接。
+            set_model_actor(user_id=task.created_by, workspace_id=task.workspace_id)
             # 释放 session.get 开启的读事务再跑 handler。
             #
             # 库上设了 ``idle_in_transaction_session_timeout = 60s``：抱着一个

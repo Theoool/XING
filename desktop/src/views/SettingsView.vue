@@ -68,6 +68,7 @@ import {
 } from '@/api/skills-tasks'
 import type { KnowledgeAsset, Skill, Task, Tool, WorkspaceInvite, WorkspaceMember } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
+import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import PageHead from '@/components/PageHead.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -88,7 +89,7 @@ function resetOnboarding() {
 const route = useRoute()
 const router = useRouter()
 
-type Tab = 'appearance' | 'api' | 'account' | 'workspace' | 'members' | 'capabilities' | 'tasks' | 'about'
+type Tab = 'appearance' | 'api' | 'models' | 'account' | 'workspace' | 'members' | 'capabilities' | 'tasks' | 'about'
 const tab = ref<Tab>((route.query.tab as Tab) || 'appearance')
 const tasks = ref<Task[]>([])
 const testing = ref(false)
@@ -131,6 +132,7 @@ const skillRunDetail = ref<SkillRun | null>(null)
 const tabs = [
   { key: 'appearance', label: '外观', icon: Palette },
   { key: 'api', label: '接口', icon: Plug },
+  { key: 'models', label: '模型与 API', icon: Server },
   { key: 'account', label: '账号', icon: KeyRound },
   { key: 'workspace', label: '工作区', icon: Building2 },
   { key: 'members', label: '成员', icon: Users },
@@ -635,6 +637,11 @@ const toolSideEffectLabel: Record<string, string> = {
                 <li><CircleDashed :size="12" />内容级 / 集合级权限</li>
               </ul>
             </div>
+          </template>
+
+          <!-- 模型与 API -->
+          <template v-else-if="tab === 'models'">
+            <ModelConnectionsPanel :workspace-id="app.currentWorkspaceId" />
           </template>
 
           <!-- 账号 -->

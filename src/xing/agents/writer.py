@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -47,8 +48,10 @@ from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.cont
 from xing.context import builder as context_builder
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
+from xing.creative import diversity
 from xing.db.worker import WorkerSession
 from xing.editorial.gates import check_grounding
+from xing.knowledge import usage
 from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
@@ -125,7 +128,12 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
     research = await _read_research(task)
     evidence = await _load_evidence(task)
     brief_doc = _read_brief_doc(task)
-    context = await _load_context(task, brief_doc=brief_doc, title=title)
+    context = await _load_context(
+        task,
+        brief_doc=brief_doc,
+        title=title,
+        cited_event_ids=[item.event_id for item in evidence],
+    )
 
     run_id = await runtime.start_run(
         runtime.RunSpec(
@@ -164,9 +172,9 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
         if not body:
             raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
 
-        attribution = await _attribute_paragraphs(
-            run_id=run_id, body=body, evidence=evidence
-        )
+        body, diversity_info = await _reduce_repetition(run_id=run_id, body=body, context=context)
+
+        attribution = await _attribute_paragraphs(run_id=run_id, body=body, evidence=evidence)
         content_id, version_number, grounding = await _write_draft(
             task=task,
             actor_id=actor_id,
@@ -179,6 +187,7 @@ async def write_content(task: TaskContext) -> dict[str, Any]:
             brief_doc=brief_doc,
             context=context,
             unsupported_ratio=attribution,
+            diversity_info=diversity_info,
         )
         await runtime.finish_run(
             run_id,
@@ -355,7 +364,11 @@ def _read_brief_doc(task: TaskContext) -> BriefDoc | None:
 
 
 async def _load_context(
-    task: TaskContext, *, brief_doc: BriefDoc | None, title: str
+    task: TaskContext,
+    *,
+    brief_doc: BriefDoc | None,
+    title: str,
+    cited_event_ids: Sequence[UUID] = (),
 ) -> WritingContext | None:
     """取「我是谁 + 我手上有什么」。
 
@@ -372,12 +385,12 @@ async def _load_context(
 
     任何异常都降级为 ``None``：检索挂了不该让正文生不出来。降级会写 warning，
     因为「悄悄少一段材料」和「本来就没有这段材料」在成稿里长得一样。
+
+    ``cited_event_ids`` 是已经作为编号证据进 prompt 的那批事件（``[n]`` 指向的）。
+    builder 用它把同一条事件从背景段排除 —— 同一条材料以「可引用的 [3]」和
+    「背景材料」两种身份各出现一遍时，模型会以为有两份证据。
     """
-    if (
-        brief_doc is None
-        and not task.input.get("use_context")
-        and not task.input.get("topic_id")
-    ):
+    if brief_doc is None and not task.input.get("use_context") and not task.input.get("topic_id"):
         return None
 
     if brief_doc is not None:
@@ -393,6 +406,8 @@ async def _load_context(
                 query=query,
                 purpose="draft",
                 content_type=str(task.input.get("content_type") or "GENERAL"),
+                topic_id=_uuid_or_none(task.input.get("topic_id")),
+                exclude_event_ids=cited_event_ids,
             )
     except Exception as exc:  # noqa: BLE001  —— 检索失败不该让写作失败
         log.warning(
@@ -524,6 +539,7 @@ async def _write_draft(
     brief_doc: BriefDoc | None = None,
     context: WritingContext | None = None,
     unsupported_ratio: float | None = None,
+    diversity_info: dict[str, Any] | None = None,
 ) -> tuple[UUID, int, dict[str, Any]]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
     guide = guide_for(content_type, _max_chars(task))
@@ -582,6 +598,7 @@ async def _write_draft(
                     "grounding": grounding,
                     # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
                     "context": _context_provenance(context),
+                    "diversity": diversity_info,
                     # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
                     # 首版就要有 —— 否则用户第一次看到文章时改不了任何一段，
                     # 得先「无意义地存一版」才能拿到坐标。
@@ -592,6 +609,24 @@ async def _write_draft(
             )
         )
         content_id = content.id
+
+        # CITED 一档：正文里真的出现了原文的那些素材。放在保存事务里 ——
+        # 「稿子存下来了」和「这条素材被引用了」必须是同一件事，否则会出现
+        # 稿子被回滚（重试、校验失败）而引用数已经加过的账。
+        if context is not None and context.knowledge:
+            cited = await usage.cited_item_ids(
+                session,
+                item_ids=[hit.item_id for hit in context.knowledge],
+                body=body,
+                snippets=[(hit.item_id, hit.content) for hit in context.knowledge],
+            )
+            if cited:
+                await usage.record(
+                    session,
+                    workspace_id=task.workspace_id,
+                    item_ids=cited,
+                    stage="CITED",
+                )
         await session.commit()
 
     log.info(
@@ -651,6 +686,109 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
         conversation_id=str(conversation_id),
         content_id=str(content_id),
     )
+
+
+async def _reduce_repetition(
+    *, run_id: UUID, body: str, context: WritingContext | None
+) -> tuple[str, dict[str, Any]]:
+    """开头/结尾与最近文章太像时，只重写那一小段。
+
+    不要求结构化输出，也不预先规定结构；模型先自由写，系统只做后验的字面
+    相似度检查。没有最近文章、或相似度低于阈值时，正文一个字节都不动。
+    """
+    if context is None or not context.recent_works:
+        return body, {}
+
+    opening = diversity.first_paragraph(body)
+    closing = diversity.last_paragraph(body)
+    open_score, open_match = diversity.most_similar(
+        opening, [(work.title, work.opening) for work in context.recent_works]
+    )
+    close_score, close_match = diversity.most_similar(
+        closing, [(work.title, work.closing) for work in context.recent_works]
+    )
+    info: dict[str, Any] = {
+        "opening_score": open_score,
+        "closing_score": close_score,
+        "rewritten": False,
+    }
+    threshold = diversity.SIMILARITY_THRESHOLD
+    if max(open_score, close_score) < threshold:
+        return body, info
+
+    if open_score >= close_score:
+        part = "opening"
+        target = opening
+        match_title = open_match
+        score = open_score
+        instruction = (
+            "这个开头与最近一篇文章太像。保留原意和事实，换一个进入方式；"
+            "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原开头。"
+            "不要新增事实、数字或引语。只输出改写后的开头这一段，不要解释。"
+        )
+    else:
+        part = "closing"
+        target = closing
+        match_title = close_match
+        score = close_score
+        instruction = (
+            "这个结尾与最近一篇文章太像。保留原意和事实，换一个收束方式；"
+            "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原结尾。"
+            "不要新增事实、数字或引语。只输出改写后的结尾这一段，不要解释。"
+        )
+
+    system, prompt = compose.compose_segment(
+        position=0,
+        total=1,
+        target_text=target,
+        instruction=instruction,
+        profile=context.style or context.profile_text,
+    )
+    try:
+        step_no = await runtime.begin_step(run_id)
+        rewritten = await runtime.call_model(
+            run_id,
+            purpose=LlmPurpose.REPAIR,
+            step_no=step_no,
+            system=system,
+            prompt=prompt,
+            max_output_tokens=600,
+        )
+        rewritten_parts = [
+            item.strip() for item in re.split(r"\n\s*\n", rewritten.text.strip()) if item.strip()
+        ]
+        if not rewritten_parts:
+            return body, info
+        new_text = rewritten_parts[0] if part == "opening" else rewritten_parts[-1]
+        if part == "opening":
+            body = diversity.replace_first_paragraph(body, new_text)
+        else:
+            body = diversity.replace_last_paragraph(body, new_text)
+        info.update(
+            {
+                "rewritten": True,
+                "part": part,
+                "score": score,
+                "matched_title": match_title,
+                "new_text": new_text[:200],
+            }
+        )
+        log.info(
+            "agent.repetition_rewritten",
+            run_id=str(run_id),
+            part=part,
+            score=score,
+            matched_title=match_title,
+        )
+    except Exception as exc:  # noqa: BLE001 —— 重写失败不该丢掉整篇稿子
+        log.warning(
+            "agent.repetition_rewrite_failed",
+            run_id=str(run_id),
+            part=part,
+            error=str(exc)[:200],
+        )
+        info["rewrite_error"] = str(exc)[:200]
+    return body, info
 
 
 async def _attribute_paragraphs(

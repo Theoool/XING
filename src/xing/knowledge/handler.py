@@ -69,6 +69,8 @@ _INDEX_MAX_COST = Decimal("1.0")
 AGENT_NAME = "knowledge_indexer"
 
 EMBED = "embed_knowledge"
+#: 超过这个字符数才值得抽原子；短文档整篇一条 DOCUMENT 就够了。
+ATOM_EXTRACT_THRESHOLD = 4000
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +125,13 @@ async def parse_knowledge(task: TaskContext) -> dict[str, Any]:
                 workspace_id=workspace_id,
                 asset_id=asset_id,
                 kind="KNOWLEDGE",
+                # 一条 item 装着整份文档，不是一条原子。不标出来，按「原子」
+                # 统计调用率时这一行会被当成一条素材，分母和分子一起失真。
+                granularity="DOCUMENT",
+                # 导进来的东西还没人说过「拿它干什么」：先进 INBOX，
+                # 由人（或后续抽取）归到素材库 / 观点库。默认 MATERIAL 会让
+                # 「待归档」永远为空，分区也就永远没人做。
+                library="INBOX",
                 title=document.title,
                 body=document.text,
                 # 这一条是原文，不是模型推断：把握是满的，但「是不是事实」仍然
@@ -139,10 +148,18 @@ async def parse_knowledge(task: TaskContext) -> dict[str, Any]:
         asset.error = None
         await session.commit()
 
-    # 排索引任务。放在提交之后、返回之前：任务没被标成 SUCCEEDED 之前崩溃，
-    # 租约回收会让这个 handler 重跑一遍（先删后写，幂等），所以不存在
-    # 「解析成功但索引任务丢了」的静默状态。
-    await _enqueue_embed(workspace_id, asset_id)
+    # 长文档再排一个抽原子任务。短文档整篇一条 DOCUMENT 就够，调模型只会
+    # 把一句原话拆成更碎的句子；阈值与 doc §6.2 一致。
+    atoms_queued = len(document.text) > ATOM_EXTRACT_THRESHOLD
+    if atoms_queued:
+        # 索引必须等原子写完：先索引一遍 DOCUMENT、再抽原子、再重索引，
+        # 会把同一份文档向量化两次，也把账记成两倍。
+        extract_task_id = await _enqueue_extract_atoms(workspace_id, asset_id)
+        await _enqueue_embed(workspace_id, asset_id, depends_on=[extract_task_id])
+    else:
+        # 排索引任务。放在提交之后、返回之前：任务没被标成 SUCCEEDED 之前崩溃，
+        # 租约回收会让这个 handler 重跑一遍（先删后写，幂等）。
+        await _enqueue_embed(workspace_id, asset_id)
 
     log.info(
         "knowledge.parsed",
@@ -154,6 +171,7 @@ async def parse_knowledge(task: TaskContext) -> dict[str, Any]:
         "asset_id": str(asset_id),
         "char_count": len(document.text),
         "format": document.kind,
+        "atoms_queued": atoms_queued,
     }
 
 
@@ -285,7 +303,25 @@ async def _write_chunks(
     return len(plan)
 
 
-async def _enqueue_embed(workspace_id: UUID, asset_id: UUID) -> None:
+async def _enqueue_extract_atoms(workspace_id: UUID, asset_id: UUID) -> UUID:
+    """长文档抽原子的排产。dedup_key 钉在资产上，重试/重复提交只有一条。"""
+    async with WorkerSession() as session:
+        task = await create_task(
+            session,
+            workspace_id=workspace_id,
+            payload=TaskCreate(
+                task_type="extract_atoms",
+                priority=_PRIORITY,
+                input={"asset_id": str(asset_id)},
+                dedup_key=f"knowledge:{asset_id}:atoms",
+            ),
+        )
+    return task.id
+
+
+async def _enqueue_embed(
+    workspace_id: UUID, asset_id: UUID, *, depends_on: list[UUID] | None = None
+) -> None:
     """排索引任务。``dedup_key`` 钉在资产上：重跑、重复提交、人工补跑都只有一条。"""
     async with WorkerSession() as session:
         await create_task(
@@ -296,6 +332,7 @@ async def _enqueue_embed(workspace_id: UUID, asset_id: UUID) -> None:
                 priority=_PRIORITY,
                 input={"asset_id": str(asset_id)},
                 dedup_key=f"knowledge:{asset_id}:embed",
+                depends_on=depends_on or [],
             ),
         )
 

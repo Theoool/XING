@@ -43,7 +43,7 @@ class DecisionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    strategy_version_id: UUID
+    strategy_version_id: UUID | None
     topic_id: UUID | None
     decision_type: str
     status: str

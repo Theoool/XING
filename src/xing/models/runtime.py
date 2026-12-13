@@ -38,6 +38,8 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -71,6 +73,20 @@ class AgentRun(Base):
     task_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("tasks.id", ondelete="SET NULL", name="agent_runs_task_id_fkey"),
+    )
+    #: 发起人。BYOK 解析靠它找到「这次调用该用谁的模型连接」。
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="agent_runs_created_by_fkey"),
+    )
+    #: 可显式钉住某个模型连接；为空时按 created_by 的用户默认 / 工作区默认解析。
+    model_connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "model_connections.id",
+            ondelete="SET NULL",
+            name="agent_runs_model_connection_id_fkey",
+        ),
     )
     #: 把一次执行挂回某轮对话。Agent 会话的 tool_calls 靠它串起来。
     conversation_id: Mapped[UUID | None] = mapped_column(
@@ -152,6 +168,12 @@ class AgentRun(Base):
             text("started_at DESC"),
             postgresql_where=text("conversation_id IS NOT NULL"),
         ),
+        Index(
+            "idx_agent_runs_created_by",
+            "created_by",
+            text("started_at DESC"),
+            postgresql_where=text("created_by IS NOT NULL"),
+        ),
         # 复合外键的被引用侧。只为满足「被引用列组必须唯一」这条语法要求，
         # 但它把「run 属于哪个租户」变成了可被 llm_calls 引用的既有事实。
         UniqueConstraint("id", "workspace_id", name="agent_runs_id_workspace_key"),
@@ -188,6 +210,19 @@ class LlmCall(Base):
 
     model_provider: Mapped[str] = mapped_column(Text, nullable=False)
     model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 本次调用使用的用户/工作区模型连接；平台默认调用为空。
+    connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "model_connections.id",
+            ondelete="SET NULL",
+            name="llm_calls_connection_id_fkey",
+        ),
+    )
+    #: PLATFORM = 平台承担；BYOK = 用户自己的厂商账户承担。
+    billing_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'PLATFORM'")
+    )
 
     input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
@@ -223,6 +258,9 @@ class LlmCall(Base):
             ondelete="CASCADE",
         ),
         Index("llm_calls_call_seq", "run_id", "call_seq", unique=True),
+        CheckConstraint(
+            "billing_mode IN ('PLATFORM','BYOK')", name="llm_calls_billing_mode_check"
+        ),
         # 带租户的 replay 键。全局唯一会让 B 租户撞上 A 已录制的键、
         # 命中后读到别人的响应 —— 这是数据泄漏，不只是键冲突。
         #
@@ -244,6 +282,12 @@ class LlmCall(Base):
             "model_provider",
             "model_name",
             text("started_at DESC"),
+        ),
+        Index(
+            "idx_llm_calls_connection",
+            "connection_id",
+            text("started_at DESC"),
+            postgresql_where=text("connection_id IS NOT NULL"),
         ),
         {"comment": ("One model call. Detail source of cost; agent_runs.total_* rolls it up.")},
     )
@@ -311,3 +355,61 @@ class LlmPurpose:
     #: ``settings.embedding_model``，与 chat 模型是两条通道（见 ``runtime.embed_texts``）。
     #: 单独一类是为了让「钱花在向量化上」在成本明细里可被单独看见。
     EMBED = "embed"
+
+class AgentRunNote(Base):
+    """一次 run 的工作记忆。
+
+    它不是对话历史，也不是长期记忆：它记的是「这次任务做到哪」——
+    查过什么、定了什么、否掉了什么、还缺什么、人中途改了什么。``scratch``
+    是进程内的最近观测，run 结束即消失；这张表让下一次决策仍能看见前文。
+    """
+
+    __tablename__ = "agent_run_notes"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "workspaces.id",
+            ondelete="CASCADE",
+            name="agent_run_notes_workspace_id_fkey",
+        ),
+        nullable=False,
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    #: FACT / DECISION / REJECTED / GAP / INSTRUCTION
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 指向 item / topic / content。不建外键：删掉被引对象后，
+    #: 「当时记过这条」仍然是需要保留的事实。
+    ref_id: Mapped[UUID | None] = mapped_column(Uuid)
+    #: 钉住的笔记优先回喂。人的 INSTRUCTION 与关键 DECISION 应钉住。
+    pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    created_by: Mapped[UUID | None] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        # worker 是 BYPASSRLS，复合外键是唯一能挡住跨租户挂笔记的约束。
+        ForeignKeyConstraint(
+            ["run_id", "workspace_id"],
+            ["agent_runs.id", "agent_runs.workspace_id"],
+            name="agent_run_notes_run_workspace_fkey",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "kind IN ('FACT','DECISION','REJECTED','GAP','INSTRUCTION')",
+            name="agent_run_notes_kind_check",
+        ),
+        Index("idx_agent_run_notes_run", "run_id", text("created_at DESC")),
+        Index("idx_agent_run_notes_workspace_kind", "workspace_id", "kind"),
+        {
+            "comment": (
+                "Per-run working memory: facts, decisions, rejected angles, gaps and "
+                "human instructions. Not conversation history, not long-term memory."
+            )
+        },
+    )

@@ -13,6 +13,14 @@ from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import CurrentUserId, TopicWrite, WorkspaceDb
 from xing.schemas.chain import ChainRetry, ChainStatus
+from xing.schemas.decision import DecisionOut
+from xing.schemas.knowledge import (
+    TopicKnowledgeCreate,
+    TopicKnowledgeOut,
+    TopicKnowledgeRelation,
+    TopicKnowledgeState,
+    TopicKnowledgeUpdate,
+)
 from xing.schemas.topic import (
     TopicOut,
     TopicReadiness,
@@ -21,7 +29,7 @@ from xing.schemas.topic import (
     TopicSelect,
     TopicStatus,
 )
-from xing.services import chain_service, topic_service
+from xing.services import chain_service, decision_service, topic_knowledge_service, topic_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/topics", tags=["topics"])
 
@@ -59,6 +67,125 @@ async def list_topics(
 @router.get("/{topic_id}", response_model=TopicOut, summary="选题详情")
 async def get_topic(workspace_id: UUID, topic_id: UUID, session: WorkspaceDb) -> TopicOut:
     return await topic_service.get_topic(session, workspace_id=workspace_id, topic_id=topic_id)
+
+
+@router.get(
+    "/{topic_id}/knowledge",
+    response_model=list[TopicKnowledgeOut],
+    summary="选题的证据清单",
+    description=(
+        "列出挂在这个选题上的知识，按关系（支持 / 反方 / 背景 / 来源）与状态过滤。"
+        "被否掉的默认也返回，前端要能看见「哪些被排除过」。"
+    ),
+)
+async def list_topic_knowledge(
+    workspace_id: UUID,
+    topic_id: UUID,
+    session: WorkspaceDb,
+    state: TopicKnowledgeState | None = None,
+    relation: TopicKnowledgeRelation | None = None,
+    include_rejected: bool = True,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[TopicKnowledgeOut]:
+    return await topic_knowledge_service.list_links(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        state=state,
+        relation=relation,
+        include_rejected=include_rejected,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/{topic_id}/knowledge",
+    response_model=TopicKnowledgeOut,
+    status_code=201,
+    summary="把知识挂到选题上",
+    description="人显式建立的关系直接是 CONFIRMED，并记一次 ACCEPTED 事件。",
+)
+async def link_topic_knowledge(
+    workspace_id: UUID,
+    topic_id: UUID,
+    payload: TopicKnowledgeCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: TopicWrite,
+) -> TopicKnowledgeOut:
+    # 人显式建立的连接一次事务走完：关系、状态、事件要么一起成立，要么一起回滚。
+    await topic_knowledge_service.link(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        payload=payload,
+        created_by=user_id,
+        commit=False,
+    )
+    return await topic_knowledge_service.set_state(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        item_id=payload.item_id,
+        payload=TopicKnowledgeUpdate(
+            relation=payload.relation, state="CONFIRMED", note=payload.note
+        ),
+        user_id=user_id,
+    )
+
+
+@router.patch(
+    "/{topic_id}/knowledge/{item_id}",
+    response_model=TopicKnowledgeOut,
+    summary="确认或否掉一条选题知识",
+    description=(
+        "只能由人调用。CONFIRMED 记 ACCEPTED、REJECTED 记 REJECTED；"
+        "同一状态重复提交不会重复记事件。"
+    ),
+)
+async def update_topic_knowledge(
+    workspace_id: UUID,
+    topic_id: UUID,
+    item_id: UUID,
+    payload: TopicKnowledgeUpdate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: TopicWrite,
+) -> TopicKnowledgeOut:
+    return await topic_knowledge_service.set_state(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        item_id=item_id,
+        payload=payload,
+        user_id=user_id,
+    )
+
+
+@router.delete(
+    "/{topic_id}/knowledge/{item_id}",
+    status_code=204,
+    summary="从选题移除一条知识",
+    description="删除关系前先记一次 REJECTED 事件：删除本身就是判断。",
+)
+async def unlink_topic_knowledge(
+    workspace_id: UUID,
+    topic_id: UUID,
+    item_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: TopicWrite,
+    relation: TopicKnowledgeRelation = "SUPPORTS",
+) -> Response:
+    await topic_knowledge_service.unlink(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        item_id=item_id,
+        relation=relation,
+        user_id=user_id,
+    )
+    return Response(status_code=204)
 
 
 @router.get(
@@ -145,6 +272,20 @@ async def reject_topic(
         topic_id=topic_id,
         user_id=user_id,
         reason=payload.reason,
+    )
+
+
+@router.get(
+    "/{topic_id}/decision",
+    response_model=DecisionOut | None,
+    summary="最近一次选题判断",
+    description="返回通过/放弃的决策、理由与轨迹；还没有判断时返回 null。",
+)
+async def topic_decision(
+    workspace_id: UUID, topic_id: UUID, session: WorkspaceDb
+) -> DecisionOut | None:
+    return await decision_service.latest_topic_decision(
+        session, workspace_id=workspace_id, topic_id=topic_id
     )
 
 

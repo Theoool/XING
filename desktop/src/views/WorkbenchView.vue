@@ -10,6 +10,7 @@ import {
   CircleStop,
   Clock3,
   FlaskConical,
+  ImagePlus,
   PenLine,
   Sparkles,
   X,
@@ -39,6 +40,10 @@ import {
   type WorkDetail,
   type WorkSummary,
 } from '@/api/work'
+import IllustratedBody from '@/components/IllustratedBody.vue'
+import IllustrationPanel from '@/components/IllustrationPanel.vue'
+import PublicationPanel from '@/components/publication/PublicationPanel.vue'
+import WechatExportModal from '@/components/WechatExportModal.vue'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime } from '@/lib/format'
 import { WORK_STAGES, stageIndex, stageLabelForRun, topicFacts, verdictLabel } from '@/lib/workflow'
@@ -98,6 +103,19 @@ const detail = computed<WorkDetail | null>(() => detailQuery.data.value ?? null)
 const run = computed(() => detail.value?.run ?? null)
 const topic = computed(() => detail.value?.topic ?? null)
 const content = computed(() => detail.value?.content ?? null)
+const contentSegments = computed(() => {
+  const raw = content.value?.current_version?.metadata?.segments
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    .map((item) => ({
+      index: Number(item.index ?? 0),
+      kind: String(item.kind ?? 'paragraph'),
+      text: String(item.text ?? ''),
+      hash: String(item.hash ?? ''),
+    }))
+    .filter((item) => item.text)
+})
 const sourceLead = computed(() => detail.value?.source_lead ?? null)
 const facts = computed(() => topicFacts(topic.value))
 const currentStage = computed(() => stageIndex(run.value))
@@ -139,7 +157,7 @@ function openSource() {
 
 function openAngleLab() {
   if (!topic.value) return
-  void router.push({ path: '/studio', query: { new: '1', topic: topic.value.id, goal: topic.value.title } })
+  void router.push('/discover?tab=asset')
 }
 
 const advanceMutation = useMutation({
@@ -199,6 +217,9 @@ const restartMutation = useMutation({
 })
 
 const cancelOpen = ref(false)
+const illustrationOpen = ref(false)
+const wechatOpen = ref(false)
+const illustrationRefreshKey = ref(0)
 const cancelReason = ref('')
 
 const streamState = ref<'idle' | 'live' | 'offline'>('idle')
@@ -444,6 +465,9 @@ function statusText(work: WorkSummary) {
               >
                 {{ primaryLabel }}
               </NButton>
+              <NButton v-if="content" secondary size="small" @click="wechatOpen = true">
+                公众号导出
+              </NButton>
               <NButton
                 v-if="run.status === 'RUNNING' || run.status === 'WAITING_HUMAN' || run.status === 'FAILED'"
                 secondary
@@ -520,9 +544,15 @@ function statusText(work: WorkSummary) {
                     <span class="eyebrow">{{ done ? '成稿' : stageLabelForRun(run) }}</span>
                     <h2 class="display">{{ content?.title ?? topic?.title ?? '正在生成' }}</h2>
                   </div>
-                  <NTag v-if="content" size="small" :type="content.pending_approval ? 'warning' : 'default'">
-                    {{ content.pending_approval ? '待终审' : `v${content.current_version_number}` }}
-                  </NTag>
+                  <div v-if="content" class="row gap-2">
+                    <NButton size="small" secondary @click="illustrationOpen = true">
+                      <template #icon><ImagePlus :size="14" /></template>
+                      配图
+                    </NButton>
+                    <NTag size="small" :type="content.pending_approval ? 'warning' : 'default'">
+                      {{ content.pending_approval ? '待终审' : `v${content.current_version_number}` }}
+                    </NTag>
+                  </div>
                 </div>
 
                 <div v-if="run.stage === 'research' && !content" class="research-stage">
@@ -540,7 +570,15 @@ function statusText(work: WorkSummary) {
                   </div>
                 </div>
 
-                <pre v-else-if="content?.current_version?.body" class="paper__body selectable">{{ content.current_version.body }}</pre>
+                <IllustratedBody
+                  v-else-if="content?.current_version?.body"
+                  :workspace-id="wsId"
+                  :content-id="content.id"
+                  :version-number="content.current_version_number"
+                  :body="content.current_version.body"
+                  :segments="contentSegments"
+                  :refresh-key="illustrationRefreshKey"
+                />
                 <div v-else class="paper__empty">
                   <CircleAlert :size="18" />
                   <span>这一阶段还没有正文。{{ run.reason }}</span>
@@ -574,6 +612,10 @@ function statusText(work: WorkSummary) {
                       驳回
                     </NButton>
                   </div>
+                </div>
+
+                <div v-if="content && (content.status === 'READY' || run.status === 'PASSED')" class="wb-publish">
+                  <PublicationPanel :workspace-id="wsId" :content-id="content.id" />
                 </div>
               </section>
             </main>
@@ -635,7 +677,7 @@ function statusText(work: WorkSummary) {
                 <div v-if="run.max_chars" class="side-kv"><span>篇幅上限</span><b>{{ run.max_chars }} 字</b></div>
                 <div class="side-kv"><span>任务</span><b>{{ run.tasks.length }} 个</b></div>
                 <button class="side-link" @click="openAngleLab">
-                  <PenLine :size="13" />想换角度？打开角度实验室
+                  <PenLine :size="13" />想换角度？查看资产派生
                 </button>
               </section>
             </aside>
@@ -643,6 +685,14 @@ function statusText(work: WorkSummary) {
         </template>
       </template>
     </div>
+
+    <WechatExportModal
+      :workspace-id="wsId"
+      :asset-id="content?.id ?? ''"
+      :title="content?.title ?? '公众号导出'"
+      :open="wechatOpen && !!content"
+      @close="wechatOpen = false"
+    />
 
     <NModal v-model:show="humanOpen" preset="card" style="width: 520px" :title="humanMode === 'approve' ? '通过终审' : '驳回并进入修订'">
       <div class="col gap-4">
@@ -693,6 +743,22 @@ function statusText(work: WorkSummary) {
         </div>
       </template>
     </NModal>
+
+      <NModal
+        v-model:show="illustrationOpen"
+        preset="card"
+        style="width: min(1080px, 94vw)"
+        title="成稿配图"
+        :bordered="false"
+      >
+        <IllustrationPanel
+          v-if="content"
+          :workspace-id="wsId"
+          :content-id="content.id"
+          :visible="illustrationOpen"
+          @changed="illustrationRefreshKey++"
+        />
+      </NModal>
   </div>
 </template>
 
@@ -1233,4 +1299,5 @@ function statusText(work: WorkSummary) {
     flex-direction: column;
   }
 }
+.wb-publish { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 </style>

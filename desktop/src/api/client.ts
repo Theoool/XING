@@ -77,6 +77,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const http = {
   get: <T>(path: string) => request<T>(path),
+  text: (path: string) => requestText(path),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: unknown) =>
@@ -94,6 +95,35 @@ export function errorMessage(error: unknown): string {
   return '未知错误'
 }
 
+
+/** 读取文本响应（公众号 HTML 预览）。错误仍按 problem+json 解析。 */
+async function requestText(path: string): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      credentials: 'include',
+      headers: { Accept: 'text/html, text/plain;q=0.9, */*;q=0.8' },
+    })
+  } catch (cause) {
+    throw new ApiError(0, 'NETWORK_ERROR', '无法连接后端服务', cause)
+  }
+  const text = await response.text()
+  if (!response.ok) {
+    let problem: { code?: string; detail?: string; title?: string; details?: unknown } = {}
+    try {
+      problem = text ? JSON.parse(text) : {}
+    } catch {
+      problem = { detail: text }
+    }
+    throw new ApiError(
+      response.status,
+      problem.code ?? `HTTP_${response.status}`,
+      problem.detail ?? problem.title ?? `请求失败（${response.status}）`,
+      problem.details,
+    )
+  }
+  return text
+}
 
 /** 下载二进制响应（导出 Markdown / ZIP）。错误仍按 problem+json 解析。 */
 export async function downloadRequest(

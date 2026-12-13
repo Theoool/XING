@@ -1,4 +1,4 @@
-import { http } from './client'
+import { ApiError, http } from './client'
 import { ws } from './index'
 
 export interface AgentConversation {
@@ -63,7 +63,18 @@ export async function streamAgentMessage(
     },
   )
   if (!response.ok || !response.body) {
-    throw new Error(`Agent 流式请求失败（${response.status}）`)
+    const text = await response.text().catch(() => '')
+    let problem: { code?: string; detail?: string; title?: string } = {}
+    try {
+      problem = text ? JSON.parse(text) : {}
+    } catch {
+      problem = { detail: text }
+    }
+    throw new ApiError(
+      response.status,
+      problem.code ?? `HTTP_${response.status}`,
+      problem.detail ?? problem.title ?? `Agent 流式请求失败（${response.status}）`,
+    )
   }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()

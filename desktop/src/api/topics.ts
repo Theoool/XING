@@ -43,6 +43,12 @@ export interface Topic {
 
 export interface TopicRecommendation extends Topic {
   overall_score: number
+  profile_match_score?: number
+  strategy_match_score?: number
+  asset_match_score?: number
+  style_match_score?: number
+  match_reasons?: string[]
+  context_missing?: boolean
 }
 
 export interface ChainStep {
@@ -228,6 +234,31 @@ export async function createTopicResearch(
   )
 }
 
+export interface TopicDecision {
+  id: string
+  strategy_version_id: string | null
+  topic_id: string | null
+  decision_type: string
+  status: string
+  selected_option: string | null
+  rationale: string | null
+  score: number | null
+  decided_by: string | null
+  decided_at: string | null
+  created_at: string
+  traces: Record<string, unknown>[]
+}
+
+export async function getTopicDecision(
+  workspaceId: string,
+  topicId: string,
+): Promise<TopicDecision | null> {
+  return withDemo(
+    () => http.get<TopicDecision | null>(`${ws(workspaceId)}/topics/${topicId}/decision`),
+    () => null,
+  )
+}
+
 export async function listTopics(
   workspaceId: string,
   params: { status?: string; limit?: number } = {},
@@ -238,13 +269,6 @@ export async function listTopics(
   return withDemo(
     () => http.get<Topic[]>(`${ws(workspaceId)}/topics${qs.toString() ? `?${qs}` : ''}`),
     () => [...demoTopics],
-  )
-}
-
-export async function getTopic(workspaceId: string, topicId: string): Promise<Topic> {
-  return withDemo(
-    () => http.get<Topic>(`${ws(workspaceId)}/topics/${topicId}`),
-    () => demoTopics.find((item) => item.id === topicId) ?? demoTopic,
   )
 }
 

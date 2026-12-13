@@ -139,6 +139,8 @@ def profile_block(context: WritingContext) -> str:
     # 放太后面，模型会先按通用语气把句子想好，再拿档案去修 —— 修不出来。
     if context.style:
         chunks.append(context.style)
+    if context.diversity_text:
+        chunks.append(context.diversity_text)
     if context.pillars:
         chunks.append(
             "常讲的内容线（选题应落在其中一条上）：\n"

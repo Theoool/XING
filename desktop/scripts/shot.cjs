@@ -15,11 +15,13 @@ const exe = path.join(
 const pages = [
   ['home', '#/'],
   ['discover', '#/discover'],
+  ['discover-asset', '#/discover?tab=asset'],
+  ['hotlist', '#/hotlist'],
   ['topics', '#/topics'],
   ['works', '#/work'],
   ['work-detail', '#/work/run-demo-2'],
   ['library', '#/library'],
-  ['studio-angle-lab', '#/studio'],
+  ['library-knowledge', '#/library/knowledge'],
   ['insight-profile', '#/insight?tab=profile'],
   ['settings', '#/settings'],
 ]

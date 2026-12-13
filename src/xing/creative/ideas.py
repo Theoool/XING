@@ -131,6 +131,18 @@ FIELD_LIMITS: dict[str, tuple[int, int]] = {
 MIN_GAP_CHARS = 4
 MAX_GAP_CHARS = 300
 
+#: 模型偶尔会把「信号类型」当成「创意类型」填进来。直接丢弃会让一次出题
+#: 只剩一两条；这里只做语义明确的近似映射，不认识的值仍然丢弃。
+_IDEA_TYPE_ALIASES: dict[str, str] = {
+    "THEME": "TOPIC",
+    "TENSION": "CONTRAST",
+    "GAP": "ANGLE",
+    "POSITION": "ANGLE",
+    "EVOLUTION": "REVIVE",
+    "AUDIENCE_PAIN": "AUDIENCE",
+    "QUESTION": "ANGLE",
+}
+
 
 class EvidenceDraft(BaseModel):
     """模型给出的一条待验证引用。``signal_id`` 是提示词里的标签（S1、S2…）。"""
@@ -237,7 +249,9 @@ evidence 每条写成 {"signal_id": "S1", "quote": "……"}：
 - 一条创意至少一条 evidence；只要有一条对不上，整条创意作废
 
 另外：
-- 出 5 到 10 条，宁少勿多；TOPIC 不超过一半。
+- 出 8 到 10 条候选，系统会机检后筛掉不合格的；TOPIC 不超过一半。
+- idea_type 只能用 TOPIC / ANGLE / COMBINE / CONTRAST / FORMAT / REVIVE / AUDIENCE
+  这七个英文枚举，不要填 THEME、GAP、POSITION 等信号类型。
 - 不要重复「他拒绝过的角度」（见材料末尾），也不要只换个措辞。
 - 不要出「AI 很重要」「效率与风险并存」这类正确但没信息量的题。
 - risk_score / effort_score 给 0-100 的整数。fit 与 novelty 不要打分，系统会算。
@@ -396,6 +410,7 @@ def verify_ideas(
 
     for draft in drafts:
         idea_type = draft.idea_type.strip().upper()
+        idea_type = _IDEA_TYPE_ALIASES.get(idea_type, idea_type)
         if idea_type not in IDEA_TYPES:
             stats["type_invalid"] += 1
             continue
@@ -943,6 +958,7 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError("generate_ideas 需要 input.session_id", code="INVALID_INPUT")
     session_id = UUID(str(raw_id))
 
+    force = bool(task.input.get("force"))
     from_status = str(task.input.get("from_status") or SessionStatus.SIGNALS_READY)
     if from_status not in (SessionStatus.SIGNALS_READY, SessionStatus.IDEAS_READY):
         from_status = SessionStatus.SIGNALS_READY
@@ -992,8 +1008,8 @@ async def generate_ideas(task: TaskContext) -> dict[str, Any]:
                 schema=IdeaBatch,
                 shape=IDEAS_SHAPE,
                 max_output_tokens=6000,
-                # 用户重试时不要复读上一轮「JSON 合法但机检不过」的缓存答案。
-                allow_replay=task.attempt <= 1 and attempt == 0,
+                # 用户重试/强制重生成时不要复读上一轮缓存答案。
+                allow_replay=not force and task.attempt <= 1 and attempt == 0,
             )
             kept, stats = verify_ideas(signals, batch.ideas)
             if kept:

@@ -24,7 +24,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onErrorCaptured, onMounted, watch } from 'vue'
 import { NConfigProvider, darkTheme, type GlobalThemeOverrides } from 'naive-ui'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -37,6 +37,12 @@ import { emit } from '@/lib/bus'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
+
+onErrorCaptured((error, _instance, info) => {
+  console.error('page error', info, error)
+  app.toast(error instanceof Error ? error.message : '页面发生异常，请刷新重试', 'bad')
+  return false
+})
 
 const naiveTheme = computed(() => (app.theme === 'dark' ? darkTheme : null))
 const themeOverrides = computed<GlobalThemeOverrides>(() => {

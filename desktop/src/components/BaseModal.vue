@@ -1,32 +1,80 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
-import { onBeforeUnmount, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{ open: boolean; title: string; subtitle?: string; width?: number }>(),
   { subtitle: '', width: 620 },
 )
 const emit = defineEmits<{ close: [] }>()
+const modal = ref<HTMLElement | null>(null)
+let previousFocus: HTMLElement | null = null
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+function focusable(): HTMLElement[] {
+  if (!modal.value) return []
+  return Array.from(
+    modal.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => el.offsetParent !== null)
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    emit('close')
+    return
+  }
+  if (event.key !== 'Tab') return
+  const items = focusable()
+  if (!items.length) return
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 watch(
   () => props.open,
-  (open) => {
-    if (open) window.addEventListener('keydown', onKey)
-    else window.removeEventListener('keydown', onKey)
+  async (open) => {
+    if (open) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      document.body.style.overflow = 'hidden'
+      window.addEventListener('keydown', onKey, true)
+      await nextTick()
+      ;(focusable()[0] ?? modal.value)?.focus()
+    } else {
+      window.removeEventListener('keydown', onKey, true)
+      document.body.style.overflow = ''
+      previousFocus?.focus()
+      previousFocus = null
+    }
   },
 )
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey, true)
+  document.body.style.overflow = ''
+})
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="open" class="overlay" @mousedown.self="emit('close')">
-      <div class="modal" :style="{ width: `min(${width}px, calc(100vw - 80px))` }" role="dialog" aria-modal="true">
+      <div
+        ref="modal"
+        class="modal"
+        :style="{ width: `min(${width}px, calc(100vw - 80px))` }"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="title"
+        tabindex="-1"
+      >
         <div class="modal__head">
           <div class="grow">
             <h2 class="display" style="font-size: var(--text-lg)">{{ title }}</h2>

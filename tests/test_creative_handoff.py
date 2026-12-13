@@ -58,7 +58,10 @@ def test_render_strategy_carries_voice_rules():
     text = render_strategy(STRATEGY)
     assert "云中旧时" in text
     assert "不列 1/2/3 建议" in text
-    assert "一个具体场景" in text
+    assert "结构库" not in text
+    assert "【本篇结构】" not in text
+    assert "结构：一个具体场景 → 一次跑题" not in text
+    assert "开头必须具体，但形式要轮换" in text
     assert "不超过 12 字" in text
 
 
@@ -119,11 +122,6 @@ def test_idea_prompt_adds_title_rules():
     assert "title_options" in prompt
 
 
-def test_structure_beats_split_from_strategy():
-    beats = creative_service._structure_beats(STRATEGY)  # noqa: SLF001
-    assert beats == ["一个具体场景", "一次跑题", "一个不讨好的判断", "落回场景"]
-
-
 def test_outline_follows_account_structure():
     idea = SimpleNamespace(
         title="那扇没关严的门",
@@ -142,13 +140,12 @@ def test_outline_follows_account_structure():
         topic_brief={},
         refs=[1, 2],
     )
-    assert [item.heading for item in sections] == [
-        "一个具体场景",
-        "一次跑题",
-        "一个判断",
-        "落回场景",
-    ]
-    assert all(item.heading not in {"为什么现在写", "核心判断", "怎么用"} for item in sections)
+    headings = [item.heading for item in sections]
+    assert len(headings) == 4
+    assert headings[0] == "从一次不敢关门说起"
+    assert all(item not in {"一个具体场景", "一次跑题", "落回场景"} for item in headings)
+    assert all(item not in {"为什么现在写", "核心判断", "怎么用"} for item in headings)
+    assert "按「一个具体场景」这个叙事节拍推进" in sections[0].purpose
 
 
 def test_title_options_respect_strategy_rule():

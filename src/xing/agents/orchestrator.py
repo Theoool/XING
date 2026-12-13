@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from pydantic import BaseModel, Field
 
-from xing.agents import runtime
+from xing.agents import run_notes, runtime
 from xing.agents.tools import AgentToolContext, list_tools
 from xing.agents.tools.registry import execute_tool
 from xing.core.config import settings
@@ -46,7 +46,7 @@ class AgentDecision(BaseModel):
 
 
 _DECISION_SHAPE = {
-    "action": "enum:tool|answer",
+    "action": "enum:tool|answer|ask_user",
     "calls": [{"tool": "str", "args": {}}],
     "reason": "str",
     "answer": "str",
@@ -216,6 +216,62 @@ def _compose_answer(intent: str, query: str, scratch: list[dict[str, Any]]) -> s
     return "你好，我可以查今天做了什么、任务进度、待审批和内容资料。"
 
 
+#: 成功执行后值得记成 DECISION 的写工具。写操作本身就是一次选择，
+#: 长跑后段不该忘记「已经决定过什么」。
+_WRITE_TOOLS = frozenset({"task.create", "task.retry", "task.cancel", "knowledge.link"})
+
+
+async def _persist_result_notes(
+    ctx: AgentToolContext, tool_name: str, result
+) -> None:
+    """把工具结果里的缺口和写决策落成 run 笔记。
+
+    失败只告警：笔记是增强，不是回答的前置条件。但成功时它让后续步骤看见
+    「还缺什么、已经决定了什么」，而不是只靠 ``scratch[-6:]`` 的记忆。
+    """
+    gaps = list(result.gaps)
+    if result.coverage == "partial" and not gaps and result.ok:
+        gaps.append("工具只返回了部分结果")
+    if not result.ok and not gaps:
+        gaps.append("工具执行失败")
+
+    try:
+        wrote = False
+        for gap in gaps:
+            await run_notes.add_note(
+                ctx.session,
+                workspace_id=ctx.workspace_id,
+                run_id=ctx.run_id,
+                kind="GAP",
+                content=f"{tool_name}: {gap}",
+                commit=False,
+            )
+            wrote = True
+
+        if result.ok and tool_name in _WRITE_TOOLS:
+            data = result.data if isinstance(result.data, dict) else {}
+            label = data.get("task_type") or data.get("relation") or "写入完成"
+            raw_ref = data.get("item_id") or data.get("id")
+            ref_id = UUID(str(raw_ref)) if raw_ref else None
+            await run_notes.add_note(
+                ctx.session,
+                workspace_id=ctx.workspace_id,
+                run_id=ctx.run_id,
+                kind="DECISION",
+                content=f"{tool_name}: {label}",
+                ref_id=ref_id,
+                pinned=True,
+                commit=False,
+            )
+            wrote = True
+
+        if wrote:
+            await ctx.session.commit()
+    except Exception:  # noqa: BLE001 - 笔记失败不能把回答带崩
+        log.warning("agent.run_notes_persist_failed", tool=tool_name, exc_info=True)
+        await ctx.session.rollback()
+
+
 async def _execute_calls(
     ctx: AgentToolContext,
     calls: list[ToolCallIntent],
@@ -257,6 +313,7 @@ async def _execute_calls(
             ok=result.ok,
             coverage=result.coverage,
         )
+        await _persist_result_notes(ctx, call.tool, result)
 
 
 async def run_agent(
@@ -303,6 +360,7 @@ async def run_agent(
                 result = await execute_tool(ctx, call.tool, call.args)
                 scratch.append({"tool": call.tool, **result.to_dict()})
                 tools_used.append(call.tool)
+                await _persist_result_notes(ctx, call.tool, result)
                 if emit is not None:
                     await emit(
                         {
@@ -351,18 +409,30 @@ async def run_agent(
                 query=query,
                 intent=intent,
             )
+            try:
+                notes = await run_notes.list_notes(
+                    session,
+                    workspace_id=workspace_id,
+                    run_id=run_id,
+                    limit=12,
+                )
+            except Exception:  # noqa: BLE001 - 笔记读取失败不该阻断决策
+                notes = []
+            notes_text = run_notes.render_notes(notes) or "（暂无）"
             prompt = (
                 f"{bundle.render()}\n\n"
                 f"<tools>\n{json.dumps(catalog, ensure_ascii=False)}\n</tools>\n\n"
+                f"<run_notes>\n{notes_text}\n</run_notes>\n\n"
                 "<observations>\n"
                 f"{json.dumps(scratch[-6:], ensure_ascii=False, default=str)}\n"
                 "</observations>\n\n"
                 f"用户问题：{query}\n"
                 "只输出一个 JSON 对象：\n"
-                '{"action": "tool|answer", "'
+                '{"action": "tool|answer|ask_user", "'
                 'calls": [{"tool": "工具名", "args": {}}], "'
-                'reason": "一句话理由", "answer": "最终回答"}'
-                "action=tool 时提供 calls；action=answer 时提供 answer。"
+                'reason": "一句话理由", "answer": "最终回答或要向人确认的问题"}'
+                "action=tool 时提供 calls；action=answer 时提供 answer；"
+                "关键 GAP 连续几轮补不上时用 ask_user 向人确认。"
             )
             decision = await runtime.call_structured(
                 run_id,
@@ -370,8 +440,9 @@ async def run_agent(
                 step_no=step_no,
                 system=(
                     "你是系统级工作助理。只使用工具返回的事实；"
-                    "优先查状态和记忆，资料不足时换一个 query 再查；"
-                    "不要编造工具结果。"
+                    "run_notes 是本次任务的持久底稿：REJECTED 里的角度不要再提，"
+                    "INSTRUCTION 优先级最高，GAP 优先补。"
+                    "资料不足时换一个 query 再查；不要编造工具结果。"
                 ),
                 prompt=prompt,
                 schema=AgentDecision,
@@ -392,6 +463,13 @@ async def run_agent(
                     answered = True
                     break
                 continue
+            if decision.action == "ask_user" and decision.answer:
+                answer = decision.answer.strip()
+                citations = _collect_citations(scratch)
+                if emit is not None:
+                    await emit({"type": "answer", "text": answer, "citations": citations})
+                answered = True
+                break
             if decision.action == "answer" and decision.answer:
                 if (
                     intent in {"STATUS", "LOOKUP"}

@@ -4,6 +4,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Activity,
+  Flame,
   Bot,
   Brain,
   LibraryBig,
@@ -30,6 +31,7 @@ const router = useRouter()
 const primaryItems = [
   { to: '/', icon: Sun, label: '今天', hint: '下一步与完成' },
   { to: '/discover', icon: Radar, label: '发现', hint: '线索与写作资格' },
+  { to: '/hotlist', icon: Flame, label: '热榜', hint: '各平台实时热搜' },
   { to: '/topics', icon: Lightbulb, label: '选题', hint: '判断写不写' },
   { to: '/work', icon: PenLine, label: '创作', hint: '研究、写作、终审' },
   { to: '/library', icon: LibraryBig, label: '资产', hint: '素材、成稿、知识' },

@@ -29,7 +29,14 @@ class DailyDigest(Base):
     __tablename__ = "daily_digests"
     __table_args__ = (
         UniqueConstraint(
-            "workspace_id", "user_id", "digest_date", name="daily_digests_day_key"
+            "workspace_id",
+            "user_id",
+            "digest_date",
+            "period",
+            name="daily_digests_day_key",
+        ),
+        CheckConstraint(
+            "period IN ('DAY','WEEK')", name="daily_digests_period_check"
         ),
         CheckConstraint(
             "status IN ('BUILDING','READY','FAILED')", name="daily_digests_status_check"
@@ -55,6 +62,11 @@ class DailyDigest(Base):
         nullable=False,
     )
     digest_date: Mapped[date] = mapped_column(Date, nullable=False)
+    #: DAY / WEEK。周报与日报共用一张表；UNIQUE 必须带上它，否则同一天
+    #: 的日报和周刊会互相覆盖。
+    period: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'DAY'")
+    )
     timezone: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'Asia/Shanghai'")
     )

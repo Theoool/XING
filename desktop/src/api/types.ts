@@ -65,6 +65,44 @@ export interface Asset {
   tags?: string[]
 }
 
+export interface EventFeedItem {
+  id: string
+  source_type: string
+  external_id: string
+  title: string
+  summary: string | null
+  url: string | null
+  source_published_at: string | null
+  discovered_at: string
+  rss_source_id: string | null
+  source_platform?: string | null
+  source_kind?: string | null
+  fetch_status: string
+}
+
+export interface EventClue {
+  id: string
+  event_id: string
+  tier: string
+  kind: 'scene' | 'phrase' | null
+  status: string
+  /** 同一事件 0–2 条线索，0 为最推荐。 */
+  clue_index: number
+  pillar_id: string | null
+  pillar_name: string | null
+  headline: string | null
+  angle: string | null
+  evidence: string | null
+  evidence_field: 'title' | 'summary' | 'full_text' | null
+  confidence: number
+  reason: string | null
+}
+
+export interface EventClueResult {
+  event_id: string
+  clues: EventClue[]
+}
+
 export interface HotTopic {
   event_id: string
   title: string
@@ -72,8 +110,14 @@ export interface HotTopic {
   url: string | null
   source_published_at: string | null
   discovered_at: string
+  source_type?: string | null
+  source_kind?: string | null
   freshness_score: number
   asset_match_score: number
+  profile_match_score?: number
+  strategy_match_score?: number
+  style_match_score?: number
+  personal_fit_score?: number
   final_score: number
   suitable: boolean
   fit_reason: string
@@ -86,7 +130,13 @@ export type LeadTier = 'topic' | 'material' | 'none'
 
 /** 一条判定。tier 三档：能立项 / 只能当素材 / 与你无关。 */
 export interface LeadVerdict {
+  id?: string
+  event_id?: string
   tier: LeadTier
+  kind?: 'scene' | 'phrase' | null
+  status?: 'NEW' | 'SAVED' | 'RESEARCHING' | 'TOPIC' | 'IGNORED'
+  clue_index?: number
+
   pillar_id: string | null
   pillar_name: string | null
   /** 按标题规则改写过的标题；为空时退回原文标题。 */
@@ -94,7 +144,7 @@ export interface LeadVerdict {
   angle: string | null
   /** 必须是 title / summary 的原文子串，由后端校验；校验不过的判定不会返回。 */
   evidence: string | null
-  evidence_field: 'title' | 'summary' | null
+  evidence_field: 'title' | 'summary' | 'full_text' | null
   confidence: number
   reason: string | null
 }
@@ -114,6 +164,12 @@ export interface Lead {
   /** 覆盖度 × 时效，社媒热度只做放大器。 */
   heat: number
   social: number
+  profile_match_score?: number
+  strategy_match_score?: number
+  asset_match_score?: number
+  style_match_score?: number
+  match_reasons?: string[]
+  context_missing?: boolean
   verdict: LeadVerdict | null
   /** 已展开成的选题；不为空时直接跳选题详情。 */
   researching_topic_id: string | null
@@ -328,6 +384,59 @@ export interface Idea {
   asset_gap?: Record<string, unknown> | null
 }
 
+export interface Recommendation {
+  source: 'ASSET' | 'MATCH' | 'HOT'
+  id: string
+  source_id: string
+  title: string
+  summary: string | null
+  score: number
+  tier: string
+  action: 'PROMOTE' | 'RESEARCH' | 'OBSERVE' | 'SAVE'
+  reasons: string[]
+  promoted_topic_id: string | null
+  event_id: string | null
+  verdict_id?: string | null
+  verdict_status?: 'NEW' | 'SAVED' | 'RESEARCHING' | 'TOPIC' | 'IGNORED' | null
+}
+
+export interface AssetPipeline {
+  assets_total: number
+  assets_with_body: number
+  assets_with_atoms: number
+  atoms_total: number
+  missing_atom_count: number
+  missing_atom_asset_ids: string[]
+  asset_sessions: number
+  asset_signals: number
+  asset_ideas: number
+  latest_session_id: string | null
+  latest_session_status: string | null
+  default_audience: string | null
+  default_goal: string | null
+}
+
+export interface AssetCandidate {
+  id: string
+  session_id: string
+  title: string
+  one_liner: string
+  thesis: string
+  angle: string
+  why_now: string
+  audience: string
+  fit_score: number
+  novelty_score: number
+  risk_score: number
+  effort_score: number
+  score: number
+  signal_types: string[]
+  evidence_count: number
+  source_assets: { id: string; title: string }[]
+  status: string
+  promoted_topic_id: string | null
+}
+
 export interface CreativeSignal {
   id: string
   signal_type: string
@@ -449,3 +558,4 @@ export interface PresignResult {
   expires_in: number
   storage_key: string
 }
+

@@ -24,6 +24,7 @@ from xing.schemas.lead import (
     LeadKind,
     LeadOut,
     LeadVerdictOut,
+    LeadVerdictStatusUpdate,
 )
 from xing.services import brief_service, lead_service
 
@@ -34,7 +35,12 @@ def _verdict_out(verdict: LeadVerdict | None) -> LeadVerdictOut | None:
     if verdict is None:
         return None
     return LeadVerdictOut(
+        id=verdict.id,
+        event_id=verdict.event_id,
         tier=verdict.tier,
+        kind=verdict.kind,
+        status=verdict.status,
+        clue_index=verdict.clue_index,
         pillar_id=verdict.pillar_id,
         pillar_name=verdict.pillar_name,
         headline=verdict.headline,
@@ -74,6 +80,12 @@ async def list_leads(
             published_at=item.published_at,
             heat=item.heat,
             social=item.social,
+            profile_match_score=item.profile_match_score,
+            strategy_match_score=item.strategy_match_score,
+            asset_match_score=item.asset_match_score,
+            style_match_score=item.style_match_score,
+            match_reasons=item.match_reasons,
+            context_missing=item.context_missing,
             verdict=_verdict_out(item.verdict),
             researching_topic_id=item.researching_topic_id,
         )
@@ -103,6 +115,24 @@ async def get_brief(workspace_id: UUID, session: WorkspaceDb) -> BriefOut:
         compiled_by=brief.compiled_by,
         created_at=brief.created_at,
     )
+
+
+@router.patch(
+    "/verdicts/{verdict_id}/status",
+    response_model=LeadVerdictOut,
+    summary="更新线索状态",
+)
+async def update_verdict_status(
+    workspace_id: UUID,
+    verdict_id: UUID,
+    payload: LeadVerdictStatusUpdate,
+    session: WorkspaceDb,
+    _: TopicWrite,
+) -> LeadVerdictOut:
+    verdict = await lead_service.update_verdict_status(
+        session, workspace_id=workspace_id, verdict_id=verdict_id, status=payload.status
+    )
+    return _verdict_out(verdict)
 
 
 @router.post("/judge", response_model=JudgeResult, summary="重新判定")

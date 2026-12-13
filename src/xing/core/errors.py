@@ -149,6 +149,34 @@ async def _api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
     )
 
 
+async def _non_retryable_handler(_request: Request, exc: NonRetryableError) -> JSONResponse:
+    """把 Agent 的确定性失败翻译成可读的 HTTP 错误。
+
+    这类错误此前会落到 FastAPI 默认的 500：用户看到「服务器错误」，日志里
+    却是一句「模型连接不可用」。BYOK 上线后，配置错误会变多，必须让前端
+    能把它和真正的 500 区分开。
+    """
+    code = str(exc.code or "NON_RETRYABLE")
+    if code in {
+        "MODEL_RESOLUTION_ERROR",
+        "MODEL_CONNECTION_UNAVAILABLE",
+        "MODEL_KEY_DECRYPT_FAILED",
+        "CHAT_MODEL_MISSING",
+        "EMBEDDING_MODEL_MISSING",
+        "EMBEDDING_DIM_UNSUPPORTED",
+    }:
+        status_code = 503
+    elif code in {"BUDGET_EXCEEDED", "STEP_BUDGET_EXCEEDED", "RUN_NOT_RUNNING"}:
+        status_code = 409
+    else:
+        status_code = 422
+    return problem_response(
+        status_code=status_code,
+        code=code,
+        message=str(exc) or code,
+    )
+
+
 async def _validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """把 Pydantic 的校验错误压成稳定结构，前端不用解析 FastAPI 的嵌套 loc。"""
     fields = [
@@ -168,5 +196,6 @@ async def _validation_handler(_request: Request, exc: RequestValidationError) ->
 
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(NonRetryableError, _non_retryable_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _validation_handler)  # type: ignore[arg-type]
     app.add_exception_handler(DBAPIError, _dbapi_handler)  # type: ignore[arg-type]

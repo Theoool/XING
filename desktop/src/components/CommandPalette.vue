@@ -20,7 +20,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { listAssets } from '@/api'
+import { listTopics } from '@/api/topics'
 import type { Asset } from '@/api/types'
+import type { Topic } from '@/api/topics'
 import { emit } from '@/lib/bus'
 import { TYPE_LABEL } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -31,6 +33,7 @@ const router = useRouter()
 const query = ref('')
 const cursor = ref(0)
 const assets = ref<Asset[]>([])
+const topics = ref<Topic[]>([])
 const inputEl = ref<HTMLInputElement | null>(null)
 
 interface Cmd {
@@ -47,9 +50,10 @@ const baseCommands: Cmd[] = [
   { id: 'library', label: '打开资产库', icon: FileText, run: () => go('/library') },
   { id: 'knowledge', label: '打开知识条目', icon: BookOpen, run: () => go('/library/knowledge') },
   { id: 'discover', label: '打开发现', hint: '线索与写作资格', icon: Radar, run: () => go('/discover') },
+  { id: 'hotlist', label: '打开热榜', hint: '各平台实时热搜', icon: Sparkles, run: () => go('/hotlist') },
   { id: 'topics', label: '打开选题池', icon: Lightbulb, run: () => go('/topics') },
   { id: 'work', label: '打开创作', hint: '作品与终审', icon: PenLine, run: () => go('/work') },
-  { id: 'studio', label: '打开角度实验室', hint: '从资产找候选角度', icon: Sparkles, run: () => go('/studio?new=1') },
+  { id: 'asset-candidates', label: '打开资产派生', hint: '从原子、信号、创意找候选', icon: Sparkles, run: () => go('/discover?tab=asset') },
   { id: 'ask', label: '问资产', icon: MessageSquare, run: () => go('/ask') },
   { id: 'insight', label: '打开完整画像', icon: Radar, run: () => go('/insight?tab=profile') },
   { id: 'operations', label: '打开运营', icon: Activity, run: () => go('/operations') },
@@ -74,10 +78,13 @@ const results = computed(() => {
         )
         .slice(0, 6)
     : []
-  return { cmds, assetHits }
+  const topicHits = q
+    ? topics.value.filter((t) => t.title.toLowerCase().includes(q)).slice(0, 5)
+    : []
+  return { cmds, assetHits, topicHits }
 })
 
-const flatCount = computed(() => results.value.cmds.length + results.value.assetHits.length)
+const flatCount = computed(() => results.value.cmds.length + results.value.assetHits.length + results.value.topicHits.length)
 
 function close() {
   app.paletteOpen = false
@@ -91,10 +98,12 @@ function go(path: string) {
 }
 
 function runAt(index: number) {
-  const { cmds, assetHits } = results.value
+  const { cmds, assetHits, topicHits } = results.value
   if (index < cmds.length) return cmds[index].run()
   const asset = assetHits[index - cmds.length]
-  if (asset) go(`/library/${asset.id}`)
+  if (asset) return go(`/library/${asset.id}`)
+  const topic = topicHits[index - cmds.length - assetHits.length]
+  if (topic) go(`/topics/${topic.id}`)
 }
 
 function onKey(e: KeyboardEvent) {
@@ -121,7 +130,14 @@ watch(
     await nextTick()
     inputEl.value?.focus()
     const wsId = app.currentWorkspaceId
-    if (wsId) assets.value = await listAssets(wsId, { limit: 60 }).catch(() => [])
+    if (wsId) {
+      const [assetRows, topicRows] = await Promise.all([
+        listAssets(wsId, { limit: 60 }).catch(() => []),
+        listTopics(wsId, { limit: 100 }).catch(() => []),
+      ])
+      assets.value = assetRows
+      topics.value = topicRows
+    }
   },
 )
 

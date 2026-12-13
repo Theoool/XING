@@ -73,11 +73,23 @@ from xing.models.digest import DailyDigest
 from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
+from xing.models.hotlist import HotlistItem, HotlistSource
 from xing.models.insight import IpInsightSnapshot
-from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
+from xing.models.knowledge import (
+    KnowledgeAsset,
+    KnowledgeChunk,
+    KnowledgeItem,
+    KnowledgeItemTag,
+    KnowledgeTemplate,
+    KnowledgeUsageDaily,
+    KnowledgeUsageEvent,
+    TopicKnowledge,
+)
 from xing.models.lead import LeadVerdict, WorkspaceBrief
+from xing.models.media import IllustrationCandidate, IllustrationSlot, MediaAsset
 from xing.models.memory import MemoryItem
 from xing.models.metrics import AgeBucket, Feedback, FeedbackType, PerformanceSnapshot
+from xing.models.model_connection import ModelConnection, WorkspaceModelSetting
 from xing.models.production import (
     Production,
     ProductionStatus,
@@ -94,6 +106,7 @@ from xing.models.query_record import INTENT_KINDS, ORIGIN_TYPES, OUTCOMES, Query
 from xing.models.rss import RssFetchRun, RssSource
 from xing.models.runtime import (
     AgentRun,
+    AgentRunNote,
     AgentRunStatus,
     AutonomyMode,
     LlmCall,
@@ -124,6 +137,7 @@ __all__ = [
     "LeadVerdict",
     "WorkspaceBrief",
     "AgentRun",
+    "AgentRunNote",
     "AgentRunStatus",
     "Approval",
     "AssetVisibility",
@@ -149,6 +163,11 @@ __all__ = [
     "EvidenceSpan",
     "EditorialRunStatus",
     "MemoryItem",
+    "ModelConnection",
+    "WorkspaceModelSetting",
+    "MediaAsset",
+    "IllustrationSlot",
+    "IllustrationCandidate",
     "ApprovalStatus",
     "AuthMethod",
     "AuthToken",
@@ -186,10 +205,17 @@ __all__ = [
     "IpContentPillar",
     "IpProfile",
     "IpProfileVersion",
+    "HotlistItem",
+    "HotlistSource",
     "IpInsightSnapshot",
     "KnowledgeAsset",
     "KnowledgeChunk",
     "KnowledgeItem",
+    "KnowledgeItemTag",
+    "KnowledgeTemplate",
+    "KnowledgeUsageDaily",
+    "KnowledgeUsageEvent",
+    "TopicKnowledge",
     "LlmCall",
     "LlmCallStatus",
     "LlmPurpose",
@@ -236,5 +262,3 @@ __all__ = [
     "WorkspaceRole",
     "WorkspaceStatus",
 ]
-
-

@@ -4,11 +4,16 @@ import { ApiError, downloadRequest, http } from './client'
 import * as demo from './demo'
 import type {
   Asset,
+  AssetCandidate,
+  AssetPipeline,
   Brief,
   Collection,
   CreatedInvite,
   CreativeSignal,
   Draft,
+  EventClue,
+  EventClueResult,
+  EventFeedItem,
   FactCheckItem,
   HotTopic,
   Idea,
@@ -21,6 +26,7 @@ import type {
   OpinionPoint,
   PresignResult,
   Profile,
+  Recommendation,
   Session,
   Skill,
   Task,
@@ -38,6 +44,11 @@ export { ApiError, errorMessage } from './client'
 export const dataMode = ref<'live' | 'demo'>('live')
 export const isDemo = computed(() => dataMode.value === 'demo')
 
+/** 只吞“资源确实不存在”这一种 404，认证/权限/服务端错误必须继续抛。 */
+function isExpected404(error: unknown, code: string): boolean {
+  return error instanceof ApiError && error.status === 404 && error.code === code
+}
+
 /** 演示模式下简报被改过的样子，以及它现在到第几版。 */
 let demoBriefEdit: Brief | null = null
 let demoBriefVersion = 1
@@ -52,6 +63,7 @@ const demoCollectionRows: Collection[] = demo.demoCollections.map((c) => ({
   updated_at: new Date().toISOString(),
 }))
 const demoInviteRows: WorkspaceInvite[] = []
+
 const demoTrashRows: TrashedAsset[] = []
 const demoKnowledgeRows: KnowledgeAsset[] = []
 const demoMemberRows: WorkspaceMember[] = [
@@ -91,14 +103,14 @@ export async function probeBackend(): Promise<boolean> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 2500)
   try {
-    const res = await fetch('/api/v1/auth/me', {
+    const res = await fetch('/api/v1/ping', {
       credentials: 'include',
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     })
     // 静态服务器可能对任意路径回 200 + HTML（SPA 回退），所以还要看类型。
     const json = (res.headers.get('content-type') ?? '').includes('json')
-    const alive = json && (res.status === 200 || res.status === 401 || res.status === 403)
+    const alive = json && res.status === 200
     dataMode.value = alive ? 'live' : 'demo'
     return alive
   } catch {
@@ -155,7 +167,6 @@ export interface AssetQuery {
   asset_type?: string
   collection_id?: string
   limit?: number
-  offset?: number
 }
 
 export async function listAssets(workspaceId: string, query: AssetQuery = {}): Promise<Asset[]> {
@@ -184,7 +195,7 @@ function filterDemoAssets(query: AssetQuery): Asset[] {
         (a.tags ?? []).some((t) => t.toLowerCase().includes(q)),
     )
   }
-  return rows.slice(query.offset ?? 0, (query.offset ?? 0) + (query.limit ?? 50))
+  return rows.slice(0, query.limit ?? 50)
 }
 
 export async function getAsset(workspaceId: string, assetId: string): Promise<Asset> {
@@ -395,11 +406,179 @@ export async function judgeLeads(
   )
 }
 
+export async function fetchRecommendations(
+  workspaceId: string,
+  limit = 10,
+): Promise<Recommendation[]> {
+  return withDemo(
+    () => http.get<Recommendation[]>(`${ws(workspaceId)}/recommendations?limit=${limit}`),
+    () => [
+      ...demo.demoIdeas.slice(0, 2).map((idea, i) => ({
+        source: 'ASSET' as const,
+        id: idea.id,
+        source_id: idea.id,
+        title: idea.title,
+        summary: idea.one_liner,
+        score: 0.82 - i * 0.05,
+        tier: 'READY',
+        action: 'PROMOTE' as const,
+        reasons: ['信号：TENSION', `拟合 ${idea.fit}`, `新颖 ${idea.novelty}`],
+        promoted_topic_id: null,
+        event_id: null,
+      })),
+      ...demo.demoLeads.slice(0, 4).map((lead) => ({
+        source: 'MATCH' as const,
+        id: lead.event_id,
+        source_id: lead.event_id,
+        title: lead.title,
+        summary: lead.summary,
+        score: (lead.verdict?.confidence ?? lead.heat),
+        tier: lead.verdict?.tier === 'material' ? 'MATERIAL' : 'READY',
+        action: 'RESEARCH' as const,
+        reasons: lead.match_reasons ?? [],
+        promoted_topic_id: null,
+        event_id: lead.event_id,
+      })),
+    ].slice(0, limit),
+  )
+}
+
+export async function fetchAssetPipeline(workspaceId: string): Promise<AssetPipeline> {
+  return http.get<AssetPipeline>(`${ws(workspaceId)}/creative/asset-pipeline`)
+}
+
+export async function fetchAssetCandidates(
+  workspaceId: string,
+  limit = 20,
+): Promise<AssetCandidate[]> {
+  return withDemo(
+    () => http.get<AssetCandidate[]>(`${ws(workspaceId)}/creative/asset-candidates?limit=${limit}`),
+    () =>
+      demo.demoIdeas.map((idea) => ({
+        id: idea.id,
+        session_id: idea.session_id ?? 's-demo-1',
+        title: idea.title,
+        one_liner: idea.one_liner,
+        thesis: idea.thesis,
+        angle: idea.angle,
+        why_now: idea.why_now,
+        audience: idea.audience ?? '产品负责人',
+        fit_score: idea.fit,
+        novelty_score: idea.novelty,
+        risk_score: idea.risk,
+        effort_score: idea.effort,
+        score: Math.round(idea.fit * 0.45 + idea.novelty * 0.25 + (100 - idea.risk) * 0.15 + (100 - idea.effort) * 0.15),
+        signal_types: ['TENSION'],
+        evidence_count: idea.evidence_refs?.length ?? 1,
+        source_assets: idea.source_assets ?? [],
+        status: idea.status,
+        promoted_topic_id: null,
+      })),
+  )
+}
+
+export async function promoteIdeaToTopic(
+  workspaceId: string,
+  ideaId: string,
+): Promise<{ id: string }> {
+  return withDemo(
+    () => http.post<{ id: string }>(`${ws(workspaceId)}/creative/ideas/${ideaId}/promote-to-topic`, {}),
+    () => ({ id: `topic-from-idea-${ideaId}` }),
+  )
+}
+
+export async function fetchEventFeed(
+  workspaceId: string,
+  params: { limit?: number; cursor?: string | null; source_type?: string; q?: string } = {},
+): Promise<{ items: EventFeedItem[]; next_cursor: string | null }> {
+  const qs = new URLSearchParams()
+  qs.set('limit', String(params.limit ?? 100))
+  if (params.cursor) qs.set('cursor', params.cursor)
+  if (params.source_type) qs.set('source_type', params.source_type)
+  if (params.q) qs.set('q', params.q)
+  return withDemo(
+    () => http.get<{ items: EventFeedItem[]; next_cursor: string | null }>(`${ws(workspaceId)}/events?${qs}`),
+    () => ({
+      items: demo.demoLeads.slice(0, 24).map((lead) => ({
+        id: lead.event_id,
+        source_type: 'RSS',
+        external_id: lead.event_id,
+        title: lead.title,
+        summary: lead.summary,
+        url: lead.url,
+        source_published_at: lead.published_at,
+        discovered_at: lead.published_at ?? new Date().toISOString(),
+        rss_source_id: null,
+        source_platform: lead.source_names[0] ?? 'RSS',
+        source_kind: 'MEDIA',
+        fetch_status: 'SUMMARY_ONLY',
+      })),
+      next_cursor: null,
+    }),
+  )
+}
+
+export async function fetchEventText(
+  workspaceId: string,
+  eventId: string,
+): Promise<{ event_id: string; status: string; fetch_status: string; chars: number; skipped: boolean; reason: string | null }> {
+  return withDemo(
+    () => http.post(`${ws(workspaceId)}/events/${eventId}/fetch`, {}),
+    () => ({
+      event_id: eventId,
+      status: 'SKIPPED',
+      fetch_status: 'SUMMARY_ONLY',
+      chars: 0,
+      skipped: true,
+      reason: '演示模式不抓取外部网页',
+    }),
+  )
+}
+
+export async function updateLeadVerdictStatus(
+  workspaceId: string,
+  verdictId: string,
+  status: 'NEW' | 'SAVED' | 'RESEARCHING' | 'TOPIC' | 'IGNORED',
+): Promise<EventClue> {
+  return withDemo(
+    () => http.patch<EventClue>(`${ws(workspaceId)}/leads/verdicts/${verdictId}/status`, { status }),
+    () => ({
+      id: verdictId,
+      event_id: '',
+      tier: 'material',
+      kind: null,
+      status,
+      clue_index: 0,
+      pillar_id: null,
+      pillar_name: null,
+      headline: null,
+      angle: null,
+      evidence: null,
+      evidence_field: null,
+      confidence: 0,
+      reason: null,
+    }),
+  )
+}
+
+export async function generateEventClues(
+  workspaceId: string,
+  eventId: string,
+): Promise<EventClueResult> {
+  return withDemo(
+    () => http.post<EventClueResult>(`${ws(workspaceId)}/events/${eventId}/clues`, {}),
+    () => ({ event_id: eventId, clues: [] }),
+  )
+}
+
 export async function fetchProfile(workspaceId: string): Promise<Profile | null> {
   return withDemo(
     () => http.get<Profile>(`${ws(workspaceId)}/ip-profiles/current`),
     () => demo.demoProfile,
-  ).catch(() => null)
+  ).catch((error) => {
+    if (isExpected404(error, 'PROFILE_NOT_FOUND')) return null
+    throw error
+  })
 }
 
 export interface TaskRef {
@@ -595,13 +774,6 @@ export async function fetchSessions(workspaceId: string): Promise<Session[]> {
   )
 }
 
-export async function fetchSession(workspaceId: string, sessionId: string): Promise<Session> {
-  return withDemo(
-    async () => mapSession(await http.get<SessionApi>(`${ws(workspaceId)}/creative/sessions/${sessionId}`)),
-    () => demo.demoSessions.find((s) => s.id === sessionId) ?? demo.demoSessions[0],
-  )
-}
-
 export async function fetchIdeas(workspaceId: string, sessionId: string): Promise<Idea[]> {
   return withDemo(
     async () =>
@@ -636,16 +808,6 @@ export async function createCreativeSession(
       topic_id: payload.topic_id ?? null,
       research_mode: payload.research_mode ?? 'ASSET',
     }),
-  )
-}
-
-export async function previewScope(
-  workspaceId: string,
-  source_scope: { mode: 'ALL' | 'COLLECTION' | 'TAG' | 'ASSET'; ids?: string[] },
-): Promise<{ asset_ids: string[]; count: number }> {
-  return withDemo(
-    () => http.post(`${ws(workspaceId)}/creative/scope/preview`, source_scope),
-    () => ({ asset_ids: demo.demoAssets.map((a) => a.id), count: demo.demoAssets.length }),
   )
 }
 
@@ -1111,10 +1273,6 @@ export async function deleteKnowledgeAsset(workspaceId: string, assetId: string)
 
 export function exportAssetMarkdown(workspaceId: string, assetId: string) {
   return downloadRequest(`${ws(workspaceId)}/assets/${assetId}/export`)
-}
-
-export function exportAssetWechatHtml(workspaceId: string, assetId: string) {
-  return downloadRequest(`${ws(workspaceId)}/assets/${assetId}/export/wechat`)
 }
 
 export function exportWorkspaceZip(workspaceId: string) {

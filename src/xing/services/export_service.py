@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import html as html_lib
 import io
 import json
 import re
@@ -17,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import yaml  # type: ignore[import-untyped]
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
@@ -25,12 +24,18 @@ from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
 from xing.models.core import Workspace
 from xing.models.creative import CreativeBrief, CreativeIdea
-from xing.models.knowledge import KnowledgeItem
+from xing.models.knowledge import KnowledgeAsset, KnowledgeItem, TopicKnowledge
 from xing.models.taxonomy import ContentAssetTag, ContentCollection, ContentTag
+from xing.models.topic import Topic
+from xing.services import wechat_templates
+from xing.storage import ObjectNotFound, get_storage
 
-EXPORT_FORMAT = "xing.export.v1"
-RELATIONS_FORMAT = "xing.relations.v1"
+EXPORT_FORMAT = "xing.export.v2"
+RELATIONS_FORMAT = "xing.relations.v2"
 MAX_SYNC_EXPORT_ASSETS = 200
+#: 知识导出按 200 条一批，最多 10 批；避免三年账号一次导出把同步请求撑死。
+ATOM_BATCH_SIZE = 200
+MAX_ATOM_BATCHES = 10
 
 
 @dataclass(slots=True)
@@ -97,210 +102,25 @@ def render_markdown(asset: ExportAsset) -> str:
     return f"---\n{front}\n---\n\n{body}\n"
 
 
-_WECHAT_WRAP_STYLE = (
-    "font-size:16px;line-height:1.85;color:#333;letter-spacing:0.4px;"
-    "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
-)
-_WECHAT_H1_STYLE = "font-size:24px;line-height:1.4;font-weight:700;margin:0 0 18px;color:#1a1a1a;"
-_WECHAT_H2_STYLE = (
-    "font-size:19px;line-height:1.5;font-weight:700;margin:30px 0 14px;color:#1a1a1a;"
-    "padding-left:10px;border-left:4px solid #07c160;"
-)
-_WECHAT_H3_STYLE = (
-    "font-size:17px;line-height:1.5;font-weight:700;margin:22px 0 10px;color:#1a1a1a;"
-)
-_WECHAT_P_STYLE = "margin:0 0 18px;text-align:justify;"
-_WECHAT_QUOTE_STYLE = (
-    "margin:18px 0;padding:12px 14px;background:#f7f7f7;border-left:3px solid #d9d9d9;"
-    "color:#666;font-size:15px;"
-)
-_WECHAT_CODE_STYLE = (
-    "background:#f6f8fa;padding:2px 5px;border-radius:3px;"
-    "font-family:Menlo,Consolas,monospace;font-size:14px;"
-)
-_WECHAT_IMG_STYLE = "max-width:100%;height:auto;display:block;margin:16px auto;border-radius:4px;"
-
-
-def _inline_markdown(text: str) -> str:
-    escaped = html_lib.escape(text)
-    escaped = re.sub(
-        r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
-        lambda m: (
-            f'<img src="{html_lib.escape(m.group(2), quote=True)}" '
-            f'alt="{html_lib.escape(m.group(1), quote=True)}" style="{_WECHAT_IMG_STYLE}">'
-        ),
-        escaped,
-    )
-    escaped = re.sub(
-        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
-        lambda m: (
-            f'<a href="{html_lib.escape(m.group(2), quote=True)}" '
-            'style="color:#576b95;text-decoration:none;">'
-            f"{m.group(1)}</a>"
-        ),
-        escaped,
-    )
-    escaped = re.sub(r"`([^`]+)`", rf'<code style="{_WECHAT_CODE_STYLE}">\1</code>', escaped)
-    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", escaped)
-    return escaped
-
-
 def render_wechat_html(
-    asset: ExportAsset, *, include_title: bool = True, include_summary: bool = True
+    asset: ExportAsset,
+    *,
+    template: str = wechat_templates.DEFAULT_TEMPLATE,
+    include_title: bool = True,
+    include_summary: bool = True,
 ) -> str:
-    """Render a WeChat-editor-friendly HTML fragment with inline styles."""
-    body = asset.version.body if asset.version is not None else ""
-    lines = body.replace("\r\n", "\n").split("\n")
-    blocks: list[str] = []
+    """Render a WeChat-editor-friendly HTML fragment with inline styles.
 
-    if include_title:
-        blocks.append(
-            f'<h1 style="{_WECHAT_H1_STYLE}">{html_lib.escape(asset.content.title)}</h1>'
-        )
-    if include_summary and asset.content.summary:
-        blocks.append(
-            f'<p style="margin:0 0 22px;color:#666;font-size:15px;line-height:1.8;">'
-            f"{_inline_markdown(asset.content.summary)}</p>"
-        )
-
-    paragraph: list[str] = []
-    list_items: list[str] = []
-    list_tag: str | None = None
-    quote_lines: list[str] = []
-    code_lines: list[str] = []
-    in_code = False
-
-    def flush_paragraph() -> None:
-        if paragraph:
-            content = _inline_markdown(" ".join(paragraph))
-            blocks.append(f'<p style="{_WECHAT_P_STYLE}">{content}</p>')
-            paragraph.clear()
-
-    def flush_list() -> None:
-        nonlocal list_tag
-        if list_items and list_tag:
-            items_html = "".join(
-                f"<li style='margin:6px 0;'>{_inline_markdown(item)}</li>"
-                for item in list_items
-            )
-            blocks.append(
-                f'<{list_tag} style="margin:0 0 18px;padding-left:1.4em;">'
-                + items_html
-                + f"</{list_tag}>"
-            )
-            list_items.clear()
-            list_tag = None
-
-    def flush_quote() -> None:
-        if quote_lines:
-            quote_html = "".join(
-                f"<p style='margin:4px 0;'>{_inline_markdown(line)}</p>"
-                for line in quote_lines
-            )
-            blocks.append(
-                f'<blockquote style="{_WECHAT_QUOTE_STYLE}">'
-                + quote_html
-                + "</blockquote>"
-            )
-            quote_lines.clear()
-
-    for raw in lines:
-        line = raw.rstrip()
-        stripped = line.strip()
-
-        if stripped.startswith("```"):
-            if in_code:
-                blocks.append(
-                    '<pre style="margin:0 0 18px;padding:12px;background:#f6f8fa;'
-                    'border-radius:6px;overflow-x:auto;font-size:13px;line-height:1.6;">'
-                    f'<code>{html_lib.escape(chr(10).join(code_lines))}</code></pre>'
-                )
-                code_lines.clear()
-                in_code = False
-            else:
-                flush_paragraph()
-                flush_list()
-                flush_quote()
-                in_code = True
-            continue
-        if in_code:
-            code_lines.append(raw)
-            continue
-
-        if not stripped:
-            flush_paragraph()
-            flush_list()
-            flush_quote()
-            continue
-
-        if stripped.startswith("### "):
-            flush_paragraph()
-            flush_list()
-            flush_quote()
-            blocks.append(f'<h3 style="{_WECHAT_H3_STYLE}">{_inline_markdown(stripped[4:])}</h3>')
-            continue
-        if stripped.startswith("## "):
-            flush_paragraph()
-            flush_list()
-            flush_quote()
-            blocks.append(f'<h2 style="{_WECHAT_H2_STYLE}">{_inline_markdown(stripped[3:])}</h2>')
-            continue
-        if stripped.startswith("# "):
-            flush_paragraph()
-            flush_list()
-            flush_quote()
-            blocks.append(f'<h2 style="{_WECHAT_H2_STYLE}">{_inline_markdown(stripped[2:])}</h2>')
-            continue
-        if stripped in {"---", "***", "___"}:
-            flush_paragraph()
-            flush_list()
-            flush_quote()
-            blocks.append('<hr style="border:0;border-top:1px solid #e5e5e5;margin:26px 0;">')
-            continue
-        if stripped.startswith("> "):
-            flush_paragraph()
-            flush_list()
-            quote_lines.append(stripped[2:])
-            continue
-        if re.match(r"^[-*]\s+", stripped):
-            flush_paragraph()
-            flush_quote()
-            if list_tag not in (None, "ul"):
-                flush_list()
-            list_tag = "ul"
-            list_items.append(re.sub(r"^[-*]\s+", "", stripped))
-            continue
-        if re.match(r"^\d+\.\s+", stripped):
-            flush_paragraph()
-            flush_quote()
-            if list_tag not in (None, "ol"):
-                flush_list()
-            list_tag = "ol"
-            list_items.append(re.sub(r"^\d+\.\s+", "", stripped))
-            continue
-
-        flush_list()
-        flush_quote()
-        if re.fullmatch(r"!\[[^\]]*\]\(https?://[^)\s]+\)", stripped):
-            blocks.append(f'<p style="margin:16px 0;">{_inline_markdown(stripped)}</p>')
-        else:
-            paragraph.append(stripped)
-
-    flush_paragraph()
-    flush_list()
-    flush_quote()
-    if code_lines:
-        blocks.append(
-            '<pre style="margin:0 0 18px;padding:12px;background:#f6f8fa;'
-            'border-radius:6px;overflow-x:auto;font-size:13px;line-height:1.6;">'
-            f'<code>{html_lib.escape(chr(10).join(code_lines))}</code></pre>'
-        )
-
-    return (
-        f'<section data-xing-export="wechat-html" style="{_WECHAT_WRAP_STYLE}">'
-        + "".join(blocks)
-        + "</section>"
+    具体样式由 ``wechat_templates`` 提供：微信编辑器会丢弃 style 标签与
+    class，只有内联样式能活到粘贴之后。
+    """
+    return wechat_templates.render_wechat_html(
+        title=asset.content.title,
+        summary=asset.content.summary,
+        body=asset.version.body if asset.version is not None else "",
+        template=template,
+        include_title=include_title,
+        include_summary=include_summary,
     )
 
 
@@ -433,7 +253,186 @@ async def _load_export_assets(
     ]
 
 
-def _relations_payload(assets: list[ExportAsset]) -> dict[str, Any]:
+def _safe_asset_filename(filename: str, asset_id: UUID) -> str:
+    stem = re.sub(r'[\\/:*?"<>|\s]+', "-", filename).strip("-.")
+    if not stem:
+        stem = "asset"
+    return f"{stem[:80]}-{str(asset_id)[:8]}"
+
+
+def _atom_filename(item: KnowledgeItem) -> str:
+    stem = item.title or " ".join((item.body or "").split())[:40] or "atom"
+    stem = re.sub(r'[\\/:*?"<>|\s]+', "-", stem).strip("-.") or "atom"
+    return f"{stem[:60]}-{str(item.id)[:8]}.md"
+
+
+def render_atom_markdown(
+    item: KnowledgeItem,
+    *,
+    source: str = "",
+    relations: list[dict[str, Any]] | None = None,
+) -> str:
+    front = yaml.safe_dump(
+        {
+            "id": str(item.id),
+            "library": item.library,
+            "kind": item.kind,
+            "granularity": item.granularity,
+            "origin": item.origin,
+            "pillar_id": str(item.pillar_id) if item.pillar_id else None,
+            "confirmed_by_user": item.confirmed_by_user,
+            "confidence": float(item.confidence),
+            "source_grade": item.source_grade,
+            "source_rank": item.source_rank,
+            "rights": item.rights,
+            "source": source,
+            "evidence_quote": item.evidence_quote,
+            "asset_id": str(item.asset_id) if item.asset_id else None,
+            "source_asset_id": str(item.source_asset_id) if item.source_asset_id else None,
+            "source_version_number": item.source_version_number,
+            "valid_from": _iso(item.valid_from) if item.valid_from else None,
+            "valid_to": _iso(item.valid_to) if item.valid_to else None,
+            "created_at": _iso(item.created_at),
+            "relations": relations or [],
+        },
+        allow_unicode=True,
+        sort_keys=False,
+        default_flow_style=False,
+    ).strip()
+    return f"---\n{front}\n---\n\n{item.body.rstrip()}\n"
+
+
+async def _load_export_atoms(
+    session: AsyncSession, workspace_id: UUID
+) -> tuple[list[KnowledgeItem], dict[UUID, str], dict[UUID, list[dict[str, Any]]], bool]:
+    total = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(KnowledgeItem)
+            .where(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.granularity == "ATOM",
+            )
+        )
+        or 0
+    )
+    atoms: list[KnowledgeItem] = []
+    for batch in range(MAX_ATOM_BATCHES):
+        rows = (
+            (
+                await session.execute(
+                    select(KnowledgeItem)
+                    .where(
+                        KnowledgeItem.workspace_id == workspace_id,
+                        KnowledgeItem.granularity == "ATOM",
+                    )
+                    .order_by(KnowledgeItem.created_at, KnowledgeItem.id)
+                    .limit(ATOM_BATCH_SIZE)
+                    .offset(batch * ATOM_BATCH_SIZE)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not rows:
+            break
+        atoms.extend(rows)
+
+    asset_ids = {item.asset_id for item in atoms if item.asset_id}
+    content_ids = {item.source_asset_id for item in atoms if item.source_asset_id}
+    sources: dict[UUID, str] = {}
+    if asset_ids:
+        asset_rows = (
+            await session.execute(
+                select(KnowledgeAsset.id, KnowledgeAsset.filename).where(
+                    KnowledgeAsset.id.in_(asset_ids)
+                )
+            )
+        ).all()
+        sources.update({row.id: row.filename for row in asset_rows})
+    if content_ids:
+        content_rows = (
+            await session.execute(
+                select(Content.id, Content.title).where(Content.id.in_(content_ids))
+            )
+        ).all()
+        sources.update({row.id: row.title for row in content_rows})
+
+    relation_rows = (
+        await session.execute(
+            select(
+                TopicKnowledge.item_id,
+                TopicKnowledge.topic_id,
+                TopicKnowledge.relation,
+                TopicKnowledge.state,
+                Topic.title,
+            )
+            .join(Topic, Topic.id == TopicKnowledge.topic_id)
+            .where(TopicKnowledge.workspace_id == workspace_id)
+        )
+    ).all()
+    relations: dict[UUID, list[dict[str, Any]]] = {}
+    for row in relation_rows:
+        relations.setdefault(row.item_id, []).append(
+            {
+                "type": "TOPIC",
+                "topic_id": str(row.topic_id),
+                "topic_title": row.title,
+                "relation": row.relation,
+                "state": row.state,
+            }
+        )
+    return atoms, sources, relations, total > len(atoms)
+
+
+async def _load_knowledge_assets(
+    session: AsyncSession, workspace_id: UUID
+) -> list[KnowledgeAsset]:
+    return list(
+        (
+            await session.execute(
+                select(KnowledgeAsset)
+                .where(KnowledgeAsset.workspace_id == workspace_id)
+                .order_by(KnowledgeAsset.created_at, KnowledgeAsset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _write_knowledge_originals(
+    archive: zipfile.ZipFile, assets: list[KnowledgeAsset]
+) -> tuple[list[dict[str, Any]], int]:
+    store = get_storage()
+    meta: list[dict[str, Any]] = []
+    missing = 0
+    for asset in assets:
+        path = f"knowledge/files/{_safe_asset_filename(asset.filename, asset.id)}"
+        try:
+            data = await store.get(asset.storage_key)
+            archive.writestr(path, data)
+        except ObjectNotFound:
+            missing += 1
+            path = ""
+        meta.append(
+            {
+                "asset_id": str(asset.id),
+                "filename": asset.filename,
+                "mime": asset.mime,
+                "size_bytes": asset.size_bytes,
+                "sha256": asset.sha256,
+                "storage_key": asset.storage_key,
+                "status": asset.status,
+                "path": path,
+            }
+        )
+    return meta, missing
+
+
+def _relations_payload(
+    assets: list[ExportAsset], atom_relations: dict[UUID, list[dict[str, Any]]]
+) -> dict[str, Any]:
     relations: list[dict[str, str]] = []
     for asset in assets:
         if asset.derived_from is not None:
@@ -452,7 +451,24 @@ def _relations_payload(assets: list[ExportAsset]) -> dict[str, Any]:
                     "to": str(source_id),
                 }
             )
-    return {"format": RELATIONS_FORMAT, "relations": relations}
+    atom_rows: list[dict[str, Any]] = []
+    for item_id, rows in atom_relations.items():
+        for row in rows:
+            atom_rows.append(
+                {
+                    "from": str(item_id),
+                    "type": row.get("type", "TOPIC"),
+                    "to": row.get("topic_id"),
+                    "relation": row.get("relation"),
+                    "state": row.get("state"),
+                }
+            )
+    return {
+        "format": RELATIONS_FORMAT,
+        "relations": relations,
+        "atom_relations": atom_rows,
+        "atom_item_relations": [],
+    }
 
 
 async def _record_export(
@@ -463,6 +479,7 @@ async def _record_export(
     user_id: UUID,
     export_format: str,
     bundle: bool,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     for asset in assets:
         session.add(
@@ -475,6 +492,7 @@ async def _record_export(
                     "format": export_format,
                     "bundle": bundle,
                     "version": asset.content.current_version_number,
+                    **(extra or {}),
                 },
             )
         )
@@ -512,13 +530,17 @@ async def export_wechat_html(
     user_id: UUID,
     include_title: bool = True,
     include_summary: bool = True,
+    template: str = wechat_templates.DEFAULT_TEMPLATE,
 ) -> tuple[str, str]:
     assets = await _load_export_assets(
         session, workspace_id=workspace_id, content_id=content_id
     )
     asset = assets[0]
     html = render_wechat_html(
-        asset, include_title=include_title, include_summary=include_summary
+        asset,
+        template=template,
+        include_title=include_title,
+        include_summary=include_summary,
     )
     await _record_export(
         session,
@@ -527,6 +549,7 @@ async def export_wechat_html(
         user_id=user_id,
         export_format="wechat_html",
         bundle=False,
+        extra={"template": template},
     )
     filename = _safe_filename(asset.content.title, asset.content.id).removesuffix(".md") + ".html"
     return filename, html
@@ -539,9 +562,14 @@ async def export_workspace_zip(
         select(Workspace.name).where(Workspace.id == workspace_id)
     )
     assets = await _load_export_assets(session, workspace_id=workspace_id)
+    atoms, sources, atom_relations, atoms_truncated = await _load_export_atoms(
+        session, workspace_id
+    )
+    knowledge_assets = await _load_knowledge_assets(session, workspace_id)
 
     manifest_assets: list[dict[str, Any]] = []
-    relations_payload = _relations_payload(assets)
+    manifest_atoms: list[dict[str, Any]] = []
+    relations_payload = _relations_payload(assets, atom_relations)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for asset in assets:
@@ -556,6 +584,35 @@ async def export_workspace_zip(
                     "version": asset.content.current_version_number,
                 }
             )
+        for item in atoms:
+            source_id = item.asset_id or item.source_asset_id
+            path = f"atoms/{_atom_filename(item)}"
+            archive.writestr(
+                path,
+                render_atom_markdown(
+                    item,
+                    source=sources.get(source_id, "") if source_id else "",
+                    relations=atom_relations.get(item.id, []),
+                ),
+            )
+            manifest_atoms.append(
+                {
+                    "id": str(item.id),
+                    "path": path,
+                    "library": item.library,
+                    "kind": item.kind,
+                    "origin": item.origin,
+                    "confirmed_by_user": item.confirmed_by_user,
+                }
+            )
+
+        knowledge_meta, knowledge_missing = await _write_knowledge_originals(
+            archive, knowledge_assets
+        )
+        archive.writestr(
+            "knowledge/meta.json",
+            json.dumps(knowledge_meta, ensure_ascii=False, indent=2),
+        )
         manifest = {
             "format": EXPORT_FORMAT,
             "workspace_id": str(workspace_id),
@@ -563,6 +620,11 @@ async def export_workspace_zip(
             "exported_at": datetime.now(UTC).isoformat(),
             "asset_count": len(assets),
             "assets": manifest_assets,
+            "atom_count": len(atoms),
+            "atoms_truncated": atoms_truncated,
+            "atoms": manifest_atoms,
+            "knowledge_asset_count": len(knowledge_assets),
+            "knowledge_missing": knowledge_missing,
         }
         archive.writestr(
             "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2)
@@ -573,9 +635,10 @@ async def export_workspace_zip(
         archive.writestr(
             "README.md",
             "# XING 资产导出\n\n"
-            "每篇资产是 `assets/` 下的 Markdown 文件，front matter 含标签、来源与关系。\n"
-            "`manifest.json` 是清单；`relations.json` 记录「派生自」和"
-            "「由哪些资产创作」两类关系。\n",
+            "`assets/` 是稿件；`atoms/` 是知识原子（front matter 含库、来源、"
+            "可信度、引用与选题关系）；`knowledge/` 是上传原件与 meta.json。\n"
+            "`manifest.json` 是清单；`relations.json` 同时记录稿件关系与 "
+            "atom→topic 关系。\n",
         )
 
     await _record_export(
@@ -591,11 +654,14 @@ async def export_workspace_zip(
 
 
 __all__ = [
+    "ATOM_BATCH_SIZE",
     "EXPORT_FORMAT",
+    "MAX_ATOM_BATCHES",
     "MAX_SYNC_EXPORT_ASSETS",
     "RELATIONS_FORMAT",
     "export_single",
     "export_workspace_zip",
+    "render_atom_markdown",
     "render_markdown",
     "render_wechat_html",
 ]

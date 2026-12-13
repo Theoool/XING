@@ -36,14 +36,10 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 
-from xing.agents.pricing import cost_of, price_of, reserve_upper_bound
-from xing.agents.provider import (
-    EmbeddingProvider,
-    LlmProvider,
-    LlmResponse,
-    get_embedder,
-    get_provider,
-)
+from xing.agents.actor import get_model_actor
+from xing.agents.model_resolver import ResolvedChat, resolve_chat, resolve_embedding
+from xing.agents.pricing import cost_of, cost_with, price_of, reserve_upper_bound, reserve_with
+from xing.agents.provider import EmbeddingProvider, LlmProvider, LlmResponse
 from xing.agents.routing import downgrade, model_for
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
@@ -113,14 +109,22 @@ class RunSpec:
     max_tokens: int = 200_000
     max_cost: Decimal = Decimal("2.0")
     conversation_id: UUID | None = None
+    #: 发起人。为空时从当前 ModelActor 上下文取，worker 与 API 都会设置。
+    created_by: UUID | None = None
+    #: 显式钉住模型连接；为空时按用户默认 / 工作区默认 / 平台默认解析。
+    model_connection_id: UUID | None = None
 
 
 async def start_run(spec: RunSpec) -> UUID:
     """开一次执行。这一步之后 ``agent_runs`` 里就有了一行 —— 审计的起点。"""
+    actor = get_model_actor()
+    created_by = spec.created_by or (actor.user_id if actor else None)
     async with WorkerSession() as session:
         run = AgentRun(
             workspace_id=spec.workspace_id,
             task_id=spec.task_id,
+            created_by=created_by,
+            model_connection_id=spec.model_connection_id,
             parent_run_id=spec.parent_run_id,
             conversation_id=spec.conversation_id,
             agent_name=spec.agent_name,
@@ -198,6 +202,7 @@ def make_replay_key(
     *,
     web_search: bool = False,
     json_object: bool = False,
+    provider_ref: str = "",
 ) -> str:
     """录制回放的键。租户维度由唯一索引承担，不放进键里。
 
@@ -211,8 +216,9 @@ def make_replay_key(
     digest = hashlib.sha256(
         "\x00".join(
             [
-                "v3",
+                "v4",
                 provider,
+                provider_ref,
                 model,
                 "web" if web_search else "text",
                 "json" if json_object else "raw",
@@ -232,6 +238,7 @@ async def _call_once(
     prompt: str,
     system: str = "",
     provider: LlmProvider | None = None,
+    resolved: ResolvedChat | None = None,
     model: str | None = None,
     max_output_tokens: int | None = None,
     allow_replay: bool = True,
@@ -257,23 +264,52 @@ async def _call_once(
     是两次不同的请求，输出形状也不同。少了这一维，回放可能把「随手写的一段话」
     交给一个指望 JSON 的调用方。
     """
-    prov = provider or get_provider()
-    mdl = model or model_for(purpose, escalate=escalate)
-    max_out = max_output_tokens or price_of(mdl).max_output_tokens
+    # ---- 0. 解析模型（短事务，不持连接）--------------------------------
+    async with WorkerSession() as session:
+        run = await session.get(AgentRun, run_id)
+        if run is None:
+            raise RunNotRunning(f"run 不存在: {run_id}")
+        workspace_id = run.workspace_id
+        if resolved is None and provider is None:
+            resolved = await resolve_chat(session, run)
+
+    if provider is None:
+        assert resolved is not None
+        prov = resolved.provider
+        mdl = model or resolved.model_for(purpose, escalate=escalate)
+        price = resolved.price
+        provider_ref = resolved.provider_ref
+        connection_id = resolved.connection_id
+        billing_mode = resolved.billing_mode
+    else:
+        prov = provider
+        mdl = model or model_for(purpose, escalate=escalate)
+        price = None
+        provider_ref = ""
+        connection_id = None
+        billing_mode = "PLATFORM"
+
+    max_out = max_output_tokens or (
+        price.max_output_tokens if price is not None else price_of(mdl).max_output_tokens
+    )
     replay_key = make_replay_key(
-        prov.name, mdl, system, prompt, web_search=web_search, json_object=json_object
+        prov.name,
+        mdl,
+        system,
+        prompt,
+        web_search=web_search,
+        json_object=json_object,
+        provider_ref=provider_ref,
     )
     overhead = PROMPT_OVERHEAD_CHARS if prompt_overhead is None else prompt_overhead
-    amount = reserve_upper_bound(mdl, len(system) + len(prompt) + overhead, max_out)
+    amount = (
+        reserve_with(price, len(system) + len(prompt) + overhead, max_out)
+        if price is not None
+        else reserve_upper_bound(mdl, len(system) + len(prompt) + overhead, max_out)
+    )
 
     # ---- 1. 预留（事务内）---------------------------------------------
     async with WorkerSession() as session:
-        workspace_id = await session.scalar(
-            select(AgentRun.workspace_id).where(AgentRun.id == run_id)
-        )
-        if workspace_id is None:
-            raise RunNotRunning(f"run 不存在: {run_id}")
-
         if allow_replay:
             replayed = await _replay(
                 session, run_id, workspace_id, replay_key, purpose, step_no, prov.name, mdl
@@ -317,6 +353,8 @@ async def _call_once(
             provider=prov.name,
             model=mdl,
             replay_key=replay_key,
+            connection_id=connection_id,
+            billing_mode=billing_mode,
             exc=exc,
         )
         raise
@@ -343,7 +381,11 @@ async def _call_once(
     )
 
     # ---- 3. 结算（事务内）---------------------------------------------
-    actual = cost_of(mdl, response.input_tokens, response.output_tokens)
+    actual = (
+        cost_with(price, response.input_tokens, response.output_tokens)
+        if price is not None
+        else cost_of(mdl, response.input_tokens, response.output_tokens)
+    )
     try:
         await _settle_success(
             run_id=run_id,
@@ -357,6 +399,8 @@ async def _call_once(
             response=response,
             actual=actual,
             latency_ms=latency_ms,
+            connection_id=connection_id,
+            billing_mode=billing_mode,
         )
     except DBAPIError:
         # 预留是上界，理论上到不了这里。真到了说明价格表或供应商 usage 有问题，
@@ -407,13 +451,26 @@ async def call_model(
     而同样的输入在便宜模型上往往能装进预算 —— 在约束下完成，比报告约束有价值。
     只降一次：再降就没有更便宜的档了（``routing.downgrade`` 会返回 None）。
     """
-    chosen = model or model_for(purpose, escalate=escalate)
+    resolved = None
+    if provider is None:
+        async with WorkerSession() as session:
+            run = await session.get(AgentRun, run_id)
+            if run is None:
+                raise RunNotRunning(f"run 不存在: {run_id}")
+            resolved = await resolve_chat(session, run)
+
+    chosen = model or (
+        resolved.model_for(purpose, escalate=escalate)
+        if resolved is not None
+        else model_for(purpose, escalate=escalate)
+    )
     common: dict[str, Any] = {
         "purpose": purpose,
         "step_no": step_no,
         "prompt": prompt,
         "system": system,
         "provider": provider,
+        "resolved": resolved,
         "max_output_tokens": max_output_tokens,
         "allow_replay": allow_replay,
         "shape": shape,
@@ -426,7 +483,11 @@ async def call_model(
         return await _call_once(run_id, model=chosen, **common)
     except BudgetExceeded as exc:
         # 步数预算耗尽（StepBudgetExceeded）跟模型价格无关，降档也装不进去。
-        cheaper = None if exc.code != "BUDGET_EXCEEDED" or model is not None else downgrade(chosen)
+        cheaper = (
+            None
+            if exc.code != "BUDGET_EXCEEDED" or model is not None
+            else (resolved.downgrade(chosen) if resolved is not None else downgrade(chosen))
+        )
         if cheaper is None:
             raise
         log.warning(
@@ -559,18 +620,41 @@ async def embed_texts(
     if not texts:
         return []
 
-    prov = provider or get_embedder()
-    model = settings.embedding_model
-    dimensions = settings.embedding_dim
+    async with WorkerSession() as session:
+        run = await session.get(AgentRun, run_id)
+        if run is None:
+            raise RunNotRunning(f"run 不存在: {run_id}")
+        workspace_id = run.workspace_id
+        resolved = (
+            await resolve_embedding(session, workspace_id=workspace_id)
+            if provider is None
+            else None
+        )
+
+    if provider is None:
+        assert resolved is not None
+        prov = resolved.provider
+        model = resolved.model
+        dimensions = resolved.dimensions
+        price = resolved.price
+        connection_id = resolved.connection_id
+        billing_mode = resolved.billing_mode
+    else:
+        prov = provider
+        model = settings.embedding_model
+        dimensions = settings.embedding_dim
+        price = None
+        connection_id = None
+        billing_mode = "PLATFORM"
     # 输入上界用字符数：一个 token 至少覆盖一个字符，这条对所有分词器成立。
-    amount = reserve_upper_bound(model, sum(len(text) for text in texts), None)
+    prompt_chars = sum(len(text) for text in texts)
+    amount = (
+        reserve_with(price, prompt_chars, None)
+        if price is not None
+        else reserve_upper_bound(model, prompt_chars, None)
+    )
 
     async with WorkerSession() as session:
-        workspace_id = await session.scalar(
-            select(AgentRun.workspace_id).where(AgentRun.id == run_id)
-        )
-        if workspace_id is None:
-            raise RunNotRunning(f"run 不存在: {run_id}")
         await _reserve_cost(session, run_id, amount)
         await session.commit()
 
@@ -588,6 +672,8 @@ async def embed_texts(
             provider=prov.name,
             model=model,
             replay_key=None,
+            connection_id=connection_id,
+            billing_mode=billing_mode,
             exc=exc,
         )
         raise
@@ -595,7 +681,11 @@ async def embed_texts(
 
     _check_vectors(response.vectors, expected=len(texts), dimensions=dimensions)
 
-    actual = cost_of(model, response.input_tokens, 0)
+    actual = (
+        cost_with(price, response.input_tokens, 0)
+        if price is not None
+        else cost_of(model, response.input_tokens, 0)
+    )
     await _settle_success(
         run_id=run_id,
         workspace_id=workspace_id,
@@ -617,6 +707,8 @@ async def embed_texts(
         ),
         actual=actual,
         latency_ms=latency_ms,
+        connection_id=connection_id,
+        billing_mode=billing_mode,
     )
 
     log.info(
@@ -1008,6 +1100,8 @@ async def _settle_success(
     response: LlmResponse,
     actual: Decimal,
     latency_ms: int,
+    connection_id: UUID | None = None,
+    billing_mode: str = "PLATFORM",
 ) -> None:
     """先释放预留、再插明细。顺序不能反。
 
@@ -1032,6 +1126,8 @@ async def _settle_success(
                 call_seq=seq,
                 model_provider=provider,
                 model_name=model,
+                connection_id=connection_id,
+                billing_mode=billing_mode,
                 input_tokens=response.input_tokens,
                 output_tokens=response.output_tokens,
                 cost=actual,
@@ -1057,6 +1153,8 @@ async def _settle_failure(
     model: str,
     replay_key: str | None,
     exc: BaseException,
+    connection_id: UUID | None = None,
+    billing_mode: str = "PLATFORM",
 ) -> None:
     """失败也要留明细：供应商可能已经计费，账本只记成功的调用等于挑好看的记。"""
 
@@ -1079,6 +1177,8 @@ async def _settle_failure(
                     call_seq=seq,
                     model_provider=provider,
                     model_name=model,
+                    connection_id=connection_id,
+                    billing_mode=billing_mode,
                     input_tokens=0,
                     output_tokens=0,
                     cost=Decimal(0),

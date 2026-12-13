@@ -39,6 +39,7 @@ from xing.cache import heartbeat
 from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
+from xing.hotlist import service as hotlist_service
 from xing.services import digest_service, rss_service, trash_service
 from xing.worker import queue, reaper, runner
 from xing.worker.db import WorkerSession, dispose
@@ -152,6 +153,28 @@ async def _maintenance(stop: asyncio.Event) -> None:
         await asyncio.sleep(MAINTENANCE_TICK)
 
 
+async def _hotlist(stop: asyncio.Event) -> None:
+    """热榜采集协程。
+
+    不走任务队列：``tasks.workspace_id`` 非空，而热榜是公共数据、没有租户。
+    采集是「HTTP 一次 + 小事务」，放在独立协程里即可；失败只写回源状态，
+    不占用消费泳道。多个 worker 并发扫描由 ``FOR UPDATE SKIP LOCKED`` 互斥。
+    """
+    if not settings.hotlist_scheduler_enabled:
+        return
+    while not stop.is_set():
+        try:
+            async with WorkerSession() as session:
+                count = await hotlist_service.collect_due(
+                    session, limit=settings.hotlist_batch
+                )
+            if count:
+                log.info("worker.hotlist_collected", platforms=count)
+        except Exception:  # noqa: BLE001 - 采集失败不能带崩 worker
+            log.exception("worker.hotlist_failed")
+        await asyncio.sleep(max(10.0, settings.hotlist_tick_seconds))
+
+
 async def _consume(
     *,
     lane: int,
@@ -199,6 +222,7 @@ async def serve(
 
     hb = asyncio.create_task(_heartbeat(worker_id, agent, stop))
     maintenance = asyncio.create_task(_maintenance(stop))
+    hotlist = asyncio.create_task(_hotlist(stop))
     consumers = [
         asyncio.create_task(
             _consume(
@@ -222,8 +246,9 @@ async def serve(
         for task in still_running:
             task.cancel()
         maintenance.cancel()
+        hotlist.cancel()
         hb.cancel()
-        await asyncio.gather(*consumers, maintenance, hb, return_exceptions=True)
+        await asyncio.gather(*consumers, maintenance, hotlist, hb, return_exceptions=True)
         await heartbeat.retire(worker_id)
 
     log.info("worker.stopped", worker_id=worker_id)

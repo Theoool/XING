@@ -102,6 +102,15 @@ def test_fabricated_quote_drops_idea() -> None:
     assert stats["evidence_miss"] == 1
 
 
+def test_signal_type_is_mapped_to_idea_type() -> None:
+    """模型把 AUDIENCE_PAIN 填进 idea_type 时，应映射成 AUDIENCE 而不是丢掉。"""
+    signal = _signal(uuid4())
+    kept, stats = verify_ideas([signal], [_draft(idea_type="AUDIENCE_PAIN")])
+    assert len(kept) == 1, stats
+    assert kept[0].idea_type == "AUDIENCE"
+    assert stats["type_invalid"] == 0
+
+
 def test_generic_why_you_is_dropped() -> None:
     signal = _signal(uuid4())
     kept, stats = verify_ideas([signal], [_draft(why_you="你有丰富经验，一定写得好")])

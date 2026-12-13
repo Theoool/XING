@@ -38,6 +38,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Numeric,
+    SmallInteger,
     Text,
     UniqueConstraint,
     Uuid,
@@ -123,6 +124,12 @@ class LeadVerdict(Base):
 
     #: topic（能直接立项）/ material（能当素材，不能立项）/ none（与你无关）
     tier: Mapped[str] = mapped_column(Text, nullable=False)
+    #: scene / phrase：入口类型。NULL 表示模型没给出，不阻断旧数据。
+    kind: Mapped[str | None] = mapped_column(Text)
+    #: NEW / SAVED / RESEARCHING / TOPIC / IGNORED
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'NEW'"))
+    #: 一个事件最多 3 条线索，0 是最推荐的一条。
+    clue_index: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("0"))
     pillar_id: Mapped[str | None] = mapped_column(Text)
     pillar_name: Mapped[str | None] = mapped_column(Text)
     #: 按 title_rules 改写过的标题，而不是原文标题。
@@ -146,7 +153,9 @@ class LeadVerdict(Base):
             "workspace_id",
             "event_id",
             "brief_version",
-            name="lead_verdicts_workspace_event_brief_key",
+            "clue_index",
+            name="lead_verdicts_workspace_event_brief_clue_key",
         ),
         Index("lead_verdicts_tier", "workspace_id", "brief_version", "tier"),
+        Index("lead_verdicts_status", "workspace_id", "brief_version", "status"),
     )

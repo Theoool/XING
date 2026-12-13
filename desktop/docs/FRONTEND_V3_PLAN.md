@@ -4,7 +4,7 @@
 > 日期：2026-12-10  
 > 范围：`desktop/` 前端重构，配套少量后端契约补齐  
 > 基线：`docs/PRD.md`、`docs/architecture/as-built.md`、`src/xing/api/v1/*.py`  
-> 配套文件：`API_INVENTORY.md`（232 个后端端点全量清单）、`API_GAPS.md`（后端缺口）、`UNIMPLEMENTED.md`（未完成功能）
+> 配套文件：`API_INVENTORY.md`（242 个后端端点全量清单）、`API_GAPS.md`（后端缺口）、`UNIMPLEMENTED.md`（未完成功能）
 
 ---
 
@@ -52,7 +52,7 @@
 
 - 14 个路由级视图，10 个一级导航项。
 - 最大的单文件：`StudioView.vue` 83.2 KB / 2555 行；`LibraryView.vue` 59.9 KB；`SettingsView.vue` 52.7 KB。
-- 后端 232 个端点、31 个模块；已接入 2 个 SSE 端点（Agent 对话、作品阶段流）。
+- 后端 242 个端点、33 个模块；已接入 2 个 SSE 端点（Agent 对话、作品阶段流）。
 - 大多数异步动作仍是 `202 + task_id + 轮询`。
 
 ### 1.2 五个结构性冲突
@@ -557,8 +557,8 @@ SSE 端点流程：
 
 见 `API_INVENTORY.md`：
 
-- 232 个端点
-- 31 个业务模块
+- 242 个端点
+- 33 个业务模块
 - 现有 SSE：Agent 对话、作品阶段流
 
 ### 9.2 新前端真正需要的核心域

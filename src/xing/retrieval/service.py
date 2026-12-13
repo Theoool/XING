@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.agents.provider import get_embedder
 from xing.core.config import settings
 from xing.core.errors import ApiError
+from xing.knowledge import usage
 from xing.knowledge.tokenize import to_tsquery
 from xing.retrieval.fusion import BOTH, FTS, RRF_K, VEC, HitPath
 from xing.schemas.knowledge import SearchHit
@@ -62,11 +63,17 @@ _SQL = text(
           FROM knowledge_chunks
          WHERE workspace_id = CAST(:ws AS uuid)
            AND (
-                :kinds_csv = ''
+                (:kinds_csv = '' AND :libraries_csv = '' AND CAST(:max_rank AS smallint) IS NULL)
                 OR item_id IN (
                     SELECT i.id FROM knowledge_items i
                      WHERE i.workspace_id = CAST(:ws AS uuid)
-                       AND i.kind = ANY(string_to_array(:kinds_csv, ','))
+                       AND (:kinds_csv = ''
+                            OR i.kind = ANY(string_to_array(CAST(:kinds_csv AS text), ',')))
+                       AND (:libraries_csv = ''
+                            OR i.library = ANY(
+                                string_to_array(CAST(:libraries_csv AS text), ',')))
+                       AND (CAST(:max_rank AS smallint) IS NULL
+                            OR i.source_rank <= CAST(:max_rank AS smallint))
                 )
            )
          ORDER BY dist, id
@@ -78,11 +85,17 @@ _SQL = text(
          WHERE workspace_id = CAST(:ws AS uuid)
            AND tsv @@ q
            AND (
-                :kinds_csv = ''
+                (:kinds_csv = '' AND :libraries_csv = '' AND CAST(:max_rank AS smallint) IS NULL)
                 OR item_id IN (
                     SELECT i.id FROM knowledge_items i
                      WHERE i.workspace_id = CAST(:ws AS uuid)
-                       AND i.kind = ANY(string_to_array(:kinds_csv, ','))
+                       AND (:kinds_csv = ''
+                            OR i.kind = ANY(string_to_array(CAST(:kinds_csv AS text), ',')))
+                       AND (:libraries_csv = ''
+                            OR i.library = ANY(
+                                string_to_array(CAST(:libraries_csv AS text), ',')))
+                       AND (CAST(:max_rank AS smallint) IS NULL
+                            OR i.source_rank <= CAST(:max_rank AS smallint))
                 )
            )
          ORDER BY rk DESC, id
@@ -170,6 +183,8 @@ async def search(
     query: str,
     k: int = DEFAULT_K,
     kinds: list[str] | None = None,
+    libraries: list[str] | None = None,
+    max_rank: int | None = None,
     min_score: float | None = None,
 ) -> list[SearchHit]:
     """自然语言查询 → 命中的切片，按融合分数降序。"""
@@ -181,6 +196,8 @@ async def search(
         vector=vector,
         k=k,
         kinds=kinds,
+        libraries=libraries,
+        max_rank=max_rank,
         min_score=min_score,
     )
 
@@ -193,6 +210,8 @@ async def search_by_vector(
     vector: list[float],
     k: int = DEFAULT_K,
     kinds: list[str] | None = None,
+    libraries: list[str] | None = None,
+    max_rank: int | None = None,
     min_score: float | None = None,
 ) -> list[SearchHit]:
     """已有查询向量时的检索。单独一层是为了能绕过 embedding 测融合逻辑。
@@ -216,6 +235,10 @@ async def search_by_vector(
                 "ws": str(workspace_id),
                 "tsq": to_tsquery(query),
                 "kinds_csv": ",".join(kinds) if kinds else "",
+                "libraries_csv": ",".join(libraries) if libraries else "",
+                # 0 是合法等级（没有来源等级的概念时不该用 0 表示「不过滤」）：
+                # 过滤开关是 NULL，不是 0。
+                "max_rank": max_rank,
                 "pool": POOL,
                 "rrf_k": RRF_K,
                 "min_score": min_score if min_score is not None else 0.0,
@@ -249,6 +272,15 @@ async def search_by_vector(
         vec_hits=sum(1 for hit in hits if hit.hit_path != FTS),
         fts_hits=sum(1 for hit in hits if hit.hit_path != VEC),
     )
+    if hits:
+        # RETRIEVED 一档的记账点就在这 —— 唯一「确定命中了」的位置。
+        # 独立短事务：检索是读路径，调用方回滚不该抹掉「被搜到过」这件事。
+        # 同一条原子的多个切片在 usage 内部去重。
+        await usage.record_detached(
+            workspace_id=workspace_id,
+            item_ids=[hit.item_id for hit in hits],
+            stage="RETRIEVED",
+        )
     return hits
 
 

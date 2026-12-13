@@ -557,6 +557,7 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError("mine_signals 需要 input.session_id", code="INVALID_INPUT")
     session_id = UUID(str(raw_id))
 
+    force = bool(task.input.get("force"))
     context, status, asset_ids, topic_id = await _load_session(session_id, task.workspace_id)
     if status not in (SessionStatus.MINING, SessionStatus.SIGNALS_READY):
         # 排产时已经检查过，这里再拦一次是因为任务可能在队列里等很久，
@@ -610,6 +611,7 @@ async def mine_signals(task: TaskContext) -> dict[str, Any]:
             schema=SignalBatch,
             shape=SIGNALS_SHAPE,
             max_output_tokens=3000,
+            allow_replay=not force,
         )
         kept, stats = verify_signals(atoms, batch.signals)
         if not kept:

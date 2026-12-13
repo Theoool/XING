@@ -174,6 +174,7 @@ async def rebuild(
     )
     if locked_voice is not None:
         voice = locked_voice
+    exemplar_samples: list[tuple[UUID, str]] = []
     if kind == "TITLE":
         samples = await _title_samples(
             session, workspace_id=workspace_id, content_type=content_type
@@ -195,6 +196,11 @@ async def rebuild(
             raise ApiError(
                 422, "VOICE_NO_SAMPLES", "还没有可用来学习风格的正文（导入或定稿后会自动学习）"
             )
+        # 范文只从人工写/导入的存量文章里取。生成稿即使已定稿，也不能成为下一篇
+        # 的范文 —— 否则会出现「第一篇抄进第二篇、第二篇再抄进第三篇」的回灌。
+        exemplar_samples = await _samples(
+            session, workspace_id=workspace_id, content_type=content_type, imported_only=True
+        )
         fingerprints = [measure.analyze(text) for _, text in samples]
         merged = measure.aggregate(fingerprints)
         confidence = min(1.0, len(samples) / 5.0)
@@ -253,7 +259,7 @@ async def rebuild(
         )
     )
     if version_row is not None and kind == "BODY":
-        for role, text, content_id in _pick_exemplars(samples):
+        for role, text, content_id in _pick_exemplars(exemplar_samples):
             session.add(
                 StyleExemplar(
                     workspace_id=workspace_id,
@@ -761,9 +767,17 @@ async def evaluate_text(
 
 
 async def _samples(
-    session: AsyncSession, *, workspace_id: UUID, content_type: str
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_type: str,
+    imported_only: bool = False,
 ) -> list[tuple[UUID, str]]:
-    """取样本正文。只认「定稿」或「导入」两类，理由见模块 docstring。"""
+    """取样本正文。
+
+    ``imported_only=True`` 只取人工导入/粘贴的存量文章，用来生成**范文**。
+    范文不能从生成稿里学：那会把上一版的模型腔调回灌给下一版。
+    """
     query = (
         select(Content.id, ContentVersion.body)
         .join(Content, Content.id == ContentVersion.content_id)
@@ -772,12 +786,17 @@ async def _samples(
             Content.deleted_at.is_(None),
             ContentVersion.version_number == Content.current_version_number,
             Content.asset_type.in_(("ARTICLE", "POST", "NOTE")),
-            # 定稿的（谁起草都行）或导入的存量文章。AI 的未定稿不进样本。
-            or_(Content.status == ContentStatus.READY, Content.source_type.in_(_IMPORTED)),
         )
         .order_by(Content.updated_at.desc(), Content.id)
         .limit(MAX_SAMPLES)
     )
+    if imported_only:
+        query = query.where(Content.source_type.in_(_IMPORTED))
+    else:
+        # 定稿的（谁起草都行）或导入的存量文章。AI 的未定稿不进样本。
+        query = query.where(
+            or_(Content.status == ContentStatus.READY, Content.source_type.in_(_IMPORTED))
+        )
     if content_type != GENERAL:
         query = query.where(Content.content_type == content_type)
 
@@ -849,9 +868,14 @@ def _candidates(content_type: str) -> tuple[str, ...]:
 
 
 async def _exemplars_of(session: AsyncSession, version_id: UUID) -> list[tuple[str, str]]:
+    # 读的时候再过滤一次：旧版本里可能已经存了生成稿的范文，不必等下一次重建。
     rows = await session.execute(
         select(StyleExemplar.role, StyleExemplar.text)
-        .where(StyleExemplar.version_id == version_id)
+        .join(Content, Content.id == StyleExemplar.content_id)
+        .where(
+            StyleExemplar.version_id == version_id,
+            Content.source_type.in_(_IMPORTED),
+        )
         .order_by(StyleExemplar.role, StyleExemplar.created_at)
     )
     return [(role, text) for role, text in rows.all()]

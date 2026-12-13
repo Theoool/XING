@@ -21,11 +21,17 @@ from xing.api.v1 import (
     editorial,
     events,
     hot_topics,
+    hotlist,
+    illustrations,
     ip_profiles,
     knowledge,
     leads,
+    media,
     members,
     memories,
+    model_connections,
+    publications,
+    recommendations,
     rss,
     skills,
     strategies,
@@ -33,6 +39,7 @@ from xing.api.v1 import (
     taxonomy,
     topics,
     voice,
+    wechat,
     works,
     workspaces,
 )
@@ -51,9 +58,13 @@ for module in (
     ip_profiles,
     events,
     hot_topics,
+    hotlist,
     topics,
     decisions,
     contents,
+    illustrations,
+    media,
+    model_connections,
     editorial,
     assets,
     ask,
@@ -66,14 +77,18 @@ for module in (
     leads,
     members,
     memories,
+    publications,
     rss,
+    recommendations,
     skills,
     tasks,
     voice,
+    wechat,
     works,
     dev,
 ):
     router.include_router(module.router)
 
+router.include_router(model_connections.workspace_router)
+router.include_router(model_connections.settings_router)
 router.include_router(tasks.queue_router)
-

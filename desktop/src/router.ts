@@ -33,6 +33,18 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '发现' },
   },
   {
+    path: '/hotlist',
+    name: 'hotlist',
+    component: () => import('@/views/HotlistView.vue'),
+    meta: { title: '热榜' },
+  },
+  {
+    path: '/discover/all',
+    name: 'reader',
+    component: () => import('@/views/ReaderView.vue'),
+    meta: { title: '阅览全部' },
+  },
+  {
     path: '/topics',
     name: 'topics',
     component: () => import('@/views/TopicBoardView.vue'),
@@ -58,15 +70,11 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/studio',
-    name: 'studio',
-    component: () => import('@/views/StudioView.vue'),
-    meta: { title: '创作台' },
+    redirect: '/discover?tab=asset',
   },
   {
     path: '/studio/:id',
-    name: 'session',
-    component: () => import('@/views/StudioView.vue'),
-    meta: { title: '创作台' },
+    redirect: '/discover?tab=asset',
   },
   {
     path: '/ask',

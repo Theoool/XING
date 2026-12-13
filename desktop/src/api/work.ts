@@ -1,7 +1,7 @@
 import { http } from './client'
 import { withDemo, ws } from './index'
 import { advanceRun, createRun, fetchRuns, type EditorialRun } from './editorial'
-import { listContents, type ContentItem } from './operations'
+import type { ContentItem } from './operations'
 import { listTopics, selectTopic, type Topic } from './topics'
 
 export interface WorkSummary {
@@ -331,8 +331,4 @@ export async function rejectWork(workspaceId: string, detail: WorkDetail, commen
   }
   const result = await advanceRun(workspaceId, detail.run.id)
   return fetchWorkDetail(workspaceId, result.run.id)
-}
-
-export async function fetchContentsForTopic(workspaceId: string, topicId: string): Promise<ContentItem[]> {
-  return listContents(workspaceId, { topic_id: topicId, limit: 10 })
 }

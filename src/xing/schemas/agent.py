@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from xing.schemas.conversation import MessageOut
 
@@ -43,9 +43,44 @@ class AgentRunOut(BaseModel):
     completed_at: datetime | None = None
 
 
+AgentNoteKind = Literal["FACT", "DECISION", "REJECTED", "GAP", "INSTRUCTION"]
+
+
+class AgentRunNoteCreate(BaseModel):
+    """人写一条 run 底稿。``GAP`` 也可以由工具自动写，但接口不禁止人补。"""
+
+    kind: AgentNoteKind
+    content: str = Field(min_length=1, max_length=4000)
+    ref_id: UUID | None = None
+    pinned: bool = False
+
+
+class AgentInterruptCreate(BaseModel):
+    """中途插一句话。它落成 pinned INSTRUCTION，下一次决策就会读到。"""
+
+    instruction: str = Field(min_length=1, max_length=4000)
+
+
+class AgentRunNoteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    kind: AgentNoteKind
+    content: str
+    ref_id: UUID | None = None
+    pinned: bool
+    created_by: UUID | None = None
+    created_at: datetime
+
+
 __all__ = [
     "AgentConversationCreate",
+    "AgentInterruptCreate",
     "AgentMessageCreate",
+    "AgentNoteKind",
+    "AgentRunNoteCreate",
+    "AgentRunNoteOut",
     "AgentRunOut",
     "AgentSendOut",
 ]

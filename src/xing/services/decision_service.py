@@ -19,7 +19,7 @@ from sqlalchemy import Uuid, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
-from xing.models.decision import Decision, DecisionStatus, DecisionTrace
+from xing.models.decision import Decision, DecisionStatus, DecisionTrace, DecisionType
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.schemas.decision import DecisionCreate, DecisionOut
 from xing.services import activity_service
@@ -152,6 +152,26 @@ async def list_decisions(
 
     decisions = (await session.execute(stmt)).scalars().all()
     return [_to_out(decision) for decision in decisions]
+
+
+async def latest_topic_decision(
+    session: AsyncSession, *, workspace_id: UUID, topic_id: UUID
+) -> DecisionOut | None:
+    """最近一次选题判断（通过/放弃）。
+
+    选题列表只带状态，不把决策理由塞进每一行；案卷页按需读这一条。
+    """
+    decision = await session.scalar(
+        select(Decision)
+        .where(
+            Decision.workspace_id == workspace_id,
+            Decision.topic_id == topic_id,
+            Decision.decision_type == DecisionType.TOPIC_SELECTION,
+        )
+        .order_by(Decision.created_at.desc(), Decision.id.desc())
+        .limit(1)
+    )
+    return _to_out(decision) if decision is not None else None
 
 
 async def review_decision(

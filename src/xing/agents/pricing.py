@@ -71,13 +71,30 @@ def price_of(model: str) -> ModelPrice:
         raise UnknownModel(f"模型不在价格表: {model!r}（在 agents/pricing.py 补价格）") from None
 
 
-def cost_of(model: str, input_tokens: int, output_tokens: int) -> Decimal:
-    """真实花费。四舍五入到 numeric(18,8)。"""
-    p = price_of(model)
+def cost_with(price: ModelPrice, input_tokens: int, output_tokens: int) -> Decimal:
+    """按给定价格计算花费。
+
+    BYOK 连接的价格来自用户配置，不一定在全局 ``PRICES`` 里；把价格作为
+    参数传进来，避免为了支持自定义模型去污染全局价格表。
+    """
     return (
-        (Decimal(input_tokens) * p.input_per_1k + Decimal(output_tokens) * p.output_per_1k)
+        (Decimal(input_tokens) * price.input_per_1k + Decimal(output_tokens) * price.output_per_1k)
         / Decimal(1000)
     ).quantize(QUANT)
+
+
+def reserve_with(price: ModelPrice, prompt_chars: int, max_output_tokens: int | None) -> Decimal:
+    out = max_output_tokens or price.max_output_tokens
+    raw = (
+        Decimal(prompt_chars) * price.input_per_1k
+        + Decimal(out) * price.output_per_1k
+    ) / Decimal(1000)
+    return raw.quantize(QUANT, rounding=ROUND_CEILING)
+
+
+def cost_of(model: str, input_tokens: int, output_tokens: int) -> Decimal:
+    """真实花费。四舍五入到 numeric(18,8)。"""
+    return cost_with(price_of(model), input_tokens, output_tokens)
 
 
 def reserve_upper_bound(model: str, prompt_chars: int, max_output_tokens: int | None) -> Decimal:
@@ -85,7 +102,4 @@ def reserve_upper_bound(model: str, prompt_chars: int, max_output_tokens: int | 
 
     向上取整：宁可多留一点点，也不能少留 —— 少留就会在结算时撞 CHECK。
     """
-    p = price_of(model)
-    out = max_output_tokens or p.max_output_tokens
-    raw = (Decimal(prompt_chars) * p.input_per_1k + Decimal(out) * p.output_per_1k) / Decimal(1000)
-    return raw.quantize(QUANT, rounding=ROUND_CEILING)
+    return reserve_with(price_of(model), prompt_chars, max_output_tokens)

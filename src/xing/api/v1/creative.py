@@ -18,6 +18,8 @@ from fastapi import APIRouter, Query, Response
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
 from xing.schemas.conversation import TaskRef
 from xing.schemas.creative import (
+    AssetCandidateOut,
+    AssetPipelineOut,
     CreativeBriefOut,
     CreativeBriefUpdate,
     CreativeFeedbackOut,
@@ -31,9 +33,24 @@ from xing.schemas.creative import (
     SessionOut,
     SignalOut,
 )
-from xing.services import creative_service
+from xing.schemas.topic import TopicOut
+from xing.services import creative_service, topic_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/creative", tags=["creative"])
+
+
+@router.get(
+    "/asset-pipeline",
+    response_model=AssetPipelineOut,
+    summary="资产派生链路体检",
+)
+async def asset_pipeline(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+) -> AssetPipelineOut:
+    return await creative_service.asset_pipeline_stats(
+        session, workspace_id=workspace_id
+    )
 
 
 @router.post("/scope/preview", response_model=ScopePreviewOut, summary="预览资产范围")
@@ -284,6 +301,38 @@ async def list_feedback(
 ) -> list[CreativeFeedbackOut]:
     return await creative_service.list_feedback(
         session, workspace_id=workspace_id, idea_id=idea_id
+    )
+
+
+@router.get("/asset-candidates", response_model=list[AssetCandidateOut], summary="资产派生候选")
+async def list_asset_candidates(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> list[AssetCandidateOut]:
+    return await creative_service.list_asset_candidates(
+        session, workspace_id=workspace_id, limit=limit
+    )
+
+
+@router.post(
+    "/ideas/{idea_id}/promote-to-topic",
+    response_model=TopicOut,
+    status_code=201,
+    summary="创意提升为选题",
+)
+async def promote_idea_to_topic(
+    workspace_id: UUID,
+    idea_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: ContentWrite,
+) -> TopicOut:
+    topic_id = await creative_service.promote_idea_to_topic(
+        session, workspace_id=workspace_id, idea_id=idea_id
+    )
+    return await topic_service.get_topic(
+        session, workspace_id=workspace_id, topic_id=topic_id
     )
 
 

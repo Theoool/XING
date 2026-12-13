@@ -7,13 +7,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 AssetStatus = Literal["PENDING", "PARSING", "READY", "FAILED"]
 ItemKind = Literal["EXPERIENCE", "KNOWLEDGE", "OPINION", "CASE", "PRODUCT", "BRAND"]
+ItemLibrary = Literal["INBOX", "OPINION", "MATERIAL", "FACT"]
+ItemGranularity = Literal["ATOM", "PASSAGE", "DOCUMENT"]
+SourceGrade = Literal["PRIMARY", "AUTHORITY", "MEDIA", "EXPERIENCE", "RUMOR"]
+ItemRights = Literal["OWNED", "LICENSED", "PUBLIC_DOMAIN", "UNKNOWN"]
+ItemOrigin = Literal["UPLOAD", "CONTENT", "API", "MANUAL", "RETRO"]
 Visibility = Literal["PRIVATE", "WORKSPACE", "PUBLIC"]
 
 
@@ -73,6 +78,12 @@ class ItemOut(BaseModel):
     source_asset_id: UUID | None
     source_version_number: int | None
     kind: ItemKind
+    #: 用途分区。观点库 / 素材库不是两张表，是同一条原子换分区。
+    library: ItemLibrary
+    #: 属于哪个栏目。NULL = 还没归档。
+    pillar_id: UUID | None
+    granularity: ItemGranularity
+    origin: ItemOrigin
     title: str | None
     body: str
     #: 原文里的那一句。导入资料的条目 body 即原文，这里为 None。
@@ -80,6 +91,11 @@ class ItemOut(BaseModel):
     confidence: float
     confirmed_by_user: bool
     visibility: Visibility
+    #: 这是哪类来源。``source_rank`` 是它的数值投影（1 = 一手，5 = 传闻），
+    #: 供检索按可信度过滤时使用；由数据库生成，只读。
+    source_grade: SourceGrade | None
+    source_rank: int | None
+    rights: ItemRights
     created_at: datetime
     updated_at: datetime
 
@@ -93,6 +109,10 @@ class ItemBrief(BaseModel):
     asset_id: UUID | None
     source_asset_id: UUID | None
     kind: ItemKind
+    library: ItemLibrary
+    pillar_id: UUID | None
+    granularity: ItemGranularity
+    origin: ItemOrigin
     title: str | None
     excerpt: str
     char_count: int
@@ -112,6 +132,14 @@ class ItemUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     body: str | None = Field(default=None, min_length=1)
     visibility: Visibility | None = None
+    #: 人工分区：把导入的东西从 INBOX 归到素材库 / 观点库。
+    library: ItemLibrary | None = None
+    #: 归档到栏目。传 null 不清空 —— 「没归档」和「取消归档」是两件事，
+    #: 后者用显式的 pillar_id = 空串表达太别扭，这一版先不支持取消。
+    pillar_id: UUID | None = None
+    granularity: ItemGranularity | None = None
+    source_grade: SourceGrade | None = None
+    rights: ItemRights | None = None
     #: 显式确认。没有「取消确认」的入参：确认是对「这条是真的」的背书，
     #: 撤回它应该删掉这条重来，而不是留一条「曾经确认过」的记录。
     confirmed: bool | None = None
@@ -153,6 +181,96 @@ class SearchHit(BaseModel):
     filename: str
 
 
+
+TopicKnowledgeRelation = Literal["SUPPORTS", "CONTRASTS", "CONTEXT", "SOURCE"]
+TopicKnowledgeState = Literal["PENDING", "CONFIRMED", "REJECTED"]
+
+
+class TopicKnowledgeCreate(BaseModel):
+    """人工把一条知识挂到选题上。
+
+    人显式建立的关系直接是 CONFIRMED —— 这不是「AI 提议等人批」，而是
+    「人已经决定用它」。
+    """
+
+    item_id: UUID
+    relation: TopicKnowledgeRelation = "SUPPORTS"
+    weight: float = Field(default=1.0, ge=0.0, le=1.0)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class TopicKnowledgeUpdate(BaseModel):
+    """人工确认或否掉一条 AI 提议。``relation`` 是主键的一部分。"""
+
+    relation: TopicKnowledgeRelation = "SUPPORTS"
+    state: TopicKnowledgeState
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class TopicKnowledgeOut(BaseModel):
+    """选题 ↔ 知识的一行，带够人看懂「这是什么素材」的字段。"""
+
+    topic_id: UUID
+    item_id: UUID
+    relation: TopicKnowledgeRelation
+    weight: float
+    state: TopicKnowledgeState
+    note: str | None = None
+    created_at: datetime
+    item_title: str | None = None
+    item_kind: ItemKind | None = None
+    item_library: ItemLibrary | None = None
+    quote: str
+    source_grade: SourceGrade | None = None
+    source: str = ""
+
+
+class ItemTopicRef(BaseModel):
+    """一条知识被哪些选题引用。反查用，不需要正文。"""
+
+    topic_id: UUID
+    topic_title: str
+    relation: TopicKnowledgeRelation
+    state: TopicKnowledgeState
+    note: str | None = None
+    created_at: datetime
+
+
+TemplateKind = Literal["OPENING", "ARGUMENT", "LIST", "STORY", "CONTRAST", "RETRO"]
+TemplateStatus = Literal["ACTIVE", "ARCHIVED"]
+
+
+class KnowledgeTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    template_kind: TemplateKind = "OPENING"
+    skeleton: str = Field(min_length=1, max_length=8000)
+    variables: list[Any] = Field(default_factory=list)
+    example_content_id: UUID | None = None
+
+
+class KnowledgeTemplateUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    template_kind: TemplateKind | None = None
+    skeleton: str | None = Field(default=None, min_length=1, max_length=8000)
+    variables: list[Any] | None = None
+    example_content_id: UUID | None = None
+    status: TemplateStatus | None = None
+
+
+class KnowledgeTemplateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    template_kind: TemplateKind
+    skeleton: str
+    variables: list[Any] = Field(default_factory=list)
+    example_content_id: UUID | None = None
+    use_count: int
+    status: TemplateStatus
+    created_at: datetime
+    updated_at: datetime
+
 __all__ = [
     "AssetCommitOut",
     "AssetOut",
@@ -163,6 +281,18 @@ __all__ = [
     "ItemKind",
     "ItemOut",
     "ItemUpdate",
+    "ItemOrigin",
+    "ItemTopicRef",
+    "KnowledgeTemplateCreate",
+    "KnowledgeTemplateOut",
+    "KnowledgeTemplateUpdate",
     "SearchHit",
+    "TopicKnowledgeCreate",
+    "TopicKnowledgeOut",
+    "TopicKnowledgeRelation",
+    "TopicKnowledgeState",
+    "TemplateKind",
+    "TemplateStatus",
+    "TopicKnowledgeUpdate",
     "UrlImport",
 ]

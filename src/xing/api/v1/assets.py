@@ -243,6 +243,7 @@ async def export_wechat_asset(
     user_id: CurrentUserId,
     include_title: Annotated[bool, Query(alias="with_title")] = True,
     include_summary: Annotated[bool, Query(alias="with_summary")] = True,
+    template: Annotated[str, Query(description="排版模板 id，见 /wechat/templates")] = "paper",
 ) -> Response:
     filename, html = await export_service.export_wechat_html(
         session,
@@ -251,6 +252,7 @@ async def export_wechat_asset(
         user_id=user_id,
         include_title=include_title,
         include_summary=include_summary,
+        template=template,
     )
     return Response(
         content=html,

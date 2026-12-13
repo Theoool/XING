@@ -11,8 +11,9 @@ import json
 from typing import Any
 
 from xing.agents.tools.registry import AgentToolContext, ToolResult, agent_tool
+from xing.schemas.knowledge import TopicKnowledgeCreate
 from xing.schemas.task import TaskCreate
-from xing.services import task_service
+from xing.services import task_service, topic_knowledge_service
 
 #: Only internal production tasks. Publishing/external writes stay behind
 #: approvals and are intentionally not exposed to the agent yet.
@@ -91,6 +92,58 @@ async def create_task(ctx: AgentToolContext, args: dict[str, Any]) -> ToolResult
 
 
 @agent_tool(
+    "knowledge.link",
+    description=(
+        "把一条知识挂到选题上（SUPPORTS / CONTRASTS / CONTEXT / SOURCE）。"
+        "参数：topic_id、item_id、relation、weight（0~1）、note。写入是 PENDING，"
+        "等人确认；重复挂同一关系只更新权重与备注。"
+    ),
+    side_effect="write",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "topic_id": {"type": "string"},
+            "item_id": {"type": "string"},
+            "relation": {
+                "type": "string",
+                "enum": ["SUPPORTS", "CONTRASTS", "CONTEXT", "SOURCE"],
+            },
+            "weight": {"type": "number", "minimum": 0, "maximum": 1},
+            "note": {"type": "string"},
+        },
+        "required": ["topic_id", "item_id"],
+    },
+)
+async def link_knowledge(ctx: AgentToolContext, args: dict[str, Any]) -> ToolResult:
+    from uuid import UUID
+
+    payload = TopicKnowledgeCreate(
+        item_id=UUID(str(args["item_id"])),
+        relation=str(args.get("relation") or "SUPPORTS"),  # type: ignore[arg-type]
+        weight=float(args.get("weight", 1.0)),
+        note=args.get("note"),
+    )
+    link = await topic_knowledge_service.link(
+        ctx.session,
+        workspace_id=ctx.workspace_id,
+        topic_id=UUID(str(args["topic_id"])),
+        payload=payload,
+        created_by=ctx.user_id,
+    )
+    return ToolResult(
+        ok=True,
+        data=link.model_dump(mode="json"),
+        citations=[
+            {
+                "type": "knowledge_item",
+                "id": str(link.item_id),
+                "label": str(link.item_title or "")[:80],
+            }
+        ],
+    )
+
+
+@agent_tool(
     "task.retry",
     description="重试一个失败或已取消的任务。参数：task_id、reason。",
     side_effect="write",
@@ -149,4 +202,10 @@ async def cancel_task(ctx: AgentToolContext, args: dict[str, Any]) -> ToolResult
     )
 
 
-__all__ = ["ALLOWED_TASK_TYPES", "cancel_task", "create_task", "retry_task"]
+__all__ = [
+    "ALLOWED_TASK_TYPES",
+    "cancel_task",
+    "create_task",
+    "link_knowledge",
+    "retry_task",
+]

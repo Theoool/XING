@@ -1,5 +1,6 @@
 import { http } from './client'
 import { withDemo, ws } from './index'
+import { ApiError } from './client'
 
 /* ── 战略 ─────────────────────────────────────────────────────── */
 
@@ -55,11 +56,18 @@ export async function listStrategies(workspaceId: string): Promise<Strategy[]> {
   return withDemo(() => http.get<Strategy[]>(`${ws(workspaceId)}/strategies`), () => [demoStrategy])
 }
 
+function isExpected404(error: unknown, code: string): boolean {
+  return error instanceof ApiError && error.status === 404 && error.code === code
+}
+
 export async function getActiveStrategy(workspaceId: string): Promise<Strategy | null> {
   return withDemo(
     () => http.get<Strategy>(`${ws(workspaceId)}/strategy`),
     () => demoStrategy,
-  ).catch(() => null)
+  ).catch((error) => {
+    if (isExpected404(error, 'NO_ACTIVE_STRATEGY')) return null
+    throw error
+  })
 }
 
 export async function createStrategy(
@@ -497,7 +505,7 @@ export async function getRssStats(workspaceId: string): Promise<RssStats> {
 
 export interface Decision {
   id: string
-  strategy_version_id: string
+  strategy_version_id: string | null
   topic_id: string | null
   decision_type: string
   status: string

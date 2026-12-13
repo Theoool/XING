@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from xing.creative import diversity
 from xing.db.worker import WorkerSession
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.topic import Topic
@@ -71,14 +72,20 @@ def render_strategy(config: dict[str, Any]) -> str:
 
     两种都读，是因为库里同时存在；只认一种会让一半工作区的战略静默失效。
     """
-    compact = config.get("strategy_config_for_system")
-    compact = compact if isinstance(compact, dict) else {}
-    account = config.get("account") if isinstance(config.get("account"), dict) else {}
-    audience = config.get("audience") if isinstance(config.get("audience"), dict) else {}
-    voice = config.get("voice") if isinstance(config.get("voice"), dict) else {}
-    rhythm = config.get("rhythm") if isinstance(config.get("rhythm"), dict) else {}
-    titles = config.get("titles") if isinstance(config.get("titles"), dict) else {}
-    risks = config.get("risks") if isinstance(config.get("risks"), dict) else {}
+    compact_raw = config.get("strategy_config_for_system")
+    compact: dict[str, Any] = compact_raw if isinstance(compact_raw, dict) else {}
+    account_raw = config.get("account")
+    account: dict[str, Any] = account_raw if isinstance(account_raw, dict) else {}
+    audience_raw = config.get("audience")
+    audience: dict[str, Any] = audience_raw if isinstance(audience_raw, dict) else {}
+    voice_raw = config.get("voice")
+    voice: dict[str, Any] = voice_raw if isinstance(voice_raw, dict) else {}
+    rhythm_raw = config.get("rhythm")
+    rhythm: dict[str, Any] = rhythm_raw if isinstance(rhythm_raw, dict) else {}
+    titles_raw = config.get("titles")
+    titles: dict[str, Any] = titles_raw if isinstance(titles_raw, dict) else {}
+    risks_raw = config.get("risks")
+    risks: dict[str, Any] = risks_raw if isinstance(risks_raw, dict) else {}
 
     lines: list[str] = []
 
@@ -110,7 +117,10 @@ def render_strategy(config: dict[str, Any]) -> str:
         if value:
             lines.append(f"{label}：{value}")
 
-    must = _as_list(voice.get("do")) or _as_list(compact.get("voice_do"))
+    voice_rules = dict(voice)
+    if not voice_rules.get("do"):
+        voice_rules["do"] = _as_list(compact.get("voice_do"))
+    must, ending = diversity.normalize_voice_rules(voice_rules)
     if must:
         lines.append("必须：\n" + "\n".join(f"- {item}" for item in must))
 
@@ -118,10 +128,6 @@ def render_strategy(config: dict[str, Any]) -> str:
     if forbid:
         lines.append("禁止：\n" + "\n".join(f"- {item}" for item in forbid))
 
-    structure = str(rhythm.get("structure") or "").strip()
-    if structure:
-        lines.append(f"结构：{structure}")
-    ending = str(voice.get("ending") or "").strip()
     if ending:
         lines.append(f"结尾：{ending}")
     length = str(rhythm.get("length") or compact.get("length") or "").strip()
@@ -162,9 +168,10 @@ def render_strategy(config: dict[str, Any]) -> str:
 
 
 def title_rule_of(config: dict[str, Any]) -> TitleRule:
-    titles = config.get("titles") if isinstance(config.get("titles"), dict) else {}
-    compact = config.get("strategy_config_for_system")
-    compact = compact if isinstance(compact, dict) else {}
+    titles_raw = config.get("titles")
+    titles: dict[str, Any] = titles_raw if isinstance(titles_raw, dict) else {}
+    compact_raw = config.get("strategy_config_for_system")
+    compact: dict[str, Any] = compact_raw if isinstance(compact_raw, dict) else {}
     max_chars = titles.get("max_chars")
     if not isinstance(max_chars, int) or max_chars <= 0:
         max_chars = None

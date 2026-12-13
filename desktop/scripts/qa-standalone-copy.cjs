@@ -1,0 +1,22 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const os = require('node:os')
+const exe = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+;(async () => {
+  const browser = await chromium.launch({ executablePath: exe, headless: true })
+  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
+  const page = await context.newPage()
+  await page.goto('http://127.0.0.1:8899/paper.html', { waitUntil: 'networkidle' })
+  await page.getByRole('button', { name: '复制到公众号' }).click()
+  await page.waitForTimeout(600)
+  const label = await page.locator('#copy-btn').textContent()
+  const html = await page.evaluate(async () => {
+    const items = await navigator.clipboard.read()
+    const item = items.find((row) => row.types.includes('text/html'))
+    return item ? await (await item.getType('text/html')).text() : ''
+  })
+  console.log({ label, len: html.length, hasTemplate: html.includes('data-template="paper"'), hasH1: html.includes('<h1') })
+  if (!html.includes('data-template="paper"') || !label.includes('已复制')) throw new Error('standalone copy failed')
+  await browser.close()
+  console.log('standalone copy ok')
+})()

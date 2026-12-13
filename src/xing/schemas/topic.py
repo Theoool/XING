@@ -37,13 +37,19 @@ class TopicOut(BaseModel):
 
 
 class TopicRecommendation(TopicOut):
-    """推荐结果附带综合分。
+    """匹配线索的派生分。
 
     overall_score 是本次计算的产物，不落库：它依赖当时的权重，
     存下来会在权重调整后变成假历史。
     """
 
     overall_score: float
+    profile_match_score: float = 0.0
+    strategy_match_score: float = 0.0
+    asset_match_score: float = 0.0
+    style_match_score: float = 0.0
+    match_reasons: list[str] = Field(default_factory=list)
+    context_missing: bool = False
 
 
 class TopicReadiness(BaseModel):

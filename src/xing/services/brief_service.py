@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.agents.provider import get_provider
 from xing.core.config import settings
+from xing.creative import diversity
 from xing.models.content import Content
 from xing.models.core import Workspace
 from xing.models.lead import WorkspaceBrief
@@ -116,18 +117,19 @@ def _compose_prompt(
 
     voice = config.get("voice") or {}
     if voice:
+        normalized_do, ending = diversity.normalize_voice_rules(voice)
         lines.append("## 口吻与写法")
-        lines.extend(f"- 要：{x}" for x in voice.get("do") or [])
+        lines.extend(f"- 要：{x}" for x in normalized_do)
         lines.extend(f"- 不要：{x}" for x in voice.get("dont") or [])
-        for key in ("syntax", "diction", "stance", "ending"):
+        for key in ("syntax", "diction", "stance"):
             if voice.get(key):
                 lines.append(f"- {key}：{voice[key]}")
+        if ending:
+            lines.append(f"- ending：{ending}")
 
     rhythm = config.get("rhythm") or {}
     titles = config.get("titles") or {}
     lines.append("## 形态")
-    if rhythm.get("structure"):
-        lines.append(f"- 结构：{rhythm['structure']}")
     if rhythm.get("length"):
         lines.append(f"- 篇幅：{rhythm['length']}")
     if titles:

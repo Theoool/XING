@@ -66,6 +66,9 @@ async def ingest(
         url=payload.url,
         source_published_at=payload.source_published_at,
         raw_payload=_sanitize_raw_payload(payload.raw_payload),
+        source_kind=payload.source_kind or "UNKNOWN",
+        source_platform=payload.source_platform,
+        feed_kind=payload.feed_kind,
     )
 
     # on_conflict_do_update 的返回类型在类型存根里需要显式泛型参数，这里用 Any 化简
@@ -83,6 +86,10 @@ async def ingest(
                 base.excluded.source_published_at, ExternalEvent.source_published_at
             ),
             "raw_payload": func.coalesce(base.excluded.raw_payload, ExternalEvent.raw_payload),
+            "source_platform": func.coalesce(
+                base.excluded.source_platform, ExternalEvent.source_platform
+            ),
+            "feed_kind": func.coalesce(base.excluded.feed_kind, ExternalEvent.feed_kind),
         },
     ).returning(ExternalEvent, literal_column("xmax = 0").label("inserted"))
 

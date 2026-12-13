@@ -17,10 +17,10 @@
 
 这里两条线各有各的定义：
 
-* **热点线（hot）**：外面正在发生什么。只按 覆盖度 × 时效 × 社会热度放大器 排，
-  与「你能不能写」无关 —— 它不该因为难写就消失。
-* **匹配线（match）**：我该先写哪条。**只有判据判成 ``topic`` 的才进来**，
-  按 栏目份额 × 置信度 × 时效 排。判成 ``material`` 的不进这里（那是素材箱）。
+* **热点线（hot）**：先过 IP / 战略 / 资产的相关性门槛，再按 覆盖度 × 时效 ×
+  社会热度放大器 排。没有画像与战略时才退回纯热度，避免冷启动页面空掉。
+* **匹配线（match）**：我该先写哪条。先按 IP / 战略 / 资产做相关性预筛，
+  再由判据定档；只有 ``topic`` 才进来，``material`` 留在素材箱。
 
 ## 社会热度为什么是放大器而不是加数
 
@@ -51,10 +51,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.agents.provider import get_provider
 from xing.core.config import settings
-from xing.models.event import ExternalEvent
+from xing.core.errors import ApiError
+from xing.creative import diversity
+from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.rss import RssSource
 from xing.models.topic import Topic
+from xing.services import brief_service, lead_relevance
 
 log = structlog.get_logger(__name__)
 
@@ -240,6 +243,7 @@ async def load_candidates(
             .where(
                 ExternalEvent.workspace_id == workspace_id,
                 ExternalEvent.discovered_at >= cutoff,
+                ExternalEvent.source_type.in_(LEAD_SOURCE_TYPES),
                 ExternalEvent.url.isnot(None),
             )
             .order_by(ExternalEvent.discovered_at.desc())
@@ -263,7 +267,7 @@ def _compose_judge_prompt(brief: WorkspaceBrief, title: str, summary: str, body:
         f"  不要：{'；'.join(p.get('must_not') or []) or '无'}"
         for p in brief.pillars
     )
-    guards = "\n".join(f"- {g}" for g in brief.guards) or "- 无"
+    guards = "\n".join(f"- {diversity.normalize_guard(g)}" for g in brief.guards) or "- 无"
     rules = brief.title_rules or {}
     return f"""## 这是谁的账号
 {brief.identity}
@@ -294,15 +298,20 @@ def _compose_judge_prompt(brief: WorkspaceBrief, title: str, summary: str, body:
 - none：与这个账号无关。
 
 ## 硬要求
-- evidence 必须从上面的「标题」「摘要」「正文节选」里**逐字复制**一段原文，
-  不得翻译、不得改写、不得自己造句。找不到就说明这条不该给 topic。
+- 最多给 3 条线索。同一事件如果有多个互不重复的写法，分别列出来；没有就只给 1 条。
+- 每条 evidence 必须从上面的「标题」「摘要」「正文节选」里**逐字复制**一段原文，
+  不得翻译、不得改写、不得自己造句。某条找不到证据就丢掉那条，不要丢掉整个事件。
 - headline 用他的语气，不超过 {rules.get('max_chars', 12)} 字，不用问号感叹号。
 - angle 一句话说清从哪写进去，不超过 30 字。
 
 只输出 JSON：
-{{"tier": "topic|material|none", "pillar_id": "p1", "headline": "...",
-  "angle": "...", "evidence": "...", "evidence_field": "title|summary",
-  "confidence": 0.0, "reason": "不超过 20 字"}}"""
+{{"clues": [
+  {{"tier": "topic|material|none", "kind": "scene|phrase", "pillar_id": "p1",
+    "headline": "...", "angle": "...", "evidence": "...",
+    "evidence_field": "title|summary|full_text",
+    "confidence": 0.0, "reason": "不超过 20 字"}}
+]}}
+如果一条都不值得写，输出 {{"clues": []}}。"""
 
 
 def _parse_json(text: str) -> dict[str, Any] | None:
@@ -318,19 +327,25 @@ def _parse_json(text: str) -> dict[str, Any] | None:
 
 
 def _pick_evidence(
-    evidence: str, *, title: str, summary: str, preferred: str
+    evidence: str,
+    *,
+    title: str,
+    summary: str,
+    preferred: str,
+    full_text: str = "",
 ) -> tuple[str, str] | None:
-    """把模型给的证据落回原文。返回 (evidence, field) 或 None（不可核验）。"""
+    """把模型给的证据落回 title / summary / full_text。返回 (evidence, field)。"""
     quote = (evidence or "").strip().strip("「」“”\"'")
     if len(quote) < 4:
         return None
-    for name, text in (("title", title), ("summary", summary)):
+    fields = (("title", title), ("summary", summary), ("full_text", full_text))
+    for name, text in fields:
         if quote and quote in (text or ""):
             return _shorten(quote), name
     # 模型偶尔会把引文里的空格/标点改掉，做一次宽松比对再决定是否接受。
     compact_quote = _NOISE.sub("", quote)
     if len(compact_quote) >= 4:
-        for name, text in (("title", title), ("summary", summary)):
+        for name, text in fields:
             if compact_quote in _NOISE.sub("", text or ""):
                 return _shorten(quote), name
     return None
@@ -359,9 +374,94 @@ def _clean_headline(headline: str | None, brief: WorkspaceBrief) -> str | None:
     return text if len(text) <= limit * 2 else None
 
 
+def _none_verdict(
+    brief: WorkspaceBrief, event: ExternalEvent, reason: str | None = None
+) -> LeadVerdict:
+    """把「无关」也落成一行，避免同一条事件每次点开都重复付费判定。"""
+    return LeadVerdict(
+        workspace_id=event.workspace_id,
+        event_id=event.id,
+        brief_version=brief.version,
+        tier=TIER_NONE,
+        kind=None,
+        status="NEW",
+        clue_index=0,
+        pillar_id=None,
+        pillar_name=None,
+        headline=None,
+        angle=None,
+        evidence=None,
+        evidence_field=None,
+        confidence=0.0,
+        reason=(reason or "").strip() or None,
+        model=settings.llm_model,
+    )
+
+
+def _verdict_from_payload(
+    brief: WorkspaceBrief,
+    event: ExternalEvent,
+    parsed: dict[str, Any],
+    *,
+    title: str,
+    summary: str,
+    body: str,
+) -> LeadVerdict | None:
+    tier = str(parsed.get("tier") or "").strip().lower()
+    if tier not in {TIER_TOPIC, TIER_MATERIAL, TIER_NONE}:
+        return None
+    if tier == TIER_NONE:
+        return _none_verdict(brief, event, str(parsed.get("reason") or ""))
+
+    evidence = _pick_evidence(
+        str(parsed.get("evidence") or ""),
+        title=title,
+        summary=summary,
+        preferred=str(parsed.get("evidence_field") or ""),
+        full_text=body,
+    )
+    # 判成 topic/material 却给不出可核对证据的，一律丢弃：没有证据的判断无法被信任。
+    if evidence is None:
+        log.info("lead.evidence_unverifiable", event_id=str(event.id), tier=tier)
+        return None
+
+    pillar_id = str(parsed.get("pillar_id") or "").strip() or None
+    pillar = next((p for p in brief.pillars if p.get("id") == pillar_id), None)
+    if pillar is None:
+        return None
+
+    try:
+        confidence = max(0.0, min(1.0, float(parsed.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    kind: str | None = str(parsed.get("kind") or "").strip().lower()
+    if kind not in ("scene", "phrase"):
+        kind = None
+
+    return LeadVerdict(
+        workspace_id=event.workspace_id,
+        event_id=event.id,
+        brief_version=brief.version,
+        tier=tier,
+        kind=kind,
+        status="NEW",
+        clue_index=0,
+        pillar_id=pillar_id,
+        pillar_name=str(pillar.get("name")),
+        headline=_clean_headline(parsed.get("headline"), brief),
+        angle=(str(parsed.get("angle") or "").strip() or None),
+        evidence=evidence[0],
+        evidence_field=evidence[1],
+        confidence=confidence,
+        reason=(str(parsed.get("reason") or "").strip() or None),
+        model=settings.llm_model,
+    )
+
+
 async def _judge_one(
     brief: WorkspaceBrief, event: ExternalEvent, semaphore: asyncio.Semaphore
-) -> LeadVerdict | None:
+) -> list[LeadVerdict]:
     title = (event.title or "").strip()
     summary = (event.summary or "").strip()
     body = (event.full_text or "").strip()[:1800]
@@ -376,58 +476,58 @@ async def _judge_one(
                     "只输出 JSON。"
                 ),
                 prompt=prompt,
-                max_output_tokens=500,
+                max_output_tokens=900,
                 temperature=0.2,
                 json_object=True,
             )
         except Exception as exc:  # noqa: BLE001 —— 单条失败不该拖垮整批
             log.warning("lead.judge_failed", event_id=str(event.id), error=str(exc)[:160])
-            return None
+            return []
 
     parsed = _parse_json(response.text)
     if parsed is None:
-        return None
+        return []
 
-    tier = str(parsed.get("tier") or "").strip().lower()
-    if tier not in {TIER_TOPIC, TIER_MATERIAL, TIER_NONE}:
-        return None
+    raw_clues = parsed.get("clues")
+    payloads: list[dict[str, Any]]
+    if isinstance(raw_clues, list):
+        payloads = [item for item in raw_clues if isinstance(item, dict)][:3]
+    else:
+        payloads = [parsed]
 
-    evidence = _pick_evidence(
-        str(parsed.get("evidence") or ""),
-        title=title,
-        summary=summary,
-        preferred=str(parsed.get("evidence_field") or ""),
-    )
-    # 判成 topic/material 却给不出可核对证据的，一律丢弃：没有证据的判断无法被信任。
-    if tier != TIER_NONE and evidence is None:
-        log.info("lead.evidence_unverifiable", event_id=str(event.id), tier=tier)
-        return None
+    if not payloads:
+        # 模型明确说「没有」，落一行 none 作为缓存；否则下次点开还要再付费。
+        tier = str(parsed.get("tier") or "").strip().lower()
+        if tier == TIER_NONE:
+            return [_none_verdict(brief, event, str(parsed.get("reason") or ""))]
+        return []
 
-    pillar_id = str(parsed.get("pillar_id") or "").strip() or None
-    pillar = next((p for p in brief.pillars if p.get("id") == pillar_id), None)
-    if tier != TIER_NONE and pillar is None:
-        return None
+    verdicts: list[LeadVerdict] = []
+    seen: set[tuple[str, str]] = set()
+    for payload in payloads:
+        verdict = _verdict_from_payload(
+            brief, event, payload, title=title, summary=summary, body=body
+        )
+        if verdict is None or verdict.tier == TIER_NONE:
+            continue
+        key = (
+            verdict.pillar_id or "",
+            _NOISE.sub("", (verdict.headline or verdict.angle or verdict.evidence or "")).lower(),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        verdicts.append(verdict)
 
-    try:
-        confidence = max(0.0, min(1.0, float(parsed.get("confidence") or 0)))
-    except (TypeError, ValueError):
-        confidence = 0.0
+    if not verdicts:
+        tier = str(parsed.get("tier") or "").strip().lower()
+        if tier == TIER_NONE and not isinstance(raw_clues, list):
+            return [_none_verdict(brief, event, str(parsed.get("reason") or ""))]
+        return []
 
-    return LeadVerdict(
-        workspace_id=event.workspace_id,
-        event_id=event.id,
-        brief_version=brief.version,
-        tier=tier,
-        pillar_id=pillar_id if pillar else None,
-        pillar_name=str(pillar.get("name")) if pillar else None,
-        headline=_clean_headline(parsed.get("headline"), brief),
-        angle=(str(parsed.get("angle") or "").strip() or None),
-        evidence=evidence[0] if evidence else None,
-        evidence_field=evidence[1] if evidence else None,
-        confidence=confidence,
-        reason=(str(parsed.get("reason") or "").strip() or None),
-        model=settings.llm_model,
-    )
+    for index, verdict in enumerate(verdicts[:3]):
+        verdict.clue_index = index
+    return verdicts[:3]
 
 
 async def judge_events(
@@ -446,6 +546,7 @@ async def judge_events(
                 select(LeadVerdict).where(
                     LeadVerdict.workspace_id == workspace_id,
                     LeadVerdict.brief_version == brief.version,
+                    LeadVerdict.clue_index == 0,
                 )
             )
         ).scalars()
@@ -458,19 +559,21 @@ async def judge_events(
     semaphore = asyncio.Semaphore(_JUDGE_CONCURRENCY)
     judged = await asyncio.gather(*(_judge_one(brief, event, semaphore) for event in pending))
 
-    fresh = [verdict for verdict in judged if verdict is not None]
+    fresh = [verdict for group in judged for verdict in group]
     if fresh:
         session.add_all(fresh)
         await session.commit()
         for verdict in fresh:
-            existing[verdict.event_id] = verdict
+            if verdict.clue_index == 0:
+                existing[verdict.event_id] = verdict
 
     log.info(
         "lead.judged",
         workspace_id=str(workspace_id),
         requested=len(pending),
         accepted=len(fresh),
-        dropped=len(pending) - len(fresh),
+        accepted_events=len({verdict.event_id for verdict in fresh}),
+        dropped=len(pending) - len({verdict.event_id for verdict in fresh}),
     )
     return existing
 
@@ -489,12 +592,21 @@ class LeadItem:
     published_at: datetime | None
     heat: float
     social: float
-    verdict: LeadVerdict | None
+    profile_match_score: float = 0.0
+    strategy_match_score: float = 0.0
+    asset_match_score: float = 0.0
+    style_match_score: float = 0.0
+    match_reasons: list[str] = field(default_factory=list)
+    context_missing: bool = False
+    verdict: LeadVerdict | None = None
     researching_topic_id: UUID | None = None
 
 
 def _as_item(
-    group: StoryGroup, verdict: LeadVerdict | None, topic_id: UUID | None
+    group: StoryGroup,
+    verdict: LeadVerdict | None,
+    topic_id: UUID | None,
+    score: lead_relevance.LeadScore | None = None,
 ) -> LeadItem:
     event = group.representative
     return LeadItem(
@@ -507,6 +619,12 @@ def _as_item(
         published_at=event.source_published_at or event.discovered_at,
         heat=group.heat,
         social=group.social,
+        profile_match_score=score.profile_match if score else 0.0,
+        strategy_match_score=score.strategy_match if score else 0.0,
+        asset_match_score=score.asset_match if score else 0.0,
+        style_match_score=score.style_match if score else 0.0,
+        match_reasons=score.reasons if score else [],
+        context_missing=score.context_missing if score else True,
         verdict=verdict,
         researching_topic_id=topic_id,
     )
@@ -565,6 +683,41 @@ def match_pool(
     return picked
 
 
+def match_pool_by_relevance(
+    groups: list[StoryGroup],
+    ctx: lead_relevance.LeadContext,
+    *,
+    cap: int = 120,
+) -> list[tuple[StoryGroup, lead_relevance.LeadScore]]:
+    """匹配线预筛：只留下与 IP/战略/资产有明确交集的组。
+
+    这里不再「命中不足就用最热补齐」——那正是社媒热点混进匹配线的原因。
+    宁可返回不足，也不把无关内容塞进来。
+    """
+    now = datetime.now(UTC)
+    scored: list[tuple[StoryGroup, lead_relevance.LeadScore]] = []
+    for group in groups:
+        event = group.representative
+        score = lead_relevance.score_lead(
+            ctx=ctx,
+            title=event.title,
+            summary=event.summary,
+            source_type=event.source_type,
+            source_kind=event.source_kind,
+            occurred_at=event.source_published_at or event.discovered_at,
+            url=event.url,
+            now=now,
+        )
+        if ctx.has_profile or ctx.has_strategy:
+            if not score.suitable:
+                continue
+        elif score.asset_match <= 0:
+            continue
+        scored.append((group, score))
+    scored.sort(key=lambda pair: (pair[1].personal_fit, pair[0].heat), reverse=True)
+    return scored[:cap]
+
+
 async def list_leads(
     session: AsyncSession,
     *,
@@ -573,9 +726,11 @@ async def list_leads(
     kind: str,
     limit: int,
     hours: int = 48,
+    judge: bool = True,
 ) -> list[LeadItem]:
     rows = await load_candidates(session, workspace_id, hours=hours)
     groups = build_groups(rows)
+    ctx = await lead_relevance.load_context(session, workspace_id=workspace_id)
 
     topic_ids = {
         row.seed_event_id: row.id
@@ -589,32 +744,81 @@ async def list_leads(
     }
 
     if kind == "match":
-        groups = match_pool(groups, brief, cap=120, fill=limit * 2)
-        verdicts = await judge_events(
-            session,
-            workspace_id=workspace_id,
-            brief=brief,
-            events=[group.representative for group in groups],
-            limit=min(max(limit * 4, 40), 80),
-        )
+        pairs = match_pool_by_relevance(groups, ctx, cap=120)
+        score_by_event = {group.representative.id: score for group, score in pairs}
+        groups = [group for group, _score in pairs]
+        if judge:
+            verdicts = await judge_events(
+                session,
+                workspace_id=workspace_id,
+                brief=brief,
+                events=[group.representative for group in groups],
+                limit=min(max(limit * 4, 40), 80),
+            )
+        else:
+            # 发现页首屏不能等模型：只复用已有判定，未判的留给用户点「再判一批」。
+            verdicts = {
+                row.event_id: row
+                for row in (
+                    await session.execute(
+                        select(LeadVerdict).where(
+                            LeadVerdict.workspace_id == workspace_id,
+                            LeadVerdict.brief_version == brief.version,
+                            LeadVerdict.clue_index == 0,
+                            LeadVerdict.event_id.in_(
+                                [group.representative.id for group in groups]
+                            ),
+                        )
+                    )
+                ).scalars()
+            }
         items = []
         for group in groups:
             verdict = verdicts.get(group.representative.id)
-            if verdict is None or verdict.tier != TIER_TOPIC:
+            if verdict is None or verdict.tier != TIER_TOPIC or verdict.status == "IGNORED":
                 continue
-            items.append(_as_item(group, verdict, topic_ids.get(group.representative.id)))
+            items.append(
+                _as_item(
+                    group,
+                    verdict,
+                    topic_ids.get(group.representative.id),
+                    score_by_event.get(group.representative.id),
+                )
+            )
         shares = {str(p.get("id")): float(p.get("share") or 0) for p in brief.pillars}
         items.sort(
             key=lambda item: shares.get(str(item.verdict.pillar_id), 0.0)  # type: ignore[union-attr]
             * float(item.verdict.confidence)  # type: ignore[union-attr]
-            * item.heat,
+            * (0.4 + 0.6 * item.profile_match_score)
+            * (0.4 + 0.6 * item.strategy_match_score)
+            * (0.5 + 0.5 * item.heat),
             reverse=True,
         )
         return items[:limit]
 
-    # 热点线：与「能不能写」无关，只按热度。已有判定就带上，没有也不影响排序。
-    groups.sort(key=lambda g: g.heat, reverse=True)
-    top = groups[:limit]
+    # 热点线：仍按热度排，但先按 IP/战略/资产做相关性门槛。
+    # 没有画像/战略时退回纯热度，避免冷启动页面空掉。
+    now = datetime.now(UTC)
+    scored_hot: list[tuple[StoryGroup, lead_relevance.LeadScore]] = []
+    for group in groups:
+        event = group.representative
+        score = lead_relevance.score_lead(
+            ctx=ctx,
+            title=event.title,
+            summary=event.summary,
+            source_type=event.source_type,
+            source_kind=event.source_kind,
+            occurred_at=event.source_published_at or event.discovered_at,
+            url=event.url,
+            now=now,
+        )
+        if (ctx.has_profile or ctx.has_strategy) and not score.suitable:
+            continue
+        scored_hot.append((group, score))
+    scored_hot.sort(key=lambda pair: (pair[1].hot_score, pair[0].heat), reverse=True)
+    top_pairs = scored_hot[:limit]
+    top = [group for group, _score in top_pairs]
+    hot_scores = {group.representative.id: score for group, score in top_pairs}
     verdicts = {
         row.event_id: row
         for row in (
@@ -622,16 +826,80 @@ async def list_leads(
                 select(LeadVerdict).where(
                     LeadVerdict.workspace_id == workspace_id,
                     LeadVerdict.brief_version == brief.version,
+                    LeadVerdict.clue_index == 0,
                     LeadVerdict.event_id.in_([g.representative.id for g in top]),
                 )
             )
         ).scalars()
     }
-    return [
-        _as_item(
-            group,
-            verdicts.get(group.representative.id),
-            topic_ids.get(group.representative.id),
+    items = []
+    for group in top:
+        verdict = verdicts.get(group.representative.id)
+        if verdict is not None and verdict.status == "IGNORED":
+            continue
+        items.append(
+            _as_item(
+                group,
+                verdict,
+                topic_ids.get(group.representative.id),
+                hot_scores.get(group.representative.id),
+            )
         )
-        for group in top
-    ]
+    return items
+
+
+async def judge_event_on_demand(
+    session: AsyncSession, *, workspace_id: UUID, event_id: UUID
+) -> list[LeadVerdict]:
+    """按需判定单条事件。已有同 brief_version 的判定直接复用。"""
+    event = await session.scalar(
+        select(ExternalEvent).where(
+            ExternalEvent.id == event_id,
+            ExternalEvent.workspace_id == workspace_id,
+        )
+    )
+    if event is None:
+        raise ApiError(404, "EVENT_NOT_FOUND", "事件不存在")
+
+    brief = await brief_service.get_brief(session, workspace_id=workspace_id)
+    existing = list(
+        (
+            await session.execute(
+                select(LeadVerdict)
+                .where(
+                    LeadVerdict.workspace_id == workspace_id,
+                    LeadVerdict.event_id == event_id,
+                    LeadVerdict.brief_version == brief.version,
+                )
+                .order_by(LeadVerdict.clue_index)
+            )
+        ).scalars()
+    )
+    if existing:
+        return [verdict for verdict in existing if verdict.tier != TIER_NONE]
+
+    verdicts = await _judge_one(brief, event, asyncio.Semaphore(1))
+    if not verdicts:
+        return []
+    session.add_all(verdicts)
+    await session.commit()
+    for verdict in verdicts:
+        await session.refresh(verdict)
+    return [verdict for verdict in verdicts if verdict.tier != TIER_NONE]
+
+
+async def update_verdict_status(
+    session: AsyncSession, *, workspace_id: UUID, verdict_id: UUID, status: str
+) -> LeadVerdict:
+    verdict = await session.scalar(
+        select(LeadVerdict).where(
+            LeadVerdict.id == verdict_id,
+            LeadVerdict.workspace_id == workspace_id,
+        )
+    )
+    if verdict is None:
+        raise ApiError(404, "VERDICT_NOT_FOUND", "线索判定不存在")
+    verdict.status = status
+    await session.commit()
+    await session.refresh(verdict)
+    return verdict

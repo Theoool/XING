@@ -16,6 +16,9 @@
 - `POST /workspaces/{workspace_id}/works/{work_id}/cancel` 中断作品
 - `POST /workspaces/{workspace_id}/works/{work_id}/restart` 重新开始作品
 - `POST /topics/{topic_id}/select` 的 `enqueue_chain=false` 开关
+- `GET /creative/asset-candidates` 资产派生候选
+- `POST /creative/ideas/{id}/promote-to-topic` 创意提升为选题
+- `GET /recommendations` 发现页三线混合推荐
 - `GET /workspaces/{workspace_id}/lead-clusters` 热点/匹配线索
 - `GET /workspaces/{workspace_id}/lead-clusters/{id}` 线索详情
 - `POST /workspaces/{workspace_id}/lead-clusters/{id}/research` 从线索发起调研

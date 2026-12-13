@@ -34,6 +34,67 @@ class ScopePreviewOut(BaseModel):
     count: int
 
 
+class RecommendationOut(BaseModel):
+    """发现页混合推荐。三条线共用同一输出，source 决定下一步动作。"""
+
+    source: Literal["ASSET", "MATCH", "HOT"]
+    id: str
+    source_id: str
+    title: str
+    summary: str | None = None
+    score: float
+    tier: str
+    action: Literal["PROMOTE", "RESEARCH", "OBSERVE", "SAVE"]
+    reasons: list[str] = Field(default_factory=list)
+    promoted_topic_id: str | None = None
+    event_id: str | None = None
+    #: 线索卡片的状态闭环：已保存 / 调研中 / 已出题 / 已忽略。
+    verdict_id: str | None = None
+    verdict_status: str | None = None
+
+
+class AssetCandidateOut(BaseModel):
+    """资产派生候选：从信号/创意聚合出来，不直接暴露原始模型输出。"""
+
+    id: UUID
+    session_id: UUID
+    title: str
+    one_liner: str
+    thesis: str
+    angle: str
+    why_now: str
+    audience: str
+    fit_score: int
+    novelty_score: int
+    risk_score: int
+    effort_score: int
+    score: float
+    signal_types: list[str] = Field(default_factory=list)
+    evidence_count: int = 0
+    source_assets: list[dict[str, str]] = Field(default_factory=list)
+    status: str
+    promoted_topic_id: UUID | None = None
+
+
+class AssetPipelineOut(BaseModel):
+    """资产派生链路体检：让用户看见卡在哪一层，而不是只看到「0 条候选」。"""
+
+    assets_total: int
+    assets_with_body: int
+    assets_with_atoms: int
+    atoms_total: int
+    missing_atom_count: int
+    missing_atom_asset_ids: list[str] = Field(default_factory=list)
+    asset_sessions: int = 0
+    asset_signals: int = 0
+    asset_ideas: int = 0
+    latest_session_id: UUID | None = None
+    latest_session_status: str | None = None
+    #: 从生效战略里解析出的受众/目标，供「一键生成」直接复用。
+    default_audience: str | None = None
+    default_goal: str | None = None
+
+
 class SessionCreate(BaseModel):
     #: 没有目标，信号会散成「什么都沾一点」；没有形态，创意只能全是长文。
     goal: str = Field(min_length=1, max_length=500)
@@ -52,18 +113,26 @@ class SessionCreate(BaseModel):
     research_mode: Literal["ASSET", "TOPIC", "HYBRID"] | None = None
 
     @model_validator(mode="after")
-    def _resolve_mode(self) -> "SessionCreate":
+    def _resolve_mode(self) -> SessionCreate:
         if self.topic_id is not None and self.source_scope is None:
             self.source_scope = ScopeIn(mode="TOPIC", ids=[self.topic_id])
         if self.source_scope is None and self.topic_id is None:
             raise ValueError("source_scope 与 topic_id 至少要有一个")
-        if self.source_scope is not None and self.source_scope.mode == "TOPIC" and self.topic_id is None:
+        if (
+            self.source_scope is not None
+            and self.source_scope.mode == "TOPIC"
+            and self.topic_id is None
+        ):
             raise ValueError("TOPIC 范围必须提供 topic_id")
         if self.research_mode is None:
             self.research_mode = (
-                "HYBRID" if self.topic_id is not None and self.source_scope and self.source_scope.mode != "TOPIC"
-                else "TOPIC" if self.topic_id is not None
-                else "ASSET"
+                "HYBRID"
+                if (
+                    self.topic_id is not None
+                    and self.source_scope
+                    and self.source_scope.mode != "TOPIC"
+                )
+                else "TOPIC" if self.topic_id is not None else "ASSET"
             )
         return self
 

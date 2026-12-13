@@ -179,6 +179,7 @@ async def build_for_user(
         summary = _deterministic_summary(events, day)
 
     payload: dict[str, Any] = {
+        "period": "DAY",
         "summary_md": summary,
         "highlights": [item.model_dump(mode="json") for item in highlights],
         "open_loops": open_loops,
@@ -198,7 +199,7 @@ async def build_for_user(
             **payload,
         )
         .on_conflict_do_update(
-            index_elements=["workspace_id", "user_id", "digest_date"],
+            index_elements=["workspace_id", "user_id", "digest_date", "period"],
             set_=payload,
         )
         .returning(DailyDigest.id)
@@ -240,6 +241,7 @@ async def get_digest(
                 DailyDigest.workspace_id == workspace_id,
                 DailyDigest.user_id == user_id,
                 DailyDigest.digest_date == day,
+                DailyDigest.period == "DAY",
             )
         )
     ).scalar_one_or_none()
@@ -277,6 +279,7 @@ async def enqueue_due(
                 DailyDigest.workspace_id == workspace_id,
                 DailyDigest.user_id == user_id,
                 DailyDigest.digest_date == yesterday,
+                DailyDigest.period == "DAY",
             )
         )
         if existing is not None:

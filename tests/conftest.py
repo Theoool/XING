@@ -11,6 +11,11 @@ import os
 os.environ["LLM_PROVIDER"] = "stub"
 os.environ["LLM_MODEL"] = "stub-1"
 os.environ["SEARCH_PROVIDER"] = "stub"
+# 图片素材测试不出网：Pexels/生图在用例里用 stub 或直接写库。
+os.environ["PEXELS_API_KEY"] = ""
+# 视觉复核在单测里默认关闭；需要时用 monkeypatch 打开。
+os.environ["VISION_ENABLED"] = "false"
+os.environ["TAVILY_IMAGE_SEARCH_ENABLED"] = "false"
 
 # 预签名 URL 的 host 必须是「跑测试的这个进程能连上的那个」。
 #

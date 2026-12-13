@@ -57,7 +57,7 @@ from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
-from xing.models.knowledge import KnowledgeItem
+from xing.models.knowledge import KnowledgeAsset, KnowledgeItem
 from xing.models.runtime import LlmPurpose
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
@@ -78,6 +78,12 @@ MAX_INPUT_CHARS = 12_000
 #: 一次最多保留多少条。超过就截断并计数：一篇文章真正的判断很少超过十条，
 #: 多出来的多半是同一句话的不同说法。
 MAX_ATOMS = 20
+
+#: 导入的长文档比一篇文章长得多：允许最多 200 条原子，超出只留 DOCUMENT。
+MAX_ATOMS_PER_ASSET = 200
+#: 抽完原子后重排索引。与 parse 阶段的 embed 用不同 dedup_key，
+#: 否则先跑完的那条会把「带原子的重索引」当成重复任务吞掉。
+_PRIORITY = 10
 
 #: 引文最短长度（去空白后）。没有这个下限，``"AI"``、``"效率"`` 这类词到处都能
 #: 命中，机检会退化成「几乎不拦」。6 是中文里「一个能独立成意的短语」的下限：
@@ -142,7 +148,9 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def verify_atoms(body: str, atoms: list[Atom]) -> tuple[list[Atom], int, int]:
+def verify_atoms(
+    body: str, atoms: list[Atom], *, max_atoms: int = MAX_ATOMS
+) -> tuple[list[Atom], int, int]:
     """机检 + 去重 + 截断。返回 (保留, 丢弃数, 因超上限截断数)。
 
     丢弃的三种情况都算 ``discarded``：引文不在原文、引文太短、与前一条重复。
@@ -174,8 +182,8 @@ def verify_atoms(body: str, atoms: list[Atom]) -> tuple[list[Atom], int, int]:
         seen_statement.add(key)
         kept.append(Atom(kind=atom.kind, statement=statement, quote=atom.quote.strip()))
 
-    over_cap = max(0, len(kept) - MAX_ATOMS)
-    return kept[:MAX_ATOMS], discarded, over_cap
+    over_cap = max(0, len(kept) - max_atoms)
+    return kept[:max_atoms], discarded, over_cap
 
 
 async def _load_source(content_id: UUID, workspace_id: UUID) -> tuple[str, int, str]:
@@ -238,6 +246,7 @@ async def _store(
                     body=atom.statement,
                     evidence_quote=atom.quote,
                     confidence=ATOM_CONFIDENCE,
+                    origin="CONTENT",
                 )
                 for atom in atoms
             ]
@@ -260,8 +269,181 @@ async def _store(
         await session.commit()
 
 
+async def _load_asset_source(
+    asset_id: UUID, workspace_id: UUID
+) -> tuple[str, str | None, str, str | None]:
+    """取导入资产里那条 DOCUMENT 的原文。返回 (filename, title, body, source_grade)。"""
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                select(
+                    KnowledgeAsset.filename,
+                    KnowledgeItem.title,
+                    KnowledgeItem.body,
+                    KnowledgeItem.source_grade,
+                )
+                .join(KnowledgeItem, KnowledgeItem.asset_id == KnowledgeAsset.id)
+                .where(
+                    KnowledgeAsset.id == asset_id,
+                    KnowledgeAsset.workspace_id == workspace_id,
+                    KnowledgeItem.granularity == "DOCUMENT",
+                )
+                .order_by(KnowledgeItem.created_at, KnowledgeItem.id)
+            )
+        ).first()
+    if row is None:
+        raise NonRetryableError(
+            "这份资产没有 DOCUMENT 原文，无法抽原子", code="DOCUMENT_MISSING"
+        )
+    filename, title, body, source_grade = row
+    return str(filename or ""), title, str(body or ""), source_grade
+
+
+async def _store_asset_atoms(
+    *,
+    workspace_id: UUID,
+    asset_id: UUID,
+    run_id: UUID,
+    atoms: list[Atom],
+    discarded: int,
+    over_cap: int,
+    truncated: bool,
+    source_grade: str | None,
+) -> None:
+    """删旧 ATOM → 写新 ATOM。DOCUMENT 原文永远保留。"""
+    async with WorkerSession() as session:
+        await session.execute(
+            delete(KnowledgeItem).where(
+                KnowledgeItem.asset_id == asset_id,
+                KnowledgeItem.granularity == "ATOM",
+            )
+        )
+        session.add_all(
+            [
+                KnowledgeItem(
+                    workspace_id=workspace_id,
+                    asset_id=asset_id,
+                    extraction_run_id=run_id,
+                    kind=atom.kind,
+                    body=atom.statement,
+                    evidence_quote=atom.quote,
+                    confidence=ATOM_CONFIDENCE,
+                    # 导入资料还没人归类：原子也先进 INBOX，等人决定它该去
+                    # 素材库 / 观点库 / 事实库。
+                    library="INBOX",
+                    granularity="ATOM",
+                    origin="UPLOAD",
+                    source_grade=source_grade,
+                )
+                for atom in atoms
+            ]
+        )
+        await session.commit()
+    log.info(
+        "knowledge.asset_atoms_stored",
+        asset_id=str(asset_id),
+        count=len(atoms),
+        discarded=discarded,
+        over_cap=over_cap,
+        truncated=truncated,
+    )
+
+
+
+
+async def _extract_asset_atoms(task: TaskContext, asset_id: UUID) -> dict[str, Any]:
+    filename, title, body, source_grade = await _load_asset_source(
+        asset_id, task.workspace_id
+    )
+    if not body.strip():
+        raise NonRetryableError("导入资料正文为空，没有可提取的内容", code="CONTENT_EMPTY")
+
+    truncated = len(body) > MAX_INPUT_CHARS
+    excerpt = body[:MAX_INPUT_CHARS]
+    display = str(title or filename or asset_id)
+
+    run_id = await runtime.start_run(
+        runtime.RunSpec(
+            workspace_id=task.workspace_id,
+            agent_name=AGENT_NAME,
+            goal=f"提取导入资料原子：{display[:80]}（asset）",
+            task_id=task.id,
+            attempt=task.attempt,
+            max_cost=MAX_COST,
+            max_steps=2,
+        )
+    )
+
+    try:
+        step_no = await runtime.begin_step(run_id)
+        batch = await runtime.call_structured(
+            run_id,
+            purpose=LlmPurpose.EXTRACT,
+            step_no=step_no,
+            system=SYSTEM_PROMPT,
+            prompt=(
+                f"标题：{display}\n\n导入资料正文"
+                f"{f'（前 {MAX_INPUT_CHARS} 字）' if truncated else ''}：\n{excerpt}"
+            ),
+            schema=AtomBatch,
+            shape=ATOMS_SHAPE,
+            max_output_tokens=3000,
+        )
+        kept, discarded, over_cap = verify_atoms(
+            body, batch.atoms, max_atoms=MAX_ATOMS_PER_ASSET
+        )
+
+        await _store_asset_atoms(
+            workspace_id=task.workspace_id,
+            asset_id=asset_id,
+            run_id=run_id,
+            atoms=kept,
+            discarded=discarded,
+            over_cap=over_cap,
+            truncated=truncated,
+            source_grade=source_grade,
+        )
+        await runtime.finish_run(
+            run_id,
+            output={
+                "asset_id": str(asset_id),
+                "count": len(kept),
+                "discarded": discarded,
+                "over_cap": over_cap,
+                "truncated": truncated,
+            },
+        )
+    except BaseException as exc:
+        await runtime.close_run_safely(run_id, exc)
+        raise
+
+    log.info(
+        "knowledge.asset_atoms_extracted",
+        asset_id=str(asset_id),
+        count=len(kept),
+        discarded=discarded,
+        over_cap=over_cap,
+        truncated=truncated,
+    )
+    return {
+        "asset_id": str(asset_id),
+        "count": len(kept),
+        "discarded": discarded,
+        "over_cap": over_cap,
+        "truncated": truncated,
+    }
+
+
 @handler(TASK_TYPE)
 async def extract_atoms(task: TaskContext) -> dict[str, Any]:
+    raw_asset = task.input.get("asset_id")
+    if raw_asset:
+        try:
+            asset_id = UUID(str(raw_asset))
+        except ValueError as exc:
+            raise NonRetryableError("asset_id 不是 UUID", code="INVALID_INPUT") from exc
+        return await _extract_asset_atoms(task, asset_id)
+
     raw_id = task.input.get("content_id")
     if not raw_id:
         raise NonRetryableError("extract_atoms 需要 input.content_id", code="INVALID_INPUT")

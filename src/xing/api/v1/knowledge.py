@@ -279,7 +279,10 @@ async def list_items(
     unarchived: bool = False,
     confirmed: bool | None = None,
     asset_id: UUID | None = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    #: 一次最多 500 条。真实库现在 213 条，200 的上限会让「总数 213」和
+    #: 「列表只看到 200」同时出现 —— 少的那 13 条没有任何入口能找到。
+    #: 真正的解是游标分页（P1 待做），在那之前先把天花板抬到能装下一个人的全部素材。
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> list[ItemBrief]:
     return await knowledge_service.list_items(
         session,

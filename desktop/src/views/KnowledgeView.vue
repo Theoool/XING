@@ -114,6 +114,17 @@ const tabs = computed(() => [
   { key: 'UNUSED' as const, label: '零调用', count: usage.value?.unused_total ?? 0 },
 ])
 const visibleItems = computed(() => (view.value === 'UNUSED' ? usage.value?.unused ?? [] : items.value))
+/** 列表被 limit 截断时明说。截断而不说，人会以为素材少了。 */
+const truncatedHint = computed(() => {
+  const u = usage.value
+  if (view.value === 'UNUSED' && u && u.unused_total > (u.unused?.length ?? 0)) {
+    return `只显示前 ${u.unused.length} / ${u.unused_total} 条`
+  }
+  if (view.value !== 'UNUSED' && u && u.total_items > items.value.length) {
+    return `只显示前 ${items.value.length} / ${u.total_items} 条`
+  }
+  return ''
+})
 
 function pillarName(id: string | null) {
   if (!id) return '未归档'
@@ -138,7 +149,7 @@ async function loadItems() {
     library: libraryFilter.value || undefined,
     unarchived: view.value === 'UNARCHIVED' || undefined,
     confirmed: onlyConfirmed.value || undefined,
-    limit: 200,
+    limit: 500,
   }).catch(() => [])
 }
 
@@ -340,28 +351,29 @@ onMounted(load)
           >
             <template #icon><FileText :size="18" /></template>
           </EmptyState>
-          <div v-else class="list-head">
-            <label class="checkline"><input type="checkbox" :checked="visibleItems.length > 0 && visibleItems.every((i) => selectedIds.includes(i.id))" @change="toggleAll()" />全选当前 {{ visibleItems.length }} 条</label>
-            <span v-if="view === 'UNUSED' && (usage?.unused_total ?? 0) > visibleItems.length" class="mono muted">只显示前 {{ visibleItems.length }} / {{ usage?.unused_total }}</span>
-          </div>
-          <div
-            v-for="item in visibleItems"
-            v-else
-            :key="item.id"
-            class="knowledge-row"
-            :class="{ 'is-on': selected?.id === item.id, 'is-picked': selectedIds.includes(item.id) }"
-            @click="pick(item.id)"
-          >
-            <div class="row gap-2">
-              <input type="checkbox" :checked="selectedIds.includes(item.id)" @click.stop="toggle(item.id)" />
-              <span class="chip chip--plain">{{ LIBRARY_OPTIONS.find((o) => o.value === item.library)?.label ?? item.library }}</span>
-              <span class="chip" :class="item.pillar_id ? 'chip--ok' : 'chip--plain muted'">{{ pillarName(item.pillar_id) }}</span>
-              <span class="spacer" />
-              <span class="mono muted">{{ item.char_count }} 字</span>
+          <template v-else>
+            <div class="list-head">
+              <label class="checkline"><input type="checkbox" :checked="visibleItems.length > 0 && visibleItems.every((i) => selectedIds.includes(i.id))" @change="toggleAll()" />全选当前 {{ visibleItems.length }} 条</label>
+              <span v-if="truncatedHint" class="mono muted">{{ truncatedHint }}</span>
             </div>
-            <strong class="truncate">{{ item.title || item.excerpt }}</strong>
-            <span class="clamp-2 muted">{{ item.excerpt }}</span>
-          </div>
+            <div
+              v-for="item in visibleItems"
+              :key="item.id"
+              class="knowledge-row"
+              :class="{ 'is-on': selected?.id === item.id, 'is-picked': selectedIds.includes(item.id) }"
+              @click="pick(item.id)"
+            >
+              <div class="row gap-2">
+                <input type="checkbox" :checked="selectedIds.includes(item.id)" @click.stop="toggle(item.id)" />
+                <span class="chip chip--plain">{{ LIBRARY_OPTIONS.find((o) => o.value === item.library)?.label ?? item.library }}</span>
+                <span class="chip" :class="item.pillar_id ? 'chip--ok' : 'chip--plain muted'">{{ pillarName(item.pillar_id) }}</span>
+                <span class="spacer" />
+                <span class="mono muted">{{ item.char_count }} 字</span>
+              </div>
+              <strong class="truncate">{{ item.title || item.excerpt }}</strong>
+              <span class="clamp-2 muted">{{ item.excerpt }}</span>
+            </div>
+          </template>
 
           <div v-if="selectedIds.length" class="archive-bar">
             <div class="row gap-2"><Archive :size="13" /><strong>已选 {{ selectedIds.length }} 条</strong><span class="spacer" /><button class="icon-btn" @click="selectedIds = []"><X :size="12" /></button></div>

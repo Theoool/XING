@@ -33,7 +33,7 @@ from xing.core.config import settings
 from xing.db.worker import bind_worker_tenant
 from xing.models.core import WorkspaceMember
 from xing.models.task import Task, TaskStatus
-from xing.services import rss_service
+from xing.rss import maintenance
 from xing.worker import handlers, queue, runner
 from xing.worker import main as worker_main
 from xing.worker.db import WorkerSession
@@ -656,7 +656,7 @@ async def test_purge_terminal_rss_tasks_keeps_short_window(workspace_id):
     )
 
     async with WorkerSession() as session:
-        purged = await rss_service.purge_terminal_tasks(session)
+        purged = await maintenance.purge_terminal_tasks(session)
 
     assert purged == 2
     assert await _get(old_ok) is None

@@ -195,12 +195,27 @@ class Settings(BaseSettings):
     #: 真的入队由 rss_fetch_runs 暴露。
     rss_scheduler_enabled: bool = True
     rss_scheduler_interval_seconds: float = 30.0
-    rss_scheduler_batch: int = 20
+    rss_scheduler_batch: int = 100
     #: 单次抓取超时与手动触发的冷却，防止用户连点把对方站点打爆。
     rss_fetch_timeout_seconds: float = 20.0
     #: 单个批量采集任务内并发抓取几个源；保持温和，避免瞬时打爆出口和数据库连接池。
     rss_fetch_concurrency: int = 4
     rss_manual_cooldown_seconds: int = 60
+    #: 同 URL 的多个订阅共享 canonical feed 抓取结果的最小新鲜窗口。
+    #: 实际窗口还会放大到「最短订阅间隔的 75%」，避免错峰调度重复抓取。
+    rss_feed_freshness_seconds: float = 300.0
+    #: 单飞租约：一个 feed 同时只允许一个 worker 发 HTTP 请求。
+    rss_feed_lease_seconds: int = 120
+    #: 别的 worker 正在抓同一个 feed 时最多等待多久，超时后延后本订阅。
+    rss_feed_wait_seconds: float = 8.0
+    #: 新订阅首次分发最近多少条缓存；以及单次增量分发的上限。
+    rss_feed_initial_items: int = 50
+    rss_feed_sync_batch: int = 200
+    #: 失败退避基数（秒），按连续失败次数指数增长，上限 30 分钟。
+    rss_feed_failure_backoff_seconds: int = 60
+    #: 缓存条目与抓取运行记录的保留天数；定期清理防止历史表无限增长。
+    rss_feed_item_retention_days: int = 30
+    rss_run_retention_days: int = 30
     #: 连续失败多少次自动暂停。0 = 不自动暂停。
     rss_auto_pause_after_failures: int = 5
     #: 本地开发可能要订阅内网 RSS（例如公司 wiki）。生产保持 False。

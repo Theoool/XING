@@ -31,6 +31,7 @@ from xing.models.content import Content
 from xing.models.event import ExternalEvent
 from xing.models.import_job import ImportJob, ImportJobItem
 from xing.models.rss import RssSource
+from xing.rss import feed_store
 from xing.rss.fetcher import ensure_public_url
 from xing.schemas.asset import AssetImport, AssetUrlImport
 from xing.services import import_service, ingest_service, rss_service
@@ -217,10 +218,12 @@ async def _run_rss_feed(snapshot: _Snapshot) -> _Outcome:
     fallback_name = (parsed.hostname or "RSS 订阅源").strip()
     name = ((snapshot.title or "").strip() or fallback_name)[:120]
     async with WorkerSession() as session:
+        feed = await feed_store.get_or_create_feed(session, url=snapshot.source_ref)
         inserted_id = await session.scalar(
             pg_insert(RssSource)
             .values(
                 workspace_id=snapshot.workspace_id,
+                feed_id=feed.id,
                 name=name,
                 url=snapshot.source_ref,
                 site_url=str(site_url) if site_url else None,

@@ -40,6 +40,7 @@ from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
 from xing.hotlist import service as hotlist_service
+from xing.rss import maintenance
 from xing.services import (
     digest_service,
     editorial_service,
@@ -176,9 +177,25 @@ async def _maintenance(stop: asyncio.Event) -> None:
             if orphan_objects:
                 log.info("worker.import_orphans_purged", count=orphan_objects)
             async with WorkerSession() as session:
-                purged_rss_tasks = await rss_service.purge_terminal_tasks(session)
+                purged_rss_tasks = await maintenance.purge_terminal_tasks(session)
             if purged_rss_tasks:
                 log.info("worker.rss_tasks_purged", count=purged_rss_tasks)
+            async with WorkerSession() as session:
+                purged_rss_runs = await maintenance.purge_fetch_runs(
+                    session, retention_days=settings.rss_run_retention_days
+                )
+            if purged_rss_runs:
+                log.info("worker.rss_runs_purged", count=purged_rss_runs)
+            async with WorkerSession() as session:
+                purged_feed_items, purged_feeds = await maintenance.purge_feed_cache(
+                    session, retention_days=settings.rss_feed_item_retention_days
+                )
+            if purged_feed_items or purged_feeds:
+                log.info(
+                    "worker.rss_feed_cache_purged",
+                    items=purged_feed_items,
+                    feeds=purged_feeds,
+                )
 
         await asyncio.sleep(MAINTENANCE_TICK)
 

@@ -13,11 +13,15 @@
 
 | 表 | 作用 |
 |---|---|
-| `rss_sources` | 源配置与最近一次状态：`next_run_at`、`last_*`、失败计数、ETag |
-| `rss_fetch_runs` | 每次抓取的观测记录：耗时、HTTP 状态、解析/新建/更新/丢弃条数、错误 |
+| `rss_sources` | 工作区订阅：名称、URL、过滤词、启用状态、`next_run_at`、`feed_id`、分发水位 `feed_synced_at` |
+| `rss_feeds` | URL 级 canonical feed：ETag / Last-Modified、最后抓取/成功/变更时间、失败退避、单飞租约 |
+| `rss_feed_items` | 解析后的公共条目缓存：按 `(feed_id, external_id)` 去重，内容变化才推进 `updated_at` |
+| `rss_fetch_runs` | 每个订阅的观测记录：耗时、HTTP 状态、解析/新建/更新/丢弃条数、错误 |
 | `external_events.rss_source_id` | 反查材料来自哪个源；普通 ingest / 搜索结果为空 |
 
-`rss_fetch_runs` 由 worker 写、应用侧只读。这样请求线程不可能篡改监控历史。
+`rss_feeds` / `rss_feed_items` 是全局公共内容缓存，不含租户数据，不启用 RLS；
+订阅与事件归属仍在 `rss_sources` / `external_events`，由既有 RLS 守卫。
+`rss_fetch_runs` 由 worker 写、应用侧只读，请求线程不能篡改监控历史。
 
 ## 接口
 
@@ -45,19 +49,40 @@ GET /workspaces/{workspace_id}/tasks?task_type=collect_rss
 
 ## 调度与重试
 
-- `rss_sources.next_run_at` 是唯一定期依据。worker 每
+- `rss_sources.next_run_at` 是订阅级定期依据。worker 每
   `RSS_SCHEDULER_INTERVAL_SECONDS`（默认 30 秒）扫一次到期源。
 - 到期扫描使用 `FOR UPDATE SKIP LOCKED`；多个 worker 进程同时跑也不会重复入队。
-- 任务 `dedup_key` 是 `rss:schedule:{source_id}:{计划时刻}`，再兜一层幂等。
-- 自动抓取间隔最小 60 分钟，由 Pydantic、数据库 CHECK 和接口三层约束。
-- 手动触发有 60 秒冷却，防止连点。
-- 抓取使用 `If-None-Match` / `If-Modified-Since`；304 视为成功，不产生事件。
-- 连续失败达到 `RSS_AUTO_PAUSE_AFTER_FAILURES`（默认 5）自动把源置为
-  `PAUSED` 且 `auto_paused=true`。用户修正后 PATCH `status=ACTIVE` 即可恢复。
+- **批处理**：同一工作区一轮到期的多个源合并进一个 `collect_rss` 任务
+  （`input.source_ids`），任务内按 `RSS_FETCH_CONCURRENCY`（默认 4）并发；
+  单源失败不会回滚同批其他源。
+- **Canonical feed 共享抓取**：同一个规范化 URL 的多个工作区订阅共享
+  `rss_feeds` 行。第一个任务拿单飞租约发 HTTP，窗口内其他工作区的任务直接
+  复用 `rss_feed_items` 缓存，不再重复请求、解析或 embedding。
+- 新鲜窗口为 `max(RSS_FEED_FRESHNESS_SECONDS, 最短订阅间隔 × 75%)`；手动触发
+  `force=true` 绕过窗口。租约默认 120 秒，另一个 worker 最多等
+  `RSS_FEED_WAIT_SECONDS`（默认 8 秒），超时只延后本订阅 2 分钟，不记失败。
+- 抓取使用 `If-None-Match` / `If-Modified-Since`；304 更新成功时间但不推进
+  `last_changed_at`，不产生新事件。200 解析后按 `(feed_id, external_id)` 去重，
+  每个订阅再按 `feed_synced_at` 与关键词过滤增量写入自己的 `external_events`。
+- 失败退避是 URL 级的：窗口内其他工作区的任务复用同一次失败结果，不会第二次
+  打对方站点；连续失败达到 `RSS_AUTO_PAUSE_AFTER_FAILURES`（默认 5）自动把
+  对应订阅置为 `PAUSED` 且 `auto_paused=true`。用户 PATCH `status=ACTIVE` 恢复。
+- 自动抓取间隔最小 60 分钟，由 Pydantic、数据库 CHECK 和接口三层约束；
+  手动触发有 60 秒冷却，防止连点。
 - worker 每 10 分钟把超过 30 分钟仍停在 `RUNNING` 的运行记录标成
   `FAILED / STALE_RUN`（进程中断不会让监控面板永远显示"正在采集"）。
 - 4xx（408/429 除外）不重试，交给下个调度周期；429/5xx/超时走 worker 的
   临时失败分类。
+
+## 保留期与清理
+
+历史表不再无限增长，worker 每小时执行一次分批清理：
+
+- `collect_rss` 终态任务：成功保留 6 小时，失败/取消保留 7 天（`rss_fetch_runs`
+  承担长期审计）。
+- `rss_fetch_runs`：保留 `RSS_RUN_RETENTION_DAYS`（默认 30 天）。
+- `rss_feed_items`：30 天未再出现的条目删除；无订阅且 30 天未抓取的孤立
+  `rss_feeds` 一并删除。
 
 ## 合规与安全
 
@@ -91,10 +116,11 @@ docker compose --profile worker up -d worker
   因此老数据和新建工作区也能接入已有订阅。
 - 修改或删除订阅配置会同步到当前用户的其他可编辑工作区；只读（VIEWER）工作区
   不会写入副本，也不会被修改。
-- **采集状态与内容仍按工作区隔离**：每个工作区有自己的源 ID、调度、运行记录、
-  `external_events`、导入状态和统计。这样不改变 worker 与导入链路，
-  也不会把一个工作区的素材权限带到另一个工作区。
+- **抓取共享，内容仍按工作区隔离**：同 URL 的订阅共享一个 `rss_feeds` 抓取
+  状态与 `rss_feed_items` 公共缓存，避免两个工作区重复 HTTP；但每个工作区仍有
+  自己的源 ID、运行记录、关键词过滤、`external_events`、导入状态和统计。
+  缓存分发只写当前订阅所属工作区，不会把一个工作区的素材权限带到另一个工作区。
 - 数据库 RLS 的跨工作区策略只允许用户访问 `created_by = 当前用户` 且自己仍是成员的
   工作区行，写入仍受角色守卫约束；其他用户创建的源不会因此被同步。
 
-实现见 `0090_rss_workspace_sharing`、`rss_service.sync_user_sources_to_workspace`。
+实现见 `0090_rss_workspace_sharing`、`0097_canonical_rss_feeds`、`rss_service.sync_user_sources_to_workspace` 与 `rss/feed_store.py`。

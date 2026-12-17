@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -31,6 +31,10 @@ async def cleanup():
             if urls:
                 await conn.execute(
                     text("delete from rss_sources where url = any(:urls)"), {"urls": urls}
+                )
+                # canonical feed 是全局表，测试自己清理，避免留下孤立缓存。
+                await conn.execute(
+                    text("delete from rss_feeds where url = any(:urls)"), {"urls": urls}
                 )
             workspaces = [UUID(str(workspace_id)) for workspace_id in state["workspaces"]]
             if workspaces:
@@ -333,3 +337,133 @@ async def test_viewer_workspace_clone_is_read_only_at_rls_layer(client, cleanup)
                 )
     finally:
         await app_engine.dispose()
+
+
+async def test_canonical_feed_is_fetched_once_across_workspaces(client, cleanup, monkeypatch):
+    from xing.models.rss import RssFeed, RssFeedItem, RssSource
+    from xing.models.task import Task
+    from xing.rss import handler as rss_handler
+    from xing.rss.fetcher import FetchedFeed
+    from xing.worker.context import TaskContext
+    from xing.worker.db import WorkerSession
+    from xing.worker.handlers import get_handler
+
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    ws_a = await _new_workspace(client, cleanup, "rss-canon-a")
+    ws_b = await _new_workspace(client, cleanup, "rss-canon-b")
+    source = await _create_source(client, ws_a, cleanup)
+    listed_b = await _list_sources(client, ws_b)
+    clone_b = next(item for item in listed_b if item["url"] == source["url"])
+
+    feed_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Canonical Feed</title>
+    <item><title>Canonical 共享条目</title><link>https://example.com/canon-1</link>
+    <guid>canon-1</guid><description>摘要</description></item>
+    </channel></rss>""".encode()
+    calls: list[str] = []
+
+    async def fake_fetch(url, *, etag=None, last_modified=None, timeout=None):
+        calls.append(url)
+        return FetchedFeed(
+            content=feed_xml,
+            final_url=url,
+            status_code=200,
+            etag='"canon-v1"',
+            last_modified=None,
+        )
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
+
+    async def run_scheduled(workspace_id: str, source_id: str) -> dict[str, Any]:
+        async with WorkerSession() as session:
+            task = Task(
+                workspace_id=UUID(workspace_id),
+                task_type="collect_rss",
+                priority=0,
+                input={"source_id": source_id, "trigger": "SCHEDULE", "force": False},
+                created_by=identity.user_id,
+            )
+            session.add(task)
+            await session.commit()
+            await session.refresh(task)
+        fn = get_handler("collect_rss")
+        assert fn is not None
+        return await fn(TaskContext.from_task(task))
+
+    result_a = await run_scheduled(ws_a, source["id"])
+    assert result_a["inserted_count"] == 1
+    result_b = await run_scheduled(ws_b, clone_b["id"])
+    assert result_b["inserted_count"] == 1
+    assert result_b.get("cache_hit") is True
+    # 第二个工作区复用缓存，没有再发一次 HTTP。
+    assert len(calls) == 1
+
+    async with WorkerSession() as session:
+        sources = (
+            await session.execute(select(RssSource).where(RssSource.url == source["url"]))
+        ).scalars().all()
+        # dev 身份在默认工作区也会得到一份副本；关键是同 URL 的订阅共享同一个 feed。
+        assert len(sources) >= 2
+        assert len({row.feed_id for row in sources}) == 1
+        feed = await session.get(RssFeed, sources[0].feed_id)
+        assert feed is not None
+        assert feed.last_fetched_at is not None
+        cached = (
+            await session.execute(select(RssFeedItem).where(RssFeedItem.feed_id == feed.id))
+        ).scalars().all()
+        assert len(cached) == 1
+
+    for workspace_id in (ws_a, ws_b):
+        items = await client.get(f"{API}/workspaces/{workspace_id}/rss/items")
+        assert items.status_code == 200, items.text
+        assert [item["title"] for item in items.json()["items"]] == ["Canonical 共享条目"]
+
+
+
+async def test_feed_failure_backoff_is_shared_across_workspaces(client, cleanup, monkeypatch):
+    from xing.core.errors import NonRetryableError
+    from xing.models.task import Task
+    from xing.rss import handler as rss_handler
+    from xing.rss.fetcher import FeedFetchError
+    from xing.worker.context import TaskContext
+    from xing.worker.db import WorkerSession
+    from xing.worker.handlers import get_handler
+
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    ws_a = await _new_workspace(client, cleanup, "rss-fail-a")
+    ws_b = await _new_workspace(client, cleanup, "rss-fail-b")
+    source = await _create_source(client, ws_a, cleanup)
+    listed_b = await _list_sources(client, ws_b)
+    clone_b = next(item for item in listed_b if item["url"] == source["url"])
+    monkeypatch.setattr(settings, "rss_auto_pause_after_failures", 1)
+    calls: list[str] = []
+
+    async def failing_fetch(url, *, etag=None, last_modified=None, timeout=None):
+        calls.append(url)
+        raise FeedFetchError("目标站点返回 404", status_code=404)
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", failing_fetch)
+
+    async def run_scheduled(workspace_id: str, source_id: str) -> None:
+        async with WorkerSession() as session:
+            task = Task(
+                workspace_id=UUID(workspace_id),
+                task_type="collect_rss",
+                priority=0,
+                input={"source_id": source_id, "trigger": "SCHEDULE", "force": False},
+                created_by=identity.user_id,
+            )
+            session.add(task)
+            await session.commit()
+            await session.refresh(task)
+        fn = get_handler("collect_rss")
+        assert fn is not None
+        with pytest.raises(NonRetryableError):
+            await fn(TaskContext.from_task(task))
+
+    await run_scheduled(ws_a, source["id"])
+    await run_scheduled(ws_b, clone_b["id"])
+    # 第二个工作区命中 feed 级失败退避，不再向对方站点打第二次。
+    assert len(calls) == 1

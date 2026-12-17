@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import event, select, text
+from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -20,6 +20,7 @@ from xing.models.rss import RssFetchRun, RssSource
 from xing.models.task import Task
 from xing.rss import fetcher as rss_fetcher
 from xing.rss import handler as rss_handler
+from xing.rss import maintenance
 from xing.rss.fetcher import MAX_FEED_BYTES, FeedFetchError, FetchedFeed
 from xing.rss.parser import FeedParseError, parse_feed
 from xing.services import rss_service
@@ -77,6 +78,12 @@ async def _cleanup_source(source_id: UUID, external_ids: list[str] | None = None
         )
         await conn.execute(
             text("delete from rss_sources where id = :id"), {"id": source_id}
+        )
+        await conn.execute(
+            text(
+                "delete from rss_feeds f where not exists "
+                "(select 1 from rss_sources s where s.feed_id = f.id)"
+            )
         )
     await admin.dispose()
 
@@ -517,3 +524,98 @@ async def test_scheduled_rss_sources_share_one_batch_task(client, monkeypatch):
 
     await _cleanup_source(first_id)
     await _cleanup_source(second_id)
+
+
+async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
+    from xing.models.rss import RssFeed, RssFeedItem
+    from xing.rss import feed_store
+    from xing.rss.parser import FeedItem
+
+    url = f"https://example.com/feed-{uuid4().hex}.xml"
+    async with WorkerSession() as session:
+        feed = await feed_store.get_or_create_feed(session, url=url)
+        await session.commit()
+        feed_id = feed.id
+
+    item = FeedItem(
+        external_id="e-1",
+        title="标题",
+        summary="摘要",
+        url="https://example.com/1",
+        published_at=None,
+        author=None,
+        categories=("AI",),
+    )
+    async with WorkerSession() as session:
+        assert await feed_store.store_items(session, feed_id=feed_id, items=[item, item]) == 1
+        await session.commit()
+        row = (
+            await session.execute(select(RssFeedItem).where(RssFeedItem.feed_id == feed_id))
+        ).scalar_one()
+        first_updated = row.updated_at
+
+    # 内容没变：last_seen_at 照常刷新，updated_at 不动，避免每次抓取都重分发。
+    async with WorkerSession() as session:
+        assert await feed_store.store_items(session, feed_id=feed_id, items=[item]) == 0
+        await session.commit()
+        row = (
+            await session.execute(select(RssFeedItem).where(RssFeedItem.feed_id == feed_id))
+        ).scalar_one()
+        assert row.updated_at == first_updated
+
+    changed = FeedItem(
+        external_id="e-1",
+        title="标题",
+        summary="新摘要",
+        url="https://example.com/1",
+        published_at=None,
+        author=None,
+        categories=("AI",),
+    )
+    async with WorkerSession() as session:
+        await feed_store.store_items(session, feed_id=feed_id, items=[changed])
+        await session.commit()
+        row = (
+            await session.execute(select(RssFeedItem).where(RssFeedItem.feed_id == feed_id))
+        ).scalar_one()
+        assert row.summary == "新摘要"
+        assert row.updated_at > first_updated
+
+    # 单飞租约：同一 feed 同时只能有一个 owner。
+    async with WorkerSession() as session:
+        assert await feed_store.try_acquire_lease(
+            session, feed_id=feed_id, owner="owner-a", lease_seconds=60
+        )
+        await session.commit()
+    async with WorkerSession() as session:
+        assert not await feed_store.try_acquire_lease(
+            session, feed_id=feed_id, owner="owner-b", lease_seconds=60
+        )
+        await feed_store.release_lease(session, feed_id=feed_id, owner="owner-a")
+        await session.commit()
+    async with WorkerSession() as session:
+        assert await feed_store.try_acquire_lease(
+            session, feed_id=feed_id, owner="owner-b", lease_seconds=60
+        )
+        await session.commit()
+
+    # 过期清理：条目按 last_seen_at，孤立 feed 按 updated_at。
+    old = datetime.now(UTC) - timedelta(days=60)
+    async with WorkerSession() as session:
+        await session.execute(
+            update(RssFeedItem)
+            .where(RssFeedItem.feed_id == feed_id)
+            .values(last_seen_at=old)
+        )
+        await session.execute(
+            update(RssFeed).where(RssFeed.id == feed_id).values(last_fetched_at=old)
+        )
+        await session.commit()
+    async with WorkerSession() as session:
+        removed_items, removed_feeds = await maintenance.purge_feed_cache(
+            session, retention_days=30
+        )
+    assert removed_items >= 1
+    assert removed_feeds >= 1
+    async with WorkerSession() as session:
+        assert await session.get(RssFeed, feed_id) is None

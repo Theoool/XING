@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import CurrentUserId, EventWrite, WorkspaceDb
+from xing.rss import hot_sources
 from xing.schemas.asset import AssetImportOut
 from xing.schemas.common import Page
 from xing.schemas.rss import (
@@ -241,8 +242,8 @@ async def stats(workspace_id: UUID, session: WorkspaceDb) -> RssStatsOut:
     summary="知乎 / 微博热榜源健康检查",
 )
 async def hot_source_health(workspace_id: UUID) -> HotSourceHealthOut:
-    base = rss_service.rsshub_base()
-    presets = await rss_service.hot_source_health()
+    base = hot_sources.rsshub_base()
+    presets = await hot_sources.hot_source_health()
     return HotSourceHealthOut(
         configured=bool(base),
         base=base,
@@ -262,7 +263,7 @@ async def provision_hot_sources(
     user_id: CurrentUserId,
     _perm: EventWrite,
 ) -> HotSourceProvisionOut:
-    result = await rss_service.provision_hot_sources(
+    result = await hot_sources.provision_hot_sources(
         session, workspace_id=workspace_id, user_id=user_id
     )
     return HotSourceProvisionOut(**result)

@@ -204,6 +204,11 @@ $$;
 GRANT SELECT, INSERT, UPDATE           ON rss_sources          TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON rss_fetch_runs       TO xing_worker;
 
+-- Canonical RSS feed 缓存（0097）：全局公共内容缓存，worker 抓取写入；
+-- 只有维护协程可以清理过期条目，scoped handler 只有 S/I/U（见下方 REVOKE）。
+GRANT SELECT, INSERT, UPDATE, DELETE   ON rss_feeds            TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON rss_feed_items       TO xing_worker;
+
 -- Activity ledger (0052)
 GRANT SELECT, INSERT                 ON activity_events     TO xing_worker;
 GRANT SELECT, INSERT, UPDATE         ON daily_digests       TO xing_worker;
@@ -278,6 +283,9 @@ $$;
 
 -- 只有维护协程（xing_worker）按期清理终态历史任务；租户内 handler 不能 DELETE tasks。
 REVOKE DELETE ON TABLE public.tasks FROM xing_worker_scoped;
+-- 缓存清理只由维护协程执行，租户内 handler 不允许删除全局 feed 缓存。
+REVOKE DELETE ON TABLE public.rss_feeds FROM xing_worker_scoped;
+REVOKE DELETE ON TABLE public.rss_feed_items FROM xing_worker_scoped;
 
 DO $$
 DECLARE

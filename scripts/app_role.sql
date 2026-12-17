@@ -183,6 +183,14 @@ BEGIN
         GRANT SELECT ON rss_fetch_runs TO xing_app;
         REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON rss_fetch_runs FROM xing_app;
     END IF;
+    -- 0097：建源/改地址时只需确保 canonical feed 行存在；缓存条目与删除归 worker。
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='rss_feeds') THEN
+        GRANT SELECT, INSERT, UPDATE ON rss_feeds TO xing_app;
+        REVOKE DELETE, TRUNCATE ON rss_feeds FROM xing_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='rss_feed_items') THEN
+        REVOKE ALL PRIVILEGES ON rss_feed_items FROM xing_app;
+    END IF;
 END
 $$;
 

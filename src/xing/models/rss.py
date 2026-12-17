@@ -1,10 +1,14 @@
-"""RSS 源与采集运行记录。
+"""RSS 订阅、canonical feed 缓存与采集运行记录。
 
-数据分两层：
+数据分四层：
 
-- ``rss_sources`` 是用户可管理的订阅源；调度只读这一张表。
-- ``rss_fetch_runs`` 是每次抓取的不可变观测记录。源上的
-  ``last_*`` 字段只保留「最近一次」，历史与失败原因在 runs 里。
+- ``rss_feeds``：URL 级抓取状态（ETag、失败退避、单飞租约），跨工作区共享；
+- ``rss_feed_items``：解析后的条目缓存，按 ``(feed_id, external_id)`` 去重，
+  内容变化时才推进 ``updated_at``；
+- ``rss_sources``：工作区订阅配置与 ``next_run_at``；通过 ``feed_id`` 指向
+  canonical feed，并用 ``feed_synced_at`` 记录本订阅已分发到的水位；
+- ``rss_fetch_runs``：每个订阅的采集观测记录。源上的 ``last_*`` 只保留
+  「最近一次」，历史与失败原因在 runs 里。
 
 采集结果写入已有的 ``external_events``，不新建一张新闻表 —— 热点排序、
 事件列表、幂等键都在那里。``external_events.rss_source_id`` 只回答
@@ -35,6 +39,107 @@ from sqlalchemy.orm import Mapped, mapped_column
 from xing.db.base import Base
 
 
+class RssFeed(Base):
+    """Canonical feed：同一个规范化 URL 只有一行，跨工作区共享抓取状态。
+
+    这里不存任何租户数据：名称、过滤规则、启用状态、next_run_at 与事件归属
+    仍分别留在 ``rss_sources`` 与 ``external_events``。条件 GET 指纹与失败退避
+    是 URL 级事实，不应当每个工作区各抓一遍、各记一份。
+    """
+
+    __tablename__ = "rss_feeds"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    feed_title: Mapped[str | None] = mapped_column(Text)
+    site_url: Mapped[str | None] = mapped_column(Text)
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)
+
+    #: 最近一次尝试抓取的时间（含失败与 304）。
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 最近一次拿到 200 并刷新条目快照的时间；304 不推进它。
+    last_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_item_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_http_status: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_error_code: Mapped[str | None] = mapped_column(Text)
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    #: 失败退避窗口。窗口内其他工作区的任务直接复用失败结果，不再打对方站点。
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    #: 单飞租约：同一 feed 同时只允许一个 worker 发 HTTP 请求。
+    fetch_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetch_lease_owner: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("url", name="rss_feeds_url_key"),
+        CheckConstraint("consecutive_failures >= 0", name="rss_feeds_failures_check"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<RssFeed {self.id} {self.url!r}>"
+
+
+class RssFeedItem(Base):
+    """Canonical feed 条目缓存，按 ``(feed_id, external_id)`` 去重。
+
+    ``updated_at`` 只在内容真正变化时推进，供每个工作区按自己的
+    ``rss_sources.feed_synced_at`` 做增量分发；``last_seen_at`` 标记条目最近
+    一次出现在 feed 快照中的时间，用于热榜快照与过期清理。
+    """
+
+    __tablename__ = "rss_feed_items"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    feed_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("rss_feeds.id", ondelete="CASCADE", name="rss_feed_items_feed_id_fkey"),
+        nullable=False,
+    )
+    external_id: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(Text)
+    categories: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 条目在本次解析结果中的顺序；热榜依赖它恢复名次。
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("feed_id", "external_id", name="rss_feed_items_feed_external_key"),
+        Index("idx_rss_feed_items_feed_updated", "feed_id", text("updated_at DESC")),
+        Index("idx_rss_feed_items_feed_published", "feed_id", text("published_at DESC")),
+        Index("idx_rss_feed_items_last_seen", "last_seen_at"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<RssFeedItem {self.feed_id}:{self.external_id}>"
+
+
 class RssSource(Base):
     __tablename__ = "rss_sources"
 
@@ -56,6 +161,15 @@ class RssSource(Base):
     #: 从 feed 里读到的标题，只做展示，不覆盖用户起的 name。
     feed_title: Mapped[str | None] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(Text)
+
+    #: 指向 URL 级 canonical feed；同 URL 的多个工作区订阅共享这一行。
+    feed_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("rss_feeds.id", ondelete="RESTRICT", name="rss_sources_feed_id_fkey"),
+        nullable=False,
+    )
+    #: 本订阅已经分发到哪个 feed 抓取时间点（数据库时间），用于增量同步条目。
+    feed_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     #: RSS / ZHIHU / WEIBO / WECHAT；平台维度，不是接入方式。
     source_platform: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RSS'"))
@@ -131,6 +245,7 @@ class RssSource(Base):
         CheckConstraint("consecutive_failures >= 0", name="rss_sources_failures_check"),
         Index("idx_rss_sources_workspace", "workspace_id", text("created_at DESC")),
         Index("idx_rss_sources_share_group", "share_group_id"),
+        Index("idx_rss_sources_feed", "feed_id"),
         Index(
             "idx_rss_sources_due",
             "next_run_at",

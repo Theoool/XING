@@ -198,6 +198,8 @@ class Settings(BaseSettings):
     rss_scheduler_batch: int = 20
     #: 单次抓取超时与手动触发的冷却，防止用户连点把对方站点打爆。
     rss_fetch_timeout_seconds: float = 20.0
+    #: 单个批量采集任务内并发抓取几个源；保持温和，避免瞬时打爆出口和数据库连接池。
+    rss_fetch_concurrency: int = 4
     rss_manual_cooldown_seconds: int = 60
     #: 连续失败多少次自动暂停。0 = 不自动暂停。
     rss_auto_pause_after_failures: int = 5

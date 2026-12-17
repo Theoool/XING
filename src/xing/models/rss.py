@@ -205,6 +205,11 @@ class RssFetchRun(Base):
             text("started_at DESC"),
         ),
         Index(
+            "idx_rss_fetch_runs_task",
+            "task_id",
+            postgresql_where=text("task_id IS NOT NULL"),
+        ),
+        Index(
             "idx_rss_fetch_runs_status_started",
             "workspace_id",
             "status",

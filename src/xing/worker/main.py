@@ -175,6 +175,10 @@ async def _maintenance(stop: asyncio.Event) -> None:
                 orphan_objects = await import_service.cleanup_orphan_storage(session)
             if orphan_objects:
                 log.info("worker.import_orphans_purged", count=orphan_objects)
+            async with WorkerSession() as session:
+                purged_rss_tasks = await rss_service.purge_terminal_tasks(session)
+            if purged_rss_tasks:
+                log.info("worker.rss_tasks_purged", count=purged_rss_tasks)
 
         await asyncio.sleep(MAINTENANCE_TICK)
 

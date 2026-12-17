@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -161,7 +161,8 @@ async def test_scheduler_enqueues_due_source_once(client):
             await session.execute(
                 text(
                     "select id, status, task_type, input from tasks "
-                    "where input->>'source_id' = :sid"
+                    "where input->>'source_id' = :sid "
+                    "   or input->'source_ids' @> jsonb_build_array(cast(:sid as text))"
                 ),
                 {"sid": str(source_id)},
             )
@@ -459,3 +460,60 @@ async def test_fetcher_rejects_dns_result_with_private_address(monkeypatch) -> N
 
     with pytest.raises(NonRetryableError):
         await rss_fetcher.ensure_public_url("http://rebind.example/feed")
+
+
+
+async def test_scheduled_rss_sources_share_one_batch_task(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    first = await _create_source(client, base, name="批量一")
+    second = await _create_source(client, base, name="批量二")
+    first_id, second_id = UUID(first["id"]), UUID(second["id"])
+
+    old = datetime.now(UTC) - timedelta(days=1)
+    async with WorkerSession() as session:
+        for source_id in (first_id, second_id):
+            source = await session.get(RssSource, source_id)
+            assert source is not None
+            source.next_run_at = old
+        await session.commit()
+
+    async with WorkerSession() as session:
+        out = await rss_service.enqueue_due(
+            session, workspace_id=identity.workspace_id, limit=2
+        )
+        assert out.enqueued == 2
+        task = (
+            await session.execute(
+                text(
+                    "select id, input from tasks where task_type='collect_rss' "
+                    "and input->>'trigger'='SCHEDULE' "
+                    "order by created_at desc limit 1"
+                )
+            )
+        ).one()
+
+    assert set(task.input["source_ids"]) == {str(first_id), str(second_id)}
+
+    async def fake_fetch(url, **_kwargs):
+        return FetchedFeed(
+            content=RSS_XML.encode("utf-8"),
+            final_url=url,
+            status_code=200,
+            etag='"batch-v1"',
+            last_modified=None,
+        )
+
+    monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
+    async with WorkerSession() as session:
+        task_row = await session.get(Task, task.id)
+    assert task_row is not None
+    result = await rss_handler.collect_rss(TaskContext.from_task(task_row))
+    assert result["batch"] is True
+    assert result["total"] == 2
+    assert result["succeeded"] == 2
+    assert result["failed"] == 0
+
+    await _cleanup_source(first_id)
+    await _cleanup_source(second_id)

@@ -87,17 +87,13 @@ async def _record_failure(
         )
 
 
-@handler(COLLECT_TASK_TYPE)
-async def collect_rss(task: TaskContext) -> dict[str, Any]:
-    raw_id = task.input.get("source_id")
-    if not raw_id:
-        raise NonRetryableError("任务缺少 source_id", code="INVALID_INPUT")
-    source_id = UUID(str(raw_id))
-    trigger_type = str(task.input.get("trigger") or "SCHEDULE").upper()
-    if trigger_type not in {"SCHEDULE", "MANUAL", "API"}:
-        trigger_type = "SCHEDULE"
-    force = bool(task.input.get("force"))
-
+async def _collect_one(
+    task: TaskContext,
+    *,
+    source_id: UUID,
+    trigger_type: str,
+    force: bool,
+) -> dict[str, Any]:
     async with WorkerSession() as session:
         source = await session.get(RssSource, source_id)
         if source is None or source.workspace_id != task.workspace_id:
@@ -299,3 +295,75 @@ async def collect_rss(task: TaskContext) -> dict[str, Any]:
         "updated_count": updated,
         "skipped_count": skipped,
     }
+
+
+
+@handler(COLLECT_TASK_TYPE)
+async def collect_rss(task: TaskContext) -> dict[str, Any]:
+    """调度批次复用同一任务，手动触发仍走单源路径。"""
+    trigger_type = str(task.input.get("trigger") or "SCHEDULE").upper()
+    if trigger_type not in {"SCHEDULE", "MANUAL", "API"}:
+        trigger_type = "SCHEDULE"
+    force = bool(task.input.get("force"))
+
+    raw_ids = task.input.get("source_ids")
+    if isinstance(raw_ids, list) and raw_ids:
+        source_ids: list[UUID] = []
+        for raw in raw_ids:
+            try:
+                source_id = UUID(str(raw))
+            except (TypeError, ValueError):
+                log.warning("rss.batch_bad_source_id", value=str(raw)[:80])
+                continue
+            if source_id not in source_ids:
+                source_ids.append(source_id)
+        if not source_ids:
+            raise NonRetryableError("批量任务没有合法 source_ids", code="INVALID_INPUT")
+
+        semaphore = asyncio.Semaphore(max(1, settings.rss_fetch_concurrency))
+
+        async def run_one(source_id: UUID) -> tuple[UUID, dict[str, Any] | BaseException]:
+            async with semaphore:
+                try:
+                    return source_id, await _collect_one(
+                        task,
+                        source_id=source_id,
+                        trigger_type=trigger_type,
+                        force=force,
+                    )
+                except BaseException as exc:  # 批次内单源失败不能把其他源一起回滚
+                    return source_id, exc
+
+        outcomes = await asyncio.gather(*(run_one(source_id) for source_id in source_ids))
+        succeeded = 0
+        failed = 0
+        results: list[dict[str, Any]] = []
+        for source_id, outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                failed += 1
+                results.append(
+                    {
+                        "source_id": str(source_id),
+                        "error": type(outcome).__name__,
+                    }
+                )
+            else:
+                succeeded += 1
+                results.append({"source_id": str(source_id), **outcome})
+        return {
+            "batch": True,
+            "total": len(source_ids),
+            "succeeded": succeeded,
+            "failed": failed,
+            "results": results,
+        }
+
+    raw_id = task.input.get("source_id")
+    if not raw_id:
+        raise NonRetryableError("任务缺少 source_id 或 source_ids", code="INVALID_INPUT")
+    return await _collect_one(
+        task,
+        source_id=UUID(str(raw_id)),
+        trigger_type=trigger_type,
+        force=force,
+    )

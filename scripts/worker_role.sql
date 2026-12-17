@@ -81,7 +81,7 @@ $$;
 
 -- 只给运行期真正需要的表。逐表列出而不是 GRANT ALL：
 -- 「把权限列出来」这件事本身就是文档，漏一张会被下一行注释暴露。
-GRANT SELECT, INSERT, UPDATE           ON tasks              TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON tasks              TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON agent_runs         TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON llm_calls          TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON productions        TO xing_worker;
@@ -275,6 +275,9 @@ BEGIN
     END LOOP;
 END
 $$;
+
+-- 只有维护协程（xing_worker）按期清理终态历史任务；租户内 handler 不能 DELETE tasks。
+REVOKE DELETE ON TABLE public.tasks FROM xing_worker_scoped;
 
 DO $$
 DECLARE

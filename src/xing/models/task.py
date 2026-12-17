@@ -150,6 +150,15 @@ class Task(Base):
             "agent_run_id",
             postgresql_where=text("agent_run_id IS NOT NULL"),
         ),
+        Index(
+            "idx_tasks_rss_terminal_completed",
+            "status",
+            "completed_at",
+            postgresql_where=text(
+                "task_type = 'collect_rss' "
+                "AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')"
+            ),
+        ),
         # 部分唯一索引：绝大多数任务没有 dedup_key，不该进索引。
         Index(
             "tasks_dedup_key",

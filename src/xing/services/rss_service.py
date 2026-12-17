@@ -13,11 +13,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, literal_column, select, text, tuple_, update
+from sqlalchemy import and_, delete, func, literal_column, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
@@ -939,6 +940,63 @@ async def bulk_upsert_events(
     return inserted, len(rows) - inserted
 
 
+async def purge_terminal_tasks(
+    session: AsyncSession,
+    *,
+    success_hours: int = 6,
+    failure_days: int = 7,
+    batch_size: int = 2000,
+) -> int:
+    """清理已完成的 RSS 采集任务。
+
+    长期审计真相是 ``rss_fetch_runs``；``collect_rss`` 任务行只负责队列与短期
+    排障。分批删除避免一次性删几万行时触发 statement_timeout，并要求
+    rss_fetch_runs.task_id 有索引，否则每次 SET NULL 都会全表扫抓取记录。
+    """
+    now = _now()
+    conditions = (
+        Task.task_type == COLLECT_TASK_TYPE,
+        Task.completed_at.is_not(None),
+        or_(
+            and_(
+                Task.status == TaskStatus.SUCCEEDED,
+                Task.completed_at < now - timedelta(hours=max(1, success_hours)),
+            ),
+            and_(
+                Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
+                Task.completed_at < now - timedelta(days=max(1, failure_days)),
+            ),
+        ),
+    )
+    removed = 0
+    size = max(1, batch_size)
+    while True:
+        ids = list(
+            (
+                await session.execute(
+                    select(Task.id)
+                    .where(*conditions)
+                    .order_by(Task.completed_at.asc(), Task.id.asc())
+                    .limit(size)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not ids:
+            break
+        result = await session.execute(
+            delete(Task)
+            .where(Task.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        removed += int(getattr(result, "rowcount", 0) or 0)
+        if len(ids) < size:
+            break
+    return removed
+
+
 async def enqueue_due(
     session: AsyncSession,
     *,
@@ -946,12 +1004,11 @@ async def enqueue_due(
     limit: int = 20,
     trigger_type: str = "SCHEDULE",
 ) -> RssCollectDueOut:
-    """把到期的 ACTIVE 源转成 collect_rss 任务。
+    """把到期 ACTIVE 源按工作区合并成批量 collect_rss 任务。
 
-    ``FOR UPDATE SKIP LOCKED`` 让多个 worker 进程同时扫也不会重复入队；
-    ``dedup_key`` 再兜一层（同一源同一计划时刻只有一条任务）。
-    先推进 ``next_run_at`` 再插入任务：即便插入后进程崩溃，也不会在同一时刻
-    反复重试同一次调度。
+    ``FOR UPDATE SKIP LOCKED`` 保证多 worker 不重复领取，先推进 next_run_at
+    再插任务。一个工作区一次最多 limit 个源共用一个任务，把高频 RSS 调度从
+    「每源每轮一行任务」压缩成「每工作区每批一行任务」。
     """
     now = _now()
     due_stmt = select(RssSource).where(RssSource.status == "ACTIVE", RssSource.next_run_at <= now)
@@ -972,24 +1029,54 @@ async def enqueue_due(
         await session.commit()
         return RssCollectDueOut(enqueued=0, due=0)
 
-    enqueued = 0
+    grouped: dict[UUID, list[RssSource]] = {}
+    scheduled_by_source: dict[UUID, datetime] = {}
     for source in sources:
-        scheduled_for = source.next_run_at
+        scheduled_by_source[source.id] = source.next_run_at
         source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
+        grouped.setdefault(source.workspace_id, []).append(source)
+
+    enqueued = 0
+    for target_workspace, group in grouped.items():
+        first = group[0]
+        source_ids = [source.id for source in group]
+        if len(source_ids) == 1:
+            scheduled_for = scheduled_by_source[first.id]
+            task_input = {
+                "source_id": str(first.id),
+                "source_ids": [str(first.id)],
+                "trigger": trigger_type,
+                "scheduled_for": scheduled_for.isoformat(),
+                "force": False,
+            }
+            dedup_key = f"rss:schedule:{first.id}:{int(scheduled_for.timestamp())}"
+        else:
+            scheduled_for = min(scheduled_by_source[source.id] for source in group)
+            batch_digest = hashlib.sha1(
+                ",".join(sorted(str(item) for item in source_ids)).encode("utf-8")
+            ).hexdigest()[:12]
+            task_input = {
+                # 保留 source_id 供现有任务查询/排障兼容，真正执行以 source_ids 为准。
+                "source_id": str(first.id),
+                "source_ids": [str(item) for item in source_ids],
+                "trigger": trigger_type,
+                "scheduled_for": scheduled_for.isoformat(),
+                "force": False,
+            }
+            dedup_key = (
+                f"rss:schedule-batch:{target_workspace}:"
+                f"{int(scheduled_for.timestamp())}:{batch_digest}"
+            )
+
         inserted = await session.scalar(
             pg_insert(Task)
             .values(
-                workspace_id=source.workspace_id,
+                workspace_id=target_workspace,
                 task_type=COLLECT_TASK_TYPE,
                 priority=0,
-                input={
-                    "source_id": str(source.id),
-                    "trigger": trigger_type,
-                    "scheduled_for": scheduled_for.isoformat(),
-                    "force": False,
-                },
-                dedup_key=f"rss:schedule:{source.id}:{int(scheduled_for.timestamp())}",
-                created_by=source.created_by,
+                input=task_input,
+                dedup_key=dedup_key,
+                created_by=first.created_by,
             )
             .on_conflict_do_nothing(
                 index_elements=["workspace_id", "dedup_key"],
@@ -998,7 +1085,8 @@ async def enqueue_due(
             .returning(Task.id)
         )
         if inserted is not None:
-            enqueued += 1
+            enqueued += len(group)
+
     await session.commit()
     return RssCollectDueOut(enqueued=enqueued, due=len(sources))
 

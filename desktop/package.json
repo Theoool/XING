@@ -19,7 +19,10 @@
     "test:oauth": "node scripts/oauth-test.cjs",
     "shot": "node scripts/shot.cjs",
     "shot:wechat": "node scripts/shot-wechat-modal.cjs",
-    "qa:wechat": "node scripts/qa-wechat-copy.cjs"
+    "qa:wechat": "node scripts/qa-wechat-copy.cjs",
+    "qa:studio": "node scripts/qa-studio.cjs",
+    "qa:wechat:compat": "node scripts/qa-wechat-compat.cjs",
+    "qa:illustrations": "node scripts/qa-illustrations.cjs"
   },
   "dependencies": {
     "@microsoft/fetch-event-source": "^2.0.1",

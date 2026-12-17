@@ -1,0 +1,1009 @@
+﻿<script setup lang="ts">
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  Clock3,
+  Coins,
+  FileText,
+  ImagePlus,
+  Images,
+  LayoutTemplate,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Wifi,
+  WifiOff,
+  XCircle,
+} from 'lucide-vue-next'
+import { NButton, NInput, NModal } from 'naive-ui'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import { errorMessage } from '@/api/client'
+import type {
+  WorkflowCandidate,
+  WorkflowStep,
+  WorkflowStepDetail,
+} from '@/api/workflows'
+import ArticleVisualWorkspace from '@/components/ArticleVisualWorkspace.vue'
+import AsyncStatePanel from '@/components/AsyncStatePanel.vue'
+import IllustratedBody from '@/components/IllustratedBody.vue'
+import InspectorDrawer from '@/components/InspectorDrawer.vue'
+import PageHead from '@/components/PageHead.vue'
+import SocialStudioModal from '@/components/SocialStudioModal.vue'
+import WechatExportModal from '@/components/WechatExportModal.vue'
+import { useWorkflowRun } from '@/composables/useWorkflowRun'
+import type { SocialPlatform } from '@/lib/contentStudio'
+import { useAppStore } from '@/stores/app'
+
+const app = useAppStore()
+const route = useRoute()
+const router = useRouter()
+
+const wsId = computed(() => app.currentWorkspaceId)
+const workflowRef = computed(() =>
+  typeof route.params.workflowRef === 'string' ? route.params.workflowRef : '',
+)
+
+const {
+  snapshot,
+  loading,
+  error,
+  connectionState,
+  acting,
+  stepDetail,
+  stepLoading,
+  stepError,
+  refresh,
+  loadStep,
+  fetchStepDetail,
+  act,
+} = useWorkflowRun(wsId, workflowRef)
+
+const workflowContentId = computed(() => snapshot.value?.artifacts.content_id ?? '')
+
+const selectedStepKey = ref('')
+const selectedStep = computed(
+  () => snapshot.value?.steps.find((step) => step.key === selectedStepKey.value) ?? null,
+)
+
+const connectionLabel = computed(() => ({
+  idle: '静态快照',
+  live: '实时',
+  reconnecting: '重连中',
+  polling: '轮询中',
+  offline: '离线',
+}[connectionState.value]))
+
+const connectionTone = computed(() =>
+  connectionState.value === 'live'
+    ? 'chip--ok'
+    : connectionState.value === 'polling'
+      ? 'chip--warn'
+      : connectionState.value === 'offline' || connectionState.value === 'reconnecting'
+        ? 'chip--bad'
+        : 'chip--plain',
+)
+
+const statusLabels: Record<string, string> = {
+  RUNNING: '执行中',
+  WAITING_HUMAN: '等你处理',
+  DONE: '已完成',
+  FAILED: '失败',
+  CANCELLED: '已中断',
+  REJECTED: '未通过',
+  PENDING: '未开始',
+  WAITING: '等待中',
+  RETRYING: '重试中',
+  SKIPPED: '已跳过',
+}
+
+function statusLabel(status: string): string {
+  return statusLabels[status] ?? status
+}
+
+function stepTone(status: string): string {
+  if (status === 'DONE') return 'chip--ok'
+  if (status === 'FAILED' || status === 'CANCELLED') return 'chip--bad'
+  if (['RUNNING', 'RETRYING'].includes(status)) return 'chip--info'
+  if (['WAITING', 'PENDING'].includes(status)) return 'chip--warn'
+  return 'chip--plain'
+}
+
+function durationText(ms: number | null | undefined): string {
+  if (ms == null) return ''
+  if (ms < 1000) return `${ms}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
+}
+
+function timeText(value: string | null | undefined): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+function costText(value: number | null | undefined): string {
+  if (value == null) return ''
+  return `¥${value.toFixed(2)}`
+}
+
+function canOpenStep(step: WorkflowStep): boolean {
+  return step.inspectable || ['select', 'draft', 'review', 'human'].includes(step.key)
+}
+
+function openStep(step: WorkflowStep) {
+  if (!canOpenStep(step)) return
+  selectedStepKey.value = step.key
+  void loadStep(step.key)
+}
+
+function closeStep() {
+  selectedStepKey.value = ''
+}
+
+function actionAvailable(id: string): boolean {
+  return (snapshot.value?.allowed_actions ?? []).some((item) => item.id === id)
+}
+
+const humanDetail = ref<WorkflowStepDetail | null>(null)
+const humanDetailLoading = ref(false)
+
+async function loadHumanPreview() {
+  if (!snapshot.value?.artifacts.content_id) {
+    humanDetail.value = null
+    return
+  }
+  humanDetailLoading.value = true
+  try {
+    humanDetail.value = await fetchStepDetail('human')
+  } catch {
+    humanDetail.value = null
+  } finally {
+    humanDetailLoading.value = false
+  }
+}
+
+watch(
+  () => [snapshot.value?.gate?.type, snapshot.value?.artifacts.content_id, snapshot.value?.status],
+  () => {
+    if (snapshot.value?.gate?.type === 'HUMAN_REVIEW') void loadHumanPreview()
+  },
+  { immediate: true },
+)
+
+const humanBody = computed(() => {
+  const raw = humanDetail.value?.result?.body
+  return typeof raw === 'string' ? raw : ''
+})
+
+const humanTitle = computed(() => {
+  const raw = humanDetail.value?.result?.title
+  return typeof raw === 'string' ? raw : snapshot.value?.title ?? '成稿'
+})
+
+const articleSummary = computed(() => {
+  const plain = humanBody.value
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_>`#-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!plain) return ''
+  const sentence = plain.match(/[^。！？!?]+[。！？!?]?/)?.[0]?.trim() || plain
+  return sentence.length > 110 ? `${sentence.slice(0, 108)}…` : sentence
+})
+
+async function runAction(payload: Parameters<typeof act>[0]) {
+  try {
+    const result = await act(payload)
+    if (result.message) app.toast(result.message, 'ok')
+    return result
+  } catch (cause) {
+    app.toast(errorMessage(cause), 'bad')
+    return null
+  }
+}
+
+const selectTarget = ref<WorkflowCandidate | null>(null)
+const selectOpen = ref(false)
+const selectRationale = ref('')
+const selectMaxChars = ref('')
+
+function openSelect(candidate: WorkflowCandidate) {
+  if (!candidate.can_select) return
+  selectTarget.value = candidate
+  selectRationale.value = ''
+  selectMaxChars.value = ''
+  selectOpen.value = true
+}
+
+async function submitSelect() {
+  if (!selectTarget.value) return
+  const result = await runAction({
+    action: 'select_topic',
+    topic_id: selectTarget.value.id,
+    rationale: selectRationale.value.trim() || undefined,
+    max_chars: Number(selectMaxChars.value) > 0 ? Number(selectMaxChars.value) : undefined,
+  })
+  if (result?.redirect_workflow_id) {
+    selectOpen.value = false
+    await router.replace(`/workflows/${result.redirect_workflow_id}`)
+  }
+}
+
+const rejectTarget = ref<WorkflowCandidate | null>(null)
+const rejectOpen = ref(false)
+const rejectReason = ref('')
+
+function openReject(candidate: WorkflowCandidate) {
+  rejectTarget.value = candidate
+  rejectReason.value = ''
+  rejectOpen.value = true
+}
+
+async function submitReject() {
+  if (!rejectTarget.value) return
+  const result = await runAction({
+    action: 'reject_topic',
+    topic_id: rejectTarget.value.id,
+    reason: rejectReason.value.trim() || undefined,
+  })
+  if (result) rejectOpen.value = false
+}
+
+const humanOpen = ref(false)
+const humanMode = ref<'approve' | 'request_revision'>('approve')
+const humanComment = ref('')
+
+function openHuman(mode: 'approve' | 'request_revision') {
+  humanMode.value = mode
+  humanComment.value = ''
+  humanOpen.value = true
+}
+
+async function submitHuman() {
+  if (humanMode.value === 'request_revision' && !humanComment.value.trim()) {
+    app.toast('驳回修订需要填写修改意见', 'bad')
+    return
+  }
+  const result = await runAction({
+    action: humanMode.value,
+    comment: humanComment.value.trim() || undefined,
+  })
+  if (result) humanOpen.value = false
+}
+
+const cancelOpen = ref(false)
+const cancelReason = ref('')
+
+async function submitCancel() {
+  const result = await runAction({ action: 'cancel', reason: cancelReason.value.trim() || undefined })
+  if (result) cancelOpen.value = false
+}
+
+async function restart() {
+  const result = await runAction({ action: 'restart' })
+  if (result?.redirect_workflow_id) await router.replace(`/workflows/${result.redirect_workflow_id}`)
+}
+
+async function retry() {
+  await runAction({ action: 'retry_stage' })
+}
+
+function openContent() {
+  const contentId = snapshot.value?.artifacts.content_id
+  if (contentId) void router.push(`/library/${contentId}`)
+}
+
+const studioOpen = ref(false)
+const studioPlatform = ref<SocialPlatform>('wechat')
+const wechatOpen = ref(false)
+const illustrationOpen = ref(false)
+const illustrationRefreshKey = ref(0)
+
+async function ensureHumanBody(): Promise<boolean> {
+  if (!snapshot.value?.artifacts.content_id) return false
+  if (humanBody.value) return true
+  await loadHumanPreview()
+  return Boolean(humanBody.value)
+}
+
+async function openStudio(platform: SocialPlatform = 'wechat') {
+  if (!(await ensureHumanBody())) {
+    app.toast('正文还没准备好，先打开成稿继续操作', 'plain')
+    openContent()
+    return
+  }
+  studioPlatform.value = platform
+  studioOpen.value = true
+}
+
+async function openWechatExport() {
+  if (!(await ensureHumanBody())) {
+    app.toast('正文还没准备好，先打开成稿继续操作', 'plain')
+    openContent()
+    return
+  }
+  wechatOpen.value = true
+}
+
+async function openArticleVisuals() {
+  if (!(await ensureHumanBody())) {
+    app.toast('正文还没准备好，先打开成稿继续操作', 'plain')
+    openContent()
+    return
+  }
+  illustrationOpen.value = true
+}
+
+function openTopic() {
+  const topicId = snapshot.value?.artifacts.topic_id
+  if (topicId) void router.push(`/topics/${topicId}`)
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+const detailContext = computed(() => asRecord(stepDetail.value?.context))
+const detailGrounding = computed(() => asRecord(stepDetail.value?.checks?.grounding))
+const detailGate = computed(() => asRecord(stepDetail.value?.checks?.gate))
+const detailResult = computed(() => asRecord(stepDetail.value?.result))
+const detailBody = computed(() => {
+  const raw = detailResult.value.body
+  return typeof raw === 'string' ? raw : ''
+})
+const detailTrace = computed(() => asRecord(stepDetail.value?.trace))
+const traceRounds = computed(() =>
+  Array.isArray(detailTrace.value.rounds) ? (detailTrace.value.rounds as Record<string, unknown>[]) : [],
+)
+const traceStances = computed(() =>
+  Array.isArray(detailTrace.value.stances) ? (detailTrace.value.stances as Record<string, unknown>[]) : [],
+)
+const traceSteps = computed(() =>
+  Array.isArray(detailTrace.value.steps) ? (detailTrace.value.steps as Record<string, unknown>[]) : [],
+)
+const traceSummary = computed(() => asRecord(detailTrace.value.summary))
+const gateFindings = computed(() =>
+  Array.isArray(detailGate.value.findings) ? (detailGate.value.findings as Record<string, unknown>[]) : [],
+)
+
+function queryDocs(query: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(query.docs) ? (query.docs as Record<string, unknown>[]) : []
+}
+
+function queryList(round: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(round.queries) ? (round.queries as Record<string, unknown>[]) : []
+}
+
+const pageTitle = computed(() => snapshot.value?.title ?? '工作流')
+const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流状态…')
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-inner page-inner--wide">
+      <PageHead eyebrow="工作流回放" :title="pageTitle" :sub="pageSub">
+        <template #actions>
+          <NButton secondary @click="router.push('/work')">
+            <template #icon><ArrowLeft :size="14" /></template>
+            返回创作
+          </NButton>
+          <NButton secondary :loading="loading" @click="refresh">
+            <template #icon><RefreshCw :size="14" /></template>
+            刷新
+          </NButton>
+        </template>
+      </PageHead>
+
+      <AsyncStatePanel
+        :loading="loading && !snapshot"
+        :error="!snapshot ? error : null"
+        :empty="!snapshot && !loading"
+        empty-title="没有找到这条工作流"
+        empty-body="链接里的 workflowRef 可能已经失效，或者不属于当前工作区。"
+        @retry="refresh"
+      >
+        <div v-if="snapshot" class="wf-shell">
+          <section class="card wf-overview">
+            <div class="wf-overview__top">
+              <div class="col gap-1">
+                <span class="eyebrow">当前状态</span>
+                <div class="row gap-2 wrap">
+                  <span class="chip" :class="stepTone(snapshot.status)">{{ statusLabel(snapshot.status) }}</span>
+                  <span class="chip chip--plain mono">{{ snapshot.phase }}</span>
+                  <span class="chip" :class="connectionTone">
+                    <Wifi v-if="connectionState === 'live'" :size="11" />
+                    <WifiOff v-else :size="11" />
+                    {{ connectionLabel }}
+                  </span>
+                </div>
+              </div>
+              <div class="wf-overview__meta">
+                <span><Coins :size="12" /> {{ costText(snapshot.cost_total) || '—' }}</span>
+                <span><Clock3 :size="12" /> 更新 {{ timeText(snapshot.updated_at) || '—' }}</span>
+                <span><CheckCircle2 :size="12" /> {{ snapshot.progress.done }}/{{ snapshot.progress.total }} 步</span>
+              </div>
+            </div>
+            <p class="wf-overview__summary">{{ snapshot.summary }}</p>
+            <div class="wf-progress" aria-hidden="true">
+              <i :style="{ width: `${snapshot.progress.percent}%` }" />
+            </div>
+            <div class="row gap-2 wrap" style="margin-top: 12px">
+              <NButton v-if="actionAvailable('restart')" type="primary" :loading="acting === 'restart'" @click="restart">
+                <template #icon><RotateCcw :size="13" /></template>
+                重新开始
+              </NButton>
+              <NButton v-if="snapshot.artifacts.content_id" secondary @click="openContent">
+                <template #icon><FileText :size="13" /></template>
+                打开成稿
+              </NButton>
+              <NButton v-if="snapshot.artifacts.content_id" secondary @click="openArticleVisuals">
+                <template #icon><ImagePlus :size="13" /></template>
+                文中信息图
+              </NButton>
+              <NButton v-if="snapshot.artifacts.content_id" secondary @click="openStudio('wechat')">
+                <template #icon><Images :size="13" /></template>
+                贴图工坊
+              </NButton>
+              <NButton v-if="snapshot.artifacts.content_id" secondary @click="openWechatExport">
+                <template #icon><LayoutTemplate :size="13" /></template>
+                公众号导出
+              </NButton>
+              <NButton v-if="snapshot.artifacts.topic_id" secondary @click="openTopic">查看选题</NButton>
+              <NButton v-if="actionAvailable('cancel') && !snapshot.gate" secondary @click="cancelOpen = true">中断工作流</NButton>
+            </div>
+          </section>
+
+          <section v-if="snapshot.gate" class="card wf-gate">
+            <div class="wf-gate__head">
+              <div>
+                <span class="eyebrow">需要你决定</span>
+                <h2>{{ snapshot.gate.title }}</h2>
+                <p>{{ snapshot.gate.description }}</p>
+              </div>
+              <span v-if="snapshot.gate.blocking_reason" class="chip chip--warn mono">{{ snapshot.gate.blocking_reason }}</span>
+            </div>
+
+            <template v-if="snapshot.gate.type === 'TOPIC_SELECTION'">
+              <div class="wf-candidates">
+                <article
+                  v-for="candidate in snapshot.artifacts.candidates"
+                  :key="candidate.id"
+                  class="wf-candidate"
+                  :class="{ 'is-rejected': !candidate.can_select }"
+                >
+                  <div class="wf-candidate__head">
+                    <div class="grow">
+                      <div class="row gap-2 wrap">
+                        <span class="chip" :class="candidate.can_select ? 'chip--accent' : 'chip--bad'">
+                          {{ candidate.can_select ? '可选' : '不可选' }}
+                        </span>
+                        <span v-if="candidate.recommended" class="chip chip--ok">推荐</span>
+                        <span v-if="candidate.verdict" class="chip chip--plain">{{ candidate.verdict }}</span>
+                      </div>
+                      <h3>{{ candidate.title }}</h3>
+                    </div>
+                    <div class="wf-score">
+                      <strong>{{ candidate.relevance_score != null ? candidate.relevance_score.toFixed(2) : '—' }}</strong>
+                      <span>相关度</span>
+                    </div>
+                  </div>
+                  <p v-if="candidate.thesis" class="wf-candidate__thesis">{{ candidate.thesis }}</p>
+                  <div class="wf-candidate__meta">
+                    <span v-if="candidate.angle">角度：{{ candidate.angle }}</span>
+                    <span v-if="candidate.audience">受众：{{ candidate.audience }}</span>
+                    <span>{{ candidate.stance_count }} 条立场 · {{ candidate.evidence_count }} 条证据</span>
+                    <span v-if="candidate.potential_score != null">潜力 {{ candidate.potential_score.toFixed(2) }}</span>
+                  </div>
+                  <p v-if="candidate.reason" class="wf-candidate__reason">{{ candidate.reason }}</p>
+                  <p v-if="candidate.blocked_detail" class="wf-candidate__blocked">{{ candidate.blocked_detail }}</p>
+                  <div v-if="candidate.gaps.length" class="row gap-1 wrap">
+                    <span v-for="gap in candidate.gaps" :key="gap" class="chip chip--warn">{{ gap }}</span>
+                  </div>
+                  <div class="row gap-2" style="justify-content: flex-end">
+                    <NButton v-if="actionAvailable('reject_topic')" secondary size="small" @click="openReject(candidate)">
+                      放弃
+                    </NButton>
+                    <NButton
+                      v-if="actionAvailable('select_topic')"
+                      type="primary"
+                      size="small"
+                      :disabled="!candidate.can_select"
+                      @click="openSelect(candidate)"
+                    >
+                      选定并开始创作
+                    </NButton>
+                  </div>
+                </article>
+              </div>
+            </template>
+
+            <template v-else-if="snapshot.gate.type === 'HUMAN_REVIEW'">
+              <div class="wf-human">
+                <div class="wf-human__doc">
+                  <div class="row gap-2" style="justify-content: space-between">
+                    <strong>{{ humanTitle }}</strong>
+                    <span v-if="humanDetail?.result?.char_count" class="mono muted">
+                      {{ humanDetail.result.char_count }} 字
+                    </span>
+                  </div>
+                  <div v-if="humanDetailLoading" class="wf-preview-loading">
+                    <Loader2 :size="14" class="spin" /> 正在加载成稿…
+                  </div>
+                  <div v-else-if="humanBody" class="wf-preview wf-preview--article">
+                    <IllustratedBody
+                      :workspace-id="wsId"
+                      :content-id="snapshot.artifacts.content_id ?? ''"
+                      :version-number="1"
+                      :title="humanTitle"
+                      :summary="articleSummary"
+                      :body="humanBody"
+                      :refresh-key="illustrationRefreshKey"
+                    />
+                  </div>
+                  <p v-else class="muted">这条流程还没有可展示的正文，请打开成稿查看。</p>
+                </div>
+                <div class="wf-human__actions">
+                  <NButton
+                    v-if="actionAvailable('approve')"
+                    type="primary"
+                    :loading="acting === 'approve'"
+                    @click="openHuman('approve')"
+                  >
+                    <template #icon><CheckCircle2 :size="14" /></template>
+                    通过终审
+                  </NButton>
+                  <NButton
+                    v-if="actionAvailable('request_revision')"
+                    type="error"
+                    secondary
+                    :loading="acting === 'request_revision'"
+                    @click="openHuman('request_revision')"
+                  >
+                    <template #icon><XCircle :size="14" /></template>
+                    驳回并修订
+                  </NButton>
+                  <NButton v-if="actionAvailable('cancel')" secondary @click="cancelOpen = true">中断工作流</NButton>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="wf-attention">
+                <AlertTriangle :size="16" />
+                <p>{{ snapshot.gate.description }}</p>
+                <div class="row gap-2">
+                  <NButton v-if="actionAvailable('retry_stage')" type="primary" :loading="acting === 'retry_stage'" @click="retry">
+                    <template #icon><RotateCcw :size="13" /></template>
+                    重试当前步骤
+                  </NButton>
+                  <NButton v-if="actionAvailable('cancel')" secondary @click="cancelOpen = true">中断工作流</NButton>
+                </div>
+              </div>
+            </template>
+          </section>
+
+          <div class="wf-layout">
+            <section class="card wf-timeline">
+              <div class="wf-section-head">
+                <div>
+                  <span class="eyebrow">步骤时间线</span>
+                  <h2>每一步做了什么</h2>
+                </div>
+                <span class="mono muted">{{ snapshot.workflow_id }}</span>
+              </div>
+              <div class="wf-steps">
+                <button
+                  v-for="(step, index) in snapshot.steps"
+                  :key="step.key"
+                  class="wf-step"
+                  :class="{
+                    'is-active': ['RUNNING', 'RETRYING', 'WAITING'].includes(step.status),
+                    'is-done': step.status === 'DONE',
+                    'is-failed': ['FAILED', 'CANCELLED'].includes(step.status),
+                    'is-open': step.key === selectedStepKey,
+                  }"
+                  :disabled="!canOpenStep(step)"
+                  @click="openStep(step)"
+                >
+                  <span class="wf-step__num">
+                    <CheckCircle2 v-if="step.status === 'DONE'" :size="16" />
+                    <XCircle v-else-if="step.status === 'FAILED' || step.status === 'CANCELLED'" :size="16" />
+                    <Loader2 v-else-if="step.status === 'RUNNING' || step.status === 'RETRYING'" :size="16" class="spin" />
+                    <Circle v-else :size="15" />
+                  </span>
+                  <span class="wf-step__body">
+                    <span class="wf-step__title">
+                      <strong>{{ step.label }}</strong>
+                      <span class="mono muted">{{ String(index + 1).padStart(2, '0') }}</span>
+                    </span>
+                    <span class="wf-step__summary">{{ step.summary }}</span>
+                    <span v-if="step.error" class="wf-step__error">
+                      {{ step.error.message ?? step.error.code ?? '步骤出错' }}
+                    </span>
+                    <span class="wf-step__meta">
+                      <span v-if="step.duration_ms != null">{{ durationText(step.duration_ms) }}</span>
+                      <span v-if="step.cost != null">{{ costText(step.cost) }}</span>
+                      <span v-if="step.attempt">第 {{ step.attempt }} 轮修订</span>
+                    </span>
+                  </span>
+                  <span class="wf-step__tail">
+                    <span class="chip" :class="stepTone(step.status)">{{ statusLabel(step.status) }}</span>
+                    <ChevronRight v-if="canOpenStep(step)" :size="15" />
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <aside class="wf-side">
+              <section class="card wf-side-card">
+                <span class="eyebrow">本次工作流</span>
+                <dl class="wf-facts">
+                  <div><dt>标识</dt><dd class="mono">{{ snapshot.workflow_id }}</dd></div>
+                  <div><dt>类型</dt><dd>{{ snapshot.kind }}</dd></div>
+                  <div><dt>阶段</dt><dd class="mono">{{ snapshot.phase }}</dd></div>
+                  <div><dt>成本</dt><dd>{{ costText(snapshot.cost_total) || '¥0.00' }}</dd></div>
+                </dl>
+                <p class="muted wf-side-note">
+                  快照和动作都由后端统一生成；状态更新时页面自动刷新，不需要手动刷新或等待整个任务结束。
+                </p>
+              </section>
+            </aside>
+          </div>
+        </div>
+      </AsyncStatePanel>
+
+      <InspectorDrawer
+        :open="!!selectedStepKey"
+        :title="selectedStep?.label ?? '步骤详情'"
+        :subtitle="selectedStepKey"
+        :width="600"
+        @close="closeStep"
+      >
+        <AsyncStatePanel :loading="stepLoading" :error="stepError" @retry="selectedStepKey && loadStep(selectedStepKey)">
+          <div v-if="stepDetail" class="col gap-4">
+            <section class="wf-detail-summary">
+              <span class="chip" :class="stepTone(stepDetail.step.status)">{{ statusLabel(stepDetail.step.status) }}</span>
+              <p>{{ stepDetail.summary }}</p>
+              <span v-if="stepDetail.step.error" class="wf-detail-error">
+                {{ stepDetail.step.error.message ?? stepDetail.step.error.code ?? '步骤出错' }}
+              </span>
+            </section>
+
+            <section v-if="detailBody" class="wf-detail-block">
+              <span class="eyebrow">正文快照</span>
+              <pre class="wf-detail-body">{{ detailBody }}</pre>
+            </section>
+
+            <section v-if="detailGrounding.anchors != null || detailGrounding.evidence_count != null" class="wf-detail-block">
+              <span class="eyebrow">机检与接地</span>
+              <div class="wf-stat-grid">
+                <div v-if="detailGrounding.evidence_count != null"><strong>{{ detailGrounding.evidence_count }}</strong><span>证据数</span></div>
+                <div v-if="detailGrounding.anchors != null"><strong>{{ detailGrounding.anchors }}</strong><span>正文锚点</span></div>
+                <div v-if="detailGrounding.bandwidth != null"><strong>{{ Number(detailGrounding.bandwidth).toFixed(1) }}%</strong><span>证据带宽</span></div>
+                <div v-if="detailGrounding.citation_range_ok != null"><strong>{{ detailGrounding.citation_range_ok ? '通过' : '越界' }}</strong><span>编号检查</span></div>
+              </div>
+            </section>
+
+            <section v-if="detailGate.name || gateFindings.length" class="wf-detail-block">
+              <span class="eyebrow">门禁</span>
+              <p class="wf-gate-line">
+                <strong>{{ detailGate.name || '门禁' }}</strong>
+                <span class="chip" :class="detailGate.passed ? 'chip--ok' : 'chip--warn'">
+                  {{ detailGate.passed ? '通过' : '未通过' }}
+                </span>
+                <span>{{ detailGate.summary }}</span>
+              </p>
+              <ul v-if="gateFindings.length" class="wf-findings">
+                <li v-for="(finding, index) in gateFindings" :key="index">
+                  <strong>{{ finding.code }}</strong>：{{ finding.detail }}
+                </li>
+              </ul>
+            </section>
+
+            <section v-if="Object.keys(detailContext).length" class="wf-detail-block">
+              <span class="eyebrow">上下文账本</span>
+              <div class="wf-stat-grid">
+                <div v-if="detailContext.used_tokens != null"><strong>{{ detailContext.used_tokens }}</strong><span>已用 tokens</span></div>
+                <div v-if="detailContext.budget != null"><strong>{{ detailContext.budget }}</strong><span>预算 tokens</span></div>
+                <div v-if="Array.isArray(detailContext.knowledge)"><strong>{{ detailContext.knowledge.length }}</strong><span>知识切片</span></div>
+                <div v-if="detailContext.background != null"><strong>{{ detailContext.background }}</strong><span>背景材料</span></div>
+              </div>
+              <details v-if="detailContext.dropped" class="wf-raw-details">
+                <summary>预算丢弃明细</summary>
+                <pre>{{ JSON.stringify(detailContext.dropped, null, 2) }}</pre>
+              </details>
+            </section>
+
+            <section v-if="stepDetail.decision" class="wf-detail-block">
+              <span class="eyebrow">选定记录</span>
+              <p><strong>{{ stepDetail.decision.selected_option || '已选定' }}</strong> · {{ stepDetail.decision.status }}</p>
+              <p v-if="stepDetail.decision.rationale" class="muted">{{ stepDetail.decision.rationale }}</p>
+            </section>
+
+            <section v-if="stepDetail.approval" class="wf-detail-block">
+              <span class="eyebrow">人工终审记录</span>
+              <p><strong>{{ stepDetail.approval.status }}</strong><span v-if="stepDetail.approval.comment">：{{ stepDetail.approval.comment }}</span></p>
+            </section>
+
+            <section v-if="traceSummary.query_count != null || traceSummary.doc_count != null || traceSummary.stance_count != null" class="wf-detail-block">
+              <span class="eyebrow">取证摘要</span>
+              <div class="wf-stat-grid">
+                <div v-if="traceSummary.query_count != null"><strong>{{ traceSummary.query_count }}</strong><span>检索 query</span></div>
+                <div v-if="traceSummary.doc_count != null"><strong>{{ traceSummary.doc_count }}</strong><span>返回文档</span></div>
+                <div v-if="traceSummary.kept_count != null"><strong>{{ traceSummary.kept_count }}</strong><span>留下材料</span></div>
+                <div v-if="traceSummary.stance_count != null"><strong>{{ traceSummary.stance_count }}</strong><span>抽取立场</span></div>
+              </div>
+            </section>
+
+            <section v-if="traceRounds.length" class="wf-detail-block">
+              <span class="eyebrow">检索轨迹</span>
+              <details v-for="round in traceRounds" :key="String(round.round)" class="wf-raw-details">
+                <summary>第 {{ round.round }} 轮 · {{ round.query_count }} 个查询 · {{ round.new_count }} 条新增</summary>
+                <div v-for="query in queryList(round)" :key="String(query.seq)" class="wf-query">
+                  <p><strong>{{ query.query }}</strong> <span class="mono">{{ query.provider }} · {{ query.status }} · {{ query.result_count }} 条</span></p>
+                  <div v-for="doc in queryDocs(query).slice(0, 8)" :key="String(doc.url ?? doc.title)" class="wf-doc">
+                    <span>{{ doc.title }}</span>
+                    <span class="mono">{{ doc.domain || doc.source_kind }}{{ doc.kept ? '' : ` · 丢弃：${doc.drop_reason || '原因未知'}` }}</span>
+                  </div>
+                </div>
+              </details>
+            </section>
+
+            <section v-if="traceStances.length" class="wf-detail-block">
+              <span class="eyebrow">抽出的立场</span>
+              <article v-for="stance in traceStances" :key="String(stance.id)" class="wf-stance">
+                <div class="row gap-2">
+                  <strong>{{ stance.label }}</strong>
+                  <span class="chip chip--plain">{{ stance.camp }}</span>
+                </div>
+                <p>{{ stance.claim }}</p>
+                <blockquote>{{ stance.quote }}</blockquote>
+                <span class="mono muted">{{ stance.title }} · {{ stance.domain }}</span>
+              </article>
+            </section>
+
+            <section v-if="traceSteps.length" class="wf-detail-block">
+              <span class="eyebrow">模型调用</span>
+              <details v-for="call in traceSteps" :key="String(call.call_seq)" class="wf-raw-details">
+                <summary>
+                  #{{ call.call_seq }} {{ call.purpose }} · {{ call.status }} · {{ call.model }}
+                  <span class="mono muted">{{ call.input_tokens }}/{{ call.output_tokens }} tokens · {{ costText(Number(call.cost || 0)) }}</span>
+                </summary>
+                <div class="wf-call">
+                  <p class="mono">system</p>
+                  <pre>{{ call.system || '（空）' }}</pre>
+                  <p class="mono">prompt</p>
+                  <pre>{{ call.prompt || '（空）' }}</pre>
+                  <p class="mono">response</p>
+                  <pre>{{ call.response || call.error || '（空）' }}</pre>
+                </div>
+              </details>
+            </section>
+
+            <details class="wf-raw-details">
+              <summary>原始详情 JSON</summary>
+              <pre>{{ JSON.stringify(stepDetail, null, 2) }}</pre>
+            </details>
+          </div>
+        </AsyncStatePanel>
+      </InspectorDrawer>
+
+      <NModal v-model:show="selectOpen" preset="card" style="width: 540px" title="选定并开始创作">
+        <div class="col gap-4">
+          <div v-if="selectTarget">
+            <span class="eyebrow">候选选题</span>
+            <h3>{{ selectTarget.title }}</h3>
+            <p class="muted" style="line-height: 1.7">{{ selectTarget.thesis }}</p>
+          </div>
+          <label class="field">
+            <span class="eyebrow">为什么选它（可选）</span>
+            <NInput v-model:value="selectRationale" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="记录你的判断依据，之后能在决策里回看。" />
+          </label>
+          <label class="field">
+            <span class="eyebrow">目标字数（可选）</span>
+            <NInput v-model:value="selectMaxChars" placeholder="留空使用默认篇幅，例如 1800" />
+          </label>
+        </div>
+        <template #footer>
+          <div class="row gap-2" style="justify-content: flex-end">
+            <NButton secondary @click="selectOpen = false">取消</NButton>
+            <NButton type="primary" :loading="acting === 'select_topic'" @click="submitSelect">开始创作</NButton>
+          </div>
+        </template>
+      </NModal>
+
+      <NModal v-model:show="rejectOpen" preset="card" style="width: 500px" title="放弃这条候选">
+        <div class="col gap-4">
+          <p v-if="rejectTarget" class="muted">放弃「{{ rejectTarget.title }}」不会影响其他候选。</p>
+          <NInput v-model:value="rejectReason" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="可选：为什么放弃？" />
+        </div>
+        <template #footer>
+          <div class="row gap-2" style="justify-content: flex-end">
+            <NButton secondary @click="rejectOpen = false">取消</NButton>
+            <NButton type="error" :loading="acting === 'reject_topic'" @click="submitReject">确认放弃</NButton>
+          </div>
+        </template>
+      </NModal>
+
+      <NModal v-model:show="humanOpen" preset="card" style="width: 540px" :title="humanMode === 'approve' ? '通过终审' : '驳回并修订'">
+        <div class="col gap-4">
+          <p class="muted" style="line-height: 1.7">
+            {{ humanMode === 'approve' ? '通过后这条工作流会归档为完成。' : '驳回会把你的修改意见带进下一轮修订，然后重新评审。' }}
+          </p>
+          <NInput
+            v-model:value="humanComment"
+            type="textarea"
+            :autosize="{ minRows: 4, maxRows: 7 }"
+            :placeholder="humanMode === 'approve' ? '可选：终审备注' : '说明需要改什么，例如：结论前置，并补充反例回应。'"
+          />
+        </div>
+        <template #footer>
+          <div class="row gap-2" style="justify-content: flex-end">
+            <NButton secondary @click="humanOpen = false">取消</NButton>
+            <NButton :type="humanMode === 'approve' ? 'primary' : 'error'" :loading="acting === humanMode" @click="submitHuman">
+              {{ humanMode === 'approve' ? '确认通过' : '确认驳回' }}
+            </NButton>
+          </div>
+        </template>
+      </NModal>
+
+      <NModal v-model:show="cancelOpen" preset="card" style="width: 500px" title="中断工作流">
+        <div class="col gap-4">
+          <p class="muted" style="line-height: 1.7">中断会取消当前阶段任务，已生成的稿件保留。之后可以在同一工作流里重新开始。</p>
+          <NInput v-model:value="cancelReason" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="可选：为什么停下？" />
+        </div>
+        <template #footer>
+          <div class="row gap-2" style="justify-content: flex-end">
+            <NButton secondary @click="cancelOpen = false">取消</NButton>
+            <NButton type="error" :loading="acting === 'cancel'" @click="submitCancel">确认中断</NButton>
+          </div>
+        </template>
+      </NModal>
+
+      <WechatExportModal
+        :workspace-id="wsId"
+        :content-id="workflowContentId"
+        :version-number="1"
+        :title="humanTitle"
+        :summary="articleSummary"
+        :body="humanBody"
+        :open="wechatOpen && !!workflowContentId"
+        @close="wechatOpen = false"
+      />
+
+      <SocialStudioModal
+        :workspace-id="wsId"
+        :asset-id="workflowContentId"
+        :platform="studioPlatform"
+        :title="humanTitle"
+        :summary="articleSummary"
+        :body="humanBody"
+        :version-number="1"
+        :can-save="true"
+        :open="studioOpen && !!workflowContentId"
+        @close="studioOpen = false"
+        @saved="app.toast('分发包已保存到资产库', 'ok')"
+      />
+
+      <NModal
+        v-model:show="illustrationOpen"
+        preset="card"
+        style="width: min(1120px, 95vw)"
+        title="文中信息图"
+        :bordered="false"
+      >
+        <ArticleVisualWorkspace
+          v-if="workflowContentId && humanBody"
+          :workspace-id="wsId"
+          :content-id="workflowContentId"
+          :version-number="1"
+          :title="humanTitle"
+          :body="humanBody"
+          :visible="illustrationOpen"
+          @changed="illustrationRefreshKey++"
+        />
+      </NModal>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.wf-shell { display: grid; gap: var(--s4); }
+.wf-overview { padding: 18px 20px; }
+.wf-overview__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.wf-overview__meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; color: var(--muted); font-size: var(--text-xs); }
+.wf-overview__meta span { display: inline-flex; align-items: center; gap: 5px; }
+.wf-overview__summary { margin: 14px 0 10px; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.7; }
+.wf-progress { height: 5px; overflow: hidden; border-radius: var(--r-full); background: var(--surface-2); }
+.wf-progress i { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: var(--accent); transition: width var(--t-base); }
+.wf-gate { padding: 18px 20px; border-color: var(--accent-line); background: linear-gradient(180deg, var(--accent-soft), var(--surface)); }
+.wf-gate__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.wf-gate__head h2 { margin: 4px 0 5px; font-family: var(--font-display); font-size: var(--text-lg); }
+.wf-gate__head p { margin: 0; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.65; }
+.wf-candidates { display: grid; gap: 10px; }
+.wf-candidate { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.wf-candidate.is-rejected { opacity: 0.72; }
+.wf-candidate__head { display: flex; align-items: flex-start; gap: 12px; }
+.wf-candidate__head h3 { margin: 6px 0 0; font-size: var(--text-base); line-height: 1.5; }
+.wf-score { min-width: 54px; text-align: right; }
+.wf-score strong { display: block; font-family: var(--font-display); font-size: var(--text-xl); color: var(--ink); }
+.wf-score span { color: var(--muted); font-size: 10px; }
+.wf-candidate__thesis { margin: 0; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.7; }
+.wf-candidate__meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: var(--text-2xs); line-height: 1.6; }
+.wf-candidate__reason { margin: 0; padding: 8px 10px; border-left: 2px solid var(--line-strong); color: var(--ink-3); font-size: var(--text-xs); line-height: 1.6; }
+.wf-candidate__blocked { margin: 0; color: var(--bad); font-size: var(--text-xs); }
+.wf-human { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 16px; align-items: start; }
+.wf-human__doc { padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.wf-human__actions { display: grid; gap: 8px; }
+.wf-preview { margin: 12px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; font-family: var(--font-display); font-size: var(--text-sm); line-height: 1.9; color: var(--ink-2); }
+.wf-preview--article { white-space: normal; max-height: 420px; padding-right: 6px; }
+.wf-preview-loading { display: flex; align-items: center; gap: 8px; padding: 20px 0; color: var(--muted); font-size: var(--text-xs); }
+.wf-attention { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--bad-soft); border-radius: var(--r-md); background: var(--surface); color: var(--bad); }
+.wf-attention p { margin: 0; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.7; }
+.wf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s4); align-items: start; }
+.wf-timeline { padding: 18px 20px; }
+.wf-section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.wf-section-head h2 { margin: 4px 0 0; font-family: var(--font-display); font-size: var(--text-md); }
+.wf-steps { display: grid; gap: 4px; }
+.wf-step { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 8px; border: 1px solid transparent; border-radius: var(--r-md); background: transparent; text-align: left; cursor: pointer; }
+.wf-step:hover:not(:disabled) { border-color: var(--line); background: var(--surface-2); }
+.wf-step:disabled { cursor: default; }
+.wf-step.is-open { border-color: var(--accent-line); background: var(--accent-soft); }
+.wf-step__num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; color: var(--muted); }
+.wf-step.is-done .wf-step__num { color: var(--ok); }
+.wf-step.is-active .wf-step__num { color: var(--accent); }
+.wf-step.is-failed .wf-step__num { color: var(--bad); }
+.wf-step__body { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.wf-step__title { display: flex; align-items: baseline; gap: 8px; }
+.wf-step__title strong { color: var(--ink); font-size: var(--text-sm); }
+.wf-step__summary { color: var(--ink-2); font-size: var(--text-xs); line-height: 1.6; }
+.wf-step__error { color: var(--bad); font-size: var(--text-xs); line-height: 1.5; }
+.wf-step__meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 10px; }
+.wf-step__tail { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); }
+.wf-side { display: grid; gap: var(--s4); }
+.wf-side-card { padding: 16px; display: grid; gap: 12px; }
+.wf-facts { display: grid; gap: 8px; margin: 0; }
+.wf-facts div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 7px; }
+.wf-facts div:last-child { border-bottom: 0; padding-bottom: 0; }
+.wf-facts dt { color: var(--muted); font-size: var(--text-2xs); }
+.wf-facts dd { margin: 0; color: var(--ink-2); font-size: var(--text-2xs); text-align: right; word-break: break-all; }
+.wf-side-note { margin: 0; font-size: var(--text-2xs); line-height: 1.7; }
+.wf-detail-summary { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
+.wf-detail-summary p { margin: 0; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.7; }
+.wf-detail-error { color: var(--bad); font-size: var(--text-xs); }
+.wf-detail-block { display: grid; gap: 8px; }
+.wf-detail-body { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-family: var(--font-display); font-size: var(--text-sm); line-height: 1.8; }
+.wf-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.wf-stat-grid div { display: grid; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.wf-stat-grid strong { font-size: var(--text-md); color: var(--ink); }
+.wf-stat-grid span { color: var(--muted); font-size: 10px; }
+.wf-gate-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--text-xs); line-height: 1.6; }
+.wf-findings { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: var(--text-xs); line-height: 1.7; }
+.wf-raw-details { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; }
+.wf-raw-details summary { padding: 9px 11px; cursor: pointer; color: var(--ink-2); font-size: var(--text-xs); }
+.wf-raw-details pre { margin: 0; padding: 10px 12px; max-height: 280px; overflow: auto; border-top: 1px solid var(--line); background: var(--surface-2); font-family: var(--font-mono); font-size: 10px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.wf-query { padding: 8px 11px; border-top: 1px solid var(--line); display: grid; gap: 5px; }
+.wf-query p { margin: 0; font-size: var(--text-xs); line-height: 1.6; }
+.wf-doc { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; }
+.wf-stance { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.wf-stance p { margin: 0; font-size: var(--text-xs); line-height: 1.6; color: var(--ink-2); }
+.wf-stance blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--accent-line); color: var(--ink-3); font-size: var(--text-xs); line-height: 1.6; }
+.wf-call { padding: 8px 11px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.wf-call p { margin: 0; font-size: 10px; color: var(--muted); }
+.wf-call pre { border-top: 0; padding: 0 0 6px; max-height: 180px; }
+.spin { animation: wf-spin 1s linear infinite; }
+@keyframes wf-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+@media (max-width: 900px) {
+  .wf-layout, .wf-human { grid-template-columns: 1fr; }
+  .wf-overview__top { display: grid; }
+  .wf-overview__meta { justify-content: flex-start; }
+}
+</style>

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowLeft,
@@ -11,6 +11,8 @@ import {
   Clock3,
   FlaskConical,
   ImagePlus,
+  Images,
+  LayoutTemplate,
   PenLine,
   Sparkles,
   X,
@@ -40,11 +42,13 @@ import {
   type WorkDetail,
   type WorkSummary,
 } from '@/api/work'
+import ArticleVisualWorkspace from '@/components/ArticleVisualWorkspace.vue'
 import IllustratedBody from '@/components/IllustratedBody.vue'
-import IllustrationPanel from '@/components/IllustrationPanel.vue'
 import PublicationPanel from '@/components/publication/PublicationPanel.vue'
+import SocialStudioModal from '@/components/SocialStudioModal.vue'
 import WechatExportModal from '@/components/WechatExportModal.vue'
 import PageHead from '@/components/PageHead.vue'
+import type { SocialPlatform } from '@/lib/contentStudio'
 import { relativeTime } from '@/lib/format'
 import { WORK_STAGES, stageIndex, stageLabelForRun, topicFacts, verdictLabel } from '@/lib/workflow'
 import { useAppStore } from '@/stores/app'
@@ -136,7 +140,13 @@ const workOptions = computed(() =>
 )
 
 function openWork(id: string) {
-  void router.push(`/work/${id}`)
+  void router.push(`/workflows/work_${id}`)
+}
+
+function openStudio(platform: SocialPlatform = 'wechat') {
+  if (!content.value) return
+  studioPlatform.value = platform
+  studioOpen.value = true
 }
 
 function backToList() {
@@ -211,7 +221,7 @@ const restartMutation = useMutation({
   onSuccess: async (detail) => {
     await queryClient.invalidateQueries({ queryKey: ['works', wsId.value] })
     app.toast('已重新开始一条作品', 'ok')
-    await router.push(`/work/${detail.run.id}`)
+    await router.push(`/workflows/work_${detail.run.id}`)
   },
   onError: (error) => app.toast(error instanceof Error ? error.message : '重新开始失败', 'bad'),
 })
@@ -219,6 +229,8 @@ const restartMutation = useMutation({
 const cancelOpen = ref(false)
 const illustrationOpen = ref(false)
 const wechatOpen = ref(false)
+const studioOpen = ref(false)
+const studioPlatform = ref<SocialPlatform>('wechat')
 const illustrationRefreshKey = ref(0)
 const cancelReason = ref('')
 
@@ -465,7 +477,12 @@ function statusText(work: WorkSummary) {
               >
                 {{ primaryLabel }}
               </NButton>
+              <NButton v-if="content" secondary size="small" @click="openStudio('wechat')">
+                <template #icon><Images :size="14" /></template>
+                贴图工坊
+              </NButton>
               <NButton v-if="content" secondary size="small" @click="wechatOpen = true">
+                <template #icon><LayoutTemplate :size="14" /></template>
                 公众号导出
               </NButton>
               <NButton
@@ -547,7 +564,7 @@ function statusText(work: WorkSummary) {
                   <div v-if="content" class="row gap-2">
                     <NButton size="small" secondary @click="illustrationOpen = true">
                       <template #icon><ImagePlus :size="14" /></template>
-                      配图
+                      文中信息图
                     </NButton>
                     <NTag size="small" :type="content.pending_approval ? 'warning' : 'default'">
                       {{ content.pending_approval ? '待终审' : `v${content.current_version_number}` }}
@@ -575,6 +592,8 @@ function statusText(work: WorkSummary) {
                   :workspace-id="wsId"
                   :content-id="content.id"
                   :version-number="content.current_version_number"
+                  :title="content.title"
+                  :summary="topic?.description ?? ''"
                   :body="content.current_version.body"
                   :segments="contentSegments"
                   :refresh-key="illustrationRefreshKey"
@@ -688,10 +707,26 @@ function statusText(work: WorkSummary) {
 
     <WechatExportModal
       :workspace-id="wsId"
-      :asset-id="content?.id ?? ''"
+      :content-id="content?.id ?? ''"
+      :version-number="content?.current_version_number ?? 1"
       :title="content?.title ?? '公众号导出'"
+      :summary="topic?.description ?? ''"
+      :body="content?.current_version?.body ?? ''"
+      :segments="contentSegments"
       :open="wechatOpen && !!content"
       @close="wechatOpen = false"
+    />
+
+    <SocialStudioModal
+      :workspace-id="wsId"
+      :asset-id="content?.id ?? ''"
+      :platform="studioPlatform"
+      :title="content?.title ?? topic?.title ?? ''"
+      :summary="topic?.description ?? ''"
+      :body="content?.current_version?.body ?? ''"
+      :version-number="content?.current_version_number ?? 1"
+      :open="studioOpen && !!content"
+      @close="studioOpen = false"
     />
 
     <NModal v-model:show="humanOpen" preset="card" style="width: 520px" :title="humanMode === 'approve' ? '通过终审' : '驳回并进入修订'">
@@ -747,14 +782,18 @@ function statusText(work: WorkSummary) {
       <NModal
         v-model:show="illustrationOpen"
         preset="card"
-        style="width: min(1080px, 94vw)"
-        title="成稿配图"
+        style="width: min(1120px, 95vw)"
+        title="文中信息图"
         :bordered="false"
       >
-        <IllustrationPanel
+        <ArticleVisualWorkspace
           v-if="content"
           :workspace-id="wsId"
           :content-id="content.id"
+          :version-number="content.current_version_number"
+          :title="content.title"
+          :body="content.current_version?.body ?? ''"
+          :segments="contentSegments"
           :visible="illustrationOpen"
           @changed="illustrationRefreshKey++"
         />
@@ -1300,4 +1339,67 @@ function statusText(work: WorkSummary) {
   }
 }
 .wb-publish { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+/* ── v2 视觉升级 ─────────────────────────────────────────────── */
+.work-list { gap: 30px; }
+
+.work-group__head {
+  align-items: center;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.work-group__head h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.work-row {
+  padding: 18px 20px;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  margin-bottom: 10px;
+  transition: background var(--t-fast), border-color var(--t-fast),
+    box-shadow var(--t-fast), transform var(--t-fast);
+}
+
+.work-row:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
+.work-row__main strong {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.work-row__reason {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.work-row__side { width: 170px; }
+
+.empty-card {
+  padding: 30px;
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+}
+
+.wb-title { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.018em; }
+.wb-reason { font-size: var(--text-sm); color: var(--ink-3); }
+
+.stagebar {
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+}
+
 </style>

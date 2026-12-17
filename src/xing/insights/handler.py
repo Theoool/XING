@@ -201,6 +201,7 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
         },
         task_id=task.id,
         goal=f"从 {len(asset_ids)} 篇资产反推 IP 画像证据",
+        attempt=task.attempt,
     )
     raw = result.output
     fields = ProfileFields.model_validate(
@@ -293,6 +294,7 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
         input_data={"asset_ids": [str(item) for item in asset_ids]},
         task_id=task.id,
         goal=f"分析 {len(asset_ids)} 篇资产的观点聚类与变化",
+        attempt=task.attempt,
     )
     raw = RawOpinionOutput.model_validate(result.output)
     sources = await _asset_sources(task.workspace_id, asset_ids)

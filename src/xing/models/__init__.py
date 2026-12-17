@@ -1,4 +1,4 @@
-"""业务模型集中导出。20 张业务表全部映射。
+"""业务模型集中导出：全部业务表（80+）都在这里映射。
 
 Alembic 的 autogenerate 依赖这里的导入来发现所有继承 Base 的模型，
 新增模型文件后必须在这里 import 一次，否则 ``alembic check`` 会把那张表
@@ -73,7 +73,15 @@ from xing.models.digest import DailyDigest
 from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
-from xing.models.hotlist import HotlistItem, HotlistSource
+from xing.models.hotlist import HotlistItem, HotlistSnapshot, HotlistSource
+from xing.models.import_job import (
+    IMPORT_ITEM_STATUSES,
+    IMPORT_JOB_KINDS,
+    IMPORT_JOB_STATUSES,
+    IMPORT_SOURCE_KINDS,
+    ImportJob,
+    ImportJobItem,
+)
 from xing.models.insight import IpInsightSnapshot
 from xing.models.knowledge import (
     KnowledgeAsset,
@@ -103,6 +111,7 @@ from xing.models.profile import (
     PillarStatus,
 )
 from xing.models.query_record import INTENT_KINDS, ORIGIN_TYPES, OUTCOMES, QueryRecord
+from xing.models.recommendation import RecommendationEvent
 from xing.models.rss import RssFetchRun, RssSource
 from xing.models.runtime import (
     AgentRun,
@@ -206,7 +215,15 @@ __all__ = [
     "IpProfile",
     "IpProfileVersion",
     "HotlistItem",
+    "HotlistSnapshot",
     "HotlistSource",
+    "RecommendationEvent",
+    "ImportJob",
+    "ImportJobItem",
+    "IMPORT_ITEM_STATUSES",
+    "IMPORT_JOB_KINDS",
+    "IMPORT_JOB_STATUSES",
+    "IMPORT_SOURCE_KINDS",
     "IpInsightSnapshot",
     "KnowledgeAsset",
     "KnowledgeChunk",

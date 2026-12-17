@@ -92,23 +92,87 @@ Redis 仍然用，但只用于**限流**（登录失败次数、注册频率、�
 
 约束：
 
-- 不能移除或降级**最后一个 OWNER**（服务层检查，且带行锁）。
+- 不能移除、降级或让**最后一个 OWNER** 离开（服务层检查，且带行锁）；最后一个
+  OWNER 必须先转让所有权或删除工作区。
 - ADMIN 不能改 OWNER 的角色，也不能移除 OWNER。
 - 角色取值由 CHECK 约束守护，应用层只做映射，不做自由字符串比较。
+- 只有 OWNER 有 `workspace:delete`，可删除工作区（归档后也可删除）；OWNER / ADMIN
+  可改名、归档与恢复；任意成员可通过 `POST /workspaces/{id}/leave` 主动离开。
+- 归档（`status = 'ARCHIVED'`）后工作区仍出现在详情与 `GET /workspaces?include_archived=true`
+  中，`/auth/me` 不列出；所有通过 `get_workspace_context` 的业务入口统一返回
+  410 `WORKSPACE_ARCHIVED`。`PATCH` 在服务层校验 `workspace:update`（不挂会 410 的
+  上下文依赖），所以 OWNER/ADMIN 能对归档工作区改回 `ACTIVE` 完成恢复；删除走
+  独立的 `get_workspace_delete_context`，同样允许归档状态。
+- 未验证邮箱的用户（`email_verified_at IS NULL`）可以登录和使用已加入的工作区，
+  但被拦截「邀请成员 / 重发邀请」以及「已有工作区成员记录后再建工作区」，
+  返回 403 `EMAIL_NOT_VERIFIED`。
 
 `WorkspaceContext` 依赖（替换现在裸的 `WorkspaceId`）在绑定 RLS 的同一次查询里
-取回 role，多一次唯一索引查找，成本可忽略。
+取回 role 与工作区状态，多一次唯一索引查找，成本可忽略。
+
+#### 资源级 ACL（已实现，迁移 `0044_resource_acl`）
+
+工作区角色是权限上限与默认边界；在同一个工作区内部，资产与集合还能进一步收窄：
+
+- `content_collections` 有 `visibility`（`PRIVATE` / `WORKSPACE` / `SHARED`）与
+  `created_by`，`resource_acl` 表保存按用户或按角色授予的 `READ` / `WRITE` /
+  `MANAGE` 能力。
+- RLS 以 RESTRICTIVE policy 把 ACL 叠在角色守卫之上：`contents` / `knowledge_items` /
+  `content_collections` / `content_collection_items` 的读写与删除由
+  `app.can_read_content`、`app.can_write_content`、`app.can_manage_content`、
+  `app.can_read_collection`、`app.can_manage_collection` 等函数判定；
+  默认 `WORKSPACE` 可见不改变既有行为。
+- 接口在 `GET/PUT /workspaces/{id}/assets/{asset_id}/permissions` 与
+  `GET/PUT /workspaces/{id}/collections/{collection_id}/permissions`；写权限仍需
+  工作区写角色（路由依赖 `content:write`），资源级授权不能把 VIEWER 提升为可写。
+- 前端 `ResourcePermissionsModal.vue` 在资产库中配置可见性与授权。
 
 ### 2.5 双保险：RLS 也要认角色
 
-应用层挡一次，RLS 再挡一次写。新增 `app.can_write(workspace_id)`：角色属于
-OWNER/ADMIN/EDITOR 才返回 true，加到各表 policy 的 `WITH CHECK` 上。
+应用层挡一次，RLS 再挡一次写。`app.can_write(workspace_id)` 在角色属于
+OWNER/ADMIN/EDITOR 时返回 true。每张租户业务表在 permissive 的
+`*_workspace_policy` 之外，再叠两条 **RESTRICTIVE** policy（`0018` / `0019` /
+`0021` / `0027` 及补齐迁移 `0088_rls_write_guards`）：
+
+```
+t_write_guard   FOR ALL      USING (true)         WITH CHECK (可写)
+t_delete_guard  FOR DELETE   USING (可写)
+```
+
+permissive policy 之间是 OR、RESTRICTIVE 是 AND，所以读仍只看成员/ACL（同租户内
+VIEWER 能读所有内容是产品语义），写和删被收窄。拆成两条是因为 DELETE 不看
+`WITH CHECK`，而 `FOR ALL` 的 `USING` 会作用到 SELECT；`app.current_user_id() IS NULL`
+时放行（无租户上下文时 permissive policy 自身就匹配不上，不会开洞；worker 角色
+`BYPASSRLS` 不走 policy）。
+
+现有例外都在策略里写清原因：
+
+- `model_connections`：`USER` 分支 `workspace_id` 为空，按
+  `owner_user_id = app.current_user_id()` 判定；`WORKSPACE` 分支用 `can_write`。
+- `daily_digests`：每行属于单个用户，0056 的 WITH CHECK 已强制 `user_id = 当前用户`；
+  写守卫允许用户写自己的摘要（VIEWER 也能重建自己的摘要），删除仍要求 `can_write`。
+- `query_records`：`GET /knowledge/search` 是只读入口但会记录查询台账；允许
+  `actor_id = 当前用户` 的写入，删除仍要求 `can_write`。
+- 只读表（`skills` / `tools` 及版本表、`skill_runs` / `tool_calls`）只有 SELECT
+  policy，写操作本来就被 RLS 拒绝；`topic_stances` 无 `workspace_id` 由应用层负责；
+  热榜公共表（`hotlist_sources` / `hotlist_items` / `hotlist_snapshots`）无
+  `workspace_id`，有意不开 RLS。
+- `recommendation_events`（0087 建表时漏了 RLS，0088 补齐）：开启 RLS、加
+  workspace policy 与写/删守卫，并只给 `xing_app` `SELECT, INSERT`（append-only，
+  回收 UPDATE/DELETE/TRUNCATE）。埋点写失败在推荐路由里被吞掉并记日志，不影响读。
 
 理由：漏写 `require()` 是**必然会发生的**人为错误（新增路由时最容易忘），而
-VIEWER 写穿是数据事故。让数据库成为最后一道不会忘的防线，代价是 16 张表的
-policy 改一次。
+VIEWER 写穿是数据事故。让数据库成为最后一道不会忘的防线。
 
-读不加角色限制——同租户内 VIEWER 能读所有内容是产品语义。
+### 2.5.1 邮箱验证准入
+
+邮箱验证不拦截登录（注册后先进入应用体验），但会拦截两个容易刷资源的动作：
+邀请成员（含重发邀请）与创建第二个及以后的工作区。邀请人在 `create_invite` /
+`resend_invite` 中校验 `email_verified_at`；`workspace_service.create_workspace`
+在用户未验证且已有工作区成员记录时返回 403 `EMAIL_NOT_VERIFIED`。开发身份
+（`core/dev_identity.py`）在创建 / 补齐 dev 用户时自动写入 `email_verified_at`，
+避免本地与测试环境被这条规则挡住。GitHub 登录用户的邮箱由第三方验证，注册时
+直接写入 `email_verified_at`。
 
 ### 2.6 GitHub 登录：账号归并规则
 
@@ -141,15 +205,26 @@ ticket 只能消费一次，session token 从不出现在 URL 里。
 `services/mail.py` 三个实现：`console`（打印链接 + 在 `/dev/mailbox` 可查）、
 `smtp`（`aiosmtplib`）。开发期不能因为「没有 SMTP」卡住注册。
 
-两类 token 共用 `auth_tokens` 表：
+`auth_tokens` 表存邮箱验证与找回密码两类 token；工作区邀请单独存在
+`workspace_invites`（需要按工作区查询、去重、撤销与重发）：
 
-| purpose | 有效期 | 一次性 |
-| --- | --- | --- |
-| `VERIFY_EMAIL` | 24h | 是 |
-| `RESET_PASSWORD` | 1h | 是 |
-| `INVITE` | 7d | 是 |
+| 用途 | 存储 | 有效期 | 一次性 / 备注 |
+| --- | --- | --- | --- |
+| `VERIFY_EMAIL` | `auth_tokens` | 24h | 是 |
+| `RESET_PASSWORD` | `auth_tokens` | 1h | 是 |
+| 工作区邀请 | `workspace_invites` | 7d | 是；可撤销、重发、归档工作区不消费 |
 
-同样只存 SHA-256。发送接口一律返回 200（不暴露邮箱是否存在）。
+两类表都只存 token 的 SHA-256，明文只出现在返回的链接 / 邮件里。发送接口一律
+返回 202（不暴露邮箱是否存在）。邀请细节：
+
+- 同一工作区同一邮箱只允许一张未处理的 pending 邀请（部分唯一索引含
+  `lower(email)`）；过期 pending 在重新邀请时先标记 `revoked_at` 再插入新行。
+- `GET /workspaces/{id}/invites` 只返回未过期、未撤销、未接受的邀请。
+- `POST /workspaces/{id}/invites/{invite_id}/resend` 轮换 `token_hash` 与
+  `expires_at`（旧链接立刻失效），同样要求邀请人邮箱已验证。
+- 接受邀请在 `SECURITY DEFINER` 函数 `app.accept_invite` 内校验邮箱匹配、未撤销、
+  未使用、未过期，以及工作区不能是 `ARCHIVED`；归档时返回 `WORKSPACE_ARCHIVED`
+  且不写 `accepted_at`，恢复 `ACTIVE` 后同一张邀请仍可接受。
 
 ### 2.8 限流：自写 Redis 滑动窗口
 
@@ -194,7 +269,8 @@ user_oauth_accounts
 
 workspace_invites
   id, workspace_id, email, role, token_hash(unique),
-  invited_by, created_at, expires_at, accepted_at, accepted_by
+  invited_by, created_at, expires_at, accepted_at, accepted_by, revoked_at
+  -- 部分唯一索引：workspace_id + lower(email)，WHERE accepted_at IS NULL AND revoked_at IS NULL
 ```
 
 `user_sessions` / `auth_tokens` / `user_oauth_accounts` **不开 RLS**：它们是用户级
@@ -217,10 +293,17 @@ workspace_invites
 | POST | `/auth/password` | 改密码（需旧密码），撤销其他会话 |
 | POST | `/auth/verify-email` | 消费 VERIFY_EMAIL token |
 | POST | `/auth/resend-verification` | 重发验证邮件 |
-| POST | `/auth/forgot-password` | 发重置邮件（永远 200） |
+| POST | `/auth/forgot-password` | 发重置邮件（永远 202） |
 | POST | `/auth/reset-password` | 消费 RESET_PASSWORD token，撤销全部会话 |
 | GET | `/auth/sessions` | 我的登录设备 |
 | DELETE | `/auth/sessions/{id}` | 踢掉某个设备 |
+| POST | `/auth/sessions/revoke-all` | 退出除当前设备外的全部会话（当前会话保留） |
+| GET | `/workspaces` | 我的工作区；`?include_archived=true` 包含已归档工作区 |
+| PATCH | `/workspaces/{id}` | 改名 / 归档 / 恢复（服务层校验 `workspace:update`，允许恢复归档） |
+| DELETE | `/workspaces/{id}` | 删除工作区（仅 OWNER；归档后也可删除） |
+| POST | `/workspaces/{id}/leave` | 主动离开工作区（任意成员；最后一个 OWNER 返回 409） |
+| POST | `/workspaces/{id}/invites/{invite_id}/resend` | 重发并轮换邀请 token / 有效期 |
+| POST | `/invites/{token}/accept` | 接受邀请（归档工作区返回 410，不消费邀请） |
 | GET | `/auth/oauth/{provider}/start` | 302 到第三方（当前 `github`） |
 | GET | `/auth/oauth/{provider}/callback` | 网页回调；桌面流程在这里转成回环 ticket |
 | POST | `/auth/oauth/{provider}/desktop/start` | 桌面端生成授权 URL，登记回环地址 |
@@ -229,10 +312,14 @@ workspace_invites
 错误码（沿用 problem+json）：
 
 - `INVALID_CREDENTIALS` 401 —— 邮箱不存在与密码错误同一句
-- `EMAIL_NOT_VERIFIED` 403 —— 仅拦截「邀请成员 / 超量建工作区」，不拦登录
+- `EMAIL_NOT_VERIFIED` 403 —— 仅拦截「邀请成员 / 重发邀请 / 已有工作区后再建工作区」，不拦登录
 - `ACCOUNT_SUSPENDED` 403
 - `RATE_LIMITED` 429
 - `FORBIDDEN` 403 —— 角色权限不足，`details.permission` 说明缺哪个
+- `WORKSPACE_ARCHIVED` 410 —— 归档工作区的业务接口与接受邀请
+- `LAST_OWNER` 409 —— 最后一个 OWNER 不能离开工作区
+- `INVITE_NOT_FOUND` 404 / `INVITE_PENDING` 409 / `INVITE_ACCEPTED` 409 /
+  `INVITE_EXPIRED` 410 / `INVITE_EMAIL_MISMATCH` 403
 
 ---
 
@@ -242,9 +329,15 @@ workspace_invites
 - 路由守卫：未登录 → `/login?next=<path>`；已登录访问 `/login` → 回 `next` 或 `/`。
 - `api/client.ts`：`credentials: 'include'`；401 且不是 `/auth/*` → 清 store → 跳登录。
 - 权限只用于隐藏 UI（`useCan('content:approve')`），**不作为安全边界**。
-- 页面：`LoginView`（登录 / 注册 / 忘记密码三态）、`SettingsView`（账号：显示名、
-  邮箱验证状态与重发、改密、登录设备）、`MembersView`（成员 + 邀请链接 + 改角色）、
-  `InviteView` / `VerifyEmailView` / `ResetPasswordView`（三个邮件落地页）。
+- 页面：`LoginView`（登录 / 注册 / 忘记密码 / 重置密码 / 邮箱验证，token 由表单
+  粘贴或 `?reset=` / `?verify=` / `?forgot=1` 查询参数带入）、`SettingsView`（账号：
+  显示名、邮箱验证状态与重发、改密、登录设备与「退出其他设备」；工作区：新建 / 改名 /
+  归档 / 恢复已归档工作区 / 删除 / 离开 / 转让所有权；成员与邀请：邀请、改角色、
+  移除、转让、重发 / 撤销邀请、粘贴邀请 token 接受）、`LibraryView` 等资产页里的
+  `ResourcePermissionsModal.vue`（内容级 / 集合级 ACL）。
+- **独立邮件落地页未做**：`router.ts` 没有 `/invite`、`/verify-email`、
+  `/reset-password` 路由；后端邮件链接使用 `app_public_base_url` 拼接这些路径，
+  桌面端目前通过登录页 / 设置页的 token 输入完成验证、重置与接受邀请。
 - `SettingsView` 挂在 `/settings`，**不带 wsId** —— 账号是跨租户的。守卫对
   `meta.account` 放行，同时仍读一次工作区列表，否则侧栏停在等待态。
 - GitHub **绑定 / 解绑 UI 未做**：`user_oauth_accounts` 已建表、登录时也会写入，
@@ -270,6 +363,7 @@ workspace_invites
 - **不做 JWT、不做 refresh token**：见 §2.1。
 - **不做跨租户平台管理员**：运营后台另起一张 `platform_admins` 表与独立路由，
   不往业务角色里塞 `SUPER_ADMIN`，否则每处 `require()` 都要多一个分支。
-- **不做细粒度资源级 ACL**（「这篇稿只给甲看」）：当前产品是工作区即边界。
+- **不做跨工作区的资源分享**：资源级 ACL（「这篇稿只给甲看」）已在同一工作区内
+  实现（见 §2.4 / §2.5），但不作为跨租户边界；跨工作区仍一律拒绝。
 - **不做 2FA**：留到有真实付费用户之后。
 - **不做密码历史 / 定期强制换密**：NIST 已明确不建议，收益为负。

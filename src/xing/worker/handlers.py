@@ -96,6 +96,9 @@ from xing.creative import signals as _creative_signals  # noqa: E402,F401
 # Daily digest + memory extraction are deterministic worker tasks around LLM calls.
 from xing.digest import handler as _digest_handler  # noqa: E402,F401
 
+# 批量导入：每个条目一个任务，按 URL / 文件 / RSS 源 / RSS 条目分派。
+from xing.imports import handler as _import_handler  # noqa: E402,F401
+
 # IP insights: profile evidence and opinion-map analysis. Both are Skills with
 # deterministic quote validation around them.
 from xing.insights import handler as _insight_handler  # noqa: E402,F401
@@ -111,6 +114,7 @@ from xing.memory import handler as _memory_handler  # noqa: E402,F401
 from xing.rss import handler as _rss_handler  # noqa: E402,F401
 from xing.skills import brief_handler as _brief_handler  # noqa: E402,F401
 from xing.skills import draft_handler as _draft_handler  # noqa: E402,F401
+from xing.skills import humanize_handler as _humanize_handler  # noqa: E402,F401
 
 # S3 capability runtime: one task type runs a versioned Skill. The task input
 # names the Skill; the registry supplies steps, schemas, allowlist and budget.

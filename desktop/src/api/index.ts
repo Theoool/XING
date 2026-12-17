@@ -17,6 +17,10 @@ import type {
   FactCheckItem,
   HotTopic,
   Idea,
+  ImportJob,
+  ImportJobDetail,
+  ImportJobItem,
+  ImportSourceKind,
   ImportedAsset,
   KnowledgeAsset,
   Lead,
@@ -65,6 +69,7 @@ const demoCollectionRows: Collection[] = demo.demoCollections.map((c) => ({
 const demoInviteRows: WorkspaceInvite[] = []
 
 const demoTrashRows: TrashedAsset[] = []
+const demoVariantRows = new Map<string, Asset[]>()
 const demoKnowledgeRows: KnowledgeAsset[] = []
 const demoMemberRows: WorkspaceMember[] = [
   { user_id: 'u-1', email: 'linshen@example.com', display_name: '林深', avatar_url: null, role: 'OWNER', joined_at: '2025-03-12T00:00:00Z' },
@@ -167,6 +172,7 @@ export interface AssetQuery {
   asset_type?: string
   collection_id?: string
   limit?: number
+  offset?: number
 }
 
 export async function listAssets(workspaceId: string, query: AssetQuery = {}): Promise<Asset[]> {
@@ -181,8 +187,12 @@ export async function listAssets(workspaceId: string, query: AssetQuery = {}): P
   )
 }
 
+function allDemoAssets(): Asset[] {
+  return [...Array.from(demoVariantRows.values()).flat(), ...demo.demoAssets]
+}
+
 function filterDemoAssets(query: AssetQuery): Asset[] {
-  let rows = [...demo.demoAssets]
+  let rows = allDemoAssets()
   if (query.status) rows = rows.filter((a) => a.status === query.status)
   if (query.asset_type) rows = rows.filter((a) => a.asset_type === query.asset_type)
   if (query.collection_id) rows = rows.filter((a) => a.collection_id === query.collection_id)
@@ -195,13 +205,14 @@ function filterDemoAssets(query: AssetQuery): Asset[] {
         (a.tags ?? []).some((t) => t.toLowerCase().includes(q)),
     )
   }
-  return rows.slice(0, query.limit ?? 50)
+  const offset = query.offset ?? 0
+  return rows.slice(offset, offset + (query.limit ?? 50))
 }
 
 export async function getAsset(workspaceId: string, assetId: string): Promise<Asset> {
   return withDemo(
     () => http.get<Asset>(`${ws(workspaceId)}/assets/${assetId}`),
-    () => demo.demoAssets.find((a) => a.id === assetId) ?? demo.demoAssets[0],
+    () => allDemoAssets().find((a) => a.id === assetId) ?? demo.demoAssets[0],
   )
 }
 
@@ -277,13 +288,20 @@ export async function purgeAsset(workspaceId: string, assetId: string): Promise<
   )
 }
 
-export async function emptyTrash(workspaceId: string): Promise<number> {
+export interface EmptyTrashResult {
+  purged: number
+  skipped: number
+  in_use_ids: string[]
+}
+
+export async function emptyTrash(workspaceId: string): Promise<EmptyTrashResult> {
   return withDemo(
-    () => http.post<{ purged: number }>(`${ws(workspaceId)}/assets/trash/empty?confirm=true`, {}).then((r) => r.purged),
+    () =>
+      http.post<EmptyTrashResult>(`${ws(workspaceId)}/assets/trash/empty?confirm=true`, {}),
     () => {
       const count = demoTrashRows.length
       demoTrashRows.splice(0, demoTrashRows.length)
-      return count
+      return { purged: count, skipped: 0, in_use_ids: [] }
     },
   )
 }
@@ -441,6 +459,19 @@ export async function fetchRecommendations(
       })),
     ].slice(0, limit),
   )
+}
+
+/** 推荐位点击上报（旁路埋点）：离线/演示模式直接跳过，失败不阻塞跳转。 */
+export async function recordRecommendationClick(
+  workspaceId: string,
+  payload: { source: 'ASSET' | 'MATCH' | 'HOT'; item_id: string; event_id?: string | null },
+): Promise<void> {
+  if (dataMode.value === 'demo') return
+  try {
+    await http.post(`${ws(workspaceId)}/recommendations/click`, payload)
+  } catch {
+    // 点击上报失败只丢一条统计，不打扰用户
+  }
 }
 
 export async function fetchAssetPipeline(workspaceId: string): Promise<AssetPipeline> {
@@ -960,7 +991,53 @@ export async function updateBrief(
 export async function fetchVariants(workspaceId: string, assetId: string): Promise<Asset[]> {
   return withDemo(
     () => http.get<Asset[]>(`${ws(workspaceId)}/assets/${assetId}/variants`),
-    () => [],
+    () => demoVariantRows.get(assetId) ?? [],
+  )
+}
+
+export async function createVariant(
+  workspaceId: string,
+  assetId: string,
+  payload: {
+    title?: string
+    asset_type?: 'POST' | 'NOTE' | 'SUMMARY' | 'SCRIPT'
+    body?: string
+    collection_id?: string | null
+  },
+): Promise<Asset> {
+  return withDemo(
+    () => http.post<Asset>(`${ws(workspaceId)}/assets/${assetId}/variants`, payload),
+    () => {
+      const parent = allDemoAssets().find((item) => item.id === assetId) ?? demo.demoAssets[0]
+      const now = new Date().toISOString()
+      const child: Asset = {
+        ...parent,
+        id: `demo-variant-${Date.now()}`,
+        title: payload.title || `${parent.title} · 分发包`,
+        asset_type: payload.asset_type ?? 'POST',
+        asset_kind: 'DERIVED',
+        status: 'DRAFT',
+        summary: `从《${parent.title}》生成的可发布分发包`,
+        source_type: 'GENERATED',
+        source_ref: `variant_of:${assetId}`,
+        parent_asset_id: assetId,
+        variant_group_id: parent.variant_group_id ?? assetId,
+        collection_id: payload.collection_id ?? parent.collection_id,
+        current_version_number: 1,
+        created_at: now,
+        updated_at: now,
+        ready_at: null,
+        current_version: {
+          id: `demo-variant-version-${Date.now()}`,
+          version_number: 1,
+          body: payload.body ?? parent.current_version?.body ?? '',
+          created_at: now,
+          created_by: null,
+        },
+      }
+      demoVariantRows.set(assetId, [child, ...(demoVariantRows.get(assetId) ?? [])])
+      return child
+    },
   )
 }
 
@@ -1094,22 +1171,23 @@ export async function importFile(
   workspaceId: string,
   file: File,
   collectionId?: string,
+  title?: string,
 ): Promise<ImportedAsset> {
   return withDemo(
     async () => {
       const form = new FormData()
       form.append('file', file, file.name)
-      const out = await http.upload<ImportedAsset>(`${ws(workspaceId)}/assets/import-file`, form)
-      if (collectionId) {
-        out.asset = await updateAsset(workspaceId, out.asset.id, { collection_id: collectionId })
-      }
-      return out
+      // collection_id 与 title 一起随表单提交，由后端一次事务写入；
+      // 不再导入后再 PATCH：第二步失败会留下未归集合的资产并让用户误以为导入失败。
+      if (collectionId) form.append('collection_id', collectionId)
+      if (title?.trim()) form.append('title', title.trim())
+      return http.upload<ImportedAsset>(`${ws(workspaceId)}/assets/import-file`, form)
     },
     () => ({
       asset: {
         ...demo.demoAssets[0],
         id: `a-local-${Date.now()}`,
-        title: file.name.replace(/\.[^.]+$/, ''),
+        title: title?.trim() || file.name.replace(/\.[^.]+$/, ''),
         asset_type: 'ARTICLE',
         status: 'DRAFT',
         summary: `${file.name} · ${Math.ceil(file.size / 1024)} KB`,
@@ -1126,20 +1204,20 @@ export async function importUrl(
   workspaceId: string,
   url: string,
   collectionId?: string,
+  title?: string,
 ): Promise<ImportedAsset> {
   return withDemo(
     async () => {
-      const out = await http.post<ImportedAsset>(`${ws(workspaceId)}/assets/import-url`, { url })
-      if (collectionId) {
-        out.asset = await updateAsset(workspaceId, out.asset.id, { collection_id: collectionId })
-      }
-      return out
+      const payload: { url: string; collection_id?: string; title?: string } = { url }
+      if (collectionId) payload.collection_id = collectionId
+      if (title?.trim()) payload.title = title.trim()
+      return http.post<ImportedAsset>(`${ws(workspaceId)}/assets/import-url`, payload)
     },
     () => ({
       asset: {
         ...demo.demoAssets[0],
         id: `a-local-${Date.now()}`,
-        title: '网页导入',
+        title: title?.trim() || '网页导入',
         asset_type: 'ARTICLE',
         status: 'DRAFT',
         summary: url,
@@ -1149,6 +1227,234 @@ export async function importUrl(
       },
       chunks: 1,
     }),
+  )
+}
+
+/* ── 批量导入：批次进度 / URL / 文件 / ZIP / OPML / RSS ─────────── */
+
+export interface ImportBatchOptions {
+  collection_id?: string
+  parent_asset_id?: string
+  visibility?: string
+  language?: string
+  asset_type?: string
+  asset_kind?: string
+}
+
+const demoImportJobs = new Map<string, ImportJobDetail>()
+
+function demoImportJob(
+  workspaceId: string,
+  kind: ImportJobDetail['kind'],
+  refs: { ref: string; title?: string; kind?: ImportSourceKind }[],
+  sourceName?: string,
+): ImportJobDetail {
+  const now = new Date().toISOString()
+  const id = `import-local-${Date.now()}`
+  const items: ImportJobItem[] = refs.map((entry, index) => ({
+    id: `${id}-item-${index}`,
+    job_id: id,
+    source_kind: entry.kind ?? 'URL',
+    source_ref: entry.ref,
+    title: entry.title ?? null,
+    status: 'SUCCEEDED',
+    content_id: `asset-local-${Date.now()}-${index}`,
+    mime: null,
+    size_bytes: null,
+    sha256: null,
+    meta: {},
+    result: { asset_id: `asset-local-${Date.now()}-${index}` },
+    error_code: null,
+    error_message: null,
+    attempt: 1,
+    task_id: null,
+    created_at: now,
+    started_at: now,
+    finished_at: now,
+  }))
+  const job: ImportJobDetail = {
+    id,
+    workspace_id: workspaceId,
+    kind,
+    status: 'COMPLETED',
+    created_by: 'demo',
+    source_name: sourceName ?? null,
+    options: {},
+    total_items: items.length,
+    succeeded_items: items.length,
+    skipped_items: 0,
+    failed_items: 0,
+    cancelled_items: 0,
+    started_at: now,
+    finished_at: now,
+    cancelled_at: null,
+    created_at: now,
+    updated_at: now,
+    items,
+  }
+  demoImportJobs.set(id, job)
+  return job
+}
+
+function appendBatchOptions(form: FormData, options: ImportBatchOptions): void {
+  if (options.collection_id) form.append('collection_id', options.collection_id)
+  if (options.parent_asset_id) form.append('parent_asset_id', options.parent_asset_id)
+  if (options.visibility) form.append('visibility', options.visibility)
+  if (options.language) form.append('language', options.language)
+  if (options.asset_type) form.append('asset_type', options.asset_type)
+  if (options.asset_kind) form.append('asset_kind', options.asset_kind)
+}
+
+export async function importUrlBatch(
+  workspaceId: string,
+  urls: string[],
+  options: ImportBatchOptions = {},
+): Promise<ImportJobDetail> {
+  return withDemo(
+    () =>
+      http.post<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/urls`, {
+        urls,
+        ...options,
+      }),
+    () => demoImportJob(workspaceId, 'URL_BATCH', urls.map((url) => ({ ref: url }))),
+  )
+}
+
+export async function importFilesBatch(
+  workspaceId: string,
+  files: File[],
+  options: ImportBatchOptions = {},
+): Promise<ImportJobDetail> {
+  return withDemo(
+    async () => {
+      const form = new FormData()
+      for (const file of files) form.append('files', file, file.name)
+      appendBatchOptions(form, options)
+      return http.upload<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/files`, form)
+    },
+    () =>
+      demoImportJob(
+        workspaceId,
+        'FILE_BATCH',
+        files.map((file) => ({ ref: file.name, title: file.name, kind: 'FILE' as const })),
+      ),
+  )
+}
+
+export async function importZipBatch(
+  workspaceId: string,
+  file: File,
+  options: ImportBatchOptions = {},
+): Promise<ImportJobDetail> {
+  return withDemo(
+    async () => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      appendBatchOptions(form, options)
+      return http.upload<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/zip`, form)
+    },
+    () => demoImportJob(workspaceId, 'ZIP', [{ ref: file.name, title: file.name, kind: 'FILE' }], file.name),
+  )
+}
+
+export async function importOpmlBatch(
+  workspaceId: string,
+  file: File,
+): Promise<ImportJobDetail> {
+  return withDemo(
+    async () => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      return http.upload<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/opml`, form)
+    },
+    () =>
+      demoImportJob(
+        workspaceId,
+        'OPML',
+        [{ ref: file.name, title: file.name, kind: 'RSS_FEED' }],
+        file.name,
+      ),
+  )
+}
+
+export async function importRssItemsBatch(
+  workspaceId: string,
+  eventIds: string[],
+  titles: string[] = [],
+): Promise<ImportJobDetail> {
+  return withDemo(
+    () =>
+      http.post<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/rss-items`, {
+        event_ids: eventIds,
+      }),
+    () =>
+      demoImportJob(
+        workspaceId,
+        'RSS_ITEMS',
+        eventIds.map((id, index) => ({
+          ref: id,
+          title: titles[index],
+          kind: 'RSS_ITEM' as const,
+        })),
+      ),
+  )
+}
+
+export async function listImportJobs(
+  workspaceId: string,
+  params: { kind?: string; status?: string; limit?: number; offset?: number } = {},
+): Promise<ImportJob[]> {
+  const qs = new URLSearchParams()
+  if (params.kind) qs.set('kind', params.kind)
+  if (params.status) qs.set('status', params.status)
+  qs.set('limit', String(params.limit ?? 20))
+  qs.set('offset', String(params.offset ?? 0))
+  return withDemo(
+    () => http.get<ImportJob[]>(`${ws(workspaceId)}/import-jobs?${qs.toString()}`),
+    () => Array.from(demoImportJobs.values()).slice(0, params.limit ?? 20),
+  )
+}
+
+export async function getImportJob(
+  workspaceId: string,
+  jobId: string,
+): Promise<ImportJobDetail> {
+  return withDemo(
+    () => http.get<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/${jobId}`),
+    () =>
+      demoImportJobs.get(jobId) ??
+      demoImportJob(workspaceId, 'URL_BATCH', [{ ref: jobId }]),
+  )
+}
+
+export async function cancelImportJob(
+  workspaceId: string,
+  jobId: string,
+): Promise<ImportJobDetail> {
+  return withDemo(
+    () => http.post<ImportJobDetail>(`${ws(workspaceId)}/import-jobs/${jobId}/cancel`, {}),
+    () => {
+      const job = demoImportJobs.get(jobId)
+      if (!job) return demoImportJob(workspaceId, 'URL_BATCH', [{ ref: jobId }])
+      job.status = 'CANCELLED'
+      job.cancelled_at = new Date().toISOString()
+      job.cancelled_items = job.items.filter((item) => item.status !== 'SUCCEEDED').length
+      return job
+    },
+  )
+}
+
+export async function retryFailedImportItems(
+  workspaceId: string,
+  jobId: string,
+): Promise<ImportJobDetail> {
+  return withDemo(
+    () =>
+      http.post<ImportJobDetail>(
+        `${ws(workspaceId)}/import-jobs/${jobId}/retry-failed`,
+        {},
+      ),
+    () => demoImportJobs.get(jobId) ?? demoImportJob(workspaceId, 'URL_BATCH', [{ ref: jobId }]),
   )
 }
 
@@ -1415,6 +1721,18 @@ export async function createInvite(
   )
 }
 
+export async function resendInvite(workspaceId: string, inviteId: string): Promise<CreatedInvite> {
+  return withDemo(
+    () => http.post<CreatedInvite>(`${ws(workspaceId)}/invites/${inviteId}/resend`, {}),
+    () => {
+      const invite = demoInviteRows.find((row) => row.id === inviteId)
+      if (!invite) throw new Error('邀请不存在或已被处理')
+      invite.expires_at = new Date(Date.now() + 7 * 86400000).toISOString()
+      return { invite: { ...invite }, link: `https://xing.local/invite/demo-${Date.now()}` }
+    },
+  )
+}
+
 export async function revokeInvite(workspaceId: string, inviteId: string): Promise<void> {
   await withDemo(
     () => http.delete(`${ws(workspaceId)}/invites/${inviteId}`),
@@ -1447,6 +1765,18 @@ export async function removeMember(workspaceId: string, userId: string): Promise
     () => {
       const index = demoMemberRows.findIndex((m) => m.user_id === userId)
       if (index >= 0) demoMemberRows.splice(index, 1)
+      return undefined
+    },
+  )
+}
+
+export async function transferOwnership(workspaceId: string, userId: string): Promise<void> {
+  await withDemo(
+    () => http.post(`${ws(workspaceId)}/members/${userId}/transfer-ownership`, {}),
+    () => {
+      for (const row of demoMemberRows) {
+        if (row.user_id === userId) row.role = 'OWNER'
+      }
       return undefined
     },
   )

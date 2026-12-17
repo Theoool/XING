@@ -55,7 +55,7 @@
 |---|---|---|---|
 | 定位层 | 版本化配置，可编译成可核验判据；只服务选题与写作 | `services/brief_service.py`、`context/builder.py` | **B+** |
 | 结构层 | 三表（assets / items / chunks）职责清晰；六库缺两库 | `models/knowledge.py` | **C** |
-| 组织层 | 原子化只覆盖自写内容；标签不挂知识条目；零连接；列表无分页 | `knowledge/handler.py:122`、`taxonomy.py:198`、`api/v1/knowledge.py:189` | **D** |
+| 组织层 | 原子化只覆盖自写内容；标签不挂知识条目；零连接；列表无分页 | `knowledge/handler.py:122`、`taxonomy.py:198`、`api/v1/knowledge/knowledge.py:189` | **D** |
 | 质量层 | 可溯源强；无来源分级、无版权、无反方证据接入 | `knowledge/extractor.py`、`knowledge.py` 字段表 | **B** |
 | 流程层 | 捕获/加工/输出生产级；连接断；复盘空转 | 无 `Publication(` 写入；`builder.build()` 无 `topic_id` | **C+** |
 | 工具层 | 内部 AI 友好；导出只覆盖稿件；无备份、无 MCP | `services/export_service.py`、`Makefile` | **C** |

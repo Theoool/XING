@@ -97,6 +97,25 @@ async def read_content(workspace_id: UUID, payload: dict[str, Any]) -> dict[str,
         }
 
 
+@tool_handler("xing.tools.style:slop_scan")
+async def scan_style_slop(_workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    """Scan text for explainable Chinese AI-style signals.
+
+    The tool deliberately reads the body passed by the previous step rather than
+    the database, so it can also be reused later on generated text before it is
+    persisted as an asset.
+    """
+    from xing.style.slop import scan
+
+    body = str(payload["body"])
+    title = payload.get("title")
+    return {
+        "title": title if isinstance(title, str) else None,
+        "body": body,
+        "slop_scan": scan(body),
+    }
+
+
 __all__ = [
     "ToolHandler",
     "get_tool_handler",

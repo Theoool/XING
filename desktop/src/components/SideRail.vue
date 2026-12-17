@@ -108,7 +108,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
       <button class="ws-switch" @click="wsOpen = !wsOpen">
         <i class="ws-switch__dot" />
         <span class="truncate grow" style="text-align: left">{{ app.currentWorkspace?.name ?? '选择工作区' }}</span>
-        <ChevronDown :size="13" :stroke-width="1.7" style="color: var(--muted)" />
+        <ChevronDown :size="13" :stroke-width="1.7" class="text-rail-muted" />
       </button>
       <div v-if="wsOpen" class="ws-menu">
         <div class="ws-menu__label">工作区</div>
@@ -172,12 +172,12 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
 
     <div class="rail__foot">
       <button v-if="!app.railCollapsed" class="rail-task" @click="router.push('/settings?tab=tasks')">
-        <ListChecks :size="14" :stroke-width="1.7" style="color: var(--ink-3)" />
+        <ListChecks :size="14" :stroke-width="1.7" class="text-rail-muted" />
         <span class="grow" style="text-align: left">任务队列</span>
         <span v-if="runningCount" class="chip chip--info" style="height: 18px">
           <i class="dot" />{{ runningCount }} 运行中
         </span>
-        <span v-else class="mono" style="color: var(--muted); font-size: var(--text-2xs)">空闲</span>
+        <span v-else class="mono" style="color: var(--rail-muted); font-size: var(--text-2xs)">空闲</span>
       </button>
 
       <div class="user-wrap">
@@ -185,7 +185,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
           <span class="avatar">{{ initials(userLabel) }}</span>
           <span v-if="!app.railCollapsed" class="col" style="min-width: 0; gap: 0; text-align: left">
             <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
-            <span class="truncate" style="font-size: var(--text-2xs); color: var(--muted)">
+            <span class="truncate text-rail-role">
               {{ app.currentWorkspace?.role ?? '—' }}
             </span>
           </span>
@@ -223,7 +223,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
         </div>
       </div>
 
-      <button class="rail-collapse" @click="app.toggleRail()">
+      <button class="rail-collapse" :title="app.railCollapsed ? '展开侧栏' : '收起侧栏'" :aria-label="app.railCollapsed ? '展开侧栏' : '收起侧栏'" @click="app.toggleRail()">
         <component :is="app.railCollapsed ? ChevronsRight : ChevronsLeft" :size="14" :stroke-width="1.7" />
         <span v-if="!app.railCollapsed">收起侧栏</span>
       </button>
@@ -268,6 +268,11 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   font-size: var(--text-sm);
   color: var(--ink-2);
   text-align: left;
+}
+
+.ws-menu,
+.user-menu {
+  color: var(--ink);
 }
 
 .ws-menu__item:hover {
@@ -361,7 +366,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
 }
 
 .rail__user.is-open {
-  background: var(--surface-2);
+  background: var(--rail-active);
 }
 
 .rail-task {
@@ -371,11 +376,19 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   padding: 6px;
   border-radius: var(--r-sm);
   font-size: var(--text-xs);
-  color: var(--ink-2);
+  color: var(--rail-fg-2);
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .rail-task:hover {
-  background: var(--surface-2);
+  background: var(--rail-hover);
+  color: var(--rail-fg);
+}
+
+.rail-task .chip {
+  background: var(--rail-accent-soft);
+  border-color: transparent;
+  color: var(--rail-accent);
 }
 
 .rail-collapse {
@@ -385,12 +398,13 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   padding: 5px 6px;
   border-radius: var(--r-sm);
   font-size: var(--text-2xs);
-  color: var(--muted);
+  color: var(--rail-muted);
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .rail-collapse:hover {
-  color: var(--ink-2);
-  background: var(--surface-2);
+  color: var(--rail-fg);
+  background: var(--rail-hover);
 }
 
 .rail--collapsed .brand {
@@ -423,13 +437,17 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
 }
 
 .nav__label--tools {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .nav-item--tool {
-  height: 30px;
+  height: 34px;
   font-size: var(--text-sm);
-  color: var(--ink-3);
+  color: var(--rail-fg-2);
+}
+
+.nav-item--tool:hover {
+  color: var(--rail-fg);
 }
 
 </style>

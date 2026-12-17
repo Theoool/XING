@@ -103,6 +103,10 @@ GRANT SELECT, INSERT, UPDATE           ON knowledge_assets TO xing_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE   ON knowledge_items  TO xing_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE   ON knowledge_chunks TO xing_worker;
 
+-- 批量导入：worker 逐条推进导入项并汇总批次计数。
+GRANT SELECT, INSERT, UPDATE, DELETE   ON import_jobs       TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON import_job_items TO xing_worker;
+
 -- 刻意不授权：users（用户资料）、feedback、publications。
 -- 需要时单独加，并在这里写清理由。
 
@@ -191,3 +195,9 @@ GRANT SELECT, INSERT, UPDATE         ON editorial_runs      TO xing_worker;
 GRANT SELECT, INSERT, UPDATE         ON evidence_spans      TO xing_worker;
 GRANT SELECT, INSERT, UPDATE         ON claims              TO xing_worker;
 GRANT SELECT, INSERT, DELETE         ON claim_evidence      TO xing_worker;
+
+-- 热榜（0078 / 0085）：调度协程读写源与当前榜；历史快照只增不删（保留期清理除外）。
+GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_sources   TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_items     TO xing_worker;
+GRANT SELECT, INSERT, DELETE         ON hotlist_snapshots TO xing_worker;
+REVOKE UPDATE, TRUNCATE ON hotlist_snapshots FROM xing_worker;

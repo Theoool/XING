@@ -1,4 +1,4 @@
-/* 公众号排版弹窗走查：登录 → 资产库 → 第一篇 → 排版导出 */
+/* 公众号排版弹窗走查：登录或演示模式 → 资产库 → 第一篇 → 排版导出 */
 const { chromium } = require('playwright-core')
 const path = require('node:path')
 const os = require('node:os')
@@ -19,37 +19,33 @@ const exe = path.join(
   })
 
   await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
-  await page.waitForTimeout(800)
-
-  const email = page.locator('input[type="email"]')
-  if (await email.count()) {
-    await email.fill('designer@xing-demo.com')
+  await page.waitForTimeout(700)
+  if (await page.locator('input[type="email"]').count()) {
+    await page.locator('input[type="email"]').fill('designer@xing-demo.com')
     await page.locator('input[type="password"]').fill('XingDemo2026')
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await page.waitForTimeout(1600)
+    await page.waitForTimeout(1500)
   }
-
+  const demo = page.getByRole('button', { name: /用演示数据看看/ })
+  if (await demo.count()) {
+    await demo.click()
+    await page.waitForTimeout(900)
+  }
   await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
-  await page.waitForTimeout(1200)
-  const rows = page.locator('.list-row')
-  console.log('rows', await rows.count())
-  if (await rows.count()) {
-    await rows.first().click()
-    await page.waitForTimeout(1000)
-  }
+  await page.waitForTimeout(900)
+  await page.locator('.list-row').first().click()
+  await page.waitForTimeout(700)
 
-  const exportBtn = page.getByRole('button', { name: '排版导出' })
-  console.log('export buttons', await exportBtn.count())
-  await exportBtn.first().click()
-  await page.waitForSelector('.wechat-layout', { timeout: 10000 })
-  await page.waitForTimeout(2500)
+  await page.getByRole('button', { name: /排版导出/ }).click()
+  await page.waitForSelector('.wx-layout', { timeout: 10000 })
+  await page.waitForTimeout(1800)
   await page.screenshot({ path: '.shots/wechat-modal-paper.png' })
 
-  const tech = page.locator('.wechat-card', { hasText: '橙心' })
-  if (await tech.count()) {
-    await tech.click()
-    await page.waitForTimeout(1800)
-    await page.screenshot({ path: '.shots/wechat-modal-tech.png' })
+  const orange = page.locator('.theme-card', { hasText: '橙心' })
+  if (await orange.count()) {
+    await orange.click()
+    await page.waitForTimeout(1400)
+    await page.screenshot({ path: '.shots/wechat-modal-orange.png' })
   }
   console.log('done')
   await browser.close()

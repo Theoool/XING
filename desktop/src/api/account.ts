@@ -61,6 +61,10 @@ export async function revokeAuthSession(sessionId: string): Promise<void> {
   await withDemo(() => http.delete(`/auth/sessions/${sessionId}`), () => undefined)
 }
 
+export async function revokeOtherSessions(): Promise<void> {
+  await withDemo(() => http.post('/auth/sessions/revoke-all', {}), () => undefined)
+}
+
 export async function resendVerification(): Promise<void> {
   await withDemo(() => http.post('/auth/resend-verification', {}), () => undefined)
 }
@@ -91,6 +95,13 @@ export async function acceptInvite(token: string): Promise<{ workspace_id: strin
   )
 }
 
+export async function listWorkspaces(includeArchived = false): Promise<Workspace[]> {
+  return withDemo(
+    () => http.get<Workspace[]>(includeArchived ? '/workspaces?include_archived=true' : '/workspaces'),
+    () => demo.demoWorkspaces,
+  )
+}
+
 export async function createWorkspace(name: string): Promise<Workspace> {
   return withDemo(
     () => http.post<Workspace>('/workspaces', { name }),
@@ -106,4 +117,12 @@ export async function updateWorkspace(
     () => http.patch<Workspace>(`/workspaces/${workspaceId}`, payload),
     () => ({ ...(demo.demoWorkspaces[0] as Workspace), ...payload, id: workspaceId }),
   )
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  await withDemo(() => http.delete(`/workspaces/${workspaceId}`), () => undefined)
+}
+
+export async function leaveWorkspace(workspaceId: string): Promise<void> {
+  await withDemo(() => http.post(`/workspaces/${workspaceId}/leave`, {}), () => undefined)
 }

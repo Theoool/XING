@@ -270,7 +270,7 @@ WITH CHECK (workspace_id = app.current_workspace_id() AND app.is_workspace_membe
 | # | 位置 | 记录什么 | 说明 |
 |---|---|---|---|
 | W1 | `src/xing/services/ask_service.py:164` `_retrieve` | 意图、scope、plan、hits、snapshot、outcome | 一处改动同时覆盖 ASK 的两个分支（ASSET / WORKSPACE） |
-| W2 | `src/xing/api/v1/knowledge.py:118` `search_knowledge` | 同上，`origin_type='SEARCH'` | 检索接口是"查询"的最纯粹形态，必须留痕 |
+| W2 | `src/xing/api/v1/knowledge/knowledge.py:118` `search_knowledge` | 同上，`origin_type='SEARCH'` | 检索接口是"查询"的最纯粹形态，必须留痕 |
 | W3 | `src/xing/services/ask_service.py:240` `send_message` | 回填 `outcome`（`SAVED_AS_ASSET` / `EMPTY`） | 结局只有在这一层才知道 |
 
 写入方式：与业务同一事务，`session.add()` 后随主流程提交。**不要**用 `asyncio.create_task` 或后台线程 —— 那会让"记录失败"变成静默丢数据，而且测试里不可断言。

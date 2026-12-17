@@ -47,6 +47,10 @@ interface DesktopBridge {
   openExternal: (url: string) => Promise<void>
   saveFile?: (name: string, data: ArrayBuffer) => Promise<{ saved: boolean; path?: string } | null>
   pickFiles: () => Promise<{ path: string; name: string; size: number }[]>
+  clipboard?: {
+    writeHtml: (html: string, text: string) => Promise<boolean>
+    writeImage: (dataUrl: string) => Promise<boolean>
+  }
   menu: Record<string, (cb: () => void) => () => void>
 }
 

@@ -2,9 +2,14 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 .DEFAULT_GOAL := help
 
+# 文档生成与契约校验读的是当前工作树，必须在宿主机跑：api 容器没挂 docs/ 与
+# desktop/，在容器里执行会写进容器文件系统、或扫到镜像里的旧前端。
+HOST_PY := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/python.exe; elif [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
+
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
         migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
-        lint fmt typecheck tools health reset desktop desktop-install desktop-build frontend-api-check
+        lint fmt typecheck tools health reset desktop desktop-install desktop-build \
+        apidoc apidoc-check frontend-api-check contract-check
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -72,12 +77,12 @@ revision: ## 生成迁移，用法：make revision m="add topics table"
 downgrade: ## 回滚一个版本
 	$(COMPOSE) exec api alembic downgrade -1
 
-test: ## 运行测试（容器内，推荐）
-	$(COMPOSE) exec api pytest -q
+test: ## 运行测试（容器内，独立库 xing_test，每次重建）
+	./dev.sh test
 
 # 宿主机直跑：db/redis 仍用容器。实现放在 dev.sh（它负责挑 venv 的 python 并
 # 覆盖那三个连接串），这里只转发，避免两处逻辑漂移。
-test-local: ## 在宿主机跑测试（需先 make up）
+test-local: ## 在宿主机跑测试（需先 make up，使用独立库 xing_test）
 	./dev.sh test-local
 
 backup: ## 全量备份：pg_dump + workspace 导出（需 XING_TOKEN）
@@ -114,5 +119,13 @@ desktop: ## 启动桌面端开发服务器（http://localhost:5174）
 desktop-build: ## 构建桌面端渲染层（先跑类型检查）
 	cd desktop && npm run build
 
+apidoc: ## 重新生成 docs/API.md（宿主机 Python，读当前工作树）
+	$(HOST_PY) scripts/dev/generate_api_doc.py
+
+apidoc-check: ## 校验 docs/API.md 是否最新（过期时打印差异并失败）
+	$(HOST_PY) scripts/dev/generate_api_doc.py --check
+
 frontend-api-check: ## 校验桌面端 API 调用与后端 OpenAPI 是否一致（宿主机 Python）
-	python scripts/check_frontend_api.py
+	$(HOST_PY) scripts/dev/check_frontend_api.py
+
+contract-check: apidoc-check frontend-api-check ## 文档与前端接口契约校验（CI 入口）

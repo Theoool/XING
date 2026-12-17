@@ -246,9 +246,11 @@ class DeepenResult(BaseModel):
 class TitleCandidate(BaseModel):
     """一个备选标题及其对读者的承诺。"""
 
-    title: str = Field(min_length=4, max_length=64)
+    title: str = Field(min_length=2, max_length=64)
     style: Literal["OPINION", "NUMBER", "CONTRAST", "QUESTION", "HOWTO"]
-    promise: str = Field(min_length=2, max_length=160)
+    #: 模型偶尔会漏写 promise；缺字段就让整批候选作废是更糟的选择，
+    #: 这里留空，由生成器决定是否补全/降级。
+    promise: str = Field(default="", max_length=160)
     risk: str = Field(default="", max_length=160)
 
 
@@ -256,7 +258,9 @@ class TitleCandidates(BaseModel):
     """标题 + 摘要 + 封面文案，同一批正文上下文里一起生成。"""
 
     titles: list[TitleCandidate] = Field(min_length=1, max_length=8)
-    recommended_index: int = Field(default=0, ge=0, le=7)
+    #: 不在这里限制上界：真实模型会把「第 3 个」写成 3（越界），
+    #: 让 Pydantic 直接判死整批候选不如由生成器 clamp 到合法范围。
+    recommended_index: int = Field(default=0)
     summary: str = Field(default="", max_length=300)
     cover_copy: str = Field(default="", max_length=120)
 

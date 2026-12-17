@@ -1,8 +1,9 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   CircleSlash,
   Flame,
   GitBranch,
@@ -14,8 +15,8 @@ import {
   Target,
   UserRound,
 } from 'lucide-vue-next'
-import { NButton, NEmpty, NProgress, NSelect, NSkeleton, NTag } from 'naive-ui'
-import { computed, ref, watch } from 'vue'
+import { NButton, NEmpty, NProgress, NSkeleton, NTag } from 'naive-ui'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -31,6 +32,7 @@ import {
   judgeLeads,
   mineSession,
   promoteIdeaToTopic,
+  recordRecommendationClick,
   updateLeadVerdictStatus,
   waitForTask,
 } from '@/api'
@@ -42,7 +44,7 @@ import type {
   Profile,
   Recommendation,
 } from '@/api/types'
-import { createTopicResearch } from '@/api/topics'
+import { createWorkflow } from '@/api/workflows'
 import MeterBar from '@/components/MeterBar.vue'
 import PageHead from '@/components/PageHead.vue'
 import CreativeBriefDrawer from '@/components/CreativeBriefDrawer.vue'
@@ -56,20 +58,38 @@ const router = useRouter()
 const queryClient = useQueryClient()
 
 type Tab = 'hot' | 'match' | 'asset'
-const tab = ref<Tab>(route.query.tab === 'match' ? 'match' : route.query.tab === 'asset' ? 'asset' : 'hot')
-/* 只看「与我有关」：素材（material）也算有关，因为它能当引文用。 */
-const onlyRelevant = ref(true)
-const onlyUnresearched = ref(true)
-/* 状态只看「新 / 已保存 / 调研中」；已忽略默认从推荐与列表里拿掉。 */
 type StatusFilter = 'ALL' | 'NEW' | 'SAVED' | 'RESEARCHING'
-const statusFilter = ref<StatusFilter>('ALL')
-const hideIgnored = ref(true)
-const statusOptions = [
-  { label: '全部状态', value: 'ALL' },
-  { label: '新线索', value: 'NEW' },
+const STATUS_CHIPS: Array<{ label: string; value: StatusFilter }> = [
+  { label: '全部', value: 'ALL' },
+  { label: '新', value: 'NEW' },
   { label: '已保存', value: 'SAVED' },
   { label: '调研中', value: 'RESEARCHING' },
 ]
+
+function readTab(value: unknown): Tab {
+  return value === 'match' ? 'match' : value === 'asset' ? 'asset' : 'hot'
+}
+
+function readStatus(value: unknown): StatusFilter {
+  if (value === 'new') return 'NEW'
+  if (value === 'saved') return 'SAVED'
+  if (value === 'researching') return 'RESEARCHING'
+  return 'ALL'
+}
+
+const tab = ref<Tab>(readTab(route.query.tab))
+const initialLeadFocus = typeof route.query.lead === 'string' && !!route.query.lead
+/* 只看「与我有关」：素材（material）也算有关，因为它能当引文用。 */
+const onlyRelevant = ref(initialLeadFocus ? false : route.query.relevant !== '0')
+const onlyUnresearched = ref(initialLeadFocus ? false : route.query.unresearched !== '0')
+const statusFilter = ref<StatusFilter>(initialLeadFocus ? 'ALL' : readStatus(route.query.status))
+const targetLeadId = computed(() => (typeof route.query.lead === 'string' ? route.query.lead : ''))
+const targetIdeaId = computed(() => (typeof route.query.idea === 'string' ? route.query.idea : ''))
+const expandedLeadId = ref('')
+const highlightedLeadId = ref('')
+const highlightedIdeaId = ref('')
+let highlightTimer: number | undefined
+let lastFocusToken = ''
 const researchingKey = ref('')
 const researchStatus = ref('')
 const researchError = ref('')
@@ -86,7 +106,7 @@ const wsId = computed(() => app.currentWorkspaceId)
  */
 const hotQuery = useQuery({
   queryKey: computed(() => ['leads', 'hot', wsId.value]),
-  queryFn: () => fetchLeads(wsId.value, 'hot', 40, 48),
+  queryFn: () => fetchLeads(wsId.value, 'hot', 60, 48),
   enabled: computed(() => !!wsId.value),
 })
 const matchQuery = useQuery({
@@ -135,8 +155,8 @@ function leadStatus(item: Lead) {
   return item.verdict?.status ?? 'NEW'
 }
 
-function passStatus(status?: string | null) {
-  if (hideIgnored.value && status === 'IGNORED') return false
+function passStatus(status?: string | null, keepIgnored = false) {
+  if (status === 'IGNORED' && !keepIgnored) return false
   if (statusFilter.value === 'ALL') return true
   return (status ?? 'NEW') === statusFilter.value
 }
@@ -148,10 +168,14 @@ function pinSaved<T>(items: T[], statusOf: (item: T) => string | null | undefine
   )
 }
 
+function keepLead(item: Lead) {
+  return !!targetLeadId.value && item.event_id === targetLeadId.value
+}
+
 const visibleHot = computed(() =>
   pinSaved(
-    (onlyRelevant.value ? hot.value.filter((item) => isRelevant(item)) : hot.value).filter((item) =>
-      passStatus(leadStatus(item)),
+    (onlyRelevant.value ? hot.value.filter((item) => isRelevant(item) || keepLead(item)) : hot.value).filter(
+      (item) => passStatus(leadStatus(item), keepLead(item)),
     ),
     leadStatus,
   ),
@@ -159,16 +183,10 @@ const visibleHot = computed(() =>
 const visibleMatch = computed(() =>
   pinSaved(
     (onlyUnresearched.value
-      ? matchLeads.value.filter((item) => !item.researching_topic_id)
+      ? matchLeads.value.filter((item) => !item.researching_topic_id || keepLead(item))
       : matchLeads.value
-    ).filter((item) => passStatus(leadStatus(item))),
+    ).filter((item) => passStatus(leadStatus(item), keepLead(item))),
     leadStatus,
-  ),
-)
-const visibleRecommendations = computed(() =>
-  pinSaved(
-    recommendations.value.filter((item) => passStatus(item.verdict_status ?? 'NEW')),
-    (item) => item.verdict_status,
   ),
 )
 
@@ -176,6 +194,10 @@ function isRelevant(item: Lead) {
   // 未判定不等于无关；保留给用户看。已判 none 的默认隐藏。
   return item.verdict?.tier !== 'none'
 }
+
+const topRecommendation = computed(
+  () => recommendations.value.find((item) => item.verdict_status !== 'IGNORED') ?? null,
+)
 
 const STATUS_LABEL: Record<string, string> = {
   NEW: '新线索',
@@ -187,13 +209,6 @@ const STATUS_LABEL: Record<string, string> = {
 
 function statusLabel(status?: string | null) {
   return STATUS_LABEL[status ?? 'NEW'] ?? status ?? '新线索'
-}
-
-function statusTagType(status?: string | null): 'success' | 'info' | 'warning' | 'default' {
-  if (status === 'SAVED') return 'success'
-  if (status === 'RESEARCHING') return 'warning'
-  if (status === 'TOPIC') return 'info'
-  return 'default'
 }
 
 function headline(item: Lead) {
@@ -221,13 +236,6 @@ function tierLabel(item: Lead) {
   return tier ? (TIER_LABEL[tier] ?? tier) : '未判定'
 }
 
-function tierTagType(item: Lead): 'success' | 'info' | 'default' {
-  const tier = item.verdict?.tier
-  if (tier === 'topic') return 'success'
-  if (tier === 'material') return 'info'
-  return 'default'
-}
-
 function pillarShare(item: Lead) {
   const id = item.verdict?.pillar_id
   if (!id || !brief.value) return 0
@@ -244,19 +252,8 @@ function recSourceLabel(item: Recommendation) {
   return REC_SOURCE_LABEL[item.source] ?? item.source
 }
 
-function recActionLabel(item: Recommendation) {
-  if (item.promoted_topic_id) return '查看选题'
-  if (item.source === 'ASSET') return '提升为选题'
-  if (item.action === 'RESEARCH') return '调研'
-  if (item.action === 'SAVE') return '查看素材'
-  return '查看'
-}
-
-function recTagType(item: Recommendation): 'success' | 'info' | 'warning' | 'default' {
-  if (item.source === 'ASSET') return 'success'
-  if (item.source === 'MATCH') return 'info'
-  if (item.tier === 'HOT' || item.tier === 'HOT_MATERIAL') return 'warning'
-  return 'default'
+function recReason(item: Recommendation) {
+  return item.reasons[0] || item.summary || `${recSourceLabel(item)}候选`
 }
 
 const judgeMutation = useMutation({
@@ -302,43 +299,23 @@ const researchMutation = useMutation({
       .then((api) => api.getQueueStatus(wsId.value))
       .catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
-    // 线索是事件粒度，直接拿 event_id 当种子；没有事件才退化成方向。
-    const ref = await createTopicResearch(wsId.value, {
+    // 线索是事件粒度，直接拿 event_id 当种子；之后工作流页面实时展示展开与检测。
+    const result = await createWorkflow(wsId.value, {
       seed_type: 'event',
       event_id: input.eventId,
     })
-    researchStatus.value = '正在检索材料、抽取立场…'
-    const task = await waitForTask(
-      wsId.value,
-      ref.task_id,
-      (current) => {
-        researchStatus.value =
-          current.status === 'RETRYING'
-            ? '模型调用失败，正在自动重试…'
-            : current.status === 'RUNNING'
-              ? '正在检索材料、抽取立场…'
-              : '正在收尾…'
-      },
-      1500,
-      240_000,
-    )
-    if (task.status === 'FAILED') throw new Error(task.error?.message ?? '调研任务失败')
-    const ids = Array.isArray(task.output?.topic_ids) ? (task.output.topic_ids as string[]) : []
+    researchStatus.value = '已进入工作流，正在打开…'
     await queryClient.invalidateQueries({ queryKey: ['leads'] })
-    return ids
+    return result.workflow_id
   },
-  onSuccess: (ids, variables) => {
+  onSuccess: (workflowId, variables) => {
     researchingKey.value = ''
     researchStatus.value = ''
     if (variables.verdictId) {
       void updateLeadVerdictStatus(wsId.value, variables.verdictId, 'TOPIC').catch(() => undefined)
     }
-    if (ids[0]) {
-      app.toast('调研完成，候选已进入选题池', 'ok')
-      void router.push({ path: '/topics', query: { topic: ids[0] } })
-    } else {
-      app.toast('调研完成，但没有生成可用的候选选题', 'plain')
-    }
+    app.toast('调研工作流已开始', 'ok')
+    void router.push(`/workflows/${workflowId}`)
   },
   onError: (error, variables) => {
     researchingKey.value = ''
@@ -459,32 +436,6 @@ function research(item: Lead) {
   })
 }
 
-function researchRecommendation(item: Recommendation) {
-  if (!item.event_id) return
-  researchMutation.mutate({
-    key: `rec:${item.id}`,
-    eventId: item.event_id,
-    title: item.title,
-    verdictId: item.verdict_id ?? undefined,
-  })
-}
-
-function openRecommendation(item: Recommendation) {
-  if (item.promoted_topic_id) {
-    void router.push(`/topics/${item.promoted_topic_id}`)
-    return
-  }
-  if (item.source === 'ASSET') {
-    promoteMutation.mutate({ id: item.id })
-    return
-  }
-  if (item.action === 'RESEARCH' && item.event_id) {
-    researchRecommendation(item)
-    return
-  }
-  switchTab(item.source === 'HOT' ? 'hot' : 'match')
-}
-
 function openResearched(topicId: string | null) {
   if (topicId) void router.push(`/topics/${topicId}`)
 }
@@ -500,18 +451,316 @@ async function refresh() {
   app.toast('线索已刷新', 'ok')
 }
 
+function currentQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    if (typeof value === 'string' && value) query[key] = value
+  }
+  return query
+}
+
+function replaceQuery(patch: Record<string, string | undefined>) {
+  const next = currentQuery()
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === '') delete next[key]
+    else next[key] = value
+  }
+  void router.replace({ query: next })
+}
+
+function switchTab(next: Tab) {
+  if (tab.value === next && !targetLeadId.value && !targetIdeaId.value) return
+  replaceQuery({ tab: next, lead: undefined, idea: undefined })
+}
+
+function setStatusFilter(next: StatusFilter) {
+  if (statusFilter.value === next && !targetLeadId.value && !targetIdeaId.value) return
+  replaceQuery({
+    status: next === 'ALL' ? undefined : next.toLowerCase(),
+    lead: undefined,
+    idea: undefined,
+  })
+}
+
+function toggleRelevant() {
+  replaceQuery({ relevant: onlyRelevant.value ? '0' : undefined, lead: undefined, idea: undefined })
+}
+
+function toggleUnresearched() {
+  replaceQuery({ unresearched: onlyUnresearched.value ? '0' : undefined, lead: undefined, idea: undefined })
+}
+
+function focusLead(eventId: string, targetTab: 'hot' | 'match' = 'hot') {
+  replaceQuery({
+    tab: targetTab,
+    lead: eventId,
+    idea: undefined,
+    status: undefined,
+    relevant: undefined,
+    unresearched: undefined,
+  })
+}
+
+function focusIdea(ideaId: string) {
+  replaceQuery({
+    tab: 'asset',
+    idea: ideaId,
+    lead: undefined,
+    status: undefined,
+    relevant: undefined,
+    unresearched: undefined,
+  })
+}
+
+function openRecommendation(item: Recommendation) {
+  void recordRecommendationClick(wsId.value, {
+    source: item.source,
+    item_id: item.id,
+    event_id: item.event_id,
+  })
+  if (item.promoted_topic_id) {
+    void router.push(`/topics/${item.promoted_topic_id}`)
+    return
+  }
+  if (item.source === 'ASSET') {
+    focusIdea(item.id)
+    return
+  }
+  if (item.event_id) {
+    focusLead(item.event_id, item.source === 'HOT' ? 'hot' : 'match')
+  }
+}
+
+function syncStateFromRoute() {
+  tab.value = readTab(route.query.tab)
+  const hasLead = typeof route.query.lead === 'string' && !!route.query.lead
+  statusFilter.value = hasLead ? 'ALL' : readStatus(route.query.status)
+  onlyRelevant.value = hasLead ? false : route.query.relevant !== '0'
+  onlyUnresearched.value = hasLead ? false : route.query.unresearched !== '0'
+}
+
+function cueElement(kind: 'lead' | 'idea', id: string) {
+  const attr = kind === 'lead' ? 'leadId' : 'ideaId'
+  const selector = kind === 'lead' ? '[data-lead-id]' : '[data-idea-id]'
+  return (
+    Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+      (element) => element.dataset[attr] === id,
+    ) ?? null
+  )
+}
+
+function flashTarget(kind: 'lead' | 'idea', id: string) {
+  if (highlightTimer) window.clearTimeout(highlightTimer)
+  if (kind === 'lead') {
+    highlightedLeadId.value = id
+    highlightedIdeaId.value = ''
+  } else {
+    highlightedIdeaId.value = id
+    highlightedLeadId.value = ''
+  }
+  highlightTimer = window.setTimeout(() => {
+    highlightedLeadId.value = ''
+    highlightedIdeaId.value = ''
+  }, 2000)
+}
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+}
+
+async function applyFocus(force = false) {
+  const leadId = targetLeadId.value
+  const ideaId = targetIdeaId.value
+  if (!leadId && !ideaId) {
+    lastFocusToken = ''
+    return
+  }
+
+  if (leadId && tab.value !== 'asset') {
+    if ((tab.value === 'hot' && hotQuery.isLoading.value) || (tab.value === 'match' && matchQuery.isLoading.value)) {
+      return
+    }
+    const items = tab.value === 'hot' ? hot.value : matchLeads.value
+    if (!items.some((item) => item.event_id === leadId)) return
+    const token = `lead:${tab.value}:${leadId}`
+    if (!force && lastFocusToken === token) return
+    lastFocusToken = token
+    expandedLeadId.value = leadId
+    await nextTick()
+    const element = cueElement('lead', leadId)
+    if (!element) return
+    element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+    flashTarget('lead', leadId)
+    return
+  }
+
+  if (ideaId && tab.value === 'asset') {
+    if (assetQuery.isLoading.value) return
+    if (!assetCandidates.value.some((item) => item.id === ideaId)) return
+    const token = `idea:${ideaId}`
+    if (!force && lastFocusToken === token) return
+    lastFocusToken = token
+    await nextTick()
+    const element = cueElement('idea', ideaId)
+    if (!element) return
+    element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+    flashTarget('idea', ideaId)
+  }
+}
+
 watch(
-  () => route.query.tab,
-  (value) => {
-    const next: Tab = value === 'match' ? 'match' : value === 'asset' ? 'asset' : 'hot'
-    if (next !== tab.value) tab.value = next
+  () => [
+    route.query.tab,
+    route.query.status,
+    route.query.relevant,
+    route.query.unresearched,
+    route.query.lead,
+    route.query.idea,
+  ],
+  () => {
+    syncStateFromRoute()
+    expandedLeadId.value = targetLeadId.value
+    lastFocusToken = ''
+    void applyFocus()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [
+    hot.value,
+    matchLeads.value,
+    assetCandidates.value,
+    hotQuery.isLoading.value,
+    matchQuery.isLoading.value,
+    assetQuery.isLoading.value,
+  ],
+  () => {
+    void applyFocus()
   },
 )
 
-function switchTab(next: Tab) {
-  tab.value = next
-  void router.replace({ query: { ...route.query, tab: next } })
+const currentLeads = computed(() => (tab.value === 'match' ? visibleMatch.value : visibleHot.value))
+const leadLoading = computed(() =>
+  tab.value === 'match' ? matchQuery.isLoading.value : hotQuery.isLoading.value,
+)
+
+function tabCount(kind: Tab) {
+  if (kind === 'hot') return hotQuery.isLoading.value ? '—' : hot.value.length
+  if (kind === 'match') {
+    if (matchQuery.data.value) return matchLeads.value.length
+    return recommendationQuery.isLoading.value
+      ? '—'
+      : recommendations.value.filter((item) => item.source === 'MATCH').length
+  }
+  if (assetQuery.data.value) return assetCandidates.value.length
+  return recommendationQuery.isLoading.value
+    ? '—'
+    : recommendations.value.filter((item) => item.source === 'ASSET').length
 }
+
+function isLeadExpanded(item: Lead) {
+  return expandedLeadId.value === item.event_id
+}
+
+function toggleLeadRow(item: Lead) {
+  expandedLeadId.value = isLeadExpanded(item) ? '' : item.event_id
+}
+
+function leadScoreValue(item: Lead) {
+  const raw = tab.value === 'match' ? item.verdict?.confidence ?? 0 : item.heat
+  return Math.round(raw * 100)
+}
+
+function leadPrimaryMeta(item: Lead) {
+  if (tab.value === 'match' && item.verdict?.pillar_name) {
+    return `${item.verdict.pillar_name} · ${sourceSummary(item)}`
+  }
+  return sourceSummary(item)
+}
+
+function leadStateLabel(item: Lead) {
+  if (item.researching_topic_id) return '已出题'
+  const status = item.verdict?.status
+  if (status && status !== 'NEW') return statusLabel(status)
+  return tierLabel(item)
+}
+
+function leadStateTone(item: Lead) {
+  if (item.researching_topic_id || item.verdict?.status === 'TOPIC') return 'info'
+  if (item.verdict?.status === 'SAVED' || item.verdict?.tier === 'topic') return 'ok'
+  if (item.verdict?.status === 'RESEARCHING' || item.verdict?.tier === 'material') return 'warn'
+  return 'muted'
+}
+
+type LeadMetric = {
+  label: string
+  value: number
+  display: string
+  tone: 'accent' | 'ok' | 'info' | 'warn'
+}
+
+function leadMetrics(item: Lead): LeadMetric[] {
+  if (tab.value === 'match') {
+    return [
+      {
+        label: '置信',
+        value: (item.verdict?.confidence ?? 0) * 100,
+        display: String(Math.round((item.verdict?.confidence ?? 0) * 100)),
+        tone: 'ok',
+      },
+      {
+        label: '栏目份额',
+        value: pillarShare(item),
+        display: String(Math.round(pillarShare(item))),
+        tone: 'accent',
+      },
+      {
+        label: '热度',
+        value: item.heat * 100,
+        display: String(Math.round(item.heat * 100)),
+        tone: 'info',
+      },
+    ]
+  }
+  return [
+    {
+      label: '热度',
+      value: item.heat * 100,
+      display: String(Math.round(item.heat * 100)),
+      tone: 'accent',
+    },
+    {
+      label: '社媒',
+      value: item.social * 100,
+      display: String(Math.round(item.social * 100)),
+      tone: 'info',
+    },
+    {
+      label: '信源',
+      value: Math.min(100, item.source_count * 20),
+      display: String(item.source_count),
+      tone: 'ok',
+    },
+  ]
+}
+
+function hasRelevance(item: Lead) {
+  return (
+    item.profile_match_score !== undefined ||
+    item.strategy_match_score !== undefined ||
+    item.asset_match_score !== undefined ||
+    item.style_match_score !== undefined ||
+    !!item.match_reasons?.length ||
+    !!item.context_missing
+  )
+}
+
+const emptyLeadDescription = computed(() => {
+  if (tab.value === 'match') return '这一批里没有判成「能写」的'
+  if (onlyRelevant.value) return '当前只看「与我有关」；先判定前 30 条，或关闭这个筛选'
+  return '还没有热点线索'
+})
 
 const profileFields = computed(() => {
   const p = profile.value
@@ -539,7 +788,7 @@ const matchError = computed(() => {
       <PageHead
         eyebrow="发现"
         title="外面在发生什么，什么与你有关"
-        sub="这里只有线索，没有选题。热点线索按报道广度与社媒热度排，匹配线索只列判据判成「能写」的；调研完成后才进入选题池。"
+        sub="线索不是选题；调研确认后才会进入选题池。"
       >
         <template #actions>
           <NButton secondary @click="router.push('/discover/all')">
@@ -556,275 +805,121 @@ const matchError = computed(() => {
         </template>
       </PageHead>
 
-      <section v-if="recommendationQuery.isLoading.value" class="for-you card">
-        <div class="for-you__head">
-          <div>
-            <span class="eyebrow">为你推荐</span>
-            <h2>正在整理今天的 10 条…</h2>
+      <div class="discover-toolbar">
+        <div class="seg-tabs" role="tablist" aria-label="线索类型">
+          <button
+            class="seg-tab"
+            :class="{ 'is-on': tab === 'hot' }"
+            role="tab"
+            :aria-selected="tab === 'hot'"
+            @click="switchTab('hot')"
+          >
+            <Flame :size="14" />
+            热点
+            <span class="mono">{{ tabCount('hot') }}</span>
+          </button>
+          <button
+            class="seg-tab"
+            :class="{ 'is-on': tab === 'match' }"
+            role="tab"
+            :aria-selected="tab === 'match'"
+            @click="switchTab('match')"
+          >
+            <Target :size="14" />
+            匹配
+            <span class="mono">{{ tabCount('match') }}</span>
+          </button>
+          <button
+            class="seg-tab"
+            :class="{ 'is-on': tab === 'asset' }"
+            role="tab"
+            :aria-selected="tab === 'asset'"
+            @click="switchTab('asset')"
+          >
+            <Layers :size="14" />
+            资产派生
+            <span class="mono">{{ tabCount('asset') }}</span>
+          </button>
+        </div>
+
+        <div v-if="tab !== 'asset'" class="filter-bar">
+          <div class="filter-chips" role="group" aria-label="线索筛选">
+            <button
+              v-for="chip in STATUS_CHIPS"
+              :key="chip.value"
+              class="filter-chip"
+              :class="{ 'is-on': statusFilter === chip.value }"
+              @click="setStatusFilter(chip.value)"
+            >
+              {{ chip.label }}
+            </button>
+            <button
+              v-if="tab === 'hot'"
+              class="filter-chip"
+              :class="{ 'is-on': onlyRelevant }"
+              @click="toggleRelevant"
+            >
+              与我有关
+            </button>
+            <button
+              v-else
+              class="filter-chip"
+              :class="{ 'is-on': onlyUnresearched }"
+              @click="toggleUnresearched"
+            >
+              只看未调研
+            </button>
           </div>
-          <span class="muted" style="font-size: var(--text-xs)">资产派生 → 外部匹配 → 热点</span>
+          <button
+            class="text-action"
+            :disabled="judgeMutation.isPending.value"
+            @click="judgeMutation.mutate(tab === 'match' ? 'match' : 'hot')"
+          >
+            <Loader2 v-if="judgeMutation.isPending.value" :size="12" class="spin" />
+            {{ tab === 'hot' ? '判定前 30 条' : '再判一批' }}
+          </button>
         </div>
-        <div class="for-you__grid">
-          <NSkeleton v-for="i in 4" :key="i" height="68px" />
-        </div>
-      </section>
 
-      <section v-else-if="visibleRecommendations.length" class="for-you card">
-        <div class="for-you__head">
-          <div>
-            <span class="eyebrow">为你推荐</span>
-            <h2>今天最值得看的 {{ visibleRecommendations.length }} 条</h2>
-          </div>
-          <span class="muted" style="font-size: var(--text-xs)">资产派生 → 外部匹配 → 热点</span>
+        <div v-else class="filter-bar">
+          <span class="toolbar-note">
+            来自 {{ pipeline?.assets_with_atoms ?? '—' }} 篇有原子资产 /
+            {{ pipeline?.asset_signals ?? '—' }} 条资产信号 /
+            {{ pipeline?.asset_ideas ?? '—' }} 条创意
+          </span>
+          <button class="text-action" @click="router.push('/library')">补资产</button>
         </div>
-        <div class="for-you__grid">
-          <article v-for="item in visibleRecommendations" :key="`${item.source}:${item.id}`" class="rec-row">
-            <span class="rec-row__score mono">{{ Math.round(item.score * 100) }}</span>
-            <div class="grow" style="min-width: 0">
-              <div class="row gap-2" style="flex-wrap: wrap">
-                <NTag :type="recTagType(item)" size="small">{{ recSourceLabel(item) }}</NTag>
-                <span class="mono muted">{{ item.tier }}</span>
-                <NTag
-                  v-if="item.verdict_status && item.verdict_status !== 'NEW'"
-                  :type="statusTagType(item.verdict_status)"
-                  size="small"
-                  :bordered="false"
-                >
-                  {{ statusLabel(item.verdict_status) }}
-                </NTag>
-              </div>
-              <strong>{{ item.title }}</strong>
-              <span class="rec-row__reason">{{ item.reasons.slice(0, 2).join('；') }}</span>
-            </div>
-            <NButton size="tiny" secondary @click="openRecommendation(item)">{{ recActionLabel(item) }}</NButton>
-          </article>
-        </div>
-      </section>
-
-      <div class="lead-summary">
-        <button class="summary-card" :class="{ 'is-on': tab === 'hot' }" @click="switchTab('hot')">
-          <span class="summary-card__icon"><Flame :size="16" /></span>
-          <span class="summary-card__copy">
-            <b>热点线索</b>
-            <small>同一件事的多家报道会并成一条；社媒只放大覆盖度，单源热搜压不过多源报道</small>
-          </span>
-          <span class="summary-card__count mono">{{ hotQuery.isLoading.value ? '—' : hot.length }}</span>
-        </button>
-        <button class="summary-card" :class="{ 'is-on': tab === 'match' }" @click="switchTab('match')">
-          <span class="summary-card__icon"><Target :size="16" /></span>
-          <span class="summary-card__copy">
-            <b>匹配线索</b>
-            <small>只有判据判成「能写」的才在这里；每条都带栏目、角度和一句原文证据</small>
-          </span>
-          <span class="summary-card__count mono">
-            {{
-              matchQuery.isLoading.value || recommendationQuery.isLoading.value
-                ? '—'
-                : matchQuery.data.value
-                  ? matchLeads.length
-                  : recommendations.filter((r) => r.source === 'MATCH').length
-            }}
-          </span>
-        </button>
-        <button class="summary-card" :class="{ 'is-on': tab === 'asset' }" @click="switchTab('asset')">
-          <span class="summary-card__icon"><Layers :size="16" /></span>
-          <span class="summary-card__copy">
-            <b>资产派生</b>
-            <small>从你的原子、信号和创意里长出来的候选，天然最像你</small>
-          </span>
-          <span class="summary-card__count mono">
-            {{
-              assetQuery.isLoading.value || recommendationQuery.isLoading.value
-                ? '—'
-                : assetQuery.data.value
-                  ? assetCandidates.length
-                  : recommendations.filter((r) => r.source === 'ASSET').length
-            }}
-          </span>
-        </button>
-        <div class="summary-card summary-card--static">
-          <span class="summary-card__icon"><UserRound :size="16" /></span>
-          <span class="summary-card__copy">
-            <b>写作资格</b>
-            <small>{{ profile?.display_name ?? '还没有画像' }} · {{ profile?.headline ?? '先反推一次画像' }}</small>
-          </span>
-          <button class="link" @click="router.push('/insight?tab=profile')">查看</button>
-        </div>
-      </div>
-
-      <div v-if="researchingKey" class="research-bar">
-        <div class="research-bar__head">
-          <Loader2 :size="14" class="spin" />
-          <strong>{{ researchStatus }}</strong>
-          <span class="mono muted">{{ researchingKey.startsWith('hot:') ? '热点线索' : '匹配线索' }}</span>
-        </div>
-        <NProgress type="line" :percentage="60" :show-indicator="false" :height="4" processing />
-        <span class="research-bar__hint">调研完成后会自动跳到选题池；这段时间不需要守着页面。</span>
-      </div>
-
-      <div v-if="researchError" class="research-error">
-        <CircleSlash :size="14" />
-        <span>{{ researchError }}</span>
       </div>
 
       <div class="discover-layout">
         <main class="discover-main">
-          <div class="list-head">
-            <div>
-              <span class="eyebrow">{{ tab === 'hot' ? '热点线索' : tab === 'match' ? '匹配线索' : '资产派生' }}</span>
-              <h2>{{ tab === 'hot' ? '正在扩散的事件' : tab === 'match' ? '判据认为你能写的' : '你自己的原子与创意' }}</h2>
+          <div v-if="recommendationQuery.isLoading.value" class="priority-banner priority-banner--skeleton" aria-hidden="true" />
+          <button v-else-if="topRecommendation" class="priority-banner" @click="openRecommendation(topRecommendation)">
+            <span class="priority-banner__eyebrow">今日优先</span>
+            <span class="priority-banner__copy">
+              <strong>{{ topRecommendation.title }}</strong>
+              <small>{{ recReason(topRecommendation) }}</small>
+            </span>
+            <span class="priority-banner__source">{{ recSourceLabel(topRecommendation) }}</span>
+            <ArrowRight :size="14" />
+          </button>
+
+          <div v-if="researchingKey" class="research-bar">
+            <div class="research-bar__head">
+              <Loader2 :size="14" class="spin" />
+              <strong>{{ researchStatus }}</strong>
+              <span class="mono muted">{{ researchingKey.startsWith('hot:') ? '热点线索' : '匹配线索' }}</span>
             </div>
-            <div v-if="tab === 'hot'" class="row gap-3" style="align-items: center">
-              <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" style="width: 112px" />
-              <label class="check-label">
-                <input v-model="onlyRelevant" type="checkbox" />
-                只看与我有关
-              </label>
-              <label class="check-label">
-                <input v-model="hideIgnored" type="checkbox" />
-                隐藏已忽略
-              </label>
-              <NButton size="tiny" secondary :loading="judgeMutation.isPending.value"
-                @click="judgeMutation.mutate('hot')">
-                判定前 30 条
-              </NButton>
-            </div>
-            <div v-else-if="tab === 'match'" class="row gap-3" style="align-items: center">
-              <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" style="width: 112px" />
-              <label class="check-label">
-                <input v-model="onlyUnresearched" type="checkbox" />
-                只看未调研
-              </label>
-              <label class="check-label">
-                <input v-model="hideIgnored" type="checkbox" />
-                隐藏已忽略
-              </label>
-              <NButton size="tiny" secondary :loading="judgeMutation.isPending.value"
-                @click="judgeMutation.mutate('match')">
-                再判一批
-              </NButton>
-            </div>
-            <div v-else class="row gap-3" style="align-items: center">
-              <span class="muted" style="font-size: var(--text-xs)">
-                来自 {{ pipeline?.assets_with_atoms ?? '—' }} 篇有原子资产 /
-                {{ pipeline?.asset_signals ?? '—' }} 条资产信号 /
-                {{ pipeline?.asset_ideas ?? '—' }} 条创意
-              </span>
-              <NButton size="tiny" secondary @click="router.push('/library')">补资产</NButton>
-            </div>
+            <NProgress type="line" :percentage="60" :show-indicator="false" :height="4" processing />
+            <span class="research-bar__hint">调研完成后会自动跳到选题池；这段时间不需要守着页面。</span>
           </div>
 
-          <template v-if="tab === 'hot'">
-            <div v-if="hotQuery.isLoading.value" class="col gap-3">
-              <NSkeleton v-for="i in 4" :key="i" height="126px" />
-            </div>
+          <div v-if="researchError" class="research-error">
+            <CircleSlash :size="14" />
+            <span>{{ researchError }}</span>
+          </div>
 
-            <div v-else-if="!visibleHot.length" class="empty card">
-              <NEmpty :description="onlyRelevant ? '这一屏还没有判定过，打开「只看与我有关」前先点「判定前 30 条」' : '还没有热点线索'">
-                <template #extra>
-                  <span class="muted" style="font-size: var(--text-xs)">
-                    需要 RSS 采集器持续入库；同一件事的多家报道会自动并成一条。
-                  </span>
-                </template>
-              </NEmpty>
-            </div>
-
-            <div v-else class="lead-list">
-              <article
-                v-for="(item, index) in visibleHot"
-                :key="item.event_id"
-                class="hot-lead"
-                :class="{ 'is-dim': item.verdict?.tier === 'none' }"
-                :style="{ animationDelay: `${index * 25}ms` }"
-              >
-                <div class="hot-lead__score">
-                  <span class="display">{{ Math.round(item.heat * 100) }}</span>
-                  <small>热度</small>
-                </div>
-
-                <div class="hot-lead__body">
-                  <div class="row gap-2" style="flex-wrap: wrap">
-                    <NTag :type="tierTagType(item)" size="small">{{ tierLabel(item) }}</NTag>
-                    <NTag v-if="item.verdict?.pillar_name" size="small">
-                      {{ item.verdict.pillar_name }}
-                    </NTag>
-                    <NTag v-if="item.researching_topic_id" type="info" size="small">已出题</NTag>
-                    <NTag
-                      v-if="item.verdict?.status && item.verdict.status !== 'NEW'"
-                      :type="statusTagType(item.verdict?.status)"
-                      size="small"
-                    >
-                      {{ statusLabel(item.verdict?.status) }}
-                    </NTag>
-                    <NTag type="warning" size="small">{{ sourceSummary(item) }}</NTag>
-                    <span class="mono muted">{{ relativeTime(item.published_at) }}</span>
-                  </div>
-
-                  <h3>{{ headline(item) }}</h3>
-                  <p v-if="headline(item) !== item.title" class="mono muted" style="font-size: var(--text-xs)">
-                    原文：{{ item.title }}
-                  </p>
-                  <p class="hot-lead__summary">{{ angleLine(item) }}</p>
-
-                  <div v-if="item.verdict?.evidence" class="hot-lead__fit">
-                    <Quote :size="11" />
-                    <span>{{ item.verdict.evidence }}</span>
-                  </div>
-
-                  <div class="hot-lead__bars">
-                    <div>
-                      <span>热度</span>
-                      <MeterBar :value="item.heat * 100" :height="3" />
-                      <em class="mono">{{ Math.round(item.heat * 100) }}</em>
-                    </div>
-                    <div>
-                      <span>社媒</span>
-                      <MeterBar :value="item.social * 100" tone="info" :height="3" />
-                      <em class="mono">{{ Math.round(item.social * 100) }}</em>
-                    </div>
-                    <div>
-                      <span>信源</span>
-                      <MeterBar :value="Math.min(100, item.source_count * 20)" tone="ok" :height="3" />
-                      <em class="mono">{{ item.source_count }}</em>
-                    </div>
-                  </div>
-
-                  <div v-if="item.match_reasons?.length || item.context_missing || item.profile_match_score !== undefined" class="lead-relevance">
-                    <span>IP {{ Math.round((item.profile_match_score ?? 0) * 100) }}</span>
-                    <span>战略 {{ Math.round((item.strategy_match_score ?? 0) * 100) }}</span>
-                    <span>资产 {{ Math.round((item.asset_match_score ?? 0) * 100) }}</span>
-                    <em v-if="item.match_reasons?.length">{{ item.match_reasons.join('；') }}</em>
-                    <em v-else-if="item.context_missing" class="is-warn">还没有画像/战略，当前只按热度排序</em>
-                  </div>
-                </div>
-
-                <div class="hot-lead__actions">
-                  <NButton
-                    v-if="item.researching_topic_id"
-                    size="small"
-                    type="primary"
-                    @click="openResearched(item.researching_topic_id)"
-                  >
-                    查看已有选题 <ArrowUpRight :size="12" />
-                  </NButton>
-                  <NButton v-else size="small" :disabled="!!researchingKey" @click="research(item)">
-                    <template #icon><Radar :size="13" /></template>
-                    调研这条线索
-                  </NButton>
-                </div>
-              </article>
-            </div>
-          </template>
-
-          <template v-else-if="tab === 'match'">
-            <div v-if="matchQuery.isLoading.value" class="col gap-3">
-              <NSkeleton v-for="i in 4" :key="i" height="140px" />
-              <span class="muted" style="font-size: var(--text-xs)">
-                首次进入要现判一批（约 8 秒），之后走缓存。
-              </span>
-            </div>
-
-            <div v-else-if="matchError" class="empty card">
+          <template v-if="tab !== 'asset'">
+            <div v-if="tab === 'match' && matchError" class="empty card">
               <NEmpty :description="matchError">
                 <template #extra>
                   <NButton size="small" type="primary" @click="router.push('/operations?tab=strategy')">
@@ -834,83 +929,128 @@ const matchError = computed(() => {
               </NEmpty>
             </div>
 
-            <div v-else-if="!visibleMatch.length" class="empty card">
-              <NEmpty description="这一批里没有判成「能写」的">
+            <div v-else-if="leadLoading" class="col gap-3">
+              <NSkeleton v-for="i in 6" :key="i" height="58px" />
+              <span v-if="tab === 'match'" class="muted loading-note">
+                首次进入要现判一批（约 8 秒），之后走缓存。
+              </span>
+            </div>
+
+            <div v-else-if="!currentLeads.length" class="empty card">
+              <NEmpty :description="emptyLeadDescription">
                 <template #extra>
-                  <span class="muted" style="font-size: var(--text-xs)">
-                    这是供给问题，不是排序问题：48 小时内真正能写成一篇的通常只有个位数。
-                    点「再判一批」扩大范围。
+                  <span v-if="tab === 'match'" class="muted empty-note">
+                    这是供给问题，不是排序问题：48 小时内真正能写成一篇的通常只有个位数。点「再判一批」扩大范围。
+                  </span>
+                  <span v-else class="muted empty-note">
+                    需要 RSS 采集器持续入库；同一件事的多家报道会自动并成一条。
                   </span>
                 </template>
               </NEmpty>
             </div>
 
-            <div v-else class="match-list">
-              <article v-for="item in visibleMatch" :key="item.event_id" class="match-lead">
-                <div class="match-lead__head">
-                  <div class="match-lead__score">
-                    <span class="display">{{ Math.round((item.verdict?.confidence ?? 0) * 100) }}</span>
-                    <small>置信</small>
+            <div v-else class="lead-list">
+              <article
+                v-for="item in currentLeads"
+                :key="item.event_id"
+                class="lead-row"
+                :class="{
+                  'is-expanded': isLeadExpanded(item),
+                  'is-target': highlightedLeadId === item.event_id,
+                  'is-dim': item.verdict?.tier === 'none',
+                }"
+                :data-lead-id="item.event_id"
+                @click="toggleLeadRow(item)"
+              >
+                <div class="lead-row__summary">
+                  <div class="lead-row__score">
+                    <strong class="mono">{{ leadScoreValue(item) }}</strong>
+                    <small>{{ tab === 'match' ? '置信' : '热度' }}</small>
                   </div>
-                  <div class="grow" style="min-width: 0">
-                    <div class="row gap-2" style="flex-wrap: wrap">
-                      <NTag type="success" size="small">{{ item.verdict?.pillar_name ?? '未定栏目' }}</NTag>
-                      <NTag
-                        v-if="item.verdict?.status && item.verdict.status !== 'NEW'"
-                        :type="statusTagType(item.verdict?.status)"
-                        size="small"
-                      >
-                        {{ statusLabel(item.verdict?.status) }}
-                      </NTag>
-                      <NTag type="warning" size="small">{{ sourceSummary(item) }}</NTag>
-                      <span class="mono muted">{{ relativeTime(item.published_at) }}</span>
-                    </div>
+
+                  <div class="lead-row__main">
                     <h3>{{ headline(item) }}</h3>
-                    <p>{{ angleLine(item) }}</p>
+                    <div class="lead-row__meta">
+                      <span class="truncate">{{ leadPrimaryMeta(item) }}</span>
+                      <i>·</i>
+                      <span class="nowrap">{{ relativeTime(item.published_at) }}</span>
+                      <i>·</i>
+                      <span class="lead-row__state" :class="`is-${leadStateTone(item)}`">{{ leadStateLabel(item) }}</span>
+                    </div>
                   </div>
-                  <NButton
-                    v-if="item.researching_topic_id"
-                    size="small"
-                    type="primary"
-                    @click="openResearched(item.researching_topic_id)"
-                  >
-                    查看已有选题
-                  </NButton>
-                  <NButton v-else size="small" :disabled="!!researchingKey" @click="research(item)">
-                    <template #icon><Radar :size="13" /></template>
-                    调研成选题
-                  </NButton>
+
+                  <div class="lead-row__actions">
+                    <template v-if="!isLeadExpanded(item)">
+                      <NButton
+                        v-if="item.researching_topic_id"
+                        size="small"
+                        type="primary"
+                        @click.stop="openResearched(item.researching_topic_id)"
+                      >
+                        查看选题
+                      </NButton>
+                      <NButton
+                        v-else
+                        size="small"
+                        type="primary"
+                        :disabled="!!researchingKey"
+                        @click.stop="research(item)"
+                      >
+                        调研
+                      </NButton>
+                    </template>
+                    <button
+                      class="row-expander"
+                      :aria-label="isLeadExpanded(item) ? '收起详情' : '展开详情'"
+                      :aria-expanded="isLeadExpanded(item)"
+                      @click.stop="toggleLeadRow(item)"
+                    >
+                      <ChevronDown :size="16" :class="{ 'is-open': isLeadExpanded(item) }" />
+                    </button>
+                  </div>
                 </div>
 
-                <div class="match-lead__scores">
-                  <div>
-                    <span>置信</span>
-                    <MeterBar :value="(item.verdict?.confidence ?? 0) * 100" tone="ok" :height="3" />
-                    <em class="mono">{{ Math.round((item.verdict?.confidence ?? 0) * 100) }}</em>
+                <div v-if="isLeadExpanded(item)" class="lead-row__details" @click.stop>
+                  <div class="lead-row__story">
+                    <p class="lead-row__angle">{{ angleLine(item) }}</p>
+                    <p v-if="headline(item) !== item.title" class="lead-row__original">原文：{{ item.title }}</p>
+                    <div v-if="item.verdict?.evidence" class="lead-row__evidence">
+                      <Quote :size="12" />
+                      <span>{{ item.verdict.evidence }}</span>
+                    </div>
+                    <div v-if="hasRelevance(item)" class="lead-row__relevance">
+                      <span v-if="item.profile_match_score !== undefined">IP {{ Math.round(item.profile_match_score * 100) }}</span>
+                      <span v-if="item.strategy_match_score !== undefined">战略 {{ Math.round(item.strategy_match_score * 100) }}</span>
+                      <span v-if="item.asset_match_score !== undefined">资产 {{ Math.round(item.asset_match_score * 100) }}</span>
+                      <span v-if="tab === 'match' && item.style_match_score !== undefined">
+                        风格 {{ Math.round(item.style_match_score * 100) }}
+                      </span>
+                      <em v-if="item.match_reasons?.length">{{ item.match_reasons.join('；') }}</em>
+                      <em v-else-if="item.context_missing" class="is-warn">还没有画像/战略，当前只按热度排序</em>
+                    </div>
                   </div>
-                  <div>
-                    <span>栏目份额</span>
-                    <MeterBar :value="pillarShare(item)" :height="3" />
-                    <em class="mono">{{ Math.round(pillarShare(item)) }}</em>
-                  </div>
-                  <div>
-                    <span>热度</span>
-                    <MeterBar :value="item.heat * 100" tone="info" :height="3" />
-                    <em class="mono">{{ Math.round(item.heat * 100) }}</em>
-                  </div>
-                </div>
 
-                <div v-if="item.match_reasons?.length || item.context_missing || item.profile_match_score !== undefined" class="lead-relevance">
-                  <span>IP {{ Math.round((item.profile_match_score ?? 0) * 100) }}</span>
-                  <span>战略 {{ Math.round((item.strategy_match_score ?? 0) * 100) }}</span>
-                  <span>资产 {{ Math.round((item.asset_match_score ?? 0) * 100) }}</span>
-                  <span>风格 {{ Math.round((item.style_match_score ?? 0) * 100) }}</span>
-                  <em v-if="item.match_reasons?.length">{{ item.match_reasons.join('；') }}</em>
-                </div>
-
-                <div v-if="item.verdict?.evidence" class="match-lead__why">
-                  <Quote :size="11" />
-                  <span>{{ item.verdict.evidence }}</span>
+                  <div class="lead-row__metrics">
+                    <div v-for="metric in leadMetrics(item)" :key="metric.label" class="lead-metric">
+                      <span>{{ metric.label }}</span>
+                      <MeterBar :value="metric.value" :tone="metric.tone" :height="3" />
+                      <em class="mono">{{ metric.display }}</em>
+                    </div>
+                    <div class="lead-row__detail-actions">
+                      <NButton
+                        v-if="item.researching_topic_id"
+                        size="small"
+                        type="primary"
+                        @click="openResearched(item.researching_topic_id)"
+                      >
+                        查看已有选题 <ArrowUpRight :size="12" />
+                      </NButton>
+                      <NButton v-else size="small" type="primary" :disabled="!!researchingKey" @click="research(item)">
+                        <template #icon><Radar :size="13" /></template>
+                        {{ tab === 'match' ? '调研成选题' : '调研这条线索' }}
+                      </NButton>
+                    </div>
+                  </div>
                 </div>
               </article>
             </div>
@@ -969,7 +1109,7 @@ const matchError = computed(() => {
                   }}
                 </NButton>
                 <span v-if="pipelineStep" class="muted">{{ pipelineStep }}</span>
-                <span v-else class="muted" style="font-size: var(--text-xs)">
+                <span v-else class="muted pipeline__note">
                   原子提取 + 信号挖掘 + 创意生成，{{ pipeline.assets_total }} 篇大约 3–6 分钟
                 </span>
                 <span class="grow" />
@@ -986,19 +1126,25 @@ const matchError = computed(() => {
             </div>
 
             <div v-if="assetQuery.isLoading.value" class="col gap-3">
-              <NSkeleton v-for="i in 3" :key="i" height="120px" />
+              <NSkeleton v-for="i in 3" :key="i" height="110px" />
             </div>
             <div v-else-if="!assetCandidates.length" class="empty card">
               <NEmpty description="还没有资产派生候选">
                 <template #extra>
-                  <span class="muted" style="font-size: var(--text-xs)">
+                  <span class="muted empty-note">
                     点上方「补原子并生成候选」，系统会先提取原子，再挖信号、生成创意。
                   </span>
                 </template>
               </NEmpty>
             </div>
             <div v-else class="asset-list">
-              <article v-for="item in assetCandidates" :key="item.id" class="asset-lead">
+              <article
+                v-for="item in assetCandidates"
+                :key="item.id"
+                class="asset-lead"
+                :class="{ 'is-target': highlightedIdeaId === item.id }"
+                :data-idea-id="item.id"
+              >
                 <div class="asset-lead__score">
                   <span class="display">{{ Math.round(item.score) }}</span>
                   <small>候选分</small>
@@ -1020,24 +1166,28 @@ const matchError = computed(() => {
                     <span>成本 {{ item.effort_score }}</span>
                   </div>
                 </div>
-                <NButton
-                  v-if="item.promoted_topic_id"
-                  size="small"
-                  type="primary"
-                  @click="router.push(`/topics/${item.promoted_topic_id}`)"
-                >
-                  查看选题
-                </NButton>
-                <NButton v-if="!item.promoted_topic_id" size="small" secondary @click="openBrief(item)">写简报</NButton>
-                <NButton
-                  v-if="!item.promoted_topic_id"
-                  size="small"
-                  :loading="promoteMutation.isPending.value"
-                  @click="promoteMutation.mutate({ id: item.id })"
-                >
-                  <template #icon><ArrowUpRight :size="13" /></template>
-                  提升为选题
-                </NButton>
+                <div class="asset-lead__actions">
+                  <NButton
+                    v-if="item.promoted_topic_id"
+                    size="small"
+                    type="primary"
+                    @click="router.push(`/topics/${item.promoted_topic_id}`)"
+                  >
+                    查看选题
+                  </NButton>
+                  <NButton v-if="!item.promoted_topic_id" size="small" secondary @click="openBrief(item)">
+                    写简报
+                  </NButton>
+                  <NButton
+                    v-if="!item.promoted_topic_id"
+                    size="small"
+                    :loading="promoteMutation.isPending.value"
+                    @click="promoteMutation.mutate({ id: item.id })"
+                  >
+                    <template #icon><ArrowUpRight :size="13" /></template>
+                    提升为选题
+                  </NButton>
+                </div>
               </article>
             </div>
           </template>
@@ -1103,6 +1253,7 @@ const matchError = computed(() => {
         </aside>
       </div>
     </div>
+
     <CreativeBriefDrawer
       :workspace-id="wsId"
       :idea-id="briefIdea?.id ?? ''"
@@ -1115,149 +1266,215 @@ const matchError = computed(() => {
 </template>
 
 <style scoped>
-.for-you {
-  padding: 16px;
-  margin-bottom: var(--s5);
-}
-
-.for-you__head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s4);
-  margin-bottom: 10px;
-}
-
-.for-you__head h2 {
-  font-size: var(--text-lg);
-  margin-top: 3px;
-}
-
-.for-you__grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--line);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  overflow: hidden;
-}
-
-.rec-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  background: var(--surface);
-}
-
-.rec-row__score {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 10px;
-}
-
-.rec-row strong {
-  display: block;
-  margin-top: 4px;
-  font-size: var(--text-sm);
-  line-height: 1.4;
-}
-
-.rec-row__reason {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.lead-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--s3);
-  margin-bottom: var(--s5);
-}
-
-.summary-card {
-  min-width: 0;
+.discover-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 13px 14px;
-  text-align: left;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.seg-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: var(--surface);
-  transition: background var(--t-fast), border-color var(--t-fast);
-}
-
-.summary-card:hover,
-.summary-card.is-on {
   background: var(--surface-2);
-  border-color: var(--line-strong);
 }
 
-.summary-card.is-on {
-  box-shadow: inset 0 -2px 0 var(--accent);
+.seg-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
 }
 
-.summary-card--static {
+.seg-tab:hover {
+  color: var(--ink);
+}
+
+.seg-tab.is-on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+}
+
+.seg-tab.is-on svg {
+  color: var(--accent);
+}
+
+.seg-tab span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.filter-chips {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.filter-chip {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-full);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+
+.filter-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.filter-chip.is-on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.text-action:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.text-action:disabled {
+  opacity: 0.5;
   cursor: default;
 }
 
-.summary-card__icon {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-  flex: none;
+.toolbar-note {
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
 }
 
-.summary-card__copy {
+.discover-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+
+.discover-main {
+  min-width: 0;
+}
+
+.priority-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 7px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: linear-gradient(90deg, var(--accent-soft), color-mix(in srgb, var(--surface) 78%, var(--accent-soft)));
+  text-align: left;
+  transition: border-color var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast);
+}
+
+.priority-banner--skeleton {
+  border-style: dashed;
+  background: var(--surface-2);
+  pointer-events: none;
+}
+
+.priority-banner:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-1);
+}
+
+.priority-banner__eyebrow {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.priority-banner__copy {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
+  gap: 1px;
 }
 
-.summary-card__copy b {
-  font-size: var(--text-sm);
-}
-
-.summary-card__copy small {
-  font-size: var(--text-2xs);
-  color: var(--muted);
+.priority-banner__copy strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
 }
 
-.summary-card__count {
-  font-size: var(--text-lg);
-  color: var(--ink-2);
+.priority-banner__copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-2xs);
+  color: var(--ink-3);
+}
+
+.priority-banner__source {
+  flex: none;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.priority-banner > svg {
+  flex: none;
+  color: var(--accent);
 }
 
 .research-bar {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  margin-bottom: var(--s4);
+  padding: 11px 13px;
+  margin-bottom: 12px;
   border: 1px solid var(--info);
   border-radius: var(--r-md);
   background: var(--info-soft);
@@ -1280,8 +1497,8 @@ const matchError = computed(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  margin-bottom: var(--s4);
+  padding: 9px 12px;
+  margin-bottom: 12px;
   border: 1px solid var(--bad);
   border-radius: var(--r-md);
   background: var(--bad-soft);
@@ -1289,6 +1506,274 @@ const matchError = computed(() => {
   font-size: var(--text-sm);
 }
 
+.loading-note,
+.empty-note {
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.empty.card {
+  padding: 30px 20px;
+}
+
+.lead-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lead-row {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.lead-row:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+}
+
+.lead-row.is-dim {
+  opacity: 0.66;
+}
+
+.lead-row.is-target {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--accent), var(--shadow-1);
+}
+
+.lead-row__summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 8px 11px 8px 10px;
+}
+
+.lead-row__score {
+  flex: none;
+  width: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+
+.lead-row__score strong {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.05;
+  color: var(--ink);
+}
+
+.lead-row__score small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.lead-row__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.lead-row h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.006em;
+  color: var(--ink);
+}
+
+.lead-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.lead-row__meta > span:first-child {
+  min-width: 0;
+  max-width: 46%;
+}
+
+.lead-row__meta i {
+  flex: none;
+  font-style: normal;
+  color: var(--line-strong);
+}
+
+.lead-row__state {
+  flex: none;
+  font-weight: 600;
+}
+
+.lead-row__state.is-ok {
+  color: var(--ok);
+}
+
+.lead-row__state.is-info {
+  color: var(--info);
+}
+
+.lead-row__state.is-warn {
+  color: var(--warn);
+}
+
+.lead-row__state.is-muted {
+  color: var(--muted);
+}
+
+.lead-row__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.row-expander {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.row-expander:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.row-expander svg {
+  transition: transform var(--t-fast);
+}
+
+.row-expander svg.is-open {
+  transform: rotate(180deg);
+}
+
+.lead-row__details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 230px;
+  gap: 18px;
+  padding: 12px 14px 14px 66px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 58%, transparent);
+  cursor: default;
+}
+
+.lead-row__story {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lead-row__angle {
+  font-size: var(--text-sm);
+  line-height: 1.62;
+  color: var(--ink-2);
+}
+
+.lead-row__original {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lead-row__evidence {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--surface);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+
+.lead-row__evidence svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.lead-row__relevance {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.lead-row__relevance span {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.lead-row__relevance em {
+  flex-basis: 100%;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lead-row__relevance em.is-warn {
+  color: var(--warn);
+}
+
+.lead-row__metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lead-metric {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.lead-metric em {
+  font-style: normal;
+  text-align: right;
+  color: var(--ink-3);
+}
+
+.lead-row__detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
 
 .asset-list {
   display: flex;
@@ -1299,30 +1784,99 @@ const matchError = computed(() => {
 .asset-lead {
   display: flex;
   align-items: flex-start;
-  gap: var(--s4);
-  padding: 17px;
+  gap: 14px;
+  padding: 15px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.asset-lead.is-target {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--accent), var(--shadow-1);
+}
+
+.asset-lead__score {
+  flex: none;
+  width: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
+}
+
+.asset-lead__score span {
+  font-size: var(--text-2xl);
+  line-height: 1.1;
+}
+
+.asset-lead__score small {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.asset-lead h3 {
+  margin: 7px 0 4px;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+
+.asset-lead p {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+.asset-lead__thesis {
+  margin-top: 7px;
+  padding: 7px 9px;
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  line-height: 1.58;
+}
+
+.asset-lead__scores {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.asset-lead__actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .pipeline {
-  margin-bottom: var(--s4);
-  padding: var(--s4) var(--s5);
+  margin-bottom: 12px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .pipeline__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--s3);
+  gap: 12px;
 }
 
 .pipeline__head h3 {
   margin: 2px 0 0;
+  font-family: var(--font-display);
   font-size: var(--text-md);
 }
 
@@ -1330,12 +1884,12 @@ const matchError = computed(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pipeline__step {
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: var(--r-full);
   background: var(--surface-2);
   font-size: var(--text-xs);
   color: var(--ink-2);
@@ -1353,287 +1907,39 @@ const matchError = computed(() => {
 
 .pipeline__hint {
   margin: 0;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-left: 2px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink-2);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .pipeline__actions {
   display: flex;
   align-items: center;
-  gap: var(--s3);
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.asset-lead__score {
-  width: 68px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding-right: 12px;
-  border-right: 1px solid var(--line);
-}
-
-.asset-lead__score span {
-  font-size: var(--text-2xl);
-}
-
-.asset-lead__score small {
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.asset-lead h3 {
-  font-size: var(--text-md);
-  margin: 7px 0 4px;
-}
-
-.asset-lead p {
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  line-height: 1.65;
-}
-
-.asset-lead__thesis {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-left: 2px solid var(--accent);
-  background: var(--accent-soft);
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.asset-lead__scores {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 9px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.discover-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: var(--s5);
-  align-items: start;
-}
-
-.discover-main {
-  min-width: 0;
-}
-
-.list-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s4);
-  margin-bottom: var(--s3);
-}
-
-.list-head h2 {
-  font-size: var(--text-lg);
-  margin-top: 3px;
-}
-
-.check-label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+.pipeline__note {
   font-size: var(--text-xs);
-  color: var(--ink-3);
-  cursor: pointer;
-  flex: none;
-}
-
-.check-label input {
-  accent-color: var(--accent);
-}
-
-.lead-list,
-.match-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hot-lead {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 150px;
-  gap: var(--s4);
-  padding: 17px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  animation: rise 220ms both;
-}
-
-.hot-lead.is-dim {
-  opacity: 0.62;
-}
-
-.hot-lead__score,
-.match-lead__score {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  border-right: 1px solid var(--line);
-  padding-right: 12px;
-}
-
-.hot-lead__score span,
-.match-lead__score span {
-  font-size: var(--text-2xl);
-}
-
-.hot-lead__score small,
-.match-lead__score small {
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.hot-lead__body {
-  min-width: 0;
-}
-
-.hot-lead__body h3,
-.match-lead h3 {
-  font-size: var(--text-md);
-  margin: 7px 0 4px;
-}
-
-.hot-lead__summary,
-.match-lead p {
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  line-height: 1.65;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.hot-lead__fit,
-.match-lead__why {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 9px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: var(--ink-3);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-}
-
-.hot-lead__bars,
-.match-lead__scores {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 9px;
-}
-
-.hot-lead__bars > div,
-.match-lead__scores > div {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.hot-lead__bars em,
-.match-lead__scores em {
-  font-style: normal;
-  color: var(--ink-3);
-}
-
-.lead-relevance {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.lead-relevance span {
-  padding: 2px 5px;
-  border-radius: var(--r-xs);
-  background: var(--surface-2);
-  color: var(--ink-3);
-}
-
-.lead-relevance em {
-  flex-basis: 100%;
-  font-style: normal;
-  line-height: 1.55;
-  color: var(--muted);
-}
-
-.lead-relevance em.is-warn {
-  color: var(--warn);
-}
-
-.hot-lead__actions {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-}
-
-.match-lead {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 17px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-}
-
-.match-lead__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s3);
-}
-
-.match-lead__head > .n-button {
-  flex: none;
-}
-
-.match-lead__scores {
-  grid-template-columns: repeat(3, 1fr);
-  padding-left: 88px;
 }
 
 .discover-aside {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
   position: sticky;
   top: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .aside-card {
-  padding: 16px;
+  padding: 15px;
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 
 .aside-card__head {
@@ -1644,22 +1950,22 @@ const matchError = computed(() => {
 }
 
 .aside-card h3 {
+  margin: 9px 0 4px;
   font-size: var(--text-lg);
-  margin: 10px 0 4px;
 }
 
 .aside-card__headline {
+  margin-bottom: 11px;
   font-size: var(--text-xs);
-  color: var(--muted);
   line-height: 1.55;
-  margin-bottom: 12px;
+  color: var(--muted);
 }
 
 .profile-fields {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 11px;
 }
 
 .profile-fields span {
@@ -1670,70 +1976,121 @@ const matchError = computed(() => {
 }
 
 .profile-fields p {
+  margin-top: 2px;
   font-size: var(--text-xs);
   line-height: 1.55;
-  margin-top: 2px;
 }
 
-.aside-card--guide {
+.aside-card--guide,
+.aside-card--muted {
   background: var(--surface-2);
 }
 
 .guide-step {
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 26px 1fr;
   gap: 8px;
   align-items: baseline;
-  padding: 8px 0;
+  padding: 7px 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--text-xs);
 }
 
 .guide-step b {
   font-family: var(--font-mono);
-  color: var(--accent);
   font-size: 10px;
+  color: var(--accent);
 }
 
 .aside-note {
-  margin-top: 10px;
+  margin-top: 9px;
   font-size: var(--text-2xs);
-  line-height: 1.6;
+  line-height: 1.58;
   color: var(--muted);
 }
 
-.aside-card--muted {
-  background: var(--surface-2);
+.spin {
+  animation: spin 0.8s linear infinite;
 }
 
-.link {
-  font-size: var(--text-xs);
-  color: var(--accent);
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 @media (max-width: 1100px) {
-  .lead-summary {
-    grid-template-columns: 1fr 1fr;
-  }
-  .summary-card--static {
-    grid-column: 1 / -1;
-  }
   .discover-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+
   .discover-aside {
     position: static;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
-  .hot-lead {
-    grid-template-columns: 64px minmax(0, 1fr);
+
+  .lead-row__details {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .hot-lead__actions {
-    grid-column: 1 / -1;
+}
+
+@media (max-width: 760px) {
+  .discover-toolbar,
+  .filter-bar {
+    align-items: flex-start;
+  }
+
+  .filter-bar {
+    justify-content: flex-start;
+  }
+
+  .seg-tabs {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .seg-tab {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .priority-banner__source {
+    display: none;
+  }
+
+  .lead-row__summary {
+    align-items: flex-start;
+    gap: 9px;
+  }
+
+  .lead-row__meta {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .lead-row__meta > span:first-child {
+    max-width: 100%;
+  }
+
+  .lead-row__actions {
+    align-self: center;
+  }
+
+  .lead-row__details {
+    padding: 12px;
+  }
+
+  .asset-lead {
+    flex-wrap: wrap;
+  }
+
+  .asset-lead__actions {
+    width: 100%;
     flex-direction: row;
     justify-content: flex-end;
   }
-  .match-lead__scores {
-    padding-left: 0;
+
+  .discover-aside {
+    grid-template-columns: 1fr;
   }
 }
 </style>

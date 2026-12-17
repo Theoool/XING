@@ -131,7 +131,7 @@ v0.3 把因果倒过来：**先采到舆论，再让候选去引用它**。引�
 | --- | --- | --- |
 | `relevance_score` | 模型 | 对照 `strategy_versions.strategy_config` 的受众与调性 |
 | `potential_score` | 模型 | 有没有具体、可反驳、带场景的判断 |
-| `trend_score` | **算** | 种子事件的新鲜度（24 小时衰减） |
+| `trend_score` | **算** | 种子事件的新鲜度（24 小时衰减）+ 势头：热榜来源用 `hotlist_snapshots` 1 小时窗口，其余用同故事跨来源覆盖度（近 6 小时 / 6~24 小时）；有势头时按 50/50 合成 |
 | `risk_score` | **留空** | 缺一份用户可编辑的红线清单，编一个数比 NULL 更糟 |
 
 ### 2.4 展开必须查：切面只能来自舆论
@@ -421,7 +421,7 @@ VESTED 2 (8%)** —— 和当时存下的 65% UNKNOWN 完全不是一回事。**
 
 ## 5. 真实首跑（2026-11-26，v0.3）
 
-`LLM_PROVIDER=openai SEARCH_PROVIDER=tavily python scripts/run_topic_chain.py`
+`LLM_PROVIDER=openai SEARCH_PROVIDER=tavily python scripts/dev/run_topic_chain.py`
 输入方向：「企业给 AI 审批签字这件事，为什么没人愿意做第一个」。
 
 | 环节 | 结果 |
@@ -578,7 +578,8 @@ v0.4 只削掉了结构性浪费，没有也不可能削掉生成时间：
 | 单 worker 串行 | `worker/main.py` 一个循环一次只领一个任务；长任务阻塞所有租户（实测一条 expand 排队等过 400s） | 并发池或按 agent 拆进程；`call_seq` 只在同一 run 内唯一，跨任务并发不冲突 |
 | 缺失阵营只补一轮 | 四个实义阵营缺了就补一次；补不到就留痕 | 仍缺时第二次补采要换检索源（如站内/垂类），同源重试没有意义 |
 | 候选可能与种子漂移 | 靠 `relevance_score` 事后压制 | 生成时把「必须回答种子」也做成机检，或给候选加 `seed_fit` 字段 |
-| `trend_score` 没有批次内区分度 | 只有种子新鲜度 | 接入热榜 + `event_metrics(event_id, captured_at, rank)` 时间序列 |
+| `trend_score` 对非热榜来源区分度有限 | 热榜来源走 `hotlist_snapshots` 快照势头；非热榜/RSS 走 `services/story_momentum.py` 的同故事跨来源覆盖度（成员 <2 返回 None，不拿单源冒充趋势）；线索 `heat` 与选题 `trend_score` 统一经 `lead_service.story_momentum_map` 归并。**仍缺**：单源但高频更新的时序（需要按来源抓取频次）与语义聚类级的趋势 |
+| 推荐排序的离线评测与反馈回流 | 已能算：`services/ranking_eval.py` + `scripts/eval/eval_recommendations.py` 以用户实际去向为标签算 P@k / nDCG / MRR 与漏斗；`services/feedback_prior.py` 按栏目历史采纳率给 `fit` 0.85~1.15 有界修正（当前判据版本、60 天窗口）；`services/event_embedding.py` + `external_events.embedding`（0086，HNSW）给 `score_lead` 加语义项（权重 0.20，无向量时不改变旧分）；曝光/点击埋点 `recommendation_events`（0087，按自然日去重）+ 质量看板 `recommendation_ctr` 与线索采纳/忽略率 | 曝光与点击已分开埋点，但**还没有用 CTR / 采纳全链路校准权重**（样本少时先验约等于 1.0）；历史事件需先跑 `scripts/db/backfill_event_embeddings.py` 才有语义分；攒够曝光与判定样本后用评测报告校准权重，再谈黑马预测 |
 | `risk_score` 恒 NULL | 缺红线清单 | 用户产出可编辑红线后，规则优先、模型补充 |
 | 用户导入的文档还不能当证据 | 只有 web 检索 | `document_chunks` + pgvector，作为第三类检索源接进 `_search_all` |
 | 候选可能同质化 | 机检只抓「立场集合 + 受众完全相同」的换皮 | 语义相近但措辞不同的换皮仍靠提示词；需要时加 angle 两两相似度 |

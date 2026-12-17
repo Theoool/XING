@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CheckConstraint,
     Computed,
@@ -111,6 +112,10 @@ class ExternalEvent(Base):
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR, Computed(_SEARCH_VECTOR_SQL, persisted=True)
     )
+    #: 标题 + 摘要的语义向量（1024 维，与知识库共用 text-embedding-v3）。
+    #: 可空：模型连接缺失、调用失败或还没回填时保持 NULL —— 读路径把它当「无语义信号」，
+    #: 不降级成 0 分，否则未向量化的事件会被静默排到后面。
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
     #: 这条条目被导入成资产后的 id。为空表示还没导入。
     #: 刻意不加外键：资产被彻底删除时这一列自然失效即可，条目本身是采集记录，
     #: 不该跟着资产一起消失。
@@ -160,12 +165,8 @@ class ExternalEvent(Base):
             "discovered_at",
             postgresql_where=text("rss_source_id IS NOT NULL"),
         ),
-        # 全文检索（search_vector）与模糊匹配（title 的 trigram）各一个 GIN
-        Index(
-            "idx_external_events_search",
-            "search_vector",
-            postgresql_using="gin",
-        ),
+        # search_vector 生成列保留，但不建 GIN：全库 idx_scan=0，白占 76MB；
+        # 真启用全文检索时再补索引。当前用的是 title 的 trigram。
         Index(
             "idx_external_events_title_trgm",
             "title",
@@ -191,6 +192,15 @@ class ExternalEvent(Base):
             "rss_source_id",
             text("discovered_at DESC"),
             postgresql_where=text("rss_source_id IS NOT NULL"),
+        ),
+        # 语义召回 / 同故事相似度用。没有部分索引：pgvector 的 HNSW 与 WHERE 组合
+        # 在旧版本上不支持，创意图也用了同样的全局表索引。
+        Index(
+            "idx_external_events_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         {"comment": "External world events collected from news/search/social/etc."},
     )

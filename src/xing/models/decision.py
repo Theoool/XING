@@ -47,6 +47,10 @@ class Decision(Base):
             name="decisions_strategy_version_id_fkey",
         ),
         nullable=True,
+        comment=(
+            "Strategy version this decision is based on; "
+            "null when rejecting without an active strategy."
+        ),
     )
     topic_id: Mapped[UUID | None] = mapped_column(
         Uuid,
@@ -81,7 +85,8 @@ class Decision(Base):
         Index("idx_decisions_strategy_version", "strategy_version_id"),
         {
             "comment": (
-                "Business decisions made by human or AI; bound to a strategy version when one applies."
+                "Business decisions made by human or AI; "
+                "bound to a strategy version when one applies."
             )
         },
     )

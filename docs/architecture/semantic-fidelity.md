@@ -1,7 +1,7 @@
 # 语义保真：选题 → 取证 → 成稿，偏离发生在哪一跳
 
 > 实测时间 2026-12-09，样本为 dev 库近 120 天真实任务（`xing_worker` 只读统计）。
-> 复跑：`.venv/Scripts/python.exe scripts/audit_semantic_fidelity.py --days 120`
+> 复跑：`.venv/Scripts/python.exe scripts/eval/audit_semantic_fidelity.py --days 120`
 
 ---
 

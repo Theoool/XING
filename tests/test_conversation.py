@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from uuid import UUID, uuid4
 
 import pytest
@@ -351,3 +352,41 @@ async def test_retrying_after_a_failure_really_creates_a_new_task(
     assert second.status_code == 202
     assert second.json()["task_id"] != first_id
     assert second.json()["dedup_key"] == f"{first.json()['dedup_key']}#r2"
+
+
+async def test_conversation_stream_emits_deltas_then_done(
+    client: AsyncClient, workspace: dict
+) -> None:
+    ws = workspace["id"]
+    conversation = await _conversation(client, ws)
+
+    chunks: list[str] = []
+    async with client.stream(
+        "POST",
+        f"{API}/workspaces/{ws}/conversations/{conversation['id']}/messages/stream",
+        json={"content": "我想写一篇关于推理成本的文章"},
+    ) as response:
+        assert response.status_code == 200, await response.aread()
+        assert response.headers["content-type"].startswith("text/event-stream")
+        async for chunk in response.aiter_text():
+            chunks.append(chunk)
+
+    events: list[dict] = []
+    for block in "".join(chunks).split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+
+    types = [event["type"] for event in events]
+    assert "delta" in types
+    assert types[-1] == "done"
+    assert types.index("delta") < types.index("done")
+    streamed = "".join(event["text"] for event in events if event["type"] == "delta")
+    done = events[-1]
+    assert streamed == done["assistant_message"]["content"]
+    assert done["user_message"]["role"] == "user"
+    assert done["assistant_message"]["role"] == "assistant"
+
+    detail = await _detail(client, ws, conversation["id"])
+    assert len(detail["messages"]) == 2
+    assert detail["messages"][1]["content"] == streamed

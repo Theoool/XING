@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -27,6 +28,7 @@ from xing.models.lead import WorkspaceBrief
 from xing.models.profile import IpContentPillar, IpProfile, PillarStatus
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.models.taxonomy import ContentAssetTag, ContentTag
+from xing.services import event_embedding
 
 _STOP = {
     "这个", "那个", "我们", "你们", "他们", "因为", "所以", "但是", "可以",
@@ -58,6 +60,67 @@ _KIND_WEIGHT = {
     "UGC": 0.78,
     "UNKNOWN": 0.7,
 }
+
+#: 语料统计的样本上限：取最近的几百条就足以估「这个词是不是到处都有」。
+_CORPUS_DOCS = 300
+#: 每条文档只截取开头若干字符参与统计（标题 + 摘要开头）。
+_CORPUS_CHARS = 240
+#: 出现在所有文档里的词的相对权重下限，避免泛词权重归零以外的抖动。
+_MIN_RARITY = 0.15
+#: 命中摘要而非标题时的折算系数。标题命中是更强的信号。
+_SUMMARY_FACTOR = 0.6
+
+
+def corpus_texts(rows: Iterable[tuple[Any, ...]]) -> list[str]:
+    """把 ``load_candidates`` 的事件行转成用于 DF 统计的纯文本。"""
+    texts: list[str] = []
+    for row in rows:
+        event = row[0]
+        title = getattr(event, "title", None) or ""
+        summary = getattr(event, "summary", None) or ""
+        texts.append(f"{title} {summary}")
+    return texts
+
+
+@dataclass(slots=True)
+class Corpus:
+    """候选语料的文档频次（按需计算）。
+
+    与 BM25 的 IDF 同一目的：出现在每条候选里的词（「AI」「回应」）不应
+    和只在这一条里出现的词（「体检报告」）拿到同样分量。这里不预扫全量：
+    只有真正命中的词才去数「有多少条文档也在说它」。
+    """
+
+    texts: tuple[str, ...]
+    _df: dict[str, int] = field(default_factory=dict)
+
+    def rarity(self, term: str) -> float:
+        """0.15~1.0；语料为空或词未出现时按 1.0（退化为不加权）。"""
+        if not self.texts:
+            return 1.0
+        df = self._df.get(term)
+        if df is None:
+            df = sum(1 for text in self.texts if _contains_term(text, term))
+            self._df[term] = df
+        if df <= 0:
+            return 1.0
+        size = len(self.texts)
+        max_idf = math.log1p((size + 1) / 2.0)
+        if max_idf <= 0:
+            return 1.0
+        idf = math.log1p((size + 1) / (df + 1.0))
+        return max(_MIN_RARITY, min(1.0, idf / max_idf))
+
+
+def build_corpus(texts: Iterable[str]) -> Corpus:
+    cleaned: list[str] = []
+    for text in texts:
+        value = (text or "").strip().lower()[:_CORPUS_CHARS]
+        if value:
+            cleaned.append(value)
+        if len(cleaned) >= _CORPUS_DOCS:
+            break
+    return Corpus(texts=tuple(cleaned))
 
 
 @lru_cache(maxsize=20_000)
@@ -117,31 +180,68 @@ def _contains_term(text: str, term: str) -> bool:
         start = index + 1
 
 
+def _hit_factor(term: str, title: str, summary: str) -> float:
+    """命中位置折算：标题命中记 1.0，仅摘要命中记 0.6，未命中 0。"""
+    if _contains_term(title, term):
+        return 1.0
+    if summary and _contains_term(summary, term):
+        return _SUMMARY_FACTOR
+    return 0.0
+
+
 def _overlap(
-    text: str, target_terms: set[str], *, full_at: int = 2
+    title: str,
+    summary: str,
+    target_terms: set[str],
+    *,
+    full_at: float = 2.0,
+    ctx: LeadContext | None = None,
 ) -> tuple[float, list[str]]:
-    """用子串命中替代逐条分词。
+    """用子串命中替代逐条分词，并按标题/摘要与词稀有度加权。
 
     目标词表本身就是从画像/战略/资产里分词得到的短语，再对每条新闻做一次
     jieba 分词（实测 48 小时 3000 条要 4.6 秒）没有额外收益。直接判断
-    「短语是否出现在标题+摘要里」对中文更稳，也把单次排序压到亚秒级。
+    「短语是否出现在标题或摘要里」对中文更稳，也把单次排序压到亚秒级。
+
+    计入语料 DF 后，到处都是的泛词只剩下限权重，只在这一条里出现的词拿
+    满权重 —— 误顶到前面的通常是泛词，而不是真正相关的线索。
     """
-    hits = sorted(term for term in target_terms if _contains_term(text, term))
+    hits: list[tuple[float, str]] = []
+    for term in target_terms:
+        factor = _hit_factor(term, title, summary)
+        if factor <= 0:
+            continue
+        rarity = ctx.rarity(term) if ctx is not None else 1.0
+        hits.append((factor * rarity, term))
     if not hits:
         return 0.0, []
-    return min(1.0, len(hits) / max(1, full_at)), hits
+    hits.sort(key=lambda pair: (-pair[0], pair[1]))
+    total = sum(weight for weight, _ in hits)
+    return min(1.0, total / max(full_at, 0.01)), [term for _, term in hits]
 
 
 def _weighted_overlap(
-    text: str, weighted: dict[str, float], *, full_at: float = 0.30
+    title: str,
+    summary: str,
+    weighted: dict[str, float],
+    *,
+    full_at: float = 0.30,
+    ctx: LeadContext | None = None,
 ) -> tuple[float, list[str]]:
-    hits = sorted(
-        term for term, weight in weighted.items() if weight > 0 and _contains_term(text, term)
-    )
+    hits: list[tuple[float, str]] = []
+    for term, base in weighted.items():
+        if base <= 0:
+            continue
+        factor = _hit_factor(term, title, summary)
+        if factor <= 0:
+            continue
+        rarity = ctx.rarity(term) if ctx is not None else 1.0
+        hits.append((base * factor * rarity, term))
     if not hits:
         return 0.0, []
-    score = min(1.0, sum(weighted[term] for term in hits) / max(full_at, 0.01))
-    return score, hits
+    hits.sort(key=lambda pair: (-pair[0], pair[1]))
+    score = min(1.0, sum(weight for weight, _ in hits) / max(full_at, 0.01))
+    return score, [term for _, term in hits]
 
 
 @dataclass(slots=True)
@@ -157,9 +257,74 @@ class LeadContext:
     brief_terms: dict[str, float] = field(default_factory=dict)
     asset_terms: dict[UUID, set[str]] = field(default_factory=dict)
     asset_titles: dict[UUID, str] = field(default_factory=dict)
+    #: 候选语料统计；为 None 时所有词权重 1.0（退化为旧的纯命中计数）。
+    corpus: Corpus | None = None
+    #: 工作区兴趣文本（画像 + 战略 + 判据），用于算语义向量；为空表示不启用语义路。
+    semantic_query: str | None = None
+    #: 懒加载的兴趣向量；None 表示还没算或算失败（不当作 0 分）。
+    query_vector: list[float] | None = None
+    workspace_id: UUID | None = None
+
+    def rarity(self, term: str) -> float:
+        return self.corpus.rarity(term) if self.corpus is not None else 1.0
 
 
-async def load_context(session: AsyncSession, *, workspace_id: UUID) -> LeadContext:
+def _semantic_query_text(
+    profile: IpProfile | None, strategy: Strategy | None, brief: WorkspaceBrief | None
+) -> str | None:
+    """把「我是谁 / 写什么方向 / 栏目要什么」压成一段用于向量化的短文本。
+
+    不塞整份配置：标题规则、风险说明、口吻示例会把语义拉散。只取方向性字段，
+    与词表口径（profile / strategy / brief）保持一致，但这里允许保留整句 —— 向量
+    模型需要的是句意，不是分词结果。
+    """
+    parts: list[str] = []
+    if brief is not None:
+        parts.append(brief.identity or "")
+        for pillar in brief.pillars or []:
+            if not isinstance(pillar, dict):
+                continue
+            parts.append(str(pillar.get("name") or ""))
+            must_have = pillar.get("must_have")
+            if isinstance(must_have, (list, tuple)):
+                parts.extend(str(x) for x in must_have[:4])
+            terms = pillar.get("content_terms")
+            if isinstance(terms, (list, tuple)):
+                parts.extend(str(x) for x in terms[:8])
+    if profile is not None:
+        parts.extend(
+            str(value or "")
+            for value in (
+                profile.positioning,
+                profile.differentiation,
+                profile.audience_pain,
+                profile.target_audience,
+                profile.domain,
+            )
+        )
+    if strategy is not None and strategy.current_version is not None:
+        config = strategy.current_version.strategy_config or {}
+        system = config.get("strategy_config_for_system") or {}
+        parts.append(str(system.get("content_directions") or ""))
+        parts.append(str(system.get("positioning") or ""))
+        parts.append(str(config.get("content_directions") or ""))
+        parts.append(str(config.get("target_audience") or ""))
+        if isinstance(config.get("positioning"), str):
+            parts.append(config["positioning"])
+        audience = config.get("audience")
+        if isinstance(audience, dict):
+            parts.append(str(audience.get("primary") or ""))
+    text = " ".join(part.strip() for part in parts if part and part.strip())
+    return text[:1500] or None
+
+
+async def load_context(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    corpus: Iterable[str] | None = None,
+) -> LeadContext:
+    """加载 IP / 战略 / 资产词表；传入候选文本时同时建立 DF 统计。"""
     ctx = LeadContext()
 
     profile = await session.scalar(
@@ -283,7 +448,38 @@ async def load_context(session: AsyncSession, *, workspace_id: UUID) -> LeadCont
         )
         ctx.asset_terms[content.id] = terms_of(blob)
 
+    if corpus is not None:
+        ctx.corpus = build_corpus(corpus)
+    ctx.workspace_id = workspace_id
+    ctx.semantic_query = _semantic_query_text(profile, strategy, brief)
     return ctx
+
+
+async def prepare_semantic(
+    session: AsyncSession, ctx: LeadContext, events: Iterable[Any]
+) -> None:
+    """候选里至少有一条带向量时，才去算工作区兴趣向量（带缓存）。
+
+    没有向量的事件（旧数据/回填前/模型不可用）完全跳过这一步：不产生网络调用，
+    也不改变 ``score_lead`` 的结果 —— 语义是可选增强，不是必经之路。
+    """
+    if ctx.query_vector is not None or not ctx.semantic_query or ctx.workspace_id is None:
+        return
+    if not any(getattr(event, "embedding", None) is not None for event in events):
+        return
+    ctx.query_vector = await event_embedding.query_vector(
+        session, workspace_id=ctx.workspace_id, text=ctx.semantic_query
+    )
+
+
+def semantic_match(ctx: LeadContext, event: Any) -> float | None:
+    """事件与兴趣向量的语义匹配分（0~1）；缺向量时返回 None，不参与加权。"""
+    if ctx.query_vector is None:
+        return None
+    embedding = getattr(event, "embedding", None)
+    if embedding is None:
+        return None
+    return event_embedding.semantic_score(event_embedding.cosine(ctx.query_vector, embedding))
 
 
 @dataclass(slots=True)
@@ -304,6 +500,8 @@ class LeadScore:
     best_asset_id: UUID | None
     best_asset_title: str | None
     context_missing: bool
+    #: 语义匹配分（0~1）；无向量或模型不可用时为 None。
+    semantic: float | None = None
 
 
 def score_lead(
@@ -316,29 +514,42 @@ def score_lead(
     occurred_at: datetime | None,
     url: str | None,
     now: datetime | None = None,
+    semantic: float | None = None,
 ) -> LeadScore:
     now = now or datetime.now(UTC)
-    text = f"{title} {summary or ''}".lower()
+    title_text = (title or "").lower()
+    summary_text = (summary or "").lower()
+    text = f"{title_text} {summary_text}"
     # brief.content_terms 是从 IP 画像 + 战略栏目编译出来的“可检索题材词”。
     # 有 brief 时，它是 profile_match 的主词表；只有缺 brief 时才退回
     # 画像原文分词，避免“体系/外部/强调”这类泛词把所有线索打成 1.0。
-    brief_match, brief_hits = _weighted_overlap(text, ctx.brief_terms, full_at=0.60)
-    profile_terms_score, profile_terms_hits = _overlap(text, ctx.profile_terms, full_at=5)
+    brief_match, brief_hits = _weighted_overlap(
+        title_text, summary_text, ctx.brief_terms, full_at=0.60, ctx=ctx
+    )
+    profile_terms_score, profile_terms_hits = _overlap(
+        title_text, summary_text, ctx.profile_terms, full_at=5, ctx=ctx
+    )
     if ctx.brief_terms:
         profile_match = brief_match
         profile_hits = brief_hits
     else:
         profile_match = profile_terms_score * 0.6
         profile_hits = profile_terms_hits
-    strategy_match, strategy_hits = _overlap(text, ctx.strategy_terms, full_at=3)
-    style_match, style_hits = _overlap(text, ctx.style_terms, full_at=2)
+    strategy_match, strategy_hits = _overlap(
+        title_text, summary_text, ctx.strategy_terms, full_at=3, ctx=ctx
+    )
+    style_match, style_hits = _overlap(
+        title_text, summary_text, ctx.style_terms, full_at=2, ctx=ctx
+    )
 
     best_id: UUID | None = None
     best_title: str | None = None
     best_hits: list[str] = []
     best_score = 0.0
     for content_id, asset_terms in ctx.asset_terms.items():
-        score, hits = _overlap(text, asset_terms, full_at=4)
+        score, hits = _overlap(
+            title_text, summary_text, asset_terms, full_at=4, ctx=ctx
+        )
         if score > best_score:
             best_score = score
             best_id = content_id
@@ -370,27 +581,45 @@ def score_lead(
     strategy_weight = 0.30 if ctx.has_strategy else 0.0
     style_weight = 0.05 if ctx.style_terms else 0.0
     asset_weight = 0.25
-    total_weight = profile_weight + strategy_weight + style_weight + asset_weight
+    semantic_value = (
+        max(0.0, min(1.0, semantic)) if semantic is not None else None
+    )
+    # 语义是加分项的第六个权重，不是替代词表：没有向量时权重为 0，结果与旧口径一致。
+    semantic_weight = 0.20 if semantic_value is not None else 0.0
+    total_weight = profile_weight + strategy_weight + style_weight + asset_weight + semantic_weight
     personal_fit = (
         profile_weight * profile_match
         + strategy_weight * strategy_match
         + style_weight * style_match
         + asset_weight * best_score
+        + semantic_weight * (semantic_value or 0.0)
     ) / max(total_weight, 0.01)
 
     hot_score = 0.55 * personal_fit + 0.30 * freshness + 0.15 * source_weight
-    match_score = (
-        0.45 * profile_match
-        + 0.30 * strategy_match
-        + 0.15 * best_score
-        + 0.10 * style_match
-    )
-    if ctx.has_profile or ctx.has_strategy:
-        suitable = personal_fit >= 0.12 and (
-            profile_match > 0 or strategy_match > 0 or best_score >= 0.25
+    if semantic_value is None:
+        match_score = (
+            0.45 * profile_match
+            + 0.30 * strategy_match
+            + 0.15 * best_score
+            + 0.10 * style_match
         )
     else:
-        suitable = best_score > 0
+        match_score = (
+            0.40 * profile_match
+            + 0.25 * strategy_match
+            + 0.15 * best_score
+            + 0.05 * style_match
+            + 0.15 * semantic_value
+        )
+    if ctx.has_profile or ctx.has_strategy:
+        suitable = personal_fit >= 0.12 and (
+            profile_match > 0
+            or strategy_match > 0
+            or best_score >= 0.25
+            or (semantic_value is not None and semantic_value >= 0.55)
+        )
+    else:
+        suitable = best_score > 0 or (semantic_value is not None and semantic_value >= 0.55)
     if banned_hits:
         suitable = False
 
@@ -411,6 +640,8 @@ def score_lead(
         reasons.append("风格：" + "、".join(style_hits[:3]))
     if banned_hits:
         reasons.insert(0, "触及禁区：" + "、".join(banned_hits[:3]))
+    if semantic_value is not None and semantic_value >= 0.45:
+        reasons.append(f"语义相近 {round(semantic_value, 2)}")
     if not reasons:
         if (source_type or "").upper() == "SOCIAL":
             reasons.append("社媒热度高，但与你的 IP / 战略 / 资产没有明确交集")
@@ -435,4 +666,5 @@ def score_lead(
         best_asset_id=best_id,
         best_asset_title=best_title,
         context_missing=not (ctx.has_profile or ctx.has_strategy),
+        semantic=round(semantic_value, 4) if semantic_value is not None else None,
     )

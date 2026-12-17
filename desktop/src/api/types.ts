@@ -161,9 +161,11 @@ export interface Lead {
   source_names: string[]
   source_count: number
   published_at: string | null
-  /** 覆盖度 × 时效，社媒热度只做放大器。 */
+  /** 覆盖度 × 时效，社媒热度只做放大器；热榜势头做温和修正。 */
   heat: number
   social: number
+  /** 热榜势头（0~1，0.5 持平）；非热榜来源或缺少参照快照时为 null/缺省。 */
+  momentum?: number | null
   profile_match_score?: number
   strategy_match_score?: number
   asset_match_score?: number
@@ -391,6 +393,8 @@ export interface Recommendation {
   title: string
   summary: string | null
   score: number
+  fit_score?: number
+  momentum_score?: number
   tier: string
   action: 'PROMOTE' | 'RESEARCH' | 'OBSERVE' | 'SAVE'
   reasons: string[]
@@ -451,6 +455,58 @@ export interface CreativeSignal {
 export interface ImportedAsset {
   asset: Asset
   chunks: number
+}
+
+export type ImportJobKind = 'URL_BATCH' | 'FILE_BATCH' | 'ZIP' | 'OPML' | 'RSS_ITEMS'
+export type ImportJobStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
+export type ImportItemStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'SKIPPED' | 'FAILED' | 'CANCELLED'
+export type ImportSourceKind = 'URL' | 'FILE' | 'RSS_FEED' | 'RSS_ITEM'
+
+/** 批量导入条目。``result``/``meta`` 是开放结构：不同来源携带的字段不同。 */
+export interface ImportJobItem {
+  id: string
+  job_id: string
+  source_kind: ImportSourceKind
+  source_ref: string
+  title: string | null
+  status: ImportItemStatus
+  content_id: string | null
+  mime: string | null
+  size_bytes: number | null
+  sha256: string | null
+  meta: Record<string, unknown>
+  result: Record<string, unknown> | null
+  error_code: string | null
+  error_message: string | null
+  attempt: number
+  task_id: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface ImportJob {
+  id: string
+  workspace_id: string
+  kind: ImportJobKind
+  status: ImportJobStatus
+  created_by: string
+  source_name: string | null
+  options: Record<string, unknown>
+  total_items: number
+  succeeded_items: number
+  skipped_items: number
+  failed_items: number
+  cancelled_items: number
+  started_at: string | null
+  finished_at: string | null
+  cancelled_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ImportJobDetail extends ImportJob {
+  items: ImportJobItem[]
 }
 
 /** 回收站条目：比普通资产多删除时间与剩余天数。 */

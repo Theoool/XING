@@ -18,6 +18,7 @@ from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
+from xing.models.production import Production
 from xing.services import query_record_service, trash_service
 
 API = "/api/v1"
@@ -361,6 +362,91 @@ async def test_empty_trash_only_touches_current_workspace(
     other = await client.get(f"{API}/workspaces/{second_id}/assets/trash")
     assert len(other.json()) == 1
     assert (await client.get(f"{API}/workspaces/{first_id}/assets/{kept['id']}")).status_code == 200
+
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(text("delete from workspaces where id = :id"), {"id": second_id})
+    await admin.dispose()
+
+
+async def test_empty_trash_skips_assets_referenced_by_productions(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    in_use = await _create_asset(client, workspace_id, title="有下游产物")
+    free = await _create_asset(client, workspace_id, title="可以清掉")
+    for asset in (in_use, free):
+        trashed = await client.delete(
+            f"{API}/workspaces/{workspace_id}/assets/{asset['id']}",
+            params={"confirm": "true"},
+        )
+        assert trashed.status_code == 200, trashed.text
+
+    async with WorkerSession() as session:
+        session.add(
+            Production(
+                workspace_id=UUID(workspace_id),
+                content_id=UUID(in_use["id"]),
+                content_version_number=1,
+            )
+        )
+        await session.commit()
+
+    emptied = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/trash/empty", params={"confirm": "true"}
+    )
+    assert emptied.status_code == 200, emptied.text
+    payload = emptied.json()
+    assert payload == {"purged": 1, "skipped": 1, "in_use_ids": [in_use["id"]]}
+
+    remaining = await client.get(f"{API}/workspaces/{workspace_id}/assets/trash")
+    assert [row["id"] for row in remaining.json()] == [in_use["id"]]
+
+
+async def test_purge_expired_respects_workspace_and_skips_in_use(
+    client: AsyncClient, workspace: dict
+) -> None:
+    first_id = workspace["id"]
+    second = await client.post(f"{API}/workspaces", json={"name": f"purge-{uuid4()}"})
+    assert second.status_code == 201, second.text
+    second_id = second.json()["id"]
+
+    in_use = await _create_asset(client, first_id, title="被引用的过期项")
+    expired = await _create_asset(client, first_id, title="可清理的过期项")
+    other_expired = await _create_asset(client, second_id, title="别的工作区的过期项")
+    for workspace_key, asset in (
+        (first_id, in_use),
+        (first_id, expired),
+        (second_id, other_expired),
+    ):
+        await client.delete(
+            f"{API}/workspaces/{workspace_key}/assets/{asset['id']}",
+            params={"confirm": "true"},
+        )
+
+    old = datetime.now(UTC) - timedelta(days=31)
+    async with WorkerSession() as session:
+        for asset in (in_use, expired, other_expired):
+            row = await session.get(Content, UUID(asset["id"]))
+            assert row is not None
+            row.deleted_at = old
+        session.add(
+            Production(
+                workspace_id=UUID(first_id),
+                content_id=UUID(in_use["id"]),
+                content_version_number=1,
+            )
+        )
+        await session.commit()
+
+        # 只清当前工作区：别的工作区的过期项即便在本事务里可见也不能碰。
+        assert await trash_service.purge_expired(session, workspace_id=UUID(first_id)) == 1
+        assert await session.get(Content, UUID(in_use["id"])) is not None
+        assert await session.get(Content, UUID(expired["id"])) is None
+        assert await session.get(Content, UUID(other_expired["id"])) is not None
+
+        assert await trash_service.purge_expired(session, workspace_id=UUID(second_id)) == 1
+        assert await session.get(Content, UUID(other_expired["id"])) is None
 
     admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
     async with admin.begin() as conn:

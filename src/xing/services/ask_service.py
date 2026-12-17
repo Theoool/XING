@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -16,7 +19,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.agents import runtime
+from xing.agents.provider import chunk_text
 from xing.core.errors import ApiError
+from xing.db.session import SessionLocal, bind_rls
 from xing.models.content import Content
 from xing.models.conversation import (
     ASK,
@@ -197,7 +202,7 @@ async def _retrieve(
     else:
         # 两路检索共用同一个向量：一次提问只向量化一次。embed_query 的结果与
         # 「查哪张表」无关，分两次调用算出的数组逐位相同，纯属重复计算。
-        vector = await retrieval.embed_query(query)
+        vector = await retrieval.embed_query(query, session=session, workspace_id=workspace_id)
         knowledge_hits = await retrieval.search_by_vector(
             session, workspace_id=workspace_id, query=query, vector=vector, k=k * 2
         )
@@ -440,6 +445,230 @@ async def send_message(
     )
 
 
+async def stream_message(
+    *,
+    workspace_id: UUID,
+    conversation_id: UUID,
+    user_id: UUID,
+    content: str,
+) -> AsyncIterator[dict[str, Any]]:
+    """ASK 流式问答：``citations`` → ``delta``* → ``done``；异常以 ``error`` 收尾。
+
+    与 :func:`send_message` 同一条链路（检索 → 模型 → 落库），只是把模型输出
+    按增量推给前端。检索与写库各是短事务，模型调用期间不持数据库连接；
+    用户消息在检索阶段就落库 —— 模型中途失败时用户仍看得到自己问过什么。
+    """
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    run_id: UUID | None = None
+    finished = False
+
+    async def emit(event: dict[str, Any]) -> None:
+        await queue.put(event)
+
+    async def work() -> None:
+        nonlocal run_id, finished
+        try:
+            # ---- 1. 检索 + 落用户消息（短事务）-------------------------
+            async with SessionLocal() as session:
+                await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+                conversation = await _load_ask(
+                    session, workspace_id=workspace_id, conversation_id=conversation_id
+                )
+                history_rows = (
+                    (
+                        await session.execute(
+                            select(ConversationMessage)
+                            .where(
+                                ConversationMessage.conversation_id == conversation_id,
+                                ConversationMessage.workspace_id == workspace_id,
+                            )
+                            .order_by(
+                                ConversationMessage.created_at.desc(),
+                                ConversationMessage.id.desc(),
+                            )
+                            .limit(MAX_HISTORY)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                history = list(reversed(history_rows))
+                citations, context, query_record_id = await _retrieve(
+                    session,
+                    workspace_id=workspace_id,
+                    conversation=conversation,
+                    query=content,
+                    actor_id=user_id,
+                )
+                archived_count = 0
+                if not citations:
+                    archived_count = int(
+                        await session.scalar(
+                            select(func.count())
+                            .select_from(Content)
+                            .where(
+                                Content.workspace_id == workspace_id,
+                                Content.status == "ARCHIVED",
+                                Content.deleted_at.is_(None),
+                            )
+                        )
+                        or 0
+                    )
+
+                scope_type = conversation.scope_type
+                prompt = (
+                    f"资料：\n{context}\n\n"
+                    f"最近对话：\n{_history_text(history) or '（无）'}\n\n"
+                    f"问题：{content}\n\n"
+                    "请先给结论，再列依据。"
+                )
+                user_message = ConversationMessage(
+                    workspace_id=workspace_id,
+                    conversation_id=conversation_id,
+                    role=USER,
+                    kind=TEXT,
+                    content=content,
+                    extra_metadata={},
+                    created_by=user_id,
+                )
+                session.add(user_message)
+                conversation.updated_at = datetime.now(UTC)
+                if not conversation.title:
+                    conversation.title = content[:30]
+                await session.flush()
+                await session.refresh(user_message)
+                user_message_id = user_message.id
+                user_out = _message_out(user_message).model_dump(mode="json")
+                await session.commit()
+
+            await emit(
+                {
+                    "type": "citations",
+                    "citations": [citation.model_dump(mode="json") for citation in citations],
+                }
+            )
+
+            # ---- 2. 模型调用（流式，不持 DB 连接）-----------------------
+            if citations:
+                run_id = await runtime.start_run(
+                    runtime.RunSpec(
+                        workspace_id=workspace_id,
+                        agent_name="content_ask",
+                        goal=f"回答内容问题：{content[:300]}",
+                        max_steps=1,
+                        max_cost=_ASK_MAX_COST,
+                    )
+                )
+
+                async def on_delta(text: str) -> None:
+                    await emit({"type": "delta", "text": text})
+
+                response = await runtime.call_model_stream(
+                    run_id,
+                    purpose=LlmPurpose.GENERATE,
+                    step_no=0,
+                    system=_SYSTEM,
+                    prompt=prompt,
+                    max_output_tokens=1200,
+                    on_delta=on_delta,
+                )
+                answer = response.text.strip()
+            else:
+                if archived_count:
+                    answer = (
+                        f"我在你的内容里没有找到足够依据。你有 {archived_count} 篇已归档资产，"
+                        "归档资产默认不参与检索；恢复后再试，或换一种问法。"
+                    )
+                else:
+                    answer = (
+                        "我在你的内容里没有找到足够依据。"
+                        "可以再导入一些相关资产，或换一种问法。"
+                    )
+                # 没有模型调用也要走 delta：前端只有一种渲染路径。
+                for piece in chunk_text(answer):
+                    await emit({"type": "delta", "text": piece})
+
+            # ---- 3. 落助手消息（短事务）--------------------------------
+            async with SessionLocal() as session:
+                await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+                conversation = await _load_ask(
+                    session, workspace_id=workspace_id, conversation_id=conversation_id
+                )
+                assistant_message = ConversationMessage(
+                    workspace_id=workspace_id,
+                    conversation_id=conversation_id,
+                    role=ASSISTANT,
+                    kind=TEXT,
+                    content=answer,
+                    extra_metadata={
+                        "citations": [
+                            citation.model_dump(mode="json") for citation in citations
+                        ],
+                        "scope_type": scope_type,
+                        "query_record_id": str(query_record_id) if query_record_id else None,
+                    },
+                    created_by=user_id,
+                    run_id=run_id,
+                )
+                session.add(assistant_message)
+                conversation.updated_at = datetime.now(UTC)
+                if not conversation.title:
+                    conversation.title = content[:30]
+                await session.flush()
+                await activity_service.record(
+                    session,
+                    workspace_id=workspace_id,
+                    actor_id=user_id,
+                    source="ASK",
+                    event_type="ask.asked",
+                    importance=1,
+                    entity_type="conversation_message",
+                    entity_id=user_message_id,
+                    payload={
+                        "conversation_id": str(conversation_id),
+                        "query_record_id": str(query_record_id) if query_record_id else None,
+                        "hits": len(citations),
+                    },
+                    dedupe_key=f"ask:{user_message_id}",
+                )
+                await session.commit()
+                await session.refresh(assistant_message)
+                assistant_out = _message_out(assistant_message).model_dump(mode="json")
+
+            if run_id is not None:
+                await runtime.finish_run(run_id, output={"citations": len(citations)})
+            finished = True
+            await emit(
+                {
+                    "type": "done",
+                    "user_message": user_out,
+                    "assistant_message": assistant_out,
+                }
+            )
+        except BaseException as exc:
+            if run_id is not None and not finished:
+                await runtime.close_run_safely(run_id, exc)
+            if isinstance(exc, Exception):
+                await emit({"type": "error", "message": str(exc)[:500]})
+            else:
+                raise
+        finally:
+            await queue.put(None)
+
+    worker = asyncio.create_task(work())
+    try:
+        while True:
+            event = await queue.get()
+            if event is None:
+                break
+            yield event
+    finally:
+        if not worker.done():
+            worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+
+
 async def save_answer_as_asset(
     session: AsyncSession,
     *,
@@ -505,4 +734,5 @@ __all__ = [
     "list_conversations",
     "save_answer_as_asset",
     "send_message",
+    "stream_message",
 ]

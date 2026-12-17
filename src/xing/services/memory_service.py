@@ -75,11 +75,19 @@ def _hash(content: str) -> str:
     return hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
 
 
-async def _embed(text: str) -> list[float] | None:
+async def _embed(
+    session: AsyncSession, workspace_id: UUID, text: str
+) -> list[float] | None:
+    """记忆的语义向量；算不出来返回 ``None``，让召回退回全文。
+
+    必须带 ``session`` + ``workspace_id``：向量模型是按空间配的，拿平台客户端
+    算出来的向量与库里的向量不在同一空间里 —— 那种「能查、但相似度全是噪声」
+    比报错更难发现。
+    """
     from xing.retrieval.service import embed_query
 
     try:
-        return await embed_query(text)
+        return await embed_query(text, session=session, workspace_id=workspace_id)
     except Exception:  # noqa: BLE001 - recall must still work with FTS only
         log.warning("memory.embedding_failed", exc_info=True)
         return None
@@ -151,7 +159,7 @@ async def remember(
         importance=payload.importance,
         source_event_ids=payload.source_event_ids,
         source_entity_refs=[],
-        embedding=await _embed(content),
+        embedding=await _embed(session, workspace_id, content),
         status=status,
     )
     session.add(item)
@@ -189,7 +197,7 @@ async def update_memory(
         importance=payload.importance if payload.importance is not None else old.importance,
         source_event_ids=old.source_event_ids,
         source_entity_refs=old.source_entity_refs,
-        embedding=await _embed(new_content),
+        embedding=await _embed(session, workspace_id, new_content),
         status="ACTIVE",
     )
     session.add(new_item)
@@ -285,7 +293,7 @@ async def recall(
     scores: dict[UUID, float] = defaultdict(float)
     paths: dict[UUID, set[str]] = defaultdict(set)
 
-    vector = await _embed(payload.query)
+    vector = await _embed(session, workspace_id, payload.query)
     if vector is not None:
         distance = MemoryItem.embedding.cosine_distance(vector)
         rows = (

@@ -20,7 +20,9 @@ from xing.models.creative import (
     CreativeIdea,
     CreativeSignal,
 )
+from xing.models.lead import LeadVerdict
 from xing.models.query_record import QueryRecord
+from xing.models.recommendation import RecommendationEvent
 from xing.models.runtime import AgentRun, LlmCall
 from xing.models.task import Task
 from xing.schemas.analytics import (
@@ -31,6 +33,7 @@ from xing.schemas.analytics import (
     QualityMetricOut,
     QualityStatsOut,
 )
+from xing.services.ranking_eval import funnel_rates
 
 TZ = ZoneInfo("Asia/Shanghai")
 MAX_DAYS = 92
@@ -138,6 +141,39 @@ async def _quality_metrics(
     )
     accepted = int(feedback_counts.get("ACCEPT", 0))
     rejected = int(feedback_counts.get("REJECT", 0))
+
+    # 线索处置漏斗：采纳 / (采纳 + 忽略)，未处理单独显示在分母外。
+    lead_status_counts = dict(
+        (
+            await session.execute(
+                select(LeadVerdict.status, func.count())
+                .where(
+                    LeadVerdict.workspace_id == workspace_id,
+                    LeadVerdict.judged_at >= start,
+                    LeadVerdict.judged_at < end,
+                )
+                .group_by(LeadVerdict.status)
+            )
+        ).all()
+    )
+    lead_funnel = funnel_rates(lead_status_counts)
+
+    # 推荐位曝光/点击：只算点击率，不把曝光数本身塞进质量指标列表。
+    rec_counts = dict(
+        (
+            await session.execute(
+                select(RecommendationEvent.kind, func.count())
+                .where(
+                    RecommendationEvent.workspace_id == workspace_id,
+                    RecommendationEvent.created_at >= start,
+                    RecommendationEvent.created_at < end,
+                )
+                .group_by(RecommendationEvent.kind)
+            )
+        ).all()
+    )
+    rec_impressions = int(rec_counts.get("IMPRESSION", 0))
+    rec_clicks = int(rec_counts.get("CLICK", 0))
 
     briefs_total = await _scalar_int(
         session,
@@ -330,6 +366,28 @@ async def _quality_metrics(
             numerator=accepted,
             denominator=accepted + rejected,
             target=0.25,
+        ),
+        QualityMetricOut(
+            key="lead_adoption",
+            label="线索采纳率",
+            value=lead_funnel["adoption_rate"],
+            numerator=lead_funnel["adopted"],
+            denominator=lead_funnel["decided"],
+            target=0.25,
+        ),
+        QualityMetricOut(
+            key="lead_ignore",
+            label="线索忽略率",
+            value=lead_funnel["ignore_rate"],
+            numerator=lead_funnel["ignored"],
+            denominator=lead_funnel["decided"],
+        ),
+        QualityMetricOut(
+            key="recommendation_ctr",
+            label="推荐点击率",
+            value=round(rec_clicks / rec_impressions, 4) if rec_impressions else None,
+            numerator=rec_clicks,
+            denominator=rec_impressions,
         ),
         QualityMetricOut(
             key="idea_to_draft",

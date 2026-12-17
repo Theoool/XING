@@ -9,9 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.config import settings
 from xing.knowledge.tokenize import to_tsquery
 from xing.retrieval.service import (
     DEFAULT_K,
@@ -20,6 +22,8 @@ from xing.retrieval.service import (
     _set_planner_hints,
     embed_query,
 )
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +51,7 @@ _SQL = text(
            AND ct.deleted_at IS NULL
            AND (CAST(:asset_id AS uuid) IS NULL OR c.content_id = CAST(:asset_id AS uuid))
          ORDER BY dist, c.id
-         LIMIT :pool
+         LIMIT :vec_pool
     ),
     fts_cand AS MATERIALIZED (
         SELECT c.id, ts_rank_cd(c.tsv, q) AS rk
@@ -103,7 +107,15 @@ async def search_content(
 ) -> list[ContentHit]:
     if not query.strip():
         return []
-    vector = await embed_query(query)
+    # 按工作区解析模型，与知识检索同源：内容检索和知识检索是两条 SQL，
+    # 但必须用同一个向量模型，否则两路分数不可比（Ask 会把它们融合在一起）。
+    try:
+        vector = await embed_query(query, session=session, workspace_id=workspace_id)
+    except Exception:  # noqa: BLE001 - 与知识检索同一条降级策略
+        # 内容库几乎每条都有 tsv，语义路断掉时关键词仍能给出真实命中；
+        # 让它整条失败会把「向量不可用」报成「内容库里没有这条」。
+        log.warning("retrieval.content_embed_failed_fallback_fts", exc_info=True)
+        vector = None
     return await search_content_by_vector(
         session,
         workspace_id=workspace_id,
@@ -119,18 +131,25 @@ async def search_content_by_vector(
     *,
     workspace_id: UUID,
     query: str,
-    vector: list[float],
+    vector: list[float] | None,
     k: int = DEFAULT_K,
     asset_id: UUID | None = None,
 ) -> list[ContentHit]:
+    """``vector=None`` 表示只走全文：把语义臂候选池设为 0，融合公式不变。"""
     if not query.strip():
         return []
     await _set_planner_hints(session)
+    vec_literal = (
+        "[" + ",".join(map(str, vector)) + "]"
+        if vector is not None
+        else "[" + ",".join(["0"] * settings.embedding_dim) + "]"
+    )
     rows = (
         await session.execute(
             _SQL,
             {
-                "vec": "[" + ",".join(map(str, vector)) + "]",
+                "vec": vec_literal,
+                "vec_pool": POOL if vector is not None else 0,
                 "ws": str(workspace_id),
                 "tsq": to_tsquery(query),
                 "asset_id": str(asset_id) if asset_id else None,

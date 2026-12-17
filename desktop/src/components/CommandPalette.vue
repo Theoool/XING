@@ -308,4 +308,65 @@ watch(query, () => {
 .palette__foot .kbd {
   margin-right: 3px;
 }
+
+/* ── v2 视觉升级 ───────────────────────────────────────────────── */
+.palette-overlay {
+  padding-top: 13vh;
+  background: rgb(14 11 8 / 0.44);
+  backdrop-filter: blur(6px);
+}
+
+.palette {
+  width: min(640px, calc(100vw - 120px));
+  border-radius: var(--r-xl);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-3);
+  animation: rise 200ms var(--ease-out) both;
+}
+
+.palette__input {
+  gap: 10px;
+  padding: 15px 18px;
+}
+
+.palette__input svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.palette__input input {
+  font-size: var(--text-md);
+  font-weight: 450;
+  letter-spacing: -0.005em;
+}
+
+.palette__list {
+  padding: 8px;
+}
+
+.palette__label {
+  padding: 8px 10px 5px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.palette__item {
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
+  transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
+}
+
+.palette__item.is-on {
+  background: var(--surface-2);
+  color: var(--ink);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.palette__foot {
+  padding: 9px 16px;
+  gap: 14px;
+  font-size: 10.5px;
+}
 </style>

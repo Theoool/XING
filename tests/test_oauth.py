@@ -18,8 +18,8 @@ import pytest
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from httpx import ASGITransport, AsyncClient
 
-from xing.api.v1 import auth as auth_module
-from xing.api.v1.auth import _read_state
+from xing.api.v1.identity import auth as auth_module
+from xing.api.v1.identity.auth import _read_state
 from xing.cache.redis import get_redis
 from xing.core.config import settings
 from xing.core.errors import ApiError

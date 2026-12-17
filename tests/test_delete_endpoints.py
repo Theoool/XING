@@ -20,7 +20,6 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
-from xing.models.content import Content
 from xing.models.creative import CreativeIdea, CreativeSession
 
 API = "/api/v1"

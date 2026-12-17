@@ -29,6 +29,11 @@ class HotlistItemOut(BaseModel):
     is_new: bool = False
     prev_rank: int | None = None
     published_at: datetime | None = None
+    #: 以下为 1 小时窗口的势头读数：没有历史参照时为空。
+    momentum: float | None = None
+    rank_change: int | None = None
+    heat_change: float | None = None
+    new_in_window: bool = False
 
 
 class HotlistBoardOut(BaseModel):

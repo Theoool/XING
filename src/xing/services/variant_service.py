@@ -14,7 +14,7 @@ from xing.models.content import Content
 from xing.schemas.asset import AssetOut, VariantGenerate, VariantGroupOut
 from xing.schemas.conversation import TaskRef
 from xing.schemas.task import TaskCreate
-from xing.services import asset_service, skill_service, task_service
+from xing.services import acl_service, asset_service, skill_service, task_service
 from xing.skills.schema import SchemaError, validate
 
 
@@ -83,6 +83,11 @@ async def detach_variant(
     )
     if content is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     if content.variant_group_id is None:
         if content.detached_at is not None:
             return await asset_service.get_asset(

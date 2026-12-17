@@ -629,7 +629,7 @@ side_effect），因为这是唯一能让 13 个进程内工具进 `tool_version
 | `context/builder.py` | `kept` 确定后记 `INJECTED`（被 token 预算截掉的不算） |
 | `agents/writer.py` | 成稿保存事务里记 `CITED` |
 | `knowledge/handler.py` | 导入资料落 `granularity='DOCUMENT'` + `library='INBOX'` |
-| `schemas/knowledge.py` / `api/v1/knowledge.py` | 条目出入参加分区字段；列表可按 `library` / `pillar_id` 过滤 |
+| `schemas/knowledge.py` / `api/v1/knowledge/knowledge.py` | 条目出入参加分区字段；列表可按 `library` / `pillar_id` 过滤 |
 
 五条必须记住的取舍：
 
@@ -663,7 +663,7 @@ side_effect），因为这是唯一能让 13 个进程内工具进 `tool_version
 | `agents/tools/read_tools.py` | 新增 `topic.context`：按 weight × recency 排序、quote 截 240 字、`budget_tokens` 真生效、超预算显式 `truncated` |
 | `agents/tools/write_tools.py` | 新增 `knowledge.link`：AI 只写 `PENDING`，重复挂载只更新权重与备注 |
 | `knowledge/usage.py` | 新增 `record_event()`；事件不参与三档日聚合 |
-| `schemas/knowledge.py` / `api/v1/topics.py` / `api/v1/knowledge.py` | 选题知识清单 / 人建连接 / 确认否掉 / 删除；原子反查引用它的选题 |
+| `schemas/knowledge.py` / `api/v1/creation/topics.py` / `api/v1/knowledge/knowledge.py` | 选题知识清单 / 人建连接 / 确认否掉 / 删除；原子反查引用它的选题 |
 | `docs/MEMORY_AGENT_ARCHITECTURE.md` | 工具清单同步 `topic.context` / `knowledge.link` |
 
 四条必须记住的取舍：
@@ -692,7 +692,7 @@ side_effect），因为这是唯一能让 13 个进程内工具进 `tool_version
 | `models/runtime.py` / `agents/run_notes.py` | `AgentRunNote` 模型；写、读、去重、渲染进 prompt |
 | `agents/orchestrator.py` | 工具 gaps 自动落 `GAP`；写工具落 pinned `DECISION`；每步注入 `<run_notes>`；`ask_user` 作为终态 |
 | `agents/tools/read_tools.py` | `task.list` / `approval.list` / `memory.recall` / `knowledge.search` / `content.search` 回填 gaps 与 partial |
-| `api/v1/agent.py` / `services/agent_service.py` | `GET/POST /agent/runs/{id}/notes`、`POST /agent/runs/{id}/interrupt` |
+| `api/v1/creation/agent.py` / `services/agent_service.py` | `GET/POST /agent/runs/{id}/notes`、`POST /agent/runs/{id}/interrupt` |
 
 四条取舍：GAP 去重；`INSTRUCTION` 必须 pinned；`REJECTED` 重复注入但不重复写；工具结果失败不能把回答带崩。
 
@@ -712,9 +712,9 @@ side_effect），因为这是唯一能让 13 个进程内工具进 `tool_version
 | 文件 | 改动 |
 |---|---|
 | `alembic/versions/0077_templates_and_retro.py` | `knowledge_templates`；`knowledge_items.origin`；`daily_digests.period` 与唯一键改造 |
-| `services/knowledge_service.py` / `api/v1/knowledge.py` | 模板 CRUD + `use_count`；`topic.context` 已返回 ACTIVE 模板 |
-| `services/publication_service.py` / `api/v1/publications.py` | 发布登记（production + publication + 活动）；指标按 `(publication_id, age_bucket)` UPSERT |
-| `services/retro_service.py` / `api/v1/digests.py` / `digest/handler.py` | 周复盘四段；高完读段落回流为 `origin='RETRO'`、`INBOX`、未确认候选原子 |
+| `services/knowledge_service.py` / `api/v1/knowledge/knowledge.py` | 模板 CRUD + `use_count`；`topic.context` 已返回 ACTIVE 模板 |
+| `services/publication_service.py` / `api/v1/production/publications.py` | 发布登记（production + publication + 活动）；指标按 `(publication_id, age_bucket)` UPSERT |
+| `services/retro_service.py` / `api/v1/discovery/digests.py` / `digest/handler.py` | 周复盘四段；高完读段落回流为 `origin='RETRO'`、`INBOX`、未确认候选原子 |
 
 两条取舍：周报第一版只出候选，不输出「哪个模板更好」；RETRO 原子写 worker 连接，因为 `knowledge_items` 的 ACL policy 不允许应用角色凭空插入新原子。
 
@@ -742,7 +742,7 @@ P1–P6 让表和动作都存在了，但数据没长起来：`pillar_id` 非空
 | `knowledge/usage.py` | `DEFAULT_STALE_DAYS = 30`、`usage_rate()`（分母 0 返回 0.0 且不除零） |
 | `services/knowledge_service.py` | `usage_summary()`（分库 / 分栏目聚合 + 零调用清单）、`bulk_archive()`（一次 ≤200 条）；`list_items()` 增 `unarchived` |
 | `schemas/knowledge.py` | `UsageSummary` / `LibraryUsage` / `PillarUsage` / `PillarOption` / `BulkArchive` / `BulkArchiveOut` |
-| `api/v1/knowledge.py` | `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`；列表增 `unarchived` |
+| `api/v1/knowledge/knowledge.py` | `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`；列表增 `unarchived` |
 | `desktop/src/api/knowledge.ts` | 类型补齐 0074 之后的 7 个字段；`listKnowledgeItems` 支持 `library` / `pillar_id` / `unarchived`；新增 `getKnowledgeUsage` / `bulkArchiveKnowledgeItems` |
 | `desktop/src/views/KnowledgeView.vue` | 顶部统计条（总量 / 已归栏目 / 可评估 / 调用率）；`全部 / 待归档 / 零调用` 三视图；详情面板加分区 + 栏目；行首多选 + 底部批量归档条；栏目为空时可直接创建并归档 |
 
@@ -777,7 +777,7 @@ P1–P6 让表和动作都存在了，但数据没长起来：`pillar_id` 非空
 
 | 文件 | 改动 |
 |---|---|
-| `scripts/backfill_pillars.py` | 按战略 `pillars[].name/rule` 建 6 个栏目；按**来源稿件**（41 篇）把 212 条原子归进去；默认 dry-run |
+| `scripts/db/backfill_pillars.py` | 按战略 `pillars[].name/rule` 建 6 个栏目；按**来源稿件**（41 篇）把 212 条原子归进去；默认 dry-run |
 | `schemas/knowledge.py` | `UsageSummary` 增 `archived` / `maturing` / `oldest_archived_days` |
 | `services/knowledge_service.py` | 报表算出上述三个数 |
 | `desktop/src/api/knowledge.ts` | 类型同步 |
@@ -887,5 +887,5 @@ P1–P6 让表和动作都存在了，但数据没长起来：`pillar_id` 非空
 | `retrieval/service.py` | ✅ 命中后 upsert `knowledge_usage_daily`；检索支持 `libraries` / `max_rank` | 调用率的分母与分子 |
 | `knowledge/handler.py` | ✅ 导入资料标 `DOCUMENT` + `INBOX`（按 `granularity` 抽原子仍属 P4） | 一条 PDF 不是一条原子 |
 | `services/knowledge_service.py` | ✅ `usage_summary()` + `bulk_archive()`（见 §14.1 P7） | 记了账要能读，有栏目要能归 |
-| `api/v1/knowledge.py` | ✅ `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`、列表 `unarchived` | 两个出口 |
+| `api/v1/knowledge/knowledge.py` | ✅ `GET /knowledge/usage`、`POST /knowledge/items/bulk-archive`、列表 `unarchived` | 两个出口 |
 | `desktop/src/views/KnowledgeView.vue` | ✅ 分库 / 待归档 / 零调用视图 + 批量归档 + 详情归栏目 | 人从界面上能归档、能看调用率 |

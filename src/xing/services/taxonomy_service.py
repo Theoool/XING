@@ -12,6 +12,7 @@ from xing.core.errors import ApiError
 from xing.models.content import Content
 from xing.models.taxonomy import ContentAssetTag, ContentTag
 from xing.schemas.taxonomy import AssetTagOut, TagCreate, TagOut, TagUpdate
+from xing.services import acl_service
 
 
 def _tag_out(tag: ContentTag) -> TagOut:
@@ -155,6 +156,11 @@ async def set_asset_tags(
     )
     if exists is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     if len(set(tag_ids)) > 8:
         raise ApiError(422, "TOO_MANY_TAGS", "单资产最多 8 个标签")
 

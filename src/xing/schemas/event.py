@@ -44,6 +44,9 @@ class EventIngest(BaseModel):
     source_kind: str | None = None
     #: ARTICLE / HOT_LIST。为空时不写，保持既有语义。
     feed_kind: str | None = None
+    #: 热榜来源的当前名次（1 = 最高）与平台热度值；非热榜来源不传。
+    heat_rank: int | None = Field(default=None, ge=1)
+    heat_value: float | None = None
 
 
 class EventOut(BaseModel):

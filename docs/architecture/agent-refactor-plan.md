@@ -691,7 +691,7 @@ tests:
 | 项 | 内容 |
 |---|---|
 | 迁移 | `0051_agent_foundation`（kind 约束、`skill_run_id` 可空、`agent_runs.conversation_id`、`activity_feed` 视图） |
-| 代码 | `activity_service`、`system_state_service`、`api/v1/agent.py`（state + activity 两个只读端点） |
+| 代码 | `activity_service`、`system_state_service`、`api/v1/creation/agent.py`（state + activity 两个只读端点） |
 | 测试 | 视图排序/过滤/`security_invoker` 生效（用 `xing_app` 连接跑，断言跨租户查不到）；`snapshot` 计数与直接 SQL 一致 |
 | 验收 | `GET /agent/state` 返回的 `failed_tasks` 与 `GET /tasks?status=FAILED` 数量一致；`/activity/today` 能覆盖最近 24h 的导入、失败、审批 |
 | 回滚 | 纯新增，删视图与两个端点即可 |
@@ -729,7 +729,7 @@ tests:
 
 | 项 | 内容 |
 |---|---|
-| 代码 | L1 自动执行（跳过 `PROPOSED`）、`agent_daily_turn_limit`、`evals/`（promptfoo）、`scripts/smoke_flow.py` 加 4 段 |
+| 代码 | L1 自动执行（跳过 `PROPOSED`）、`agent_daily_turn_limit`、`evals/`（promptfoo）、`scripts/dev/smoke_flow.py` 加 4 段 |
 | 验收 | 低风险动作无需确认；高风险仍拦；`smoke_flow` 20/20；promptfoo 意图准确率 ≥85% |
 | 回滚 | 降回 L2（一个常量） |
 
@@ -746,7 +746,7 @@ tests:
 | 循环 | `tests/test_orchestrator.py` | 空决策即停；单步 ≤3 工具；步数上限；预算耗尽落 `BUDGET_EXCEEDED` |
 | 工具 | `tests/test_agent_tools.py` | 每个工具 schema 校验 + workspace 隔离 + 越权拒绝 |
 | 动作 | `tests/test_agent_actions.py` | 幂等键；重复批准 409；拒绝不投任务 |
-| 端到端 | `scripts/smoke_flow.py` | 新增：state → activity → digest → agent_turn（只读）四段 |
+| 端到端 | `scripts/dev/smoke_flow.py` | 新增：state → activity → digest → agent_turn（只读）四段 |
 
 现有测试的坑要提前避：`agent_runs_task_attempt` 唯一约束在乱序执行时会冲突（单跑 32 passed，全量跑 3 failed）。新增的 `agent_turn` 会往 `agent_runs` 写更多行，**必须**在 P3 里把这个约束的测试隔离一起修掉，否则新测试会被同一个坑污染。
 

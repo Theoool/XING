@@ -42,7 +42,12 @@ class RecommendationOut(BaseModel):
     source_id: str
     title: str
     summary: str | None = None
+    #: 三路统一后的综合分：0.45*fit + 0.35*momentum + 0.20*confidence。
     score: float
+    #: 与账号 / 资产 / 战略的契合度（0~1）。
+    fit_score: float = 0.0
+    #: 新鲜度 / 热度势头（0~1）。资产线取 novelty，外部线取 heat。
+    momentum_score: float = 0.0
     tier: str
     action: Literal["PROMOTE", "RESEARCH", "OBSERVE", "SAVE"]
     reasons: list[str] = Field(default_factory=list)
@@ -51,6 +56,14 @@ class RecommendationOut(BaseModel):
     #: 线索卡片的状态闭环：已保存 / 调研中 / 已出题 / 已忽略。
     verdict_id: str | None = None
     verdict_status: str | None = None
+
+
+class RecommendationClickIn(BaseModel):
+    """推荐位点击上报：只带定位所需字段，位次/分数从不上报（服务端不信任客户端）。"""
+
+    source: Literal["ASSET", "MATCH", "HOT"]
+    item_id: str = Field(min_length=1, max_length=128)
+    event_id: str | None = None
 
 
 class AssetCandidateOut(BaseModel):

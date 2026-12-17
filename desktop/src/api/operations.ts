@@ -243,6 +243,17 @@ export async function reviseContent(
   )
 }
 
+export async function humanizeContent(
+  workspaceId: string,
+  contentId: string,
+  payload: { instruction?: string } = {},
+): Promise<{ task_id: string }> {
+  return withDemo(
+    () => http.post<{ task_id: string }>(`${ws(workspaceId)}/contents/${contentId}/humanize`, payload),
+    () => ({ task_id: `demo-humanize-${Date.now()}` }),
+  )
+}
+
 export async function approveContent(
   workspaceId: string,
   contentId: string,

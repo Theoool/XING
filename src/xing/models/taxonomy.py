@@ -106,7 +106,6 @@ class ContentCollectionItem(Base):
             "content_id",
             name="content_collection_items_collection_content_key",
         ),
-        Index("idx_content_collection_items_collection", "collection_id", "content_id"),
         Index("idx_content_collection_items_content", "content_id"),
         {"comment": "Additive collection membership; one asset can join many collections."},
     )

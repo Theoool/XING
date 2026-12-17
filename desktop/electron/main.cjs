@@ -12,7 +12,7 @@
  *    的气质打断，而自绘只多 30 行 IPC。macOS 保留红绿灯位置，用
  *    trafficLightPosition 让它们落在自绘栏里。
  */
-const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog, clipboard, nativeImage } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
@@ -289,6 +289,22 @@ ipcMain.handle('settings:set', (_e, patch) => {
   const next = writeSettings(patch || {})
   if (typeof patch?.apiBase === 'string' && patch.apiBase) apiBase = patch.apiBase
   return next
+})
+
+ipcMain.handle('clipboard:write-html', (_e, payload) => {
+  const html = typeof payload?.html === 'string' ? payload.html : ''
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  if (!html) return false
+  clipboard.write({ html, text })
+  return true
+})
+
+ipcMain.handle('clipboard:write-image', (_e, dataUrl) => {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) return false
+  const image = nativeImage.createFromDataURL(dataUrl)
+  if (image.isEmpty()) return false
+  clipboard.writeImage(image)
+  return true
 })
 
 ipcMain.handle('file:save', async (_e, payload) => {

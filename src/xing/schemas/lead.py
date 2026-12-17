@@ -57,6 +57,8 @@ class LeadOut(BaseModel):
     published_at: datetime | None
     heat: float
     social: float
+    #: 热榜势头（0~1，0.5 持平）；非热榜来源或缺少参照快照时为空。
+    momentum: float | None = None
     #: 相关性拆成 IP / 战略 / 资产 / 风格四项，便于解释为什么推荐这条。
     profile_match_score: float = 0.0
     strategy_match_score: float = 0.0

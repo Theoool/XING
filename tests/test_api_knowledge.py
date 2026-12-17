@@ -258,6 +258,51 @@ async def test_delete_asset_removes_items(client: AsyncClient, workspace: dict) 
     assert (await client.get(f"{API}/workspaces/{workspace_id}/knowledge/items")).json() == []
 
 
+async def test_cancel_pending_upload_removes_placeholder(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    presign = await client.post(
+        f"{API}/workspaces/{workspace_id}/knowledge/assets/presign",
+        json={"filename": "cancel.md", "size_bytes": 10, "mime": "text/markdown"},
+    )
+    assert presign.status_code == 201, presign.text
+    asset_id = presign.json()["asset_id"]
+
+    cancelled = await client.post(
+        f"{API}/workspaces/{workspace_id}/knowledge/assets/{asset_id}/cancel"
+    )
+    assert cancelled.status_code == 204, cancelled.text
+    listed = await client.get(f"{API}/workspaces/{workspace_id}/knowledge/assets")
+    assert listed.json() == []
+
+
+async def test_committing_duplicate_pending_asset_enqueues_parse(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """已提交但仍在 PENDING（尚未解析）时再次上传同一份文件：复用原资产且不重复排队。"""
+    workspace_id = workspace["id"]
+    data = TEXT.encode()
+    first = await _upload(client, workspace_id, data, "pending.md")
+    assert first["duplicate"] is False
+    asset_id = first["asset"]["id"]
+
+    committed = await _upload(client, workspace_id, data, "duplicate.md")
+    assert committed["duplicate"] is True
+    assert committed["asset"]["id"] == asset_id
+
+    async with WorkerSession() as session:
+        count = await session.scalar(
+            text(
+                "select count(*) from tasks "
+                "where workspace_id = :ws and task_type = 'parse_knowledge' "
+                "and input->>'asset_id' = :asset"
+            ),
+            {"ws": workspace_id, "asset": asset_id},
+        )
+    assert count == 1
+
+
 async def test_other_workspace_cannot_see_assets(client: AsyncClient, workspace: dict) -> None:
     """RLS 是唯一防线：换一个工作区读同一个路径前缀，必须什么都读不到。"""
     await _upload(client, workspace["id"], TEXT.encode(), "e.md")

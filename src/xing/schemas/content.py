@@ -100,6 +100,12 @@ class ContentRevise(BaseModel):
     base_version: int | None = None
 
 
+class ContentHumanize(BaseModel):
+    """按 style.humanize Skill 生成一版更自然的正文。"""
+
+    instruction: str | None = Field(default=None, max_length=1000)
+
+
 class ApprovalOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

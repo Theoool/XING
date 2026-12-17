@@ -14,6 +14,10 @@ os.environ["SEARCH_PROVIDER"] = "stub"
 # 图片素材测试不出网：Pexels/生图在用例里用 stub 或直接写库。
 os.environ["PEXELS_API_KEY"] = ""
 # 视觉复核在单测里默认关闭；需要时用 monkeypatch 打开。
+# OAuth 放最后一起清空：.env 里配了真实 GitHub App 供界面登录用，
+# 但测试断言的是「没配 client 就隐藏按钮」，不能让本地 .env 决定测试结果。
+os.environ["GITHUB_CLIENT_ID"] = ""
+os.environ["GITHUB_CLIENT_SECRET"] = ""
 os.environ["VISION_ENABLED"] = "false"
 os.environ["TAVILY_IMAGE_SEARCH_ENABLED"] = "false"
 
@@ -25,6 +29,32 @@ os.environ["TAVILY_IMAGE_SEARCH_ENABLED"] = "false"
 # 置空后回退成 ``s3_endpoint``：容器内是 minio:9000，宿主机直跑是
 # localhost:9000，两边都自洽，而且签名用的 host 与请求的 host 是同一个。
 os.environ["S3_PUBLIC_ENDPOINT"] = ""
+
+# 测试库隔离硬门禁：pytest 只允许连接名字以 _test 结尾的数据库。
+#
+# 之前 pytest 直接跑在开发库 xing 上，每跑一次就留下 100+ 个 @x.test 账号、
+# 一批 UUID 命名工作区和几千条 dev 会话（2026-12-15 清理过 1679 个测试账号）。
+# 现在 `make test` / `./dev.sh test` 会先重建 xing_test 并注入连接串；
+# 绕过入口直接跑 pytest 时在这里立刻失败，而不是悄悄污染开发库。
+from urllib.parse import urlparse  # noqa: E402
+
+_test_db_url = os.environ.get("DATABASE_URL", "").replace("+asyncpg", "")
+_test_db_name = urlparse(_test_db_url).path.lstrip("/")
+if not _test_db_name.endswith("_test"):
+    raise RuntimeError(
+        "pytest 只能连接独立测试库（库名必须以 _test 结尾），"
+        f"当前 DATABASE_URL 指向 {_test_db_name or '<未设置>'}。\n"
+        "请使用 `make test` 或 `./dev.sh test`（会自动重建并迁移 xing_test）。"
+    )
+for _env_name in ("DATABASE_ADMIN_URL", "WORKER_DATABASE_URL"):
+    _value = os.environ.get(_env_name, "")
+    if _value:
+        _name = urlparse(_value.replace("+asyncpg", "")).path.lstrip("/")
+        if not _name.endswith("_test"):
+            raise RuntimeError(
+                f"{_env_name} 必须指向独立测试库（*_test），当前指向 {_name}。\n"
+                "请使用 `make test` 或 `./dev.sh test`。"
+            )
 
 # 跑测试时不要留着 `docker compose up` 起的那台 worker。
 #

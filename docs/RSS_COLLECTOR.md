@@ -72,7 +72,7 @@ GET /workspaces/{workspace_id}/tasks?task_type=collect_rss
 
 ```bash
 docker compose exec api alembic upgrade head
-docker compose exec api pytest -q tests/test_rss.py
+./dev.sh test tests/test_rss.py
 
 # 启动 worker 后，定时扫描才会执行
 docker compose --profile worker up -d worker

@@ -28,6 +28,7 @@ ALLOWED_TASK_TYPES = frozenset(
         "write_content",
         "rewrite_content",
         "rewrite_segment",
+        "humanize_content",
         "review_content",
         "generate_brief",
         "write_article_brief",

@@ -233,3 +233,31 @@ BEGIN
     END IF;
 END
 $$;
+
+-- 热榜历史快照（0085）：公共只读数据，由 worker 追加与清理。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'hotlist_snapshots'
+    ) THEN
+        GRANT SELECT ON hotlist_snapshots TO xing_app;
+        REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON hotlist_snapshots FROM xing_app;
+        RAISE NOTICE 'hotlist_snapshots: 应用只读';
+    END IF;
+END
+$$;
+
+-- 推荐曝光/点击埋点（0087）：append-only，应用只追加，不改不删。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'recommendation_events'
+    ) THEN
+        GRANT SELECT, INSERT ON recommendation_events TO xing_app;
+        REVOKE UPDATE, DELETE, TRUNCATE ON recommendation_events FROM xing_app;
+        RAISE NOTICE 'recommendation_events: 应用只追加';
+    END IF;
+END
+$$;

@@ -4,8 +4,9 @@
 ``workspace_id``、不开 RLS —— 采集一次，全租户共享。租户私有性由「调研」
 动作体现：用户点按钮时，那一条才会被写进该 workspace 的 ``external_events``。
 
-快照策略刻意选了「只保留当前榜单」：页面要的是此刻的 30 条，不是历史。
-``prev_rank`` / ``is_new`` 在 upsert 时算好，前端零计算就能出角标。
+快照策略：``hotlist_items`` 只保留当前榜单（页面要的是此刻的 30 条），
+``hotlist_snapshots`` 只增不删地保留每轮采集的名次与热度，用来算趋势。
+``prev_rank`` / ``is_new`` 仍在 upsert 时算好，前端零计算就能出角标。
 """
 
 from __future__ import annotations
@@ -120,3 +121,54 @@ class HotlistItem(Base):
 
     def __repr__(self) -> str:
         return f"<HotlistItem {self.platform}#{self.rank} {self.title[:24]!r}>"
+
+
+class HotlistSnapshot(Base):
+    """每轮采集的榜单快照（时序事实），只增不删。
+
+    与 ``hotlist_items`` 的「当前视图」刻意分表：当前榜会被下一轮覆盖，
+    而趋势、黑马判断、回测都必须建立在不会被改写的历史上。同一
+    ``(platform, item_key, captured_at)`` 重复写入用 ON CONFLICT DO NOTHING
+    保证幂等。
+    """
+
+    __tablename__ = "hotlist_snapshots"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    platform: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey(
+            "hotlist_sources.platform",
+            ondelete="CASCADE",
+            name="hotlist_snapshots_platform_fkey",
+        ),
+        nullable=False,
+    )
+    item_key: Mapped[str] = mapped_column(Text, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    heat: Mapped[int | None] = mapped_column(BigInteger)
+    #: 当时的标题。条目后来掉榜，历史里仍能看出它是什么话题。
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "platform",
+            "item_key",
+            "captured_at",
+            name="hotlist_snapshots_platform_item_captured_key",
+        ),
+        CheckConstraint("rank >= 1", name="hotlist_snapshots_rank_check"),
+        Index(
+            "idx_hotlist_snapshots_series", "platform", "item_key", "captured_at"
+        ),
+        Index("idx_hotlist_snapshots_captured", "platform", "captured_at"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<HotlistSnapshot {self.platform}#{self.rank} "
+            f"@{self.captured_at:%Y%m%d%H%M}>"
+        )

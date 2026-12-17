@@ -700,6 +700,11 @@ async def _enqueue_stage(
         content_id = await _content_id(session, run)
         if content_id is None:
             return None
+        # 成稿后同步排一条标题任务：与评审并行，不进入门禁状态机。
+        # 之前只有 deepener 的旧直链会排 generate_titles，而带 editorial_run_id
+        # 的流程把排产交给了控制面 —— 控制面只排了评审，成稿因此永远没有
+        # 标题候选，页面只能退回「原标题」。
+        title_task_id = await _ensure_title_task(session, run, content_id, user_id)
         task = await _ensure_task(
             session,
             run,
@@ -709,6 +714,7 @@ async def _enqueue_stage(
             input={
                 "content_id": str(content_id),
                 "topic_id": str(run.topic_id) if run.topic_id else None,
+                "title_task_id": str(title_task_id) if title_task_id else None,
                 "focus": REVIEW_FOCUS,
                 "max_chars": (run.state or {}).get("max_chars"),
                 "editorial_run_id": str(run.id),
@@ -757,6 +763,39 @@ async def _enqueue_stage(
         return rewrite
 
     return None
+
+
+async def _ensure_title_task(
+    session: AsyncSession,
+    run: EditorialRun,
+    content_id: UUID,
+    user_id: UUID,
+) -> UUID | None:
+    """排一条标题任务（若本 run 本轮的标题任务已存在则复用）。
+
+    刻意不带 ``editorial_run_id``：标题任务只是评审/终审要看的包装材料，
+    不是门禁阶段。带上它会在标题跑完后触发 auto_advance，把仍在评审中的
+    run 再推一次。``_remember`` 仍会记下 id，成本与任务列表都能看见它。
+    """
+    version_number = await session.scalar(
+        select(Content.current_version_number).where(
+            Content.id == content_id,
+            Content.workspace_id == run.workspace_id,
+        )
+    )
+    return await _ensure_task(
+        session,
+        run,
+        task_type="generate_titles",
+        dedup_key=f"run:{run.id}:titles:{run.attempt}",
+        assigned="title_editor",
+        input={
+            "content_id": str(content_id),
+            "version_number": int(version_number or 1),
+            "actor_id": str(user_id),
+        },
+        created_by=user_id,
+    )
 
 
 async def _ensure_task(

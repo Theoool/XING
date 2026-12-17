@@ -338,3 +338,32 @@ async def test_judge_one_returns_multiple_clues_with_indexes(
     verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
     assert [verdict.clue_index for verdict in verdicts] == [0, 1]
     assert [verdict.tier for verdict in verdicts] == ["topic", "material"]
+
+
+def test_momentum_modulates_heat_but_not_without_data() -> None:
+    """势头是乘性修正：0.5 持平，>0.5 放大，<0.5 压低。"""
+    representative = _event("一条普通线索", hours_ago=2)
+    now = datetime.now(UTC)
+    baseline = lead_service._heat(
+        lead_service.StoryGroup(representative=representative, weights=[0.6], social=0.0), now
+    )
+    neutral = lead_service._heat(
+        lead_service.StoryGroup(
+            representative=representative, weights=[0.6], social=0.0, momentum=0.5
+        ),
+        now,
+    )
+    surging = lead_service._heat(
+        lead_service.StoryGroup(
+            representative=representative, weights=[0.6], social=0.0, momentum=1.0
+        ),
+        now,
+    )
+    falling = lead_service._heat(
+        lead_service.StoryGroup(
+            representative=representative, weights=[0.6], social=0.0, momentum=0.1
+        ),
+        now,
+    )
+    assert neutral == baseline
+    assert surging > baseline > falling

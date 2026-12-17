@@ -24,6 +24,7 @@ async def run_skill_task(task: TaskContext) -> dict[str, Any]:
         task_id=task.id,
         version=task.input.get("version"),
         goal=task.input.get("goal"),
+        attempt=task.attempt,
     )
     return {
         "skill_run_id": str(result.id),

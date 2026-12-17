@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+﻿import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
 /** 桌面端用 hash 路由。
  *
@@ -64,9 +64,13 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/work/:runId',
-    name: 'work',
-    component: () => import('@/views/WorkbenchView.vue'),
-    meta: { title: '作品' },
+    redirect: (to) => `/workflows/work_${String(to.params.runId)}`,
+  },
+  {
+    path: '/workflows/:workflowRef',
+    name: 'workflow',
+    component: () => import('@/views/WorkflowView.vue'),
+    meta: { title: '工作流' },
   },
   {
     path: '/studio',
@@ -76,27 +80,18 @@ const routes: RouteRecordRaw[] = [
     path: '/studio/:id',
     redirect: '/discover?tab=asset',
   },
+  // 可选参数让 /ask 与 /ask/:id 落在同一条路由记录上：选中会话时只是
+  // params 变化，不会把整个视图卸载重挂（重挂会丢正在进行的流式状态，
+  // 还会让「新对话 → 立刻发送」在重挂窗口里再建一个空会话）。
   {
-    path: '/ask',
+    path: '/ask/:id?',
     name: 'ask',
     component: () => import('@/views/AskView.vue'),
     meta: { title: '问答' },
   },
   {
-    path: '/ask/:id',
-    name: 'ask-conversation',
-    component: () => import('@/views/AskView.vue'),
-    meta: { title: '问答' },
-  },
-  {
-    path: '/agent',
+    path: '/agent/:id?',
     name: 'agent',
-    component: () => import('@/views/AgentView.vue'),
-    meta: { title: '助手' },
-  },
-  {
-    path: '/agent/:id',
-    name: 'agent-conversation',
     component: () => import('@/views/AgentView.vue'),
     meta: { title: '助手' },
   },

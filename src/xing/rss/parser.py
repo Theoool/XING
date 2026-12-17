@@ -36,6 +36,26 @@ class FeedParseError(ValueError):
     """feed 不是可识别的 RSS/Atom XML。"""
 
 
+class OpmlParseError(ValueError):
+    """OPML 文件无法解析或没有可用的订阅地址。"""
+
+
+@dataclass(frozen=True, slots=True)
+class OpmlFeed:
+    """OPML 里的一条订阅源。"""
+
+    title: str
+    feed_url: str
+    site_url: str | None
+    category: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedOpml:
+    title: str | None
+    feeds: tuple[OpmlFeed, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class FeedItem:
     external_id: str
@@ -331,6 +351,76 @@ def _parse_atom_items(feed: ET.Element, *, feed_url: str | None) -> list[FeedIte
     return items
 
 
+def parse_opml(data: bytes) -> ParsedOpml:
+    """解析 OPML 订阅列表，返回去重后的 feed 地址。
+
+    只认 ``xmlUrl``（兼容少量导出器使用的 ``url`` + rss/atom 类型）。
+    嵌套文件夹（没有 feed 地址的 outline）的文字作为分类传给子订阅。
+    """
+    if not data or not data.strip():
+        raise OpmlParseError("OPML 内容为空")
+    text = _CONTROL_CHARS.sub("", _decode(data))
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise OpmlParseError("不是合法的 OPML XML") from exc
+    if _local(root.tag) != "opml":
+        raise OpmlParseError("无法识别的 OPML 格式")
+
+    head = _first_child(root, "head")
+    title = None
+    if head is not None:
+        title = _clip(_strip_html(_first_text(head, "title")), TITLE_MAX_CHARS) or None
+    body = _first_child(root, "body")
+    if body is None:
+        raise OpmlParseError("OPML 缺少 body")
+
+    feeds: list[OpmlFeed] = []
+    seen: set[str] = set()
+
+    def walk(node: ET.Element, category: str | None) -> None:
+        for child in list(node):
+            if _local(child.tag) != "outline":
+                continue
+            attrs = {key.lower(): value for key, value in child.attrib.items()}
+            raw_feed = (attrs.get("xmlurl") or "").strip()
+            if not raw_feed and attrs.get("type", "").strip().lower() in {
+                "rss",
+                "atom",
+                "feed",
+            }:
+                raw_feed = (attrs.get("url") or "").strip()
+            outline_title = _clip(
+                _strip_html(attrs.get("text") or attrs.get("title") or ""),
+                TITLE_MAX_CHARS,
+            )
+            if raw_feed:
+                feed_url = _normalize_url(raw_feed)
+                if not feed_url:
+                    raise OpmlParseError(f"OPML 中的订阅地址无效：{raw_feed[:120]}")
+                if feed_url not in seen:
+                    seen.add(feed_url)
+                    site_url = _normalize_url(attrs.get("htmlurl"))
+                    feeds.append(
+                        OpmlFeed(
+                            title=outline_title or feed_url,
+                            feed_url=feed_url,
+                            site_url=site_url,
+                            category=category,
+                        )
+                    )
+                # feed outline 一般不再嵌套，但也兼容：继续向下遍历，
+                # 继承它的标题作为子项分类。
+                walk(child, outline_title or category)
+            else:
+                walk(child, outline_title or category)
+
+    walk(body, None)
+    if not feeds:
+        raise OpmlParseError("OPML 中没有找到订阅源")
+    return ParsedOpml(title=title, feeds=tuple(feeds))
+
+
 def parse_feed(data: bytes, *, feed_url: str | None = None) -> ParsedFeed:
     """解析 feed 字节。失败抛 :class:`FeedParseError`。
 
@@ -451,4 +541,13 @@ def parse_feed(data: bytes, *, feed_url: str | None = None) -> ParsedFeed:
     raise FeedParseError("无法识别的 feed 格式")
 
 
-__all__ = ["FeedItem", "FeedParseError", "ParsedFeed", "parse_feed"]
+__all__ = [
+    "FeedItem",
+    "FeedParseError",
+    "OpmlFeed",
+    "OpmlParseError",
+    "ParsedFeed",
+    "ParsedOpml",
+    "parse_feed",
+    "parse_opml",
+]

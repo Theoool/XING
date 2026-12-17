@@ -380,3 +380,48 @@ async def test_human_reject_starts_revision_with_the_comment(
             .all()
         )
     assert len(rewrites) == 1
+
+
+async def test_content_run_enqueues_title_task_with_review(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """成稿进入评审时必须同时排一条标题任务。
+
+    回归：编辑流程接管排产后只建了 review_content，generate_titles 从未被
+    创建，成稿的标题候选接口只能退回「原标题」。
+    """
+    content = await client.post(
+        f"{API}/workspaces/{workspace['id']}/contents",
+        json={
+            "title": "签字权的真空",
+            "body": "签字不是技术判断，是把风险转嫁给流程。" * 20,
+            "content_type": "ARTICLE",
+        },
+    )
+    assert content.status_code == 201, content.text
+    content_id = content.json()["id"]
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"content_id": content_id},
+    )
+    assert created.status_code == 201, created.text
+
+    async with WorkerSession() as session:
+        title_tasks = list(
+            (
+                await session.execute(
+                    select(Task).where(
+                        Task.workspace_id == UUID(workspace["id"]),
+                        Task.task_type == "generate_titles",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(title_tasks) == 1
+    assert title_tasks[0].input["content_id"] == content_id
+    assert title_tasks[0].assigned_agent == "title_editor"
+    # 标题任务不挂 editorial_run_id，避免跑完后误触发 auto_advance。
+    assert "editorial_run_id" not in title_tasks[0].input

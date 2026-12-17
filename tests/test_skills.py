@@ -15,6 +15,7 @@ from xing.db.worker import WorkerSession
 from xing.models.capability import ToolCall
 from xing.models.content import ContentVersion
 from xing.models.knowledge import KnowledgeItem
+from xing.models.runtime import AgentRun
 from xing.models.task import Task
 from xing.skills.runtime import (
     ResolvedSkill,
@@ -828,3 +829,220 @@ async def test_write_article_brief_persists_brief_asset(client, monkeypatch):
     assert payload["title"] == "签字权的真空"
     assert payload["current_version"]["metadata"]["brief"]["thesis"] == brief_payload["thesis"]
     assert payload["current_version"]["metadata"]["source_asset_ids"] == source_ids
+
+
+async def test_style_humanize_skill_and_scan_tool_are_registered(client):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+
+    response = await client.get(f"{base}/skills/style.humanize")
+    assert response.status_code == 200, response.text
+    skill = response.json()
+    assert skill["current_version"] == 1
+    assert skill["version"]["tool_allowlist"] == ["content.read", "style.slop_scan"]
+
+    tools = await client.get(f"{base}/tools")
+    assert tools.status_code == 200, tools.text
+    scan_tool = next(item for item in tools.json() if item["key"] == "style.slop_scan")
+    assert scan_tool["version"]["handler_key"] == "xing.tools.style:slop_scan"
+
+
+async def test_style_humanize_runs_after_content_read_and_scan(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={
+            "title": "模板稿",
+            "body": "值得注意的是，这套方案能够赋能团队并形成闭环。未来可期。",
+        },
+    )
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+    captured: dict[str, str] = {}
+
+    async def fake_call_model(*args, **kwargs):
+        captured["prompt"] = kwargs["prompt"]
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "模板稿",
+                    "body": "这套方案让团队可以追踪每一步，也能看出问题卡在哪里。",
+                    "changed": True,
+                    "changes": ["删除套话和抽象大词"],
+                    "self_check": {
+                        "facts_preserved": True,
+                        "no_new_facts": True,
+                        "naturalized": True,
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    result = await run_skill(
+        workspace_id=identity.workspace_id,
+        skill_key="style.humanize",
+        input_data={"source_asset_id": content_id, "instruction": "保留原意"},
+    )
+
+    assert result.step_count == 3
+    assert result.output["changed"] is True
+    assert '"slop_scan"' in captured["prompt"]
+    assert "值得注意的是" in captured["prompt"]
+    assert "保留原意" in captured["prompt"]
+
+    audit = await client.get(f"{base}/skill-runs/{result.id}")
+    assert audit.status_code == 200, audit.text
+    assert [call["tool_key"] for call in audit.json()["tool_calls"]] == [
+        "content.read",
+        "style.slop_scan",
+    ]
+
+
+async def test_content_humanize_endpoint_persists_a_new_version(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    original = "2026年收入增长30%。值得注意的是，这件事非常重要。"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "收入变化", "body": original},
+    )
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+
+    queued = await client.post(
+        f"{base}/contents/{content_id}/humanize",
+        json={"instruction": "保留所有数字"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "收入变化",
+                    "body": "2026年收入增长30%。",
+                    "changed": True,
+                    "changes": ["删除无信息量的总结句"],
+                    "self_check": {
+                        "facts_preserved": True,
+                        "no_new_facts": True,
+                        "naturalized": True,
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("humanize_content")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    assert result["changed"] is True
+    assert result["version_number"] == 2
+    assert result["fact_check"]["checked"] is True
+    assert result["fact_check"]["passed"] is True
+
+    detail = await client.get(f"{base}/contents/{content_id}")
+    assert detail.status_code == 200, detail.text
+    payload = detail.json()
+    assert payload["current_version_number"] == 2
+    assert payload["current_version"]["body"] == "2026年收入增长30%。"
+    metadata = payload["current_version"]["metadata"]
+    assert metadata["skill_key"] == "style.humanize"
+    assert metadata["agent"] == "style.humanize"
+    assert metadata["changes"] == ["删除无信息量的总结句"]
+    assert metadata["fact_check"]["passed"] is True
+
+    async with WorkerSession() as session:
+        old = await session.scalar(
+            select(ContentVersion).where(
+                ContentVersion.content_id == content_id,
+                ContentVersion.version_number == 1,
+            )
+        )
+    assert old is not None
+    assert old.body == original
+
+
+async def test_humanize_handler_passes_task_attempt_to_skill_run(client, monkeypatch):
+    identity = await ensure_dev_identity()
+    assert identity is not None
+    base = f"/api/v1/workspaces/{identity.workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={"title": "重试测试", "body": "2026年收入增长30%。值得注意的是，这很重要。"},
+    )
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+    queued = await client.post(f"{base}/contents/{content_id}/humanize", json={})
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "重试测试",
+                    "body": "2026年收入增长30%。",
+                    "changed": True,
+                    "changes": ["删除套话"],
+                    "self_check": {
+                        "facts_preserved": True,
+                        "no_new_facts": True,
+                        "naturalized": True,
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+        assert task is not None
+        task.error = {"code": "PROVIDER_UNAVAILABLE", "grace_attempts": 1}
+        await session.commit()
+        task = await session.get(Task, task_id)
+        assert task is not None
+        context = TaskContext.from_task(task)
+    assert context.attempt == 2
+
+    fn = get_handler("humanize_content")
+    assert fn is not None
+    result = await fn(context)
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+    assert result["changed"] is True
+
+    async with WorkerSession() as session:
+        runs = (
+            await session.execute(
+                select(AgentRun).where(AgentRun.task_id == task_id).order_by(AgentRun.started_at)
+            )
+        ).scalars().all()
+    assert [run.attempt for run in runs] == [2]

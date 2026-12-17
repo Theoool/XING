@@ -9,7 +9,7 @@ import {
   getConversation,
   listConversations,
   rewriteSegment,
-  sendConversationMessage,
+  streamConversationMessage,
   type Conversation,
   type ConversationMessage,
 } from '@/api/conversations'
@@ -30,6 +30,7 @@ const activeConversation = ref<Conversation | null>(null)
 const messages = ref<ConversationMessage[]>([])
 const loading = ref(true)
 const busy = ref('')
+const streamingId = ref('')
 const draft = ref('')
 const selectedSegment = ref<number | null>(null)
 
@@ -84,16 +85,47 @@ async function send() {
   const text = draft.value.trim()
   if (!text || !activeConversation.value || busy.value) return
   busy.value = 'send'
+  const conversationId = activeConversation.value.id
+  const stamp = Date.now()
+  const tempUserId = `local-u-${stamp}`
+  const tempAssistantId = `stream-a-${stamp}`
+  const createdAt = new Date().toISOString()
+  messages.value.push(
+    { id: tempUserId, role: 'USER', kind: 'TEXT', content: text, metadata: {}, task_id: null, created_at: createdAt },
+    { id: tempAssistantId, role: 'ASSISTANT', kind: 'TEXT', content: '', metadata: {}, task_id: null, created_at: createdAt },
+  )
+  streamingId.value = tempAssistantId
+  draft.value = ''
+  let streamError = ''
   try {
-    const rows = await sendConversationMessage(app.currentWorkspaceId, activeConversation.value.id, {
-      content: text,
-      segment_index: selectedSegment.value ?? undefined,
-    })
-    messages.value.push(...rows)
-    draft.value = ''
+    await streamConversationMessage(
+      app.currentWorkspaceId,
+      conversationId,
+      { content: text, segment_index: selectedSegment.value ?? undefined },
+      {
+        onDelta: (chunk) => {
+          const row = messages.value.find((m) => m.id === tempAssistantId)
+          if (row) row.content += chunk
+        },
+        onDone: (out) => {
+          const userRow = messages.value.find((m) => m.id === tempUserId)
+          if (userRow) Object.assign(userRow, out.user_message)
+          const assistantRow = messages.value.find((m) => m.id === tempAssistantId)
+          if (assistantRow) Object.assign(assistantRow, out.assistant_message)
+        },
+        onError: (message) => { streamError = message },
+      },
+    )
+    if (streamError) throw new Error(streamError)
     selectedSegment.value = null
-  } catch (e) { app.toast(e instanceof Error ? e.message : '发送失败', 'bad') }
-  finally { busy.value = '' }
+  } catch (e) {
+    messages.value = messages.value.filter((m) => m.id !== tempAssistantId)
+    if (!draft.value.trim()) draft.value = text
+    app.toast(e instanceof Error ? e.message : '发送失败', 'bad')
+  } finally {
+    streamingId.value = ''
+    busy.value = ''
+  }
 }
 
 async function rewrite(index: number) {
@@ -161,7 +193,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
           <div class="revise-messages">
             <article v-for="m in messages" :key="m.id" class="rmsg" :class="`rmsg--${m.role.toLowerCase()}`">
               <span class="mono muted">{{ m.role === 'USER' ? '你' : 'XING' }} · {{ relativeTime(m.created_at) }}</span>
-              <p>{{ m.content }}</p>
+              <p>{{ m.content }}<span v-if="streamingId === m.id && !m.content" class="muted">思考中…</span></p>
             </article>
             <div v-if="!messages.length" class="empty" style="padding: var(--s6)"><Sparkles :size="18" /><span>直接说你想改什么</span></div>
           </div>

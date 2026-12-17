@@ -53,11 +53,13 @@ from xing.agents.provider import get_provider
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.creative import diversity
+from xing.hotlist.event_momentum import load_event_momentum
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.rss import RssSource
 from xing.models.topic import Topic
 from xing.services import brief_service, lead_relevance
+from xing.services.story_momentum import coverage_momentum
 
 log = structlog.get_logger(__name__)
 
@@ -104,6 +106,9 @@ class StoryGroup:
     #: 所以必须是字段而不是临时 attribute。
     weights: list[float] = field(default_factory=list)
     social: float = 0.0
+    #: 势头（0~1，0.5 持平）：热榜来源用榜单名次/热度变化，其余用同故事多源报道
+    #: 加速度（见 ``story_momentum.coverage_momentum``）。都没有时为 None，按中性处理。
+    momentum: float | None = None
     heat: float = 0.0
 
     @property
@@ -154,15 +159,39 @@ def _heat(group: StoryGroup, now: datetime) -> float:
     freshness = 1.0 / (1.0 + _hours_since(group.representative.source_published_at
                                          or group.representative.discovered_at, now) / 24.0)
     base = 0.55 * coverage + 0.45 * freshness
-    return round(min(1.0, base * (1.0 + 0.35 * group.social)), 4)
+    # 势头是温和的乘性修正：0.5（持平/无数据）→ ×1.0，满格 → ×1.2。
+    # 只在已经被覆盖度撑起来的热度上放大，不会把单条新上榜抬成热点。
+    motion = 0.5 if group.momentum is None else group.momentum
+    return round(
+        min(1.0, base * (1.0 + 0.35 * group.social) * (0.8 + 0.4 * motion)),
+        4,
+    )
+
+
+async def build_groups_for(
+    session: AsyncSession, rows: list[tuple[ExternalEvent, RssSource | None]]
+) -> list[StoryGroup]:
+    """加载事件的热榜势头后再归并。
+
+    势头只存在于 ``hotlist_snapshots`` 里，不在事件行上；先批量取一次
+    （只查能从 ``newsnow:`` 溯源的事件），再交给纯函数 ``build_groups``。
+    """
+    motion = await load_event_momentum(session, [event for event, _ in rows])
+    return build_groups(
+        rows, momentum={event_id: item.score for event_id, item in motion.items()}
+    )
 
 
 def build_groups(
-    rows: list[tuple[ExternalEvent, RssSource | None]], *, now: datetime | None = None
+    rows: list[tuple[ExternalEvent, RssSource | None]],
+    *,
+    now: datetime | None = None,
+    momentum: dict[UUID, float] | None = None,
 ) -> list[StoryGroup]:
     """把事件按标题相似度归并成故事。
 
     用倒排索引只在共享二元组的组之间比较，避免 O(n²) 全量两两比自己。
+    ``momentum`` 按事件 id 传入热榜势头分；同故事取成员里最高的一个。
     """
     now = now or datetime.now(UTC)
     groups: list[StoryGroup] = []
@@ -209,6 +238,11 @@ def build_groups(
             group.weights.append(_source_weight(source, event))
             group.sources[event.rss_source_id or event.id] = source.name if source else "未知来源"
             group.social = max(group.social, _social_from_event(event))
+            incoming = momentum.get(event.id) if momentum else None
+            if incoming is not None:
+                group.momentum = (
+                    incoming if group.momentum is None else max(group.momentum, incoming)
+                )
             continue
 
         groups.append(
@@ -218,6 +252,7 @@ def build_groups(
                 sources={event.rss_source_id or event.id: source.name if source else "未知来源"},
                 weights=[_source_weight(source, event)],
                 social=_social_from_event(event),
+                momentum=momentum.get(event.id) if momentum else None,
             )
         )
         grams_cache.append(grams)
@@ -227,8 +262,25 @@ def build_groups(
 
 
     for group in groups:
+        if group.momentum is None:
+            # 热榜来源有快照势头；其余退回同故事覆盖度势头，两者都没有保留 None。
+            group.momentum = coverage_momentum(group.members, now=now)
         group.heat = _heat(group, now)
     return groups
+
+
+async def story_momentum_map(
+    session: AsyncSession, workspace_id: UUID, *, hours: int = 48
+) -> dict[UUID, float]:
+    """事件 id → 故事势头（0~1）；热榜来源优先，其余用覆盖度态势。"""
+    rows = await load_candidates(session, workspace_id, hours=hours)
+    groups = await build_groups_for(session, rows)
+    return {
+        member.id: group.momentum
+        for group in groups
+        if group.momentum is not None
+        for member in group.members
+    }
 
 
 async def load_candidates(
@@ -592,6 +644,13 @@ class LeadItem:
     published_at: datetime | None
     heat: float
     social: float
+    #: 热榜势头（0~1）；非热榜来源或缺少参照快照时为 None。
+    momentum: float | None = None
+    #: 与账号 / IP / 资产 / 战略的综合契合度（lead_relevance 的口径）。
+    #: 推荐页需要它和热度放在同一把尺子上比较，而不是只拿分项权重再算一遍。
+    personal_fit: float = 0.0
+    #: 同题聚类 id（若事件已归入某个簇），用于跨来源去重。
+    cluster_id: UUID | None = None
     profile_match_score: float = 0.0
     strategy_match_score: float = 0.0
     asset_match_score: float = 0.0
@@ -619,6 +678,9 @@ def _as_item(
         published_at=event.source_published_at or event.discovered_at,
         heat=group.heat,
         social=group.social,
+        momentum=group.momentum,
+        personal_fit=score.personal_fit if score else 0.0,
+        cluster_id=event.cluster_id,
         profile_match_score=score.profile_match if score else 0.0,
         strategy_match_score=score.strategy_match if score else 0.0,
         asset_match_score=score.asset_match if score else 0.0,
@@ -707,11 +769,12 @@ def match_pool_by_relevance(
             occurred_at=event.source_published_at or event.discovered_at,
             url=event.url,
             now=now,
+            semantic=lead_relevance.semantic_match(ctx, event),
         )
         if ctx.has_profile or ctx.has_strategy:
             if not score.suitable:
                 continue
-        elif score.asset_match <= 0:
+        elif score.asset_match <= 0 and (score.semantic or 0.0) < 0.55:
             continue
         scored.append((group, score))
     scored.sort(key=lambda pair: (pair[1].personal_fit, pair[0].heat), reverse=True)
@@ -729,8 +792,13 @@ async def list_leads(
     judge: bool = True,
 ) -> list[LeadItem]:
     rows = await load_candidates(session, workspace_id, hours=hours)
-    groups = build_groups(rows)
-    ctx = await lead_relevance.load_context(session, workspace_id=workspace_id)
+    groups = await build_groups_for(session, rows)
+    ctx = await lead_relevance.load_context(
+        session, workspace_id=workspace_id, corpus=lead_relevance.corpus_texts(rows)
+    )
+    await lead_relevance.prepare_semantic(
+        session, ctx, [group.representative for group in groups]
+    )
 
     topic_ids = {
         row.seed_event_id: row.id
@@ -811,6 +879,7 @@ async def list_leads(
             occurred_at=event.source_published_at or event.discovered_at,
             url=event.url,
             now=now,
+            semantic=lead_relevance.semantic_match(ctx, event),
         )
         if (ctx.has_profile or ctx.has_strategy) and not score.suitable:
             continue

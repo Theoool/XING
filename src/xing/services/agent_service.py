@@ -8,6 +8,7 @@ message append and activity event.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -429,12 +430,21 @@ async def stream_message(
 
         yield {"type": "intent", "intent": intent.intent, "confidence": intent.confidence}
         worker = asyncio.create_task(work())
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
-            yield event
-        await worker
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
+                yield event
+            await worker
+        finally:
+            # 客户端断开（用户点「停止」/ 切走会话）时，生成器被关闭：把后台
+            # worker 一起取消，否则模型还会继续跑完并落库 —— 既费钱又让
+            # 「停止」变成只是不看它。
+            if not worker.done():
+                worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker
 
 
 __all__ = [

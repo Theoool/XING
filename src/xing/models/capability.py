@@ -84,7 +84,6 @@ class SkillVersion(Base):
             "version",
             name="uq_skill_versions_skill_version",
         ),
-        Index("idx_skill_versions_skill", "skill_id", "version"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
@@ -161,7 +160,6 @@ class ToolVersion(Base):
     __tablename__ = "tool_versions"
     __table_args__ = (
         UniqueConstraint("tool_id", "version", name="uq_tool_versions_tool_version"),
-        Index("idx_tool_versions_tool", "tool_id", "version"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))

@@ -38,8 +38,10 @@ import {
   listTools,
   probeBackend,
   removeMember,
+  resendInvite,
   revokeInvite,
   setDataMode,
+  transferOwnership,
   updateMemberRole,
   waitForTask,
 } from '@/api'
@@ -47,9 +49,13 @@ import {
   acceptInvite,
   changePassword,
   createWorkspace,
+  deleteWorkspace,
+  leaveWorkspace,
   listAuthSessions,
+  listWorkspaces,
   resendVerification,
   revokeAuthSession,
+  revokeOtherSessions,
   updateProfile,
   updateWorkspace,
   type AuthSession,
@@ -66,7 +72,7 @@ import {
   type TaskRetry,
   type TaskTrace,
 } from '@/api/skills-tasks'
-import type { KnowledgeAsset, Skill, Task, Tool, WorkspaceInvite, WorkspaceMember } from '@/api/types'
+import type { KnowledgeAsset, Skill, Task, Tool, Workspace, WorkspaceInvite, WorkspaceMember } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
 import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -97,6 +103,7 @@ const testResult = ref<null | { ok: boolean; text: string }>(null)
 
 const members = ref<WorkspaceMember[]>([])
 const invites = ref<WorkspaceInvite[]>([])
+const archivedWorkspaces = ref<Workspace[]>([])
 const membersLoading = ref(false)
 const inviteForm = ref<{ email: string; role: 'ADMIN' | 'EDITOR' | 'VIEWER' }>({
   email: '',
@@ -163,9 +170,19 @@ onMounted(async () => {
     loadAccount(),
     loadWorkspace(),
     loadQueue(),
+    loadArchivedWorkspaces(),
   ])
   tasks.value = t
 })
+
+async function loadArchivedWorkspaces() {
+  try {
+    const all = await listWorkspaces(true)
+    archivedWorkspaces.value = all.filter((w) => w.status === 'ARCHIVED')
+  } catch {
+    archivedWorkspaces.value = []
+  }
+}
 
 async function loadMembers() {
   const wsId = app.currentWorkspaceId
@@ -252,6 +269,11 @@ async function kickSession(session: AuthSession) {
   catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
 }
 
+async function revokeOtherDevices() {
+  try { await revokeOtherSessions(); await loadAccount(); app.toast('其他设备已退出', 'ok') }
+  catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
+}
+
 function loadWorkspace() {
   workspaceName.value = app.currentWorkspace?.name ?? ''
 }
@@ -268,15 +290,45 @@ async function renameWorkspace() {
   finally { workspaceBusy.value = '' }
 }
 
-const pendingDanger = ref<'archive' | 'remove-member' | null>(null)
+type DangerAction =
+  | 'archive'
+  | 'remove-member'
+  | 'leave-workspace'
+  | 'transfer-ownership'
+  | 'delete-workspace'
+
+const pendingDanger = ref<DangerAction | null>(null)
 const memberToRemove = ref<WorkspaceMember | null>(null)
+const memberToTransfer = ref<WorkspaceMember | null>(null)
+const workspaceToDelete = ref<Workspace | null>(null)
 
 const dangerCopy = computed(() => {
   if (pendingDanger.value === 'archive') {
     return {
       title: '归档当前工作区',
-      body: '归档后这个工作区不再出现在工作区菜单里。里面的资产、会话与任务都保留，只是不再可进入。',
+      body: '归档后这个工作区不再出现在工作区菜单里。里面的资产、会话与任务都保留，只是不再可进入，之后可在「已归档的工作区」恢复。',
       confirmText: '归档工作区',
+    }
+  }
+  if (pendingDanger.value === 'leave-workspace') {
+    return {
+      title: '离开当前工作区',
+      body: '离开后你将立刻失去这个工作区的访问权限；历史留痕不受影响。最后一个所有者必须先转让所有权或删除工作区。',
+      confirmText: '离开工作区',
+    }
+  }
+  if (pendingDanger.value === 'transfer-ownership') {
+    return {
+      title: '转让所有权',
+      body: `转让给 ${memberToTransfer.value?.display_name ?? '该成员'} 后，对方成为所有者，你变为管理员。此操作不可由你单方面撤回。`,
+      confirmText: '确认转让',
+    }
+  }
+  if (pendingDanger.value === 'delete-workspace') {
+    return {
+      title: '永久删除工作区',
+      body: `删除「${workspaceToDelete.value?.name ?? '该工作区'}」会移除里面的全部资产、成员与任务，且不可恢复。`,
+      confirmText: '永久删除',
     }
   }
   return {
@@ -286,9 +338,19 @@ const dangerCopy = computed(() => {
   }
 })
 
+function closeDanger() {
+  pendingDanger.value = null
+  memberToRemove.value = null
+  memberToTransfer.value = null
+  workspaceToDelete.value = null
+}
+
 async function runDanger() {
   if (pendingDanger.value === 'archive') await archiveCurrentWorkspace()
   else if (pendingDanger.value === 'remove-member') await removeOne(memberToRemove.value)
+  else if (pendingDanger.value === 'leave-workspace') await leaveCurrentWorkspace()
+  else if (pendingDanger.value === 'transfer-ownership') await transferTo(memberToTransfer.value)
+  else if (pendingDanger.value === 'delete-workspace') await deleteOne(workspaceToDelete.value)
 }
 
 async function archiveCurrentWorkspace() {
@@ -299,9 +361,58 @@ async function archiveCurrentWorkspace() {
     await app.refreshIdentity()
     app.selectWorkspace(app.workspaces[0]?.id ?? '')
     loadWorkspace()
+    await loadArchivedWorkspaces()
     app.toast('工作区已归档', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '归档失败', 'bad') }
   finally { workspaceBusy.value = '' }
+}
+
+async function restoreArchived(workspace: Workspace) {
+  workspaceBusy.value = 'restore'
+  try {
+    await updateWorkspace(workspace.id, { status: 'ACTIVE' })
+    await app.refreshIdentity()
+    await loadArchivedWorkspaces()
+    app.toast(`已恢复「${workspace.name}」`, 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '恢复失败', 'bad') }
+  finally { workspaceBusy.value = '' }
+}
+
+async function deleteOne(workspace: Workspace | null) {
+  if (!workspace) return
+  workspaceBusy.value = 'delete'
+  try {
+    await deleteWorkspace(workspace.id)
+    await app.refreshIdentity()
+    await loadArchivedWorkspaces()
+    loadWorkspace()
+    void loadMembers()
+    app.toast('工作区已删除', 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '删除失败', 'bad') }
+  finally { workspaceBusy.value = '' }
+}
+
+async function leaveCurrentWorkspace() {
+  if (!app.currentWorkspaceId) return
+  workspaceBusy.value = 'leave'
+  try {
+    await leaveWorkspace(app.currentWorkspaceId)
+    await app.refreshIdentity()
+    loadWorkspace()
+    void loadMembers()
+    app.toast('已离开工作区', 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '离开失败', 'bad') }
+  finally { workspaceBusy.value = '' }
+}
+
+async function transferTo(member: WorkspaceMember | null) {
+  if (!member) return
+  try {
+    await transferOwnership(app.currentWorkspaceId, member.user_id)
+    await app.refreshIdentity()
+    await loadMembers()
+    app.toast(`所有权已转让给 ${member.display_name}`, 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '转让失败', 'bad') }
 }
 
 async function createNewWorkspace() {
@@ -500,6 +611,18 @@ async function revokeOne(invite: WorkspaceInvite) {
   }
 }
 
+async function resendOne(invite: WorkspaceInvite) {
+  try {
+    const out = await resendInvite(app.currentWorkspaceId, invite.id)
+    inviteLink.value = out.link
+    await navigator.clipboard?.writeText(out.link).catch(() => undefined)
+    await loadMembers()
+    app.toast('邀请已重发并复制，7 天内有效', 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '重发失败', 'bad')
+  }
+}
+
 async function removeKnowledge(row: KnowledgeAsset) {
   try {
     await deleteKnowledgeAsset(app.currentWorkspaceId, row.id)
@@ -634,7 +757,6 @@ const toolSideEffectLabel: Record<string, string> = {
               <ul class="todo">
                 <li><CircleDashed :size="12" />观点聚类与「过去 / 现在」自动对照</li>
                 <li><CircleDashed :size="12" />导入后自动生成六维分类候选</li>
-                <li><CircleDashed :size="12" />内容级 / 集合级权限</li>
               </ul>
             </div>
           </template>
@@ -668,7 +790,7 @@ const toolSideEffectLabel: Record<string, string> = {
             </div>
 
             <div class="block">
-              <div class="row"><h2 class="block__title" style="margin: 0">登录设备</h2><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="loadAccount">刷新</button></div>
+              <div class="row"><h2 class="block__title" style="margin: 0">登录设备</h2><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="revokeOtherDevices">退出其他设备</button><button class="btn btn--sm btn--ghost" @click="loadAccount">刷新</button></div>
               <div class="sessions">
                 <div v-for="s in authSessions" :key="s.id" class="session-row">
                   <Monitor :size="14" />
@@ -705,6 +827,27 @@ const toolSideEffectLabel: Record<string, string> = {
                   <Building2 :size="14" /><div class="grow" style="text-align: left"><strong>{{ w.name }}</strong><span class="mono muted">{{ w.role }} · {{ w.status }}</span></div>
                   <span v-if="w.id === app.currentWorkspaceId" class="chip chip--ok">当前</span>
                 </button>
+              </div>
+            </div>
+            <div class="block">
+              <h2 class="block__title">已归档的工作区</h2>
+              <p class="block__sub">归档工作区不会出现在工作区菜单里；恢复后才能继续进入，删除后不可恢复。</p>
+              <div v-if="archivedWorkspaces.length" class="sessions">
+                <div v-for="w in archivedWorkspaces" :key="w.id" class="session-row">
+                  <Building2 :size="14" />
+                  <div class="grow" style="text-align: left"><strong>{{ w.name }}</strong><span class="mono muted">{{ w.status }}</span></div>
+                  <button class="btn btn--sm btn--ghost" :disabled="!!workspaceBusy" @click="restoreArchived(w)">恢复</button>
+                  <button class="btn btn--sm btn--danger" :disabled="!!workspaceBusy" @click="workspaceToDelete = w; pendingDanger = 'delete-workspace'">删除</button>
+                </div>
+              </div>
+              <p v-else class="muted" style="font-size: var(--text-xs)">没有已归档的工作区。</p>
+            </div>
+            <div class="block">
+              <h2 class="block__title">离开或删除</h2>
+              <p class="block__sub">离开后立刻失去访问权；删除会移除工作区及其全部内容，无法恢复。最后一个所有者需先转让所有权。</p>
+              <div class="row gap-2">
+                <button class="btn btn--sm btn--ghost" :disabled="!!workspaceBusy" @click="pendingDanger = 'leave-workspace'">离开当前工作区</button>
+                <button v-if="app.currentWorkspace?.role === 'OWNER'" class="btn btn--sm btn--danger" :disabled="!!workspaceBusy" @click="workspaceToDelete = app.currentWorkspace; pendingDanger = 'delete-workspace'">删除当前工作区</button>
               </div>
             </div>
           </template>
@@ -757,6 +900,14 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span v-else class="chip chip--plain">{{ roleLabel[m.role] }}</span>
                   <span class="mono muted" style="width: 84px; text-align: right">{{ shortDate(m.joined_at) }}</span>
                   <button
+                    v-if="app.currentWorkspace?.role === 'OWNER' && m.role !== 'OWNER'"
+                    class="link"
+                    title="转让所有权"
+                    @click="memberToTransfer = m; pendingDanger = 'transfer-ownership'"
+                  >
+                    转让所有权
+                  </button>
+                  <button
                     v-if="canManage && m.role !== 'OWNER'"
                     class="icon-btn"
                     title="移除成员"
@@ -774,6 +925,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span class="chip chip--plain">{{ roleLabel[i.role] }}</span>
                   <span class="mono muted">{{ shortDate(i.expires_at) }} 到期</span>
                   <span class="spacer" />
+                  <button class="link" @click="resendOne(i)">重发</button>
                   <button class="link link--danger" @click="revokeOne(i)">撤销</button>
                 </div>
               </div>
@@ -795,7 +947,7 @@ const toolSideEffectLabel: Record<string, string> = {
               </div>
 
               <p class="block__note">
-                权限当前到工作区级：OWNER / ADMIN / EDITOR / VIEWER。内容级与集合级权限尚未实现。
+                权限以工作区角色为基础（OWNER / ADMIN / EDITOR / VIEWER）；资产与集合还可通过各自的权限面板配置内容级 / 集合级访问控制。
               </p>
             </div>
           </template>
@@ -991,7 +1143,7 @@ const toolSideEffectLabel: Record<string, string> = {
     :confirm-text="dangerCopy.confirmText"
     danger
     :on-confirm="runDanger"
-    @close="pendingDanger = null; memberToRemove = null"
+    @close="closeDanger"
   />
 
   <BaseModal :open="skillRunOpen" title="Skill 运行结果" :width="720" @close="skillRunOpen = false">

@@ -402,6 +402,10 @@ async def search_knowledge(ctx: AgentToolContext, args: dict[str, Any]) -> ToolR
         kinds=args.get("kinds"),
     )
     gaps: list[str] = []
+    # 降级要说出来：只搜到关键词匹配，和「库里只有这些」是两句完全不同的话。
+    degraded = retrieval.degraded_reason()
+    if degraded:
+        gaps.append(degraded)
     if not hits:
         gaps.append("知识库没有命中")
     elif len(hits) < k:

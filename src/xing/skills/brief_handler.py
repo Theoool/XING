@@ -73,6 +73,7 @@ async def write_article_brief(task: TaskContext) -> dict[str, Any]:
         },
         task_id=task.id,
         goal=f"生成文章简报: {task.input.get('topic', '')[:80]}",
+        attempt=task.attempt,
     )
     brief = BriefDoc.model_validate(result.output)
 

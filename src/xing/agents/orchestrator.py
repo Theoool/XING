@@ -20,6 +20,7 @@ import structlog
 from pydantic import BaseModel, Field
 
 from xing.agents import run_notes, runtime
+from xing.agents.provider import chunk_text
 from xing.agents.tools import AgentToolContext, list_tools
 from xing.agents.tools.registry import execute_tool
 from xing.core.config import settings
@@ -51,6 +52,159 @@ _DECISION_SHAPE = {
     "reason": "str",
     "answer": "str",
 }
+
+_ORCHESTRATOR_SYSTEM = (
+    "你是系统级工作助理。只使用工具返回的事实；"
+    "run_notes 是本次任务的持久底稿：REJECTED 里的角度不要再提，"
+    "INSTRUCTION 优先级最高，GAP 优先补。"
+    "资料不足时换一个 query 再查；不要编造工具结果。"
+)
+
+_JSON_DECISION_TAIL = (
+    "只输出一个 JSON 对象：\n"
+    '{"action": "tool|answer|ask_user", "'
+    'calls": [{"tool": "工具名", "args": {}}], "'
+    'reason": "一句话理由", "answer": "最终回答或要向人确认的问题"}'
+    "action=tool 时提供 calls；action=answer 时提供 answer；"
+    "关键 GAP 连续几轮补不上时用 ask_user 向人确认。"
+)
+
+#: 允许纯文本回答时的指令：把「最终回答」从 JSON 里解放出来，才能逐 token 流式下发。
+_STREAM_DECISION_TAIL = (
+    "输出规则：\n"
+    "1) 需要调用工具或向人确认时，只输出一个 JSON 对象：\n"
+    '{"action": "tool|ask_user", "calls": [{"tool": "工具名", "args": {}}], '
+    '"reason": "一句话理由", "answer": "要向人确认的问题"}。'
+    "action=tool 时提供 calls；关键 GAP 连续几轮补不上时用 ask_user 向人确认。\n"
+    "2) 资料已经足够、准备给出最终回答时，不要输出 JSON，不要 Markdown 代码块，"
+    "直接输出给用户看的最终回答正文。"
+)
+
+
+def _probe_output_kind(text: str) -> str | None:
+    """判断这一步输出是 JSON 决策还是纯文本回答；还看不出来时返回 None。
+
+    允许模型直接回答之后，流式通道里这两种形态混在一条流里：以 ``{`` 开头
+    （或代码围栏包着的 JSON）按老的结构化决策走，其余当最终回答。开头可能
+    是空白或短前缀，所以先攒一小段再看；攒出来就立刻放行，不拖延首字。
+    """
+    stripped = text.lstrip()
+    if not stripped:
+        return None
+    if stripped.startswith("{"):
+        return "json"
+    if stripped.startswith("```"):
+        if "\n" not in stripped:
+            return None
+        body = stripped.split("\n", 1)[1].lstrip()
+        if not body:
+            return None
+        return "json" if body.startswith("{") else "answer"
+    if "{" in stripped[:32]:
+        return "json"
+    if len(stripped) >= 32:
+        return "answer"
+    return None
+
+
+async def _emit_answer_text(emit: Emit, text: str) -> None:
+    """把完整答案按增量推给前端（JSON 决策里的 answer 也走打字机）。"""
+    for piece in chunk_text(text):
+        await emit({"type": "delta", "text": piece})
+
+
+async def _decide_step(
+    *,
+    run_id: UUID,
+    step_no: int,
+    system: str,
+    prompt_base: str,
+    stream_plain: bool,
+    emit: Emit | None,
+) -> tuple[AgentDecision | None, str | None]:
+    """做一步决策，返回 ``(决定, 流式答案)`` 二选一。
+
+    ``stream_plain=True`` 时允许模型直接输出纯文本最终回答：边收边把增量以
+    ``delta`` 事件推给前端，返回 ``(None, answer)``。若模型仍输出 JSON 决策
+    （工具调用 / ask_user / 老式 answer），按首字符判别后交回 ``(decision, None)``。
+    JSON 解析不过时退回 :func:`runtime.call_structured` 走同一套 repair。
+    """
+    if not stream_plain:
+        decision = await runtime.call_structured(
+            run_id,
+            purpose=LlmPurpose.TOOL_DECISION,
+            step_no=step_no,
+            system=system,
+            prompt=prompt_base + _JSON_DECISION_TAIL,
+            schema=AgentDecision,
+            shape=_DECISION_SHAPE,
+            max_output_tokens=900,
+        )
+        return decision, None
+
+    chunks: list[str] = []
+    mode: str | None = None
+
+    async def push_delta(text: str) -> None:
+        if emit is not None and text:
+            await emit({"type": "delta", "text": text})
+
+    async def on_delta(piece: str) -> None:
+        nonlocal mode
+        chunks.append(piece)
+        if mode is None:
+            probe = _probe_output_kind("".join(chunks))
+            if probe is None:
+                return
+            mode = probe
+            if mode == "answer":
+                await push_delta("".join(chunks))
+            return
+        if mode == "answer":
+            await push_delta(piece)
+
+    response = await runtime.call_model_stream(
+        run_id,
+        purpose=LlmPurpose.TOOL_DECISION,
+        step_no=step_no,
+        system=system,
+        prompt=prompt_base + _STREAM_DECISION_TAIL,
+        max_output_tokens=900,
+        on_delta=on_delta,
+    )
+    text = response.text
+    if mode is None:
+        mode = _probe_output_kind(text) or "answer"
+        if mode == "answer" and text:
+            await push_delta(text)
+
+    if mode == "answer":
+        answer_text = text.strip()
+        if answer_text:
+            return None, answer_text
+    else:
+        parsed, error = runtime._try_parse(AgentDecision, text)
+        if parsed is not None:
+            return parsed, None
+        log.warning(
+            "agent.stream_decision_invalid",
+            run_id=str(run_id),
+            step=step_no,
+            error=error.partition("\n")[0],
+        )
+
+    # 空输出或 JSON 解析不过：退回结构化通道（自带 repair），行为与老路径一致。
+    decision = await runtime.call_structured(
+        run_id,
+        purpose=LlmPurpose.TOOL_DECISION,
+        step_no=step_no,
+        system=system,
+        prompt=prompt_base + _JSON_DECISION_TAIL,
+        schema=AgentDecision,
+        shape=_DECISION_SHAPE,
+        max_output_tokens=900,
+    )
+    return decision, None
 
 
 @dataclass
@@ -373,6 +527,7 @@ async def run_agent(
             answer = _compose_answer(intent, query, scratch)
             citations = _collect_citations(scratch)
             if emit is not None:
+                await _emit_answer_text(emit, answer)
                 await emit({"type": "answer", "text": answer, "citations": citations})
             await runtime.finish_run(
                 run_id,
@@ -419,7 +574,7 @@ async def run_agent(
             except Exception:  # noqa: BLE001 - 笔记读取失败不该阻断决策
                 notes = []
             notes_text = run_notes.render_notes(notes) or "（暂无）"
-            prompt = (
+            prompt_base = (
                 f"{bundle.render()}\n\n"
                 f"<tools>\n{json.dumps(catalog, ensure_ascii=False)}\n</tools>\n\n"
                 f"<run_notes>\n{notes_text}\n</run_notes>\n\n"
@@ -427,28 +582,31 @@ async def run_agent(
                 f"{json.dumps(scratch[-6:], ensure_ascii=False, default=str)}\n"
                 "</observations>\n\n"
                 f"用户问题：{query}\n"
-                "只输出一个 JSON 对象：\n"
-                '{"action": "tool|answer|ask_user", "'
-                'calls": [{"tool": "工具名", "args": {}}], "'
-                'reason": "一句话理由", "answer": "最终回答或要向人确认的问题"}'
-                "action=tool 时提供 calls；action=answer 时提供 answer；"
-                "关键 GAP 连续几轮补不上时用 ask_user 向人确认。"
             )
-            decision = await runtime.call_structured(
-                run_id,
-                purpose=LlmPurpose.TOOL_DECISION,
+            # STATUS/LOOKUP 在拿到第一条引用前不接受「无引用回答」：这两轮仍走
+            # 结构化决策（只有它能返回「先检索」的工具调用），之后才允许模型
+            # 直接以纯文本给出最终回答 —— 只有纯文本才能逐 token 流式下发。
+            stream_plain = not (
+                intent in {"STATUS", "LOOKUP"}
+                and not _collect_citations(scratch)
+                and retrieval_rounds == 0
+            )
+            decision, streamed_answer = await _decide_step(
+                run_id=run_id,
                 step_no=step_no,
-                system=(
-                    "你是系统级工作助理。只使用工具返回的事实；"
-                    "run_notes 是本次任务的持久底稿：REJECTED 里的角度不要再提，"
-                    "INSTRUCTION 优先级最高，GAP 优先补。"
-                    "资料不足时换一个 query 再查；不要编造工具结果。"
-                ),
-                prompt=prompt,
-                schema=AgentDecision,
-                shape=_DECISION_SHAPE,
-                max_output_tokens=900,
+                system=_ORCHESTRATOR_SYSTEM,
+                prompt_base=prompt_base,
+                stream_plain=stream_plain,
+                emit=emit,
             )
+            if streamed_answer is not None:
+                answer = streamed_answer
+                citations = _collect_citations(scratch)
+                if emit is not None:
+                    await emit({"type": "answer", "text": answer, "citations": citations})
+                answered = True
+                break
+            assert decision is not None
             if decision.action == "tool" and decision.calls:
                 await _execute_calls(
                     ctx,
@@ -460,6 +618,16 @@ async def run_agent(
                 tools_used.extend(call.tool for call in decision.calls)
                 retrieval_rounds += 1
                 if retrieval_rounds >= MAX_RETRIEVAL_ROUNDS:
+                    # 补查次数用完：用已有观察合成一个回答。以前这里只置了
+                    # answered=True 却没有给 answer 赋值，真实模型走满 4 轮会
+                    # 以 UnboundLocalError 收场。
+                    answer = _compose_answer(intent, query, scratch)
+                    citations = _collect_citations(scratch)
+                    if emit is not None:
+                        await _emit_answer_text(emit, answer)
+                        await emit(
+                            {"type": "answer", "text": answer, "citations": citations}
+                        )
                     answered = True
                     break
                 continue
@@ -467,6 +635,7 @@ async def run_agent(
                 answer = decision.answer.strip()
                 citations = _collect_citations(scratch)
                 if emit is not None:
+                    await _emit_answer_text(emit, answer)
                     await emit({"type": "answer", "text": answer, "citations": citations})
                 answered = True
                 break
@@ -486,6 +655,7 @@ async def run_agent(
                 answer = decision.answer.strip()
                 citations = _collect_citations(scratch)
                 if emit is not None:
+                    await _emit_answer_text(emit, answer)
                     await emit({"type": "answer", "text": answer, "citations": citations})
                 answered = True
                 break
@@ -504,7 +674,9 @@ async def run_agent(
             steps=len(tools_used),
             tools=tools_used,
         )
-    except Exception as exc:
+    except BaseException as exc:
+        # 含 CancelledError（用户点「停止」/ 客户端断开）：run 也要收尾成
+        # FAILED，不能留一条永远 RUNNING 的僵尸记录。
         await runtime.close_run_safely(run_id, exc)
         raise
 

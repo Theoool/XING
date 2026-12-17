@@ -18,17 +18,26 @@ export async function saveBlob(blob: Blob, filename: string): Promise<string | n
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 500)
   return filename
 }
 
 /** 把富文本 HTML 写进剪贴板，粘贴到公众号编辑器时保留内联样式。
  *
- * 优先 ClipboardItem 的 text/html；旧内核或权限被拒时退回 contenteditable +
- * execCommand。两条路都失败才抛错，由调用方提示改用「下载 HTML」。
- */
+ * Electron 里优先走主进程的原生 clipboard，浏览器里走 ClipboardItem；
+ * 两条都不可用时再用隐藏 contenteditable 的 copy 兜底。绝不退化成把 HTML
+ * 源码作为纯文本塞给用户。 */
 export async function copyHtmlToClipboard(html: string): Promise<boolean> {
   const plain = htmlToPlainText(html)
+  const bridge = window.xing
+  if (bridge?.clipboard?.writeHtml) {
+    try {
+      await bridge.clipboard.writeHtml(html, plain)
+      return true
+    } catch {
+      // 继续走浏览器剪贴板
+    }
+  }
   try {
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       await navigator.clipboard.write([
@@ -40,14 +49,50 @@ export async function copyHtmlToClipboard(html: string): Promise<boolean> {
       return true
     }
   } catch {
-    // 继续走兜底，不在这里打扰用户
+    // 继续走兜底
   }
 
+  return copyEditableSelection(html)
+}
+
+/** 复制 PNG 贴图。返回 false 时调用方应提示改用「下载 PNG」。 */
+export async function copyPngToClipboard(blob: Blob): Promise<boolean> {
+  const bridge = window.xing
+  if (bridge?.clipboard?.writeImage) {
+    try {
+      const dataUrl = await blobToDataUrl(blob)
+      if (await bridge.clipboard.writeImage(dataUrl)) return true
+    } catch {
+      // 继续走浏览器剪贴板
+    }
+  }
+  try {
+    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      return true
+    }
+  } catch {
+    // 浏览器可能拒绝 image/png 写入，返回 false 让调用方引导下载。
+  }
+  return false
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function copyEditableSelection(html: string): boolean {
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.style.position = 'fixed'
   host.style.left = '-9999px'
   host.style.top = '0'
+  host.style.width = '677px'
   host.innerHTML = html
   document.body.appendChild(host)
   const range = document.createRange()
@@ -68,6 +113,9 @@ export async function copyHtmlToClipboard(html: string): Promise<boolean> {
 
 function htmlToPlainText(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim()
+  doc.querySelectorAll('style,script').forEach((node) => node.remove())
+  return (doc.body.textContent ?? '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
-

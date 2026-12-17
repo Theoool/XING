@@ -27,6 +27,7 @@ from xing.api.pagination import decode_cursor, encode_cursor
 from xing.core.errors import ApiError
 from xing.models.event import ExternalEvent
 from xing.schemas.event import EventIngest, EventOut
+from xing.services import event_embedding
 
 _BLOCKED_RAW_KEYS = {"body", "content", "text", "full_text", "html", "article", "markdown"}
 
@@ -69,6 +70,8 @@ async def ingest(
         source_kind=payload.source_kind or "UNKNOWN",
         source_platform=payload.source_platform,
         feed_kind=payload.feed_kind,
+        heat_rank=payload.heat_rank,
+        heat_value=payload.heat_value,
     )
 
     # on_conflict_do_update 的返回类型在类型存根里需要显式泛型参数，这里用 Any 化简
@@ -90,10 +93,19 @@ async def ingest(
                 base.excluded.source_platform, ExternalEvent.source_platform
             ),
             "feed_kind": func.coalesce(base.excluded.feed_kind, ExternalEvent.feed_kind),
+            "heat_rank": func.coalesce(base.excluded.heat_rank, ExternalEvent.heat_rank),
+            "heat_value": func.coalesce(base.excluded.heat_value, ExternalEvent.heat_value),
         },
     ).returning(ExternalEvent, literal_column("xmax = 0").label("inserted"))
 
     event, created = (await session.execute(stmt)).one()
+    # 向量只做增强：失败记日志、留 NULL，不阻断入库（见 event_embedding 模块注释）。
+    if getattr(event, "embedding", None) is None:
+        await event_embedding.embed_rows(
+            session,
+            workspace_id=workspace_id,
+            rows=[(event.id, event.title, event.summary)],
+        )
     await session.commit()
     return bool(created), EventOut.model_validate(event)
 

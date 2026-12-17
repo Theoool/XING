@@ -147,9 +147,12 @@ async def execute_tool(ctx: AgentToolContext, tool_name: str, args: dict[str, An
         log.warning("agent.tool_failed", tool=tool_name, error=str(exc))
         return ToolResult(
             ok=False,
-            data={"error": str(exc)[:500]},
+            # 技术原文只进日志与 tool_calls 审计行，**不进**回喂给模型的字段：
+            # 模型会极其诚实地把「404 Model not exist」抄进回答正文，
+            # 用户看到的就是「系统坏了」。它需要知道的是「这条路暂时不通」。
+            data={"error": "该数据源暂时不可用"},
             coverage="none",
-            gaps=[f"{tool_name} 执行失败"],
+            gaps=[f"{tool_name} 暂时不可用，可以换一种方式回答或说明拿不到"],
         )
 
     data, truncated = _truncate(result.data)

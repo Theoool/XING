@@ -24,11 +24,12 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from xing.agents import runtime, schemas
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.hotlist.event_momentum import blend_trend, load_event_momentum
 from xing.models.event import ExternalEvent
 from xing.models.runtime import LlmPurpose
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
@@ -186,26 +187,31 @@ def _build_prompt(candidates: list[Topic], strategy: dict[str, Any] | None) -> s
 
 
 async def _trend_baseline(workspace_id: UUID, event_id: UUID | None) -> Decimal | None:
-    """种子的新鲜度。没有种子事件（方向型）就返回 None —— 空着比编一个数诚实。"""
+    """种子的趋势分：新鲜度 + 热榜势头（有才加）。
+
+    模型没有时间感知，趋势必须算出来。只有新鲜度时，同一批候选会拿到同一个
+    值；热榜来源的种子再叠加 1 小时窗口的势头，正在往上冲的话题才能拉开差距。
+    没有种子事件（方向型）就返回 None —— 空着比编一个数诚实。
+    """
     if event_id is None:
         return None
 
     async with WorkerSession() as session:
-        occurred = (
-            await session.execute(
-                select(
-                    func.coalesce(ExternalEvent.source_published_at, ExternalEvent.discovered_at)
-                ).where(
-                    ExternalEvent.id == event_id,
-                    ExternalEvent.workspace_id == workspace_id,
-                )
+        event = await session.scalar(
+            select(ExternalEvent).where(
+                ExternalEvent.id == event_id,
+                ExternalEvent.workspace_id == workspace_id,
             )
-        ).scalar()
+        )
+        if event is None:
+            return None
+        occurred = event.source_published_at or event.discovered_at
+        motion = await load_event_momentum(session, [event])
 
-    if occurred is None:
-        return None
     age_hours = max(0.0, (datetime.now(UTC) - occurred).total_seconds() / 3600.0)
-    return Decimal(str(round(1.0 / (1.0 + age_hours / 24.0), 4)))
+    freshness = 1.0 / (1.0 + age_hours / 24.0)
+    item = motion.get(event_id)
+    return Decimal(str(blend_trend(freshness, item.score if item is not None else None)))
 
 
 async def _apply(

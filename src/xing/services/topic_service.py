@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from xing.core.errors import ApiError
+from xing.hotlist import event_momentum
 from xing.models.decision import Decision, DecisionStatus, DecisionTrace, DecisionType, TraceType
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.strategy import Strategy, StrategyStatus
@@ -30,7 +31,7 @@ from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
 from xing.schemas.task import TaskCreate
 from xing.schemas.topic import TopicOut, TopicReadiness, TopicRecommendation
-from xing.services import activity_service, lead_relevance, topic_gate
+from xing.services import activity_service, lead_relevance, lead_service, topic_gate
 from xing.services.task_service import create_task
 
 # 时效性权重：社交平台上的东西半衰期更短，权重给高
@@ -78,7 +79,6 @@ async def recommend(
     lookback_days: int = 14,
 ) -> list[TopicRecommendation]:
     await _active_strategy(session, workspace_id)
-    ctx = await lead_relevance.load_context(session, workspace_id=workspace_id)
 
     # 1) 把近期还没被任何选题覆盖的事件转成候选。
     #    集合插入 + ON CONFLICT DO NOTHING：并发调用时后到的那个不会插重复行，
@@ -136,6 +136,19 @@ async def recommend(
         .all()
     )
 
+    ctx = await lead_relevance.load_context(
+        session,
+        workspace_id=workspace_id,
+        corpus=[f"{topic.title} {topic.description or ''}" for topic in topics],
+    )
+    await lead_relevance.prepare_semantic(
+        session,
+        ctx,
+        [topic.primary_event for topic in topics if topic.primary_event is not None],
+    )
+    # 势头：热榜来源用快照名次/热度，其余用同故事多源覆盖加速度；统一由 lead_service 归并口径。
+    motion = await lead_service.story_momentum_map(session, workspace_id, hours=48)
+
     now = datetime.now(UTC)
     updates: list[dict[str, Any]] = []
     results: list[TopicRecommendation] = []
@@ -155,9 +168,12 @@ async def recommend(
             occurred_at=occurred_at,
             url=event.url if event is not None else None,
             now=now,
+            semantic=lead_relevance.semantic_match(ctx, event) if event is not None else None,
         )
+        momentum = motion.get(event.id) if event is not None else None
+        trend_score = event_momentum.blend_trend(score.freshness, momentum)
         scores = {
-            "trend_score": score.freshness,
+            "trend_score": trend_score,
             "relevance_score": score.match_score,
             "potential_score": score.material,
         }

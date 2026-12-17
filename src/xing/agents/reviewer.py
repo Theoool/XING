@@ -134,7 +134,7 @@ async def review_content(task: TaskContext) -> dict[str, Any]:
                     topic_id=snapshot.topic_id,
                     research_task_id=_uuid_or_none(task.input.get("research_task_id")),
                     focus=str(task.input.get("focus") or ""),
-                    title_candidates=await _load_title_candidates(task),
+                    title_candidates=await _load_title_candidates(task, snapshot.id),
                     checks=_check_view(snapshot.meta),
                 )
             ),
@@ -291,17 +291,57 @@ def _build_prompt(pack: ReviewPack) -> str:
     return pack.render()
 
 
-async def _load_title_candidates(task: TaskContext) -> str:
+async def _load_title_candidates(task: TaskContext, content_id: UUID) -> str:
+    """读取标题候选，供评审检查「标题承诺是否被正文兑现」。
+
+    优先用入参指定的 ``title_task_id``；没有时按 ``content_id`` 找这篇内容
+    最新一条成功的标题任务 —— 编辑流程里标题任务与评审任务并行排产，
+    评审启动时不一定拿得到 id。
+    """
+    row: Task | None = None
     raw = task.input.get("title_task_id")
-    if not raw:
-        return ""
-    try:
-        title_task_id = UUID(str(raw))
-    except ValueError:
-        return ""
-    async with WorkerSession() as session:
-        row = await session.get(Task, title_task_id)
-    if row is None or row.workspace_id != task.workspace_id or not row.output:
+    if raw:
+        try:
+            title_task_id = UUID(str(raw))
+        except ValueError:
+            title_task_id = None
+        if title_task_id is not None:
+            async with WorkerSession() as session:
+                row = await session.get(Task, title_task_id)
+            if row is not None and (
+                row.workspace_id != task.workspace_id or not row.output
+            ):
+                row = None
+    if row is None:
+        async with WorkerSession() as session:
+            rows = list(
+                (
+                    await session.execute(
+                        select(Task)
+                        .where(
+                            Task.workspace_id == task.workspace_id,
+                            Task.task_type == "generate_titles",
+                            Task.status == "SUCCEEDED",
+                            Task.input["content_id"].astext == str(content_id),
+                        )
+                        .order_by(Task.created_at.desc())
+                        .limit(5)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        candidates = [
+            item
+            for item in rows
+            if isinstance(item.output, dict) and item.output.get("titles")
+        ]
+        if candidates:
+            row = next(
+                (item for item in candidates if not item.output.get("degraded")),
+                candidates[0],
+            )
+    if row is None or not row.output:
         return ""
     titles = row.output.get("titles") or []
     recommended = row.output.get("recommended_title") or ""

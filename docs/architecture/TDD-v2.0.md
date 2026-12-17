@@ -197,7 +197,7 @@
 | 修订收敛轮次 | 从 review 到人工通过的平均轮次 | ∞（无闭环） | ≤2 | `editorial_runs.attempt` |
 | 评审有效率 | reviewer 提出的 issue 中被采纳的比例 | 未统计 | ≥60% | 人工标注（每周 10 篇抽样） |
 
-> 说明：零锚点率与证据带宽**必须先降下来**，否则其他指标都是噪声。这两个数已经在 `scripts/audit_semantic_fidelity.py` 里可复跑。
+> 说明：零锚点率与证据带宽**必须先降下来**，否则其他指标都是噪声。这两个数已经在 `scripts/eval/audit_semantic_fidelity.py` 里可复跑。
 
 ---
 
@@ -381,7 +381,7 @@ async def compile(session, workspace_id, user_id, conversation_id, query, intent
 
 ## 3.3 R2：证据衰减发生在入口，不在写作
 
-来自 `docs/architecture/semantic-fidelity.md`（2026-12-09 实测，可复跑 `scripts/audit_semantic_fidelity.py --days 120`）：
+来自 `docs/architecture/semantic-fidelity.md`（2026-12-09 实测，可复跑 `scripts/eval/audit_semantic_fidelity.py --days 120`）：
 
 | 指标 | 实测 | 含义 |
 |---|---|---|
@@ -476,8 +476,8 @@ async def reject_content(...):
 
 - `tests/` 55 个文件，全部是工程契约（API、RLS、租约、schema、引文子串）。
 - 没有 `evals/` 目录；没有金标文章；没有 rubric；没有"改 prompt 前后对比"的机制。
-- `scripts/eval_intent_router.py` 只评意图分类（7 类），不评内容。
-- `test_gepa.py` + `scripts/gepa_voice.py` 说明做过 prompt 自动优化实验，但没有沉淀为回归集。
+- `scripts/eval/eval_intent_router.py` 只评意图分类（7 类），不评内容。
+- `test_gepa.py` + `scripts/eval/gepa_voice.py` 说明做过 prompt 自动优化实验，但没有沉淀为回归集。
 
 后果：任何 prompt 改动都是"看起来变好了"。这与 PRD 的"可回溯"直接冲突——**连自己的改动都无法回溯**。
 
@@ -1159,7 +1159,7 @@ def _build_prompt(pack: ReviewPack) -> str:
 |---|---|---|
 | 版本 | 常量在 `blocks.py`，改了就覆盖 | 每次调用记录 `prompt_key` + `prompt_hash`（进 `llm_calls.request.meta`） |
 | 回归 | 无 | `evals/` 金标集 + promptfoo |
-| 自动优化 | `scripts/gepa_voice.py` 实验过 | **不纳入主线**（编译期缓存导致不可复现，见 §19.2） |
+| 自动优化 | `scripts/eval/gepa_voice.py` 实验过 | **不纳入主线**（编译期缓存导致不可复现，见 §19.2） |
 | 灰度 | 无 | 按 `workspace_id` 哈希分流两个 prompt 版本（仅评测期） |
 
 `prompt_hash` 的最小实现：`sha256(rendered_system_prompt)[:16]`，落到 `llm_calls.request`。**一行代码，但让"这次输出是哪版 prompt 产生的"第一次可回答。**
@@ -1216,7 +1216,7 @@ CREATE INDEX idx_external_events_hash
 | 失败 | `BLOCKED/PAYWALL` 时**保留摘要但禁止作为唯一证据**（见 G3） |
 | 合规 | 遵守 robots；不抓付费墙；只存用于引用的必要片段 + 全文缓存 90 天 |
 
-回填：脚本 `scripts/backfill_event_full_text.py`，按 `topic_events` 反查涉及的 event，优先回填近 90 天（预计 <800 条，可控）。
+回填：脚本 `scripts/db/backfill_event_full_text.py`，按 `topic_events` 反查涉及的 event，优先回填近 90 天（预计 <800 条，可控）。
 
 ## 9.3 L2：断言层
 
@@ -2264,7 +2264,7 @@ git push origin v2.0.0-alpha.1
 | **OpenAI Agents SDK** | handoffs、guardrails、tracing | **否** | tracing 与 `traces`/`tool_calls` 重叠；handoffs 是"多专家对话"范式，本项目是"单控制面 + 专职阶段" |
 | **Microsoft Agent Framework** | 多 Agent 编排、A2A、工作流 | **否** | 与 LangGraph 同类问题；生态仍在快速变化，绑定成本高 |
 | **CrewAI / AutoGen** | 角色扮演式多 Agent 协作 | **否** | 输出不可判定；与"机检闸门把模型裁量压到最小"的设计哲学相反 |
-| **DSPy / GEPA** | prompt 自动优化 | **否（主线）** | `scripts/gepa_voice.py` 已实验；编译期缓存导致行为不可复现（准则 3）。保留为离线实验，产物（好 prompt）人工 review 后合入 |
+| **DSPy / GEPA** | prompt 自动优化 | **否（主线）** | `scripts/eval/gepa_voice.py` 已实验；编译期缓存导致行为不可复现（准则 3）。保留为离线实验，产物（好 prompt）人工 review 后合入 |
 | **自建 `agents/runtime.py`** | 预算、记账、结构化修复、stub | **是（已存在）** | 不改 |
 
 ## 19.4 RAG 框架
@@ -2385,7 +2385,7 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 |---|---|---|
 | P2-1 | 迁移 `0060_editorial_runs` | 0.5 天 |
 | P2-2 | `editorial/state.py` + `control.py` + `registry.py` | 3 天 |
-| P2-3 | `editorial_service` + `api/v1/editorial.py`（4 个端点） | 2 天 |
+| P2-3 | `editorial_service` + `api/v1/production/editorial.py`（4 个端点） | 2 天 |
 | P2-4 | `deepener` 拆三阶段产物（plan/evidence/argument） | 2 天 |
 | P2-5 | `briefer` 输出 claim 绑定（`claim_ids` / `no_evidence_reason`） | 2 天 |
 | P2-6 | 修订闭环（review → revise → re-review，≤2 轮） | 2 天 |
@@ -2421,7 +2421,7 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 **回滚**：G3 用 flag 关；`claims` 表保留但不消费。
 
 > **落地记录（2026-12-10）**：P3-1 至 P3-6 完成，四处与计划的差异：
-> 1. **全文抓取按需、且不在关键路径上**：deepen 只对「已进入证据链且非 stub」的 URL 投 `fetch_event_text` 任务；历史数据用 `scripts/backfill_event_full_text.py` 回填（默认近 90 天、200 条）。
+> 1. **全文抓取按需、且不在关键路径上**：deepen 只对「已进入证据链且非 stub」的 URL 投 `fetch_event_text` 任务；历史数据用 `scripts/db/backfill_event_full_text.py` 回填（默认近 90 天、200 条）。
 > 2. **claims 不额外调模型**：deepener 的 digest 本来就要求每条证据给一句 `claim`，直接拿它生成断言；`kind` 按「含数字/金额 → FACT，其余 → INFERENCE」保守判定，`support` 由 span 来源决定（FULLTEXT → FULL，SNIPPET → PARTIAL）。
 > 3. **span 会升级**：抓全文成功后，`_relocate_spans` 把已有 quote 重新钉到全文，`origin` 从 SNIPPET 变 FULLTEXT —— 这是「引文准确」从摘要级变原文级的那一步。
 > 4. **按节证据**：brief 的 `evidence_refs` 现在渲染成「按节证据」块（编号不变，只分组）；`unsupported_ratio` 仍默认关闭，阈值待真实稿校准。
@@ -2465,7 +2465,7 @@ P0 止血（1 周）──────────► P1 统一上下文与门�
 | 契约 | 阶段消费上游产物、schema 兼容 | `tests/test_stage_contracts.py` | 20+ |
 | 集成 | 一条完整 run（stub provider） | `tests/test_editorial_flow.py` | 8 |
 | 迁移 | upgrade/downgrade/RLS | `tests/test_migrations.py` | 每个迁移 1 |
-| 端到端 | 真实 provider 冒烟（手动/夜间） | `scripts/smoke_flow.py` | 4 段 |
+| 端到端 | 真实 provider 冒烟（手动/夜间） | `scripts/dev/smoke_flow.py` | 4 段 |
 
 ## 21.2 关键用例（必须写）
 

@@ -68,6 +68,7 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         input_data={"source_asset_id": str(parent_id), **params},
         task_id=task.id,
         goal=f"生成 {asset_type} 变体: {parent_id}",
+        attempt=task.attempt,
     )
 
     output = result.output

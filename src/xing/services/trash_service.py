@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import structlog
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,8 +18,10 @@ from sqlalchemy.orm import lazyload
 from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content
-from xing.schemas.asset import AssetOut, TrashedAssetOut
+from xing.schemas.asset import AssetOut, TrashedAssetOut, TrashEmptyOut
 from xing.services import acl_service
+
+log = structlog.get_logger(__name__)
 
 TRASH_RETENTION_DAYS = 30
 
@@ -48,6 +51,8 @@ def to_trashed_out(content: Content, *, now: datetime | None = None) -> TrashedA
         source_type=content.source_type,
         source_ref=content.source_ref,
         parent_asset_id=content.parent_asset_id,
+        variant_group_id=content.variant_group_id,
+        detached_at=content.detached_at,
         collection_id=content.collection_id,
         ready_at=content.ready_at,
         ready_by=content.ready_by,
@@ -204,33 +209,65 @@ async def purge_asset(
         ) from exc
 
 
-async def empty_trash(session: AsyncSession, *, workspace_id: UUID) -> int:
-    """清空当前工作区的回收站。返回真正删掉的行数。
+async def _delete_each(
+    session: AsyncSession, *, ids: list[UUID], workspace_id: UUID | None
+) -> tuple[list[UUID], list[UUID]]:
+    """逐条物理删除；被下游产物 RESTRICT 引用的跳过而不是拖垮整批。
+
+    每条删除放在 savepoint 里：IntegrityError 只回滚当前这一条，外层事务和
+    同一批里的其它资产仍可继续。返回 ``(purged_ids, skipped_ids)``。
+    """
+    purged: list[UUID] = []
+    skipped: list[UUID] = []
+    for content_id in ids:
+        stmt = delete(Content).where(Content.id == content_id)
+        if workspace_id is not None:
+            stmt = stmt.where(Content.workspace_id == workspace_id)
+        try:
+            async with session.begin_nested():
+                result = await session.execute(stmt)
+                if getattr(result, "rowcount", 0):
+                    purged.append(content_id)
+        except IntegrityError:
+            skipped.append(content_id)
+    await session.commit()
+    return purged, skipped
+
+
+async def empty_trash(session: AsyncSession, *, workspace_id: UUID) -> TrashEmptyOut:
+    """清空当前工作区的回收站。
 
     不做「全库清空」：``workspace_id`` 必填，避免一个漏参数就清掉别人的库。
+    被下游产物引用的资产会放进 ``in_use_ids``，让前端能提示用户先删产物。
     """
-    purged = len(
+    ids = list(
         (
             await session.execute(
-                delete(Content)
-                .where(
+                select(Content.id).where(
                     Content.workspace_id == workspace_id,
                     Content.deleted_at.is_not(None),
                 )
-                .returning(Content.id)
             )
         )
         .scalars()
         .all()
     )
-    await session.commit()
-    return purged
+    purged, skipped = await _delete_each(session, ids=ids, workspace_id=workspace_id)
+    if skipped:
+        log.info(
+            "trash.empty_skipped_in_use",
+            workspace_id=str(workspace_id),
+            skipped=len(skipped),
+        )
+    return TrashEmptyOut(purged=len(purged), skipped=len(skipped), in_use_ids=skipped)
 
 
 async def list_trash(
     session: AsyncSession, *, workspace_id: UUID, limit: int = 50
 ) -> list[TrashedAssetOut]:
-    await purge_expired(session)
+    # 顺手清理过期项，但只能动当前工作区：否则一次打开回收站会跨租户删数据，
+    # 还可能因为别的工作区有引用冲突让本次列表请求失败。
+    await purge_expired(session, workspace_id=workspace_id)
     now = datetime.now(UTC)
     rows = (
         (
@@ -259,19 +296,20 @@ async def purge_expired(
     这样即使维护进程没跑，用户打开回收站时过期项也不会继续显示。
     """
     cutoff = (now or datetime.now(UTC)) - timedelta(days=TRASH_RETENTION_DAYS)
-    stmt = (
-        delete(Content)
-        .where(
-            Content.deleted_at.is_not(None),
-            Content.deleted_at < cutoff,
-        )
-        .returning(Content.id)
-    )
+    conditions = [Content.deleted_at.is_not(None), Content.deleted_at < cutoff]
     if workspace_id is not None:
-        stmt = stmt.where(Content.workspace_id == workspace_id)
-    purged = len((await session.execute(stmt)).scalars().all())
-    await session.commit()
-    return purged
+        conditions.append(Content.workspace_id == workspace_id)
+    ids = list(
+        (await session.execute(select(Content.id).where(*conditions))).scalars().all()
+    )
+    purged, skipped = await _delete_each(session, ids=ids, workspace_id=workspace_id)
+    if skipped:
+        log.info(
+            "trash.expired_skipped_in_use",
+            workspace_id=str(workspace_id) if workspace_id else None,
+            skipped=len(skipped),
+        )
+    return len(purged)
 
 
 __all__ = [

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowLeft,
@@ -16,9 +16,9 @@ import { NButton, NEmpty, NInput, NInputNumber, NModal, NSkeleton, NTag } from '
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { fetchLeads, waitForTask } from '@/api'
-import { createTopicResearch, deleteTopic, getTopicDecision, getTopicReadiness, listTopics, recommendTopics, rejectTopic, type Topic, type TopicDecision, type TopicReadiness } from '@/api/topics'
-import TopicChainPanel from '@/components/TopicChainPanel.vue'
+import { fetchLeads } from '@/api'
+import { deleteTopic, getTopicDecision, getTopicReadiness, listTopics, recommendTopics, rejectTopic, type Topic, type TopicDecision, type TopicReadiness } from '@/api/topics'
+import { createWorkflow } from '@/api/workflows'
 import TopicEvidencePanel from '@/components/TopicEvidencePanel.vue'
 import { cancelWork, createWorkFromSelectedTopic, fetchWorkList, startWorkFromTopic } from '@/api/work'
 import PageHead from '@/components/PageHead.vue'
@@ -314,7 +314,7 @@ const selectMutation = useMutation({
     selectOpen.value = false
     invalidate()
     app.toast('已选定，作品进入研究阶段', 'ok')
-    await router.push(`/work/${detail.run.id}`)
+    await router.push(`/workflows/work_${detail.run.id}`)
   },
   onError: (error) => app.toast(error instanceof Error ? error.message : '选定失败', 'bad'),
 })
@@ -327,7 +327,7 @@ const startMutation = useMutation({
   onSuccess: async (detail) => {
     invalidate()
     app.toast('作品已开始', 'ok')
-    await router.push(`/work/${detail.run.id}`)
+    await router.push(`/workflows/work_${detail.run.id}`)
   },
   onError: (error) => app.toast(error instanceof Error ? error.message : '启动失败', 'bad'),
 })
@@ -378,7 +378,7 @@ async function openSelect() {
 
 function primary() {
   if (!selected.value) return
-  if (selectedRun.value) return void router.push(`/work/${selectedRun.value.id}`)
+  if (selectedRun.value) return void router.push(`/workflows/work_${selectedRun.value.id}`)
   if (isSelectedWaiting.value) return startMutation.mutate()
   if (isSelectable.value) return openSelect()
 }
@@ -394,27 +394,27 @@ const primaryText = computed(() => {
   return readiness.value?.can_select ? '选定并开始创作' : '先补调研'
 })
 
+function openWorkflow() {
+  if (!selected.value) return
+  if (selectedRun.value) return void router.push(`/workflows/work_${selectedRun.value.id}`)
+  if (selected.value.seed_task_id) return void router.push(`/workflows/seed_${selected.value.seed_task_id}`)
+  void router.push(`/workflows/topic_${selected.value.id}`)
+}
 async function prepareTopic() {
   if (!selected.value || prepareBusy.value) return
   prepareBusy.value = true
-  prepareStatus.value = '正在创建调研任务…'
+  prepareStatus.value = '正在创建调研工作流…'
   try {
     const queue = await import('@/api/skills-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
-    const ref = await createTopicResearch(wsId.value, {
+    const result = await createWorkflow(wsId.value, {
       seed_type: selected.value.primary_event_id ? 'event' : 'direction',
       ...(selected.value.primary_event_id ? { event_id: selected.value.primary_event_id } : { direction: selected.value.title }),
     } as { seed_type: 'event'; event_id: string } | { seed_type: 'direction'; direction: string })
-    prepareStatus.value = '正在检索材料、抽取立场…'
-    const task = await waitForTask(wsId.value, ref.task_id, (current) => {
-      prepareStatus.value = current.status === 'RETRYING' ? '模型调用失败，正在自动重试…' : '正在检索材料、抽取立场…'
-    }, 1500, 240_000)
-    if (task.status === 'FAILED') throw new Error(task.error?.message ?? '调研任务失败')
-    const ids = Array.isArray(task.output?.topic_ids) ? task.output.topic_ids as string[] : []
     prepareOpen.value = false
     invalidate()
-    if (ids[0]) selectedId.value = ids[0]
-    app.toast('调研完成，可以判断这条选题了', 'ok')
+    app.toast('调研工作流已开始', 'ok')
+    await router.push(`/workflows/${result.workflow_id}`)
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '调研失败', 'bad')
   } finally {
@@ -429,15 +429,12 @@ async function startResearch() {
   try {
     const queue = await import('@/api/skills-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
-    const ref = await createTopicResearch(wsId.value, { seed_type: 'direction', direction: researchForm.value.trim() })
-    const task = await waitForTask(wsId.value, ref.task_id, () => undefined, 1500, 240_000)
-    if (task.status === 'FAILED') throw new Error(task.error?.message ?? '调研任务失败')
-    const ids = Array.isArray(task.output?.topic_ids) ? task.output.topic_ids as string[] : []
+    const result = await createWorkflow(wsId.value, { seed_type: 'direction', direction: researchForm.value.trim() })
     researchOpen.value = false
     researchForm.value = ''
     invalidate()
-    if (ids[0]) selectedId.value = ids[0]
-    app.toast('调研完成，候选已进入选题池', 'ok')
+    app.toast('调研工作流已开始', 'ok')
+    await router.push(`/workflows/${result.workflow_id}`)
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '调研失败', 'bad')
   } finally {
@@ -742,13 +739,21 @@ function statusType(topic: Topic) {
                   size="small"
                   @click="cancelOpen = true"
                 >中断创作</NButton>
-                <NButton size="small" @click="router.push(`/work/${selectedRun.id}`)">打开作品</NButton>
+                <NButton size="small" @click="router.push(`/workflows/work_${selectedRun.id}`)">打开作品</NButton>
               </div>
             </div>
 
             <div class="case-inspectors">
               <TopicEvidencePanel :workspace-id="wsId" :topic-id="selected.id" />
-              <TopicChainPanel :workspace-id="wsId" :topic-id="selected.id" />
+              <section class="card" style="padding: 14px; display: grid; gap: 8px">
+                <span class="eyebrow">完整工作流</span>
+                <p class="muted" style="margin: 0; font-size: var(--text-xs); line-height: 1.7">
+                  查看每一步做了什么、为什么停、接下来做什么。
+                </p>
+                <div>
+                  <NButton size="small" @click="openWorkflow">查看工作流</NButton>
+                </div>
+              </section>
             </div>
 
             <div class="detail-foot">
@@ -1443,4 +1448,96 @@ button.ledger-topic { cursor: pointer; }
   .case-head { flex-direction: column; }
   .case-actions { justify-content: flex-start; max-width: none; }
 }
+
+/* ── v2 视觉升级 ─────────────────────────────────────────────── */
+.ledger-strip {
+  gap: 10px;
+  margin-bottom: 14px;
+  border: 0;
+  background: transparent;
+}
+
+.ledger-stat {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.ledger-stat--muted { background: var(--surface-2); }
+.ledger-stat .eyebrow { font-size: 10px; color: var(--muted); letter-spacing: 0.16em; }
+
+.ledger-stat strong {
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ledger-toolbar {
+  border-radius: var(--r-lg);
+  padding: 11px 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-1);
+}
+
+.ledger-search {
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.ledger-search:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ledger-segments {
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-full);
+}
+
+.ledger-segments button {
+  padding: 5px 11px;
+  border-radius: var(--r-full);
+  transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
+}
+
+.ledger-segments button:hover { color: var(--ink); }
+
+.ledger-segments button.is-on {
+  background: var(--surface);
+  border-radius: var(--r-full);
+  box-shadow: var(--shadow-1);
+  font-weight: 500;
+}
+
+.ledger-table {
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+}
+
+.ledger-head {
+  padding: 11px 16px;
+  letter-spacing: 0.1em;
+  background: var(--surface-2);
+}
+
+.ledger-row {
+  padding: 15px 16px;
+  transition: background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.ledger-row:hover {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.ledger-main strong { font-weight: 600; letter-spacing: -0.008em; }
+
+.topic-list { border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
+.topic-detail { border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
+
 </style>

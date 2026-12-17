@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -13,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.hotlist.client import NewsnowClient, NewsnowError, NewsnowItem, parse_heat
-from xing.models.hotlist import HotlistItem, HotlistSource
+from xing.hotlist.momentum import Momentum, compute_momentum
+from xing.models.hotlist import HotlistItem, HotlistSnapshot, HotlistSource
 from xing.schemas.event import EventIngest
 from xing.schemas.hotlist import (
     HotlistBoardOut,
@@ -90,12 +92,11 @@ async def get_board(
             .limit(limit)
         )
     ).scalars().all()
-    return HotlistBoardOut(
-        platform=source.platform,
-        name=source.name,
-        category=source.category,
-        updated_at=source.last_ok_at,
-        items=[
+    momentum = await _momentum_map(session, platform=platform, items=rows)
+    items_out: list[HotlistItemOut] = []
+    for item in rows:
+        motion = momentum.get(item.item_key)
+        items_out.append(
             HotlistItemOut(
                 id=str(item.id),
                 rank=item.rank,
@@ -106,10 +107,68 @@ async def get_board(
                 is_new=item.is_new,
                 prev_rank=item.prev_rank,
                 published_at=item.published_at,
+                momentum=motion.score if motion else None,
+                rank_change=motion.rank_change if motion else None,
+                heat_change=motion.heat_change if motion else None,
+                new_in_window=motion.new_in_window if motion else False,
             )
-            for item in rows
-        ],
+        )
+    return HotlistBoardOut(
+        platform=source.platform,
+        name=source.name,
+        category=source.category,
+        updated_at=source.last_ok_at,
+        items=items_out,
     )
+
+
+async def _momentum_map(
+    session: AsyncSession, *, platform: str, items: Sequence[HotlistItem]
+) -> dict[str, Momentum]:
+    """以 1 小时前的快照为参照，算当前榜单每条的势头。
+
+    没有足够的参照快照（首轮采集、或历史被清理/源刚恢复）时返回空字典：
+    页面宁可显示「—」，也不拿中性 0.5 假装在涨。
+    """
+    latest = await session.scalar(
+        select(func.max(HotlistSnapshot.captured_at)).where(
+            HotlistSnapshot.platform == platform
+        )
+    )
+    if latest is None:
+        return {}
+    ref_time = await session.scalar(
+        select(func.max(HotlistSnapshot.captured_at)).where(
+            HotlistSnapshot.platform == platform,
+            HotlistSnapshot.captured_at <= latest - timedelta(hours=1),
+        )
+    )
+    if ref_time is None:
+        return {}
+    ref_rows = (
+        await session.execute(
+            select(
+                HotlistSnapshot.item_key,
+                HotlistSnapshot.rank,
+                HotlistSnapshot.heat,
+            ).where(
+                HotlistSnapshot.platform == platform,
+                HotlistSnapshot.captured_at == ref_time,
+            )
+        )
+    ).all()
+    ref = {key: (rank, heat) for key, rank, heat in ref_rows}
+    result: dict[str, Momentum] = {}
+    for item in items:
+        ref_rank, ref_heat = ref.get(item.item_key, (None, None))
+        result[item.item_key] = compute_momentum(
+            rank=item.rank,
+            heat=item.heat,
+            ref_rank=ref_rank,
+            ref_heat=ref_heat,
+            ref_captured_at=ref_time,
+        )
+    return result
 
 
 def _client() -> NewsnowClient:
@@ -126,11 +185,13 @@ async def _store_snapshot(
     items: list[NewsnowItem],
     started_at: datetime,
 ) -> int:
-    """用本轮结果替换该平台的当前榜单。
+    """用本轮结果替换该平台的当前榜单，并把本轮名次追加进历史快照。
 
     upsert 保留 ``first_seen_at``；``prev_rank`` 取上一轮名次；
     ``is_new`` 在「上一轮没有这个 key」时为真。随后删掉本轮未出现的旧条目，
     保证页面看到的就是此刻的榜单，而不是越积越多的历史。
+    ``hotlist_snapshots`` 是另一份只增不删的时序事实：当前榜可以被覆盖，
+    但势头计算和回测需要「一小时前它排第几」。
     """
     previous = {
         row.item_key: row.rank
@@ -142,7 +203,19 @@ async def _store_snapshot(
     }
 
     now = _now()
+    snapshot_rows: list[dict[str, object]] = []
     for index, item in enumerate(items, start=1):
+        heat = parse_heat(item.heat_text)
+        snapshot_rows.append(
+            {
+                "platform": source.platform,
+                "item_key": item.key,
+                "captured_at": started_at,
+                "rank": index,
+                "heat": heat,
+                "title": item.title,
+            }
+        )
         stmt = pg_insert(HotlistItem).values(
             platform=source.platform,
             item_key=item.key,
@@ -150,7 +223,7 @@ async def _store_snapshot(
             prev_rank=previous.get(item.key),
             title=item.title,
             url=item.url,
-            heat=parse_heat(item.heat_text),
+            heat=heat,
             heat_text=item.heat_text,
             is_new=item.key not in previous,
             published_at=item.published_at,
@@ -176,10 +249,30 @@ async def _store_snapshot(
             )
         )
 
+    if snapshot_rows:
+        await session.execute(
+            pg_insert(HotlistSnapshot)
+            .values(snapshot_rows)
+            .on_conflict_do_nothing(
+                index_elements=[
+                    HotlistSnapshot.platform,
+                    HotlistSnapshot.item_key,
+                    HotlistSnapshot.captured_at,
+                ]
+            )
+        )
+
     await session.execute(
         delete(HotlistItem).where(
             HotlistItem.platform == source.platform,
             HotlistItem.last_seen_at < started_at,
+        )
+    )
+    retention_cutoff = now - timedelta(days=settings.hotlist_snapshot_retention_days)
+    await session.execute(
+        delete(HotlistSnapshot).where(
+            HotlistSnapshot.platform == source.platform,
+            HotlistSnapshot.captured_at < retention_cutoff,
         )
     )
     return len(items)
@@ -301,8 +394,11 @@ async def research_item(
             source_platform=f"newsnow:{item.platform}",
             source_kind=source.source_kind,
             feed_kind="HOT_LIST",
+            heat_rank=item.rank,
+            heat_value=float(item.heat) if item.heat is not None else None,
             raw_payload={
                 "platform": item.platform,
+                "item_key": item.item_key,
                 "rank": item.rank,
                 "heat": item.heat_text,
             },

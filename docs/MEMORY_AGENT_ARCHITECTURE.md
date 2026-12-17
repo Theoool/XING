@@ -216,7 +216,7 @@ GRAPHITI_URL=
 
 ## 12. 已知边界
 
-- 意图路由 v1 是关键词规则；`scripts/eval_intent_router.py` 可用 `query_records` 离线评估，再决定是否换模型分类。
+- 意图路由 v1 是关键词规则；`scripts/eval/eval_intent_router.py` 可用 `query_records` 离线评估，再决定是否换模型分类。
 - SSE 已实现（`/messages/stream`），事件顺序为 `intent → tool/tool_result → answer → done`。
 - 写工具白名单不含发布/第三方写接口，这些继续走审批。
 - 桌面端已接线：`/agent` 助手页、`/memory` 记忆与今天页。

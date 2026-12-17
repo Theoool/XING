@@ -12,6 +12,53 @@ fi
 
 COMPOSE=(docker compose)
 
+# 测试永远跑独立库，每次重建，绝不碰开发库 ${POSTGRES_DB:-xing}。
+# 之前 pytest 直接在开发库上跑：每跑一次就多出 100+ 个 @x.test 账号、
+# 一批 UUID 命名工作区和几千条 dev 会话（见 2026-12-15 清理记录）。
+TEST_DB_NAME="${POSTGRES_TEST_DB:-xing_test}"
+TEST_REDIS_DB_INDEX="${TEST_REDIS_DB:-1}"
+
+reset_test_db() {
+  local db="$TEST_DB_NAME"
+  if [[ ! "$db" =~ ^[a-z_][a-z0-9_]*_test$ ]]; then
+    echo "测试库名必须以 _test 结尾（当前: ${db}）" >&2
+    exit 1
+  fi
+  local pg_user="${POSTGRES_USER:-xing}"
+  local pg_pass="${POSTGRES_PASSWORD:-xing_dev_pwd}"
+
+  echo "==> 重建测试库 ${db}（不动开发库 ${POSTGRES_DB:-xing}）"
+  "${COMPOSE[@]}" exec -T db psql -U "$pg_user" -d postgres -v ON_ERROR_STOP=1 \
+    -c "DROP DATABASE IF EXISTS ${db} WITH (FORCE)" \
+    -c "CREATE DATABASE ${db} OWNER ${pg_user} TEMPLATE template0 ENCODING 'UTF8'"
+  # 扩展是库级对象，新库必须自己装；迁移依赖 vector / pg_trgm / btree_gin。
+  "${COMPOSE[@]}" exec -T db psql -U "$pg_user" -d "$db" -v ON_ERROR_STOP=1 \
+    -c "CREATE EXTENSION IF NOT EXISTS vector" \
+    -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
+    -c "CREATE EXTENSION IF NOT EXISTS btree_gin"
+  "${COMPOSE[@]}" exec -T \
+    -e "DATABASE_ADMIN_URL=postgresql+asyncpg://${pg_user}:${pg_pass}@db:5432/${db}" \
+    api alembic upgrade head >/dev/null
+  # 角色是集群级，但 CONNECT / 表权限按库授予，必须对测试库再跑一遍。
+  "${COMPOSE[@]}" exec -T db psql -U "$pg_user" -d "$db" -v ON_ERROR_STOP=1 -f - \
+    < scripts/app_role.sql >/dev/null
+  "${COMPOSE[@]}" exec -T db psql -U "$pg_user" -d "$db" -v ON_ERROR_STOP=1 -f - \
+    < scripts/worker_role.sql >/dev/null
+  # 限流/锁等缓存也隔离到单独的 redis db，避免测试冲掉开发缓存。
+  "${COMPOSE[@]}" exec -T redis redis-cli -n "$TEST_REDIS_DB_INDEX" FLUSHDB >/dev/null
+}
+
+container_tests() {
+  reset_test_db
+  local pg="db:5432/${TEST_DB_NAME}"
+  "${COMPOSE[@]}" exec -T \
+    -e "DATABASE_URL=postgresql+asyncpg://xing_app:${APP_DB_PASSWORD:-xing_app_dev_pwd}@${pg}" \
+    -e "DATABASE_ADMIN_URL=postgresql+asyncpg://${POSTGRES_USER:-xing}:${POSTGRES_PASSWORD:-xing_dev_pwd}@${pg}" \
+    -e "WORKER_DATABASE_URL=postgresql+asyncpg://xing_worker:${WORKER_DB_PASSWORD:-xing_worker_dev_pwd}@${pg}" \
+    -e "REDIS_URL=redis://redis:6379/${TEST_REDIS_DB_INDEX}" \
+    api pytest -q "$@"
+}
+
 usage() {
   cat <<'EOF'
 用法: ./dev.sh <命令>
@@ -38,31 +85,41 @@ usage() {
   ormcheck    校验 ORM 模型与数据库是否一致（空 diff 才算通过）
   revision    生成迁移，例: ./dev.sh revision "add topics table"
   downgrade   回滚一个版本
-  test        运行测试（容器内）
-  test-local  在宿主机直跑测试（db/redis 仍用容器）
+  test        运行测试（容器内，每次重建独立测试库 xing_test）
+  test-local  在宿主机直跑测试（同样使用独立库 xing_test）
   lint        静态检查
   fmt         格式化
   typecheck   类型检查
   tools       启动 Adminer 数据库客户端
   health      检查就绪状态
+  apidoc      重新生成 docs/API.md（宿主机 Python，读当前工作树）
+  apidoc-check 校验 docs/API.md 是否最新
+  frontend-api-check 校验桌面端 API 调用与后端 OpenAPI 是否一致
+  contract-check 依次运行 apidoc-check 与 frontend-api-check
   reset       清空数据卷（需输入 yes 确认）
   help        显示本帮助
 EOF
 }
 
+host_python() {
+  if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/python.exe
+  elif [ -x .venv/bin/python ]; then echo .venv/bin/python
+  else echo python; fi
+}
+
 local_tests() {
   local PY
-  if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe
-  elif [ -x .venv/bin/python ]; then PY=.venv/bin/python
-  else PY=python; fi
+  PY="$(host_python)"
 
   # 脚本开头已把 .env 全部导出，其中的 host 是 db / redis（compose 服务名），
   # 宿主机解析不了；而那三个连接串正是 compose 用来注入容器的变量，不能改
-  # 文件。这里只对本次进程强制覆盖成 localhost。
-  local pg="localhost:${DB_PORT:-5432}/${POSTGRES_DB:-xing}"
+  # 文件。这里只对本次进程强制覆盖成 localhost，并且指向独立测试库。
+  reset_test_db
+  local pg="localhost:${DB_PORT:-${POSTGRES_PORT:-5432}}/${TEST_DB_NAME}"
   export DATABASE_URL="postgresql+asyncpg://xing_app:${APP_DB_PASSWORD:-xing_app_dev_pwd}@${pg}"
   export DATABASE_ADMIN_URL="postgresql+asyncpg://${POSTGRES_USER:-xing}:${POSTGRES_PASSWORD:-xing_dev_pwd}@${pg}"
   export WORKER_DATABASE_URL="postgresql+asyncpg://xing_worker:${WORKER_DB_PASSWORD:-xing_worker_dev_pwd}@${pg}"
+  export REDIS_URL="redis://localhost:${REDIS_PORT:-6379}/${TEST_REDIS_DB_INDEX}"
 
   # 宿主机跑测试最常见的坑不是密码，是端口被别的进程占着：TCP 能建连、协议
   # 不通，pytest 会在几分钟后以几十个 ConnectionError 收场。先做一次协议级
@@ -178,13 +235,20 @@ case "$cmd" in
     "${COMPOSE[@]}" exec api alembic revision --autogenerate -m "$1"
     ;;
   downgrade) "${COMPOSE[@]}" exec api alembic downgrade -1 ;;
-  test)      "${COMPOSE[@]}" exec api pytest -q ;;
+  test)      container_tests "$@" ;;
   test-local) local_tests ;;
   lint)      "${COMPOSE[@]}" exec api ruff check src tests ;;
   fmt)       "${COMPOSE[@]}" exec api ruff format src tests ;;
   typecheck) "${COMPOSE[@]}" exec api mypy src ;;
   tools)     "${COMPOSE[@]}" --profile tools up -d adminer && echo "Adminer -> http://localhost:${ADMINER_PORT:-8080}" ;;
   health)    curl -sS "http://localhost:${API_PORT:-8000}/readyz" && echo ;;
+  apidoc)    "$(host_python)" scripts/dev/generate_api_doc.py ;;
+  apidoc-check) "$(host_python)" scripts/dev/generate_api_doc.py --check ;;
+  frontend-api-check) "$(host_python)" scripts/dev/check_frontend_api.py ;;
+  contract-check)
+    "$(host_python)" scripts/dev/generate_api_doc.py --check
+    "$(host_python)" scripts/dev/check_frontend_api.py
+    ;;
   reset)
     echo "即将删除数据卷 xing-pgdata / xing-redisdata，数据不可恢复。"
     read -r -p "输入 yes 继续: " ans

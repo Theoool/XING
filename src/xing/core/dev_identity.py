@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
@@ -90,15 +91,22 @@ async def ensure_dev_identity() -> DevIdentity | None:
                     display_name=DEV_DISPLAY_NAME,
                     password_hash=hash_password(DEV_PASSWORD),
                     status="ACTIVE",
+                    email_verified_at=datetime.now(UTC),
                 )
                 session.add(user)
                 await session.flush()
                 log.info("dev_identity.user_created", user_id=str(user.id))
-            elif not verify_password(DEV_PASSWORD, user.password_hash):
-                # 密码被改过（或从来没设）：重置成文档里写的那个，
-                # 否则「照着 README 登录」会失败，而且看不出原因。
-                user.password_hash = hash_password(DEV_PASSWORD)
-                log.info("dev_identity.password_reset", user_id=str(user.id))
+            else:
+                if not verify_password(DEV_PASSWORD, user.password_hash):
+                    # 密码被改过（或从来没设）：重置成文档里写的那个，
+                    # 否则「照着 README 登录」会失败，而且看不出原因。
+                    user.password_hash = hash_password(DEV_PASSWORD)
+                    log.info("dev_identity.password_reset", user_id=str(user.id))
+                if user.email_verified_at is None:
+                    # 开发账号跳过注册邮件，但业务规则（再建工作区、邀请成员）
+                    # 要求邮箱已验证；不补这一步，测试里建第二个工作区会被 403 挡住。
+                    user.email_verified_at = datetime.now(UTC)
+                    log.info("dev_identity.email_verified", user_id=str(user.id))
 
             workspace = (
                 await session.execute(

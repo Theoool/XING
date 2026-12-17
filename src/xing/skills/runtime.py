@@ -119,6 +119,7 @@ async def run_skill(
     task_id: UUID | None = None,
     version: int | None = None,
     goal: str | None = None,
+    attempt: int = 1,
 ) -> SkillRunResult:
     skill = await resolve_skill(workspace_id=workspace_id, key=skill_key, version=version)
     try:
@@ -139,6 +140,7 @@ async def run_skill(
             max_steps=max_steps,
             max_tokens=max_tokens,
             max_cost=max_cost,
+            attempt=attempt,
         )
     )
 

@@ -23,7 +23,7 @@ from xing.knowledge.tokenize import tsv_source
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection
-from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
+from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport, AssetVisibility
 from xing.services import asset_service, voice_service
 
 log = structlog.get_logger(__name__)
@@ -212,12 +212,17 @@ async def import_url(
         workspace_id=workspace_id,
         user_id=user_id,
         payload=AssetImport(
-            title=(parsed.title or "网页导入")[:300],
+            title=(payload.title or parsed.title or "网页导入")[:300],
             text=parsed.text,
-            asset_type="ARTICLE",
-            asset_kind="SOURCE",
+            asset_type=payload.asset_type,
+            asset_kind=payload.asset_kind,
+            summary=payload.summary,
             source_type="URL",
             source_ref=page.final_url,
+            parent_asset_id=payload.parent_asset_id,
+            collection_id=payload.collection_id,
+            visibility=payload.visibility,
+            language=payload.language,
         ),
     )
 
@@ -230,6 +235,12 @@ async def import_file(
     filename: str,
     mime: str,
     data: bytes,
+    title: str | None = None,
+    summary: str | None = None,
+    collection_id: UUID | None = None,
+    parent_asset_id: UUID | None = None,
+    visibility: AssetVisibility = "WORKSPACE",
+    language: str = "zh",
 ) -> AssetImportOut:
     """解析上传文件，再复用 import_text。"""
     try:
@@ -242,12 +253,17 @@ async def import_file(
         workspace_id=workspace_id,
         user_id=user_id,
         payload=AssetImport(
-            title=(parsed.title or filename)[:300],
+            title=(title or parsed.title or filename)[:300],
             text=parsed.text,
             asset_type="ARTICLE",
             asset_kind="SOURCE",
+            summary=summary,
             source_type="UPLOAD",
             source_ref=filename,
+            parent_asset_id=parent_asset_id,
+            collection_id=collection_id,
+            visibility=visibility,
+            language=language,
         ),
     )
 

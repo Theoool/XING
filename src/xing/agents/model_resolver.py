@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
@@ -62,6 +63,14 @@ class ResolvedEmbedding:
     billing_mode: str
     connection_id: UUID | None
     provider_ref: str
+
+
+#: 解析结果的短缓存时长。见 ``embedding_for`` 为什么要缓存。
+_EMBEDDING_CACHE_TTL_SECONDS = 60.0
+
+#: workspace_id → (解析时刻, 结果)。只存成功的解析：失败不缓存，
+#: 否则一次「Key 还没填好」会把这个空间锁死在降级状态里 60 秒。
+_embedding_cache: dict[UUID, tuple[float, ResolvedEmbedding]] = {}
 
 
 def _connection_aad(connection: ModelConnection) -> str:
@@ -246,10 +255,36 @@ async def resolve_embedding(session: AsyncSession, *, workspace_id: UUID) -> Res
     return _platform_embedding()
 
 
+async def embedding_for(session: AsyncSession, *, workspace_id: UUID) -> ResolvedEmbedding:
+    """按工作区取向量化连接，带 60 秒缓存。
+
+    与 ``resolve_embedding`` 的差别只有缓存，但正是它让「检索时解析」可行：
+    一次检索要两条 SELECT、一次 Key 解密、一个新客户端，而检索是每次提问都
+    走的路径。60 秒够避开这个成本，又短到用户改了连接不必额外广播失效。
+
+    缓存键只有 workspace：解析结果本来就按空间变化，与请求无关。
+    """
+    now = time.monotonic()
+    cached = _embedding_cache.get(workspace_id)
+    if cached is not None and now - cached[0] < _EMBEDDING_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    resolved = await resolve_embedding(session, workspace_id=workspace_id)
+    _embedding_cache[workspace_id] = (now, resolved)
+    return resolved
+
+
+def forget_embedding(workspace_id: UUID) -> None:
+    """连接被改动后立即失效，不必等 TTL 自然过期。"""
+    _embedding_cache.pop(workspace_id, None)
+
+
 __all__ = [
     "ModelResolutionError",
     "ResolvedChat",
     "ResolvedEmbedding",
+    "embedding_for",
+    "forget_embedding",
     "resolve_chat",
     "resolve_embedding",
 ]

@@ -45,7 +45,7 @@ from xing.schemas.rss import (
 )
 from xing.schemas.task import TaskCreate, TaskOut
 from xing.search.sources import classify
-from xing.services import asset_service, task_service
+from xing.services import asset_service, event_embedding, task_service
 
 COLLECT_TASK_TYPE = "collect_rss"
 _ACTIVE_TASK_STATUSES = (
@@ -671,9 +671,20 @@ async def bulk_upsert_events(
             "feed_kind": func.coalesce(base.excluded.feed_kind, ExternalEvent.feed_kind),
             "heat_rank": func.coalesce(base.excluded.heat_rank, ExternalEvent.heat_rank),
         },
-    ).returning(literal_column("xmax = 0").label("inserted"))
+    ).returning(
+        ExternalEvent.id,
+        ExternalEvent.title,
+        ExternalEvent.summary,
+        literal_column("xmax = 0").label("inserted"),
+    )
     rows = (await session.execute(stmt)).all()
-    inserted = sum(1 for row in rows if bool(row.inserted))
+    inserted_rows = [(row.id, row.title, row.summary) for row in rows if bool(row.inserted)]
+    if inserted_rows:
+        # 只向量化本轮新建的行；失败不阻断采集（函数内部吞异常并记日志）。
+        await event_embedding.embed_rows(
+            session, workspace_id=workspace_id, rows=inserted_rows
+        )
+    inserted = len(inserted_rows)
     return inserted, len(rows) - inserted
 
 

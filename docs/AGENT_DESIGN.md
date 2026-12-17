@@ -1168,7 +1168,7 @@ plan(3~5 条 query，必须含 OPPOSE/VOICE/SEGMENT) ──▶ 真实检索（�
 
 ### 14.4 手工跑一遍
 
-`scripts/run_topic_chain.py`（不进 CI）：建临时 workspace，跑完整七环，
+`scripts/dev/run_topic_chain.py`（不进 CI）：建临时 workspace，跑完整七环，
 打印 brief / 立场池 / 证据 / 成稿 / 成本。stub 只能证明管道接对了，真实跑的失败模式
 （结构化输出不合格、检索无结果、引文全是改写、立场凑不够 3 个）只有在这里才会出现。
 

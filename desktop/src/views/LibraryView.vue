@@ -1,8 +1,8 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {
   CheckCheck,
+  Copy,
   Download,
-  GitBranch,
   History,
   FileText,
   FileUp,
@@ -10,8 +10,8 @@ import {
   FolderPlus,
   Import,
   Link,
-  Copy,
   LayoutTemplate,
+  Images,
   PenLine,
   MessageSquare,
   Archive,
@@ -29,6 +29,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import {
   archiveCollection,
+  cancelImportJob,
   commitKnowledge,
   createCollection,
   deleteCollection,
@@ -40,14 +41,21 @@ import {
   fetchFactCheck,
   fetchTags,
   getAsset,
+  getImportJob,
   importAsset,
   importFile,
+  importFilesBatch,
+  importOpmlBatch,
+  importRssItemsBatch,
   importUrl,
+  importUrlBatch,
+  importZipBatch,
   listAssets,
   listTrash,
   markReady,
   presignKnowledge,
   purgeAsset,
+  retryFailedImportItems,
   fetchVariants,
   detachVariant,
   restoreTrash,
@@ -57,12 +65,13 @@ import {
   uploadToPresigned,
   waitForTask,
 } from '@/api'
+import { listRssItems, type RssItem } from '@/api/operations'
+import type { ImportJobDetail } from '@/api/types'
 import {
   addAssetVersion,
   archiveAsset,
   archiveTag,
   createTag,
-  generateVariant,
   listAssetTags,
   listAssetVersions,
   listTags,
@@ -71,7 +80,12 @@ import {
   setAssetTags,
   type Tag as TagRecord,
 } from '@/api/assets-advanced'
-import { chooseTitle, fetchTitleCandidates, type TitleCandidateSet } from '@/api/titles'
+import {
+  chooseTitle,
+  fetchTitleCandidates,
+  generateTitles,
+  type TitleCandidateSet,
+} from '@/api/titles'
 import { createRun } from '@/api/editorial'
 import type { Asset, Collection, FactCheckItem, TrashedAsset } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
@@ -80,24 +94,38 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ResourcePermissionsModal from '@/components/ResourcePermissionsModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import ArticleVisualWorkspace from '@/components/ArticleVisualWorkspace.vue'
 import PublicationPanel from '@/components/publication/PublicationPanel.vue'
+import SocialStudioModal from '@/components/SocialStudioModal.vue'
 import WechatExportModal from '@/components/WechatExportModal.vue'
 import { on } from '@/lib/bus'
-import { copyHtmlToClipboard, saveBlob } from '@/lib/download'
+import type { SocialPlatform } from '@/lib/contentStudio'
+import { saveBlob } from '@/lib/download'
 import { KIND_LABEL, TYPE_LABEL, fullDate, relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
-import { WECHAT_THEMES, getWechatTheme, type WechatTemplate } from '@/wechat/themes'
-import { buildArticleHtml, buildExportDocument, buildPreviewDocument, inlineWechatHtml } from '@/wechat/render'
 
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
-type ImportMode = 'text' | 'file' | 'url'
+type ImportMode =
+  | 'text'
+  | 'file'
+  | 'url'
+  | 'urls'
+  | 'files'
+  | 'zip'
+  | 'opml'
+  | 'rss'
 const importModes: { key: ImportMode; label: string; icon: typeof FileText }[] = [
   { key: 'text', label: '文本', icon: FileText },
   { key: 'file', label: '文件', icon: FileUp },
   { key: 'url', label: 'URL', icon: Link },
+  { key: 'urls', label: '批量 URL', icon: Link },
+  { key: 'files', label: '批量文件', icon: FileUp },
+  { key: 'zip', label: 'ZIP', icon: Archive },
+  { key: 'opml', label: 'OPML', icon: FolderClosed },
+  { key: 'rss', label: 'RSS 批量', icon: RefreshCw },
 ]
 
 const rows = ref<Asset[]>([])
@@ -108,6 +136,18 @@ const checks = ref<FactCheckItem[]>([])
 const loading = ref(true)
 const detailTab = ref<'body' | 'titles' | 'meta' | 'check' | 'variants' | 'publish'>('body')
 const titleCandidates = ref<TitleCandidateSet | null>(null)
+const titleBusy = ref(false)
+let titlePollTimer: ReturnType<typeof setInterval> | null = null
+let titlePollStarted = 0
+const TITLE_POLL_MS = 2000
+const TITLE_POLL_MAX_MS = 120_000
+const TITLE_STYLE_LABEL: Record<string, string> = {
+  OPINION: '观点',
+  NUMBER: '数字',
+  CONTRAST: '反差',
+  QUESTION: '提问',
+  HOWTO: '方法',
+}
 
 const q = ref('')
 const status = ref<'ALL' | 'DRAFT' | 'READY' | 'ARCHIVED'>('ALL')
@@ -116,6 +156,8 @@ const collectionFilter = ref('')
 
 const importOpen = ref(false)
 const importMode = ref<ImportMode>('text')
+const MAX_TEXT_CHARS = 2_000_000
+const MAX_UPLOAD_MB = 50
 const importForm = ref({ title: '', text: '', collection_id: '' })
 const importUrlValue = ref('')
 const importFileValue = ref<File | null>(null)
@@ -123,6 +165,19 @@ const importArchive = ref(false)
 const importStatus = ref('')
 const importing = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+const filesInput = ref<HTMLInputElement | null>(null)
+const zipInput = ref<HTMLInputElement | null>(null)
+const opmlInput = ref<HTMLInputElement | null>(null)
+
+const importUrlsText = ref('')
+const importFilesValue = ref<File[]>([])
+const importZipValue = ref<File | null>(null)
+const importOpmlValue = ref<File | null>(null)
+const importRssRows = ref<RssItem[]>([])
+const importRssSelected = ref<string[]>([])
+const importRssLoading = ref(false)
+const batchJob = ref<ImportJobDetail | null>(null)
+let batchPollTimer: ReturnType<typeof setInterval> | null = null
 
 const collectionOpen = ref(false)
 const collectionForm = ref({ name: '', description: '', kind: 'SERIES' as Collection['kind'] })
@@ -130,43 +185,62 @@ const editingCollection = ref('')
 const editCollectionName = ref('')
 const collectionBusy = ref(false)
 
+const hasMore = ref(false)
+const loadingMore = ref(false)
+
 const trashOpen = ref(false)
 const trashLoading = ref(false)
 const trashRows = ref<TrashedAsset[]>([])
 const exporting = ref('')
 
 const wechatOpen = ref(false)
-const wechatTemplates: WechatTemplate[] = WECHAT_THEMES
-const wechatTemplate = ref(
-  getWechatTheme(
-    (typeof localStorage === 'undefined' ? '' : localStorage.getItem('xing:wechat-theme')) ?? '',
-  ).id,
-)
-const wechatPreview = ref('')
-const wechatPreviewLoading = ref(false)
-const wechatBusy = ref<'' | 'copy' | 'download'>('')
-const wechatWithTitle = ref(true)
-const wechatFrame = ref<HTMLIFrameElement | null>(null)
-const wechatFrameHeight = ref(520)
-const wechatCache = new Map<string, string>()
-const currentWechat = computed(() => getWechatTheme(wechatTemplate.value))
-const wechatPreviewDoc = computed(() =>
-  wechatPreview.value ? buildPreviewDocument(wechatPreview.value, currentWechat.value.css) : '',
-)
+const illustrationOpen = ref(false)
+const illustrationRefreshKey = ref(0)
+const studioOpen = ref(false)
+const studioPlatform = ref<SocialPlatform>('wechat')
 const extraBusy = ref('')
 const canWrite = computed(
   () => app.currentWorkspace?.permissions?.includes('content:write') || app.currentWorkspace?.role === 'OWNER',
 )
 
+const IMPORT_TERMINAL = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED'])
+const batchProgressPercent = computed(() => {
+  const job = batchJob.value
+  if (!job || !job.total_items) return 0
+  const done = job.succeeded_items + job.skipped_items + job.failed_items + job.cancelled_items
+  return Math.min(100, Math.round((done / job.total_items) * 100))
+})
+const batchStatusText = computed(() => {
+  const job = batchJob.value
+  if (!job) return ''
+  const map: Record<string, string> = {
+    QUEUED: '排队中',
+    RUNNING: '导入中',
+    COMPLETED: '已完成',
+    PARTIAL: '部分完成',
+    FAILED: '失败',
+    CANCELLED: '已取消',
+  }
+  return map[job.status] ?? job.status
+})
+
+function itemStatusLabel(status: string): string {
+  const map: Record<string, string> = {
+    PENDING: '排队',
+    RUNNING: '处理中',
+    SUCCEEDED: '成功',
+    SKIPPED: '跳过',
+    FAILED: '失败',
+    CANCELLED: '已取消',
+  }
+  return map[status] ?? status
+}
+
 const versionsOpen = ref(false)
 const variantRows = ref<Asset[]>([])
 const variantLoading = ref(false)
-const backendWechatOpen = ref(false)
 const assetVersions = ref<{ id: string; version_number: number; body: string; created_at: string; created_by: string | null }[]>([])
 const versionForm = ref({ title: '', body: '', summary: '' })
-
-const variantOpen = ref(false)
-const variantForm = ref({ asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '', params: '{}' })
 
 const tagsOpen = ref(false)
 const tagRows = ref<TagRecord[]>([])
@@ -207,12 +281,6 @@ const collectionMoveOptions = computed(() => [
   { value: '', label: '不归入集合' },
   ...activeCollections.value.map((c) => ({ value: c.id, label: c.name })),
 ])
-const VARIANT_TYPE_OPTIONS = [
-  { value: 'POST', label: '帖子' },
-  { value: 'SCRIPT', label: '脚本' },
-  { value: 'NOTE', label: '清单/笔记' },
-  { value: 'SUMMARY', label: '摘要' },
-]
 const TAG_DIMENSION_OPTIONS = [
   { value: 'TOPIC', label: '主题' },
   { value: 'AUDIENCE', label: '受众' },
@@ -222,6 +290,19 @@ const TAG_DIMENSION_OPTIONS = [
   { value: 'SENSITIVITY', label: '敏感度' },
 ]
 
+const PAGE_SIZE = 100
+
+function assetQuery(offset = 0) {
+  return {
+    limit: PAGE_SIZE,
+    offset,
+    q: q.value || undefined,
+    status: status.value === 'ALL' ? undefined : status.value,
+    asset_type: type.value === 'ALL' ? undefined : type.value,
+    collection_id: collectionFilter.value || undefined,
+  }
+}
+
 async function load() {
   const wsId = app.currentWorkspaceId
   if (!wsId) {
@@ -229,14 +310,25 @@ async function load() {
     return
   }
   loading.value = true
-  rows.value = await listAssets(wsId, {
-    limit: 100,
-    q: q.value || undefined,
-    status: status.value === 'ALL' ? undefined : status.value,
-    asset_type: type.value === 'ALL' ? undefined : type.value,
-    collection_id: collectionFilter.value || undefined,
-  }).catch(() => [])
+  const fetched = await listAssets(wsId, assetQuery()).catch(() => [])
+  rows.value = fetched
+  hasMore.value = fetched.length === PAGE_SIZE
   loading.value = false
+}
+
+async function loadMore() {
+  const wsId = app.currentWorkspaceId
+  if (!wsId || loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
+  try {
+    const fetched = await listAssets(wsId, assetQuery(rows.value.length))
+    rows.value = [...rows.value, ...fetched]
+    hasMore.value = fetched.length === PAGE_SIZE
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '加载失败', 'bad')
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 async function loadRefs() {
@@ -248,9 +340,59 @@ async function loadRefs() {
   ])
 }
 
+function stopTitlePolling() {
+  if (titlePollTimer !== null) {
+    clearInterval(titlePollTimer)
+    titlePollTimer = null
+  }
+}
+
+async function pollTitles(contentId: string) {
+  const wsId = app.currentWorkspaceId
+  if (!wsId || detail.value?.id !== contentId) {
+    stopTitlePolling()
+    return
+  }
+  if (Date.now() - titlePollStarted > TITLE_POLL_MAX_MS) {
+    stopTitlePolling()
+    return
+  }
+  try {
+    const next = await fetchTitleCandidates(wsId, contentId)
+    if (detail.value?.id !== contentId) return
+    const wasPending = titleCandidates.value?.status === 'pending'
+    titleCandidates.value = next
+    if (next.status !== 'pending') {
+      stopTitlePolling()
+      if (next.status === 'ready' && wasPending) {
+        app.toast('标题候选已生成', 'ok')
+        if (detail.value) {
+          detail.value = {
+            ...detail.value,
+            title: next.recommended_title,
+            summary: next.summary || detail.value.summary,
+          }
+          rows.value = rows.value.map((row) =>
+            row.id === contentId ? { ...row, title: next.recommended_title } : row,
+          )
+        }
+      }
+    }
+  } catch {
+    // 轮询偶发失败不打断页面，下一拍再试；超过上限自然停止。
+  }
+}
+
+function startTitlePolling(contentId: string) {
+  stopTitlePolling()
+  titlePollStarted = Date.now()
+  titlePollTimer = setInterval(() => void pollTitles(contentId), TITLE_POLL_MS)
+}
+
 async function openAsset(id: string) {
   const wsId = app.currentWorkspaceId
   if (!wsId) return
+  stopTitlePolling()
   const [asset, checkRows, assetTags, titles] = await Promise.all([
     getAsset(wsId, id).catch(() => null),
     fetchFactCheck(wsId, id).catch(() => []),
@@ -261,6 +403,38 @@ async function openAsset(id: string) {
   checks.value = checkRows
   titleCandidates.value = titles
   detailTab.value = 'body'
+  if (titles?.status === 'pending' && detail.value?.id === id) startTitlePolling(id)
+}
+
+async function regenerateTitles() {
+  const wsId = app.currentWorkspaceId
+  const contentId = detail.value?.id
+  if (!wsId || !contentId || titleBusy.value) return
+  titleBusy.value = true
+  try {
+    const next = await generateTitles(wsId, contentId)
+    if (detail.value?.id !== contentId) return
+    titleCandidates.value = next
+    if (next.status === 'pending') {
+      app.toast('已开始生成标题候选', 'ok')
+      startTitlePolling(contentId)
+    } else {
+      app.toast('标题候选已就绪', 'ok')
+    }
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '生成标题失败', 'bad')
+  } finally {
+    titleBusy.value = false
+  }
+}
+
+async function copyTitle(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    app.toast('已复制标题', 'ok')
+  } catch {
+    app.toast('复制失败，请手动选择文字复制', 'bad')
+  }
 }
 
 async function selectTitle(title: string) {
@@ -269,6 +443,9 @@ async function selectTitle(title: string) {
   try {
     const updated = await chooseTitle(wsId, detail.value.id, title)
     detail.value = { ...detail.value, title: updated.title }
+    rows.value = rows.value.map((row) =>
+      row.id === updated.id ? { ...row, title: updated.title } : row,
+    )
     app.toast('标题已切换', 'ok')
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '切换标题失败', 'bad')
@@ -276,16 +453,9 @@ async function selectTitle(title: string) {
 }
 
 watch(
-  () => detail.value?.id,
-  () => {
-    wechatCache.clear()
-    wechatPreview.value = ''
-  },
-)
-
-watch(
   () => route.params.id,
   (id) => {
+    stopTitlePolling()
     if (typeof id === 'string' && id) void openAsset(id)
     else detail.value = null
   },
@@ -315,7 +485,11 @@ onMounted(async () => {
     void exportAll()
   })
 })
-onBeforeUnmount(() => offExport?.())
+onBeforeUnmount(() => {
+  offExport?.()
+  stopBatchPolling()
+  stopTitlePolling()
+})
 
 const filteredNote = computed(() => {
   const parts: string[] = []
@@ -336,10 +510,54 @@ function select(id: string) {
 function setImportMode(mode: ImportMode) {
   importMode.value = mode
   importStatus.value = ''
+  if (mode === 'rss') void loadImportRssItems()
+}
+
+async function loadImportRssItems() {
+  const wsId = app.currentWorkspaceId
+  if (!wsId || importRssLoading.value) return
+  importRssLoading.value = true
+  try {
+    const page = await listRssItems(wsId, { only_unimported: true, limit: 100 })
+    importRssRows.value = page.items
+    importRssSelected.value = importRssSelected.value.filter((id) =>
+      page.items.some((row) => row.id === id),
+    )
+  } catch (e) {
+    importRssRows.value = []
+    app.toast(e instanceof Error ? e.message : '加载 RSS 条目失败', 'bad')
+  } finally {
+    importRssLoading.value = false
+  }
+}
+
+function toggleRssSelection(id: string) {
+  importRssSelected.value = importRssSelected.value.includes(id)
+    ? importRssSelected.value.filter((value) => value !== id)
+    : [...importRssSelected.value, id]
+}
+
+function selectAllRssItems() {
+  importRssSelected.value =
+    importRssSelected.value.length === importRssRows.value.length
+      ? []
+      : importRssRows.value.map((row) => row.id)
 }
 
 function pickFile() {
   fileInput.value?.click()
+}
+
+function pickFiles() {
+  filesInput.value?.click()
+}
+
+function pickZip() {
+  zipInput.value?.click()
+}
+
+function pickOpml() {
+  opmlInput.value?.click()
 }
 
 function onFilePicked(event: Event) {
@@ -349,6 +567,24 @@ function onFilePicked(event: Event) {
   if (file && !importForm.value.title.trim()) {
     importForm.value.title = file.name.replace(/\.[^.]+$/, '')
   }
+  importStatus.value = ''
+}
+
+function onFilesPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  importFilesValue.value = Array.from(input.files ?? []).slice(0, 50)
+  importStatus.value = ''
+}
+
+function onZipPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  importZipValue.value = input.files?.[0] ?? null
+  importStatus.value = ''
+}
+
+function onOpmlPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  importOpmlValue.value = input.files?.[0] ?? null
   importStatus.value = ''
 }
 
@@ -366,13 +602,98 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+function stopBatchPolling() {
+  if (batchPollTimer !== null) {
+    clearInterval(batchPollTimer)
+    batchPollTimer = null
+  }
+}
+
 function resetImport() {
+  stopBatchPolling()
   importForm.value = { title: '', text: '', collection_id: '' }
   importUrlValue.value = ''
   importFileValue.value = null
   importArchive.value = false
   importStatus.value = ''
   importMode.value = 'text'
+  importUrlsText.value = ''
+  importFilesValue.value = []
+  importZipValue.value = null
+  importOpmlValue.value = null
+  importRssRows.value = []
+  importRssSelected.value = []
+  batchJob.value = null
+}
+
+async function pollBatch(jobId: string) {
+  const wsId = app.currentWorkspaceId
+  if (!wsId) return
+  try {
+    const job = await getImportJob(wsId, jobId)
+    batchJob.value = job
+    if (IMPORT_TERMINAL.has(job.status)) {
+      stopBatchPolling()
+      importing.value = false
+      importStatus.value = ''
+      await load()
+    } else {
+      importing.value = true
+      importStatus.value = `批量导入进行中：已完成 ${
+        job.succeeded_items + job.skipped_items + job.failed_items + job.cancelled_items
+      } / ${job.total_items}`
+    }
+  } catch (e) {
+    stopBatchPolling()
+    importing.value = false
+    app.toast(e instanceof Error ? e.message : '查询导入进度失败', 'bad')
+  }
+}
+
+function startBatchPolling(job: ImportJobDetail) {
+  stopBatchPolling()
+  batchJob.value = job
+  if (IMPORT_TERMINAL.has(job.status)) {
+    importing.value = false
+    return
+  }
+  importing.value = true
+  batchPollTimer = setInterval(() => void pollBatch(job.id), 1500)
+}
+
+async function cancelBatch() {
+  const wsId = app.currentWorkspaceId
+  const job = batchJob.value
+  if (!wsId || !job) return
+  try {
+    const updated = await cancelImportJob(wsId, job.id)
+    stopBatchPolling()
+    batchJob.value = updated
+    importing.value = false
+    app.toast('批次已取消', 'ok')
+    await load()
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '取消批次失败', 'bad')
+  }
+}
+
+async function retryFailedBatch() {
+  const wsId = app.currentWorkspaceId
+  const job = batchJob.value
+  if (!wsId || !job) return
+  try {
+    const updated = await retryFailedImportItems(wsId, job.id)
+    app.toast('已重新排入失败项', 'ok')
+    startBatchPolling(updated)
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '重试失败项失败', 'bad')
+  }
+}
+
+function closeBatch() {
+  importOpen.value = false
+  resetImport()
+  void load()
 }
 
 async function finishImport(asset: Asset, message: string) {
@@ -400,6 +721,10 @@ async function submitImport() {
   try {
     if (importMode.value === 'text') {
       if (!importForm.value.title.trim() || !importForm.value.text.trim()) return
+      if (importForm.value.text.length > MAX_TEXT_CHARS) {
+        app.toast(`文本超过 ${MAX_TEXT_CHARS.toLocaleString()} 字符上限，请拆分后导入`, 'bad')
+        return
+      }
       importStatus.value = '正在分块并建立索引…'
       const out = await importAsset(wsId, {
         title: importForm.value.title.trim(),
@@ -420,10 +745,92 @@ async function submitImport() {
       return
     }
 
+    if (importMode.value === 'urls') {
+      const urls = importUrlsText.value
+        .split(/[\s,，]+/)
+        .map((value) => value.trim())
+        .filter(Boolean)
+      if (!urls.length) return
+      if (urls.length > 200) {
+        app.toast('一次最多导入 200 个 URL', 'bad')
+        return
+      }
+      importStatus.value = '正在创建批量导入批次…'
+      const job = await importUrlBatch(wsId, urls, { collection_id: collectionId })
+      startBatchPolling(job)
+      return
+    }
+
+    if (importMode.value === 'files') {
+      const files = importFilesValue.value
+      if (!files.length) return
+      if (files.length > 50) {
+        app.toast('一次最多导入 50 个文件', 'bad')
+        return
+      }
+      if (files.some((file) => file.size > MAX_UPLOAD_MB * 1024 * 1024)) {
+        app.toast(`单个文件不能超过 ${MAX_UPLOAD_MB}MB`, 'bad')
+        return
+      }
+      if (files.reduce((sum, file) => sum + file.size, 0) > 200 * 1024 * 1024) {
+        app.toast('本批文件总大小不能超过 200MB', 'bad')
+        return
+      }
+      importStatus.value = '正在上传文件并创建批次…'
+      const job = await importFilesBatch(wsId, files, { collection_id: collectionId })
+      startBatchPolling(job)
+      return
+    }
+
+    if (importMode.value === 'zip') {
+      const zip = importZipValue.value
+      if (!zip) return
+      if (zip.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        app.toast(`ZIP 文件不能超过 ${MAX_UPLOAD_MB}MB`, 'bad')
+        return
+      }
+      importStatus.value = '正在展开 ZIP 并创建批次…'
+      const job = await importZipBatch(wsId, zip, { collection_id: collectionId })
+      startBatchPolling(job)
+      return
+    }
+
+    if (importMode.value === 'opml') {
+      const opml = importOpmlValue.value
+      if (!opml) return
+      if (opml.size > 5 * 1024 * 1024) {
+        app.toast('OPML 文件不能超过 5MB', 'bad')
+        return
+      }
+      importStatus.value = '正在解析 OPML 订阅列表…'
+      const job = await importOpmlBatch(wsId, opml)
+      startBatchPolling(job)
+      return
+    }
+
+    if (importMode.value === 'rss') {
+      if (!importRssSelected.value.length) return
+      if (importRssSelected.value.length > 200) {
+        app.toast('一次最多导入 200 条 RSS 内容', 'bad')
+        return
+      }
+      const titles = importRssRows.value
+        .filter((row) => importRssSelected.value.includes(row.id))
+        .map((row) => row.title)
+      importStatus.value = '正在创建 RSS 批量导入批次…'
+      const job = await importRssItemsBatch(wsId, importRssSelected.value, titles)
+      startBatchPolling(job)
+      return
+    }
+
     const file = importFileValue.value
     if (!file) return
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      app.toast(`文件超过 ${MAX_UPLOAD_MB}MB 上限`, 'bad')
+      return
+    }
     importStatus.value = '正在解析文件并建立索引…'
-    const out = await importFile(wsId, file, collectionId)
+    const out = await importFile(wsId, file, collectionId, importForm.value.title.trim() || undefined)
     if (importArchive.value) {
       importStatus.value = '正文已入库，正在用预签名上传归档原件…'
       try {
@@ -504,9 +911,16 @@ async function runPending() {
     trashRows.value = trashRows.value.filter((r) => r.id !== pendingAsset.value?.id)
     await load()
   } else if (pending.value === 'empty') {
-    const count = await emptyTrash(wsId)
-    app.toast(count ? `已清空回收站，删除 ${count} 篇` : '回收站已经是空的', 'ok')
-    trashRows.value = []
+    const result = await emptyTrash(wsId)
+    if (result.skipped > 0) {
+      app.toast(
+        `已删除 ${result.purged} 篇，${result.skipped} 篇仍有下游产物引用未删除`,
+        'bad',
+      )
+    } else {
+      app.toast(result.purged ? `已清空回收站，删除 ${result.purged} 篇` : '回收站已经是空的', 'ok')
+    }
+    trashRows.value = await listTrash(wsId).catch(() => [])
     await load()
   }
 }
@@ -543,114 +957,6 @@ async function exportOne() {
     app.toast(e instanceof Error ? e.message : '导出失败', 'bad')
   } finally {
     exporting.value = ''
-  }
-}
-
-function wechatBody(): string {
-  return detail.value?.current_version?.body ?? ''
-}
-
-async function openWechat() {
-  if (!detail.value) {
-    app.toast('先打开一篇成稿', 'bad')
-    return
-  }
-  wechatOpen.value = true
-  wechatCache.clear()
-  wechatFrameHeight.value = 520
-  loadWechatPreview()
-}
-
-function loadWechatPreview() {
-  const asset = detail.value
-  if (!asset) {
-    wechatPreview.value = ''
-    return
-  }
-  const key = `${asset.id}:${asset.current_version_number}:${wechatTemplate.value}:${wechatWithTitle.value ? 1 : 0}`
-  const cached = wechatCache.get(key)
-  if (cached !== undefined) {
-    wechatPreview.value = cached
-    return
-  }
-  wechatPreviewLoading.value = true
-  try {
-    const html = buildArticleHtml({
-      title: asset.title,
-      summary: asset.summary,
-      body: wechatBody(),
-      themeId: wechatTemplate.value,
-      withTitle: wechatWithTitle.value,
-    })
-    wechatCache.set(key, html)
-    wechatPreview.value = html
-  } finally {
-    wechatPreviewLoading.value = false
-  }
-}
-
-function pickWechatTemplate(id: string) {
-  if (wechatTemplate.value === id) return
-  wechatTemplate.value = id
-  try {
-    localStorage.setItem('xing:wechat-theme', id)
-  } catch {
-    // localStorage 不可用就不记忆，不影响排版
-  }
-  wechatFrameHeight.value = 520
-  wechatPreview.value = ''
-  loadWechatPreview()
-}
-
-function reloadWechatPreview() {
-  wechatCache.clear()
-  wechatFrameHeight.value = 520
-  wechatPreview.value = ''
-  loadWechatPreview()
-}
-
-function resizeWechatFrame() {
-  const doc = wechatFrame.value?.contentDocument
-  if (!doc) return
-  wechatFrameHeight.value = Math.max(420, doc.documentElement.scrollHeight)
-  wechatFrame.value?.contentWindow?.scrollTo(0, 0)
-}
-
-async function copyWechat() {
-  if (!detail.value) return
-  if (!wechatPreview.value) loadWechatPreview()
-  if (!wechatPreview.value) {
-    app.toast('这篇成稿还没有正文', 'bad')
-    return
-  }
-  wechatBusy.value = 'copy'
-  try {
-    const inlined = inlineWechatHtml(wechatPreview.value, currentWechat.value.css)
-    const ok = await copyHtmlToClipboard(inlined)
-    if (!ok) throw new Error('系统拒绝了剪贴板写入，请改用「下载 HTML」')
-    app.toast(`已复制「${currentWechat.value.name}」排版，去公众号编辑器 Ctrl/⌘+V 粘贴`, 'ok')
-  } catch (e) {
-    app.toast(e instanceof Error ? e.message : '复制失败', 'bad')
-  } finally {
-    wechatBusy.value = ''
-  }
-}
-
-async function downloadWechat() {
-  if (!detail.value) return
-  if (!wechatPreview.value) loadWechatPreview()
-  if (!wechatPreview.value) return
-  wechatBusy.value = 'download'
-  try {
-    const inlined = inlineWechatHtml(wechatPreview.value, currentWechat.value.css)
-    const doc = buildExportDocument(inlined, detail.value.title)
-    const safe = detail.value.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || '公众号排版'
-    const saved = await saveBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), `${safe}.html`)
-    app.toast(saved ? `已下载：${saved}` : '已取消下载', 'ok')
-  } catch (e) {
-    app.toast(e instanceof Error ? e.message : '下载失败', 'bad')
-  } finally {
-    wechatBusy.value = ''
   }
 }
 
@@ -779,7 +1085,7 @@ async function startWorkFromContent() {
   if (!detail.value) return
   try {
     const result = await createRun(app.currentWorkspaceId, { content_id: detail.value.id })
-    router.push(`/work/${result.run.id}`)
+    router.push(`/workflows/work_${result.run.id}`)
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '创建作品失败', 'bad')
   }
@@ -882,40 +1188,27 @@ function openCollectionPermissions(c: Collection) {
   permissionsOpen.value = true
 }
 
-function openVariant() {
-  if (!detail.value) return
-  variantForm.value = { asset_type: 'POST', skill_key: 'variant.post', instruction: '', audience: '', params: '{}' }
-  variantOpen.value = true
+function openStudio(platform: SocialPlatform = 'wechat') {
+  if (!detail.value) {
+    app.toast('先打开一篇成稿', 'bad')
+    return
+  }
+  studioPlatform.value = platform
+  studioOpen.value = true
 }
 
-async function submitVariant() {
-  if (!detail.value) return
-  extraBusy.value = 'variant'
-  try {
-    let params: Record<string, unknown> = {}
-    if (variantForm.value.params.trim()) {
-      const parsed = JSON.parse(variantForm.value.params)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Skill 参数必须是 JSON 对象')
-      }
-      params = parsed as Record<string, unknown>
-    }
-    const ref = await generateVariant(app.currentWorkspaceId, detail.value.id, {
-      asset_type: variantForm.value.asset_type,
-      skill_key: variantForm.value.skill_key,
-      instruction: variantForm.value.instruction || undefined,
-      audience: variantForm.value.audience || undefined,
-      params,
-      collection_id: detail.value.collection_id,
-    })
-    // 入队即关：变体生成要几十秒到几分钟，弹窗没必要一直挂着。
-    variantOpen.value = false
-    await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1500, 180000)
-    app.toast('变体已生成，可在创作台或资产库查看', 'ok')
-    await load()
-    if (detailTab.value === 'variants') await openVariants()
-  } catch (e) { app.toast(e instanceof Error ? e.message : '生成失败', 'bad') }
-  finally { extraBusy.value = '' }
+async function onStudioSaved() {
+  await load()
+  if (detailTab.value === 'variants') await openVariants()
+  app.toast('分发包已保存到资产库', 'ok')
+}
+
+function isSocialVariant(item: Asset): boolean {
+  return item.title.startsWith('【微信贴图】') || item.title.startsWith('【小红书】')
+}
+
+function variantPlatformLabel(item: Asset): string {
+  return item.title.startsWith('【小红书】') ? '小红书贴图' : item.title.startsWith('【微信贴图】') ? '微信贴图' : TYPE_LABEL[item.asset_type] ?? item.asset_type
 }
 
 async function openTags() {
@@ -988,50 +1281,56 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
 <template>
   <div class="lib">
     <header class="lib__head">
-      <div class="col" style="gap: 2px; min-width: 0">
-        <h1 class="page-head__title" style="font-size: var(--text-xl)">资产库</h1>
-        <span class="mono muted">{{ rows.length }} 篇 · {{ filteredNote }}</span>
+      <div class="lib__title-row">
+        <div class="col" style="gap: 2px; min-width: 0">
+          <span class="eyebrow">资产库</span>
+          <h1 class="page-head__title" style="font-size: var(--text-xl)">所有内容资产</h1>
+          <span class="mono muted">{{ rows.length }} 篇 · {{ filteredNote }}</span>
+        </div>
+
+        <div class="lib__actions">
+          <button class="btn btn--sm btn--ghost" @click="collectionOpen = true" title="集合管理">
+            <FolderPlus :size="14" :stroke-width="1.8" />集合
+          </button>
+          <button class="btn btn--sm btn--ghost" @click="router.push('/library/knowledge')" title="知识条目">
+            <FileText :size="14" :stroke-width="1.8" />知识
+          </button>
+          <button class="btn btn--sm btn--ghost" @click="openTrash" title="回收站">
+            <Trash2 :size="14" :stroke-width="1.8" />回收站
+          </button>
+          <button class="btn btn--sm" :disabled="!!exporting" @click="exportAll" title="导出整库 ZIP">
+            <Download :size="14" :stroke-width="1.8" />{{ exporting === 'all' ? '导出中…' : '导出' }}
+          </button>
+          <button class="btn btn--primary" @click="importOpen = true">
+            <Import :size="14" :stroke-width="1.9" />导入
+          </button>
+        </div>
       </div>
 
-      <div class="lib__search">
-        <Search :size="14" :stroke-width="1.7" style="color: var(--muted)" />
-        <input v-model="q" placeholder="搜索标题、摘要、标签" spellcheck="false" />
-        <button v-if="q" class="icon-btn" style="width: 20px; height: 20px" @click="q = ''">
-          <X :size="12" />
-        </button>
+      <div class="lib__filters">
+        <div class="lib__search">
+          <Search :size="14" :stroke-width="1.7" style="color: var(--muted)" />
+          <input v-model="q" placeholder="搜索标题、摘要、标签" spellcheck="false" />
+          <button v-if="q" class="icon-btn" style="width: 22px; height: 22px" @click="q = ''">
+            <X :size="12" />
+          </button>
+        </div>
+
+        <div class="segmented">
+          <button
+            v-for="s in statusOptions"
+            :key="s.value"
+            class="segmented__item"
+            :class="{ 'is-active': status === s.value }"
+            @click="status = s.value"
+          >
+            {{ s.label }}
+          </button>
+        </div>
+
+        <BaseSelect v-model="type" :options="typeOptions" width="124px" size="sm" />
+        <BaseSelect v-model="collectionFilter" :options="collectionFilterOptions" width="136px" size="sm" />
       </div>
-
-      <div class="segmented">
-        <button
-          v-for="s in statusOptions"
-          :key="s.value"
-          class="segmented__item"
-          :class="{ 'is-active': status === s.value }"
-          @click="status = s.value"
-        >
-          {{ s.label }}
-        </button>
-      </div>
-
-      <BaseSelect v-model="type" :options="typeOptions" width="116px" size="sm" />
-
-      <BaseSelect v-model="collectionFilter" :options="collectionFilterOptions" width="128px" size="sm" />
-
-      <button class="btn btn--sm btn--ghost" @click="collectionOpen = true" title="集合管理">
-        <FolderPlus :size="14" :stroke-width="1.8" />集合
-      </button>
-      <button class="btn btn--sm btn--ghost" @click="router.push('/library/knowledge')" title="知识条目">
-        <FileText :size="14" :stroke-width="1.8" />知识
-      </button>
-      <button class="btn btn--sm btn--ghost" @click="openTrash" title="回收站">
-        <Trash2 :size="14" :stroke-width="1.8" />回收站
-      </button>
-      <button class="btn btn--sm btn--ghost" :disabled="!!exporting" @click="exportAll" title="导出整库 ZIP">
-        <Download :size="14" :stroke-width="1.8" />{{ exporting === 'all' ? '导出中…' : '导出' }}
-      </button>
-      <button class="btn btn--primary" @click="importOpen = true">
-        <Import :size="14" :stroke-width="1.9" />导入
-      </button>
     </header>
 
     <div class="lib__body">
@@ -1042,7 +1341,7 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
           <span style="width: 62px">形态</span>
           <span style="width: 150px">标签</span>
           <span style="width: 76px">状态</span>
-          <span style="width: 64px; text-align: right">更新</span>
+          <span style="width: 78px; text-align: right">更新</span>
         </div>
 
         <div v-if="loading" class="col gap-2" style="padding: var(--s4)">
@@ -1079,7 +1378,16 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <span v-for="t in (a.tags ?? []).slice(0, 2)" :key="t" class="tag">{{ t }}</span>
           </span>
           <span style="width: 76px"><StatusChip :status="a.status" /></span>
-          <span class="mono" style="width: 64px; text-align: right; color: var(--muted)">{{ relativeTime(a.updated_at) }}</span>
+          <span class="mono" style="width: 78px; text-align: right; color: var(--muted)">{{ relativeTime(a.updated_at) }}</span>
+        </button>
+        <button
+          v-if="!loading && hasMore"
+          class="btn btn--sm btn--ghost"
+          style="margin: 12px auto"
+          :disabled="loadingMore"
+          @click="loadMore"
+        >
+          {{ loadingMore ? '加载中…' : '加载更多' }}
         </button>
       </div>
 
@@ -1121,36 +1429,128 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             </template>
 
             <template v-else-if="detailTab === 'titles'">
-              <div v-if="!titleCandidates?.titles.length" class="empty" style="padding: var(--s8) var(--s4)">
-                <span style="font-size: var(--text-sm)">还没有标题候选</span>
-                <span class="empty__body">初稿完成后会自动生成 5 个备选；也可以在创作台重新触发。</span>
-              </div>
-              <div v-else class="col gap-2">
-                <div class="mono muted" style="margin-bottom: 4px">
-                  推荐：{{ titleCandidates.recommended_title }}
-                  <span v-if="titleCandidates.degraded" class="chip chip--warn" style="margin-left: 8px">降级</span>
+              <div class="col gap-2">
+                <div class="row gap-2" style="align-items: center; margin-bottom: 4px">
+                  <span class="mono muted grow">标题候选</span>
+                  <button
+                    class="btn btn--sm"
+                    :disabled="!canWrite || titleBusy || titleCandidates?.status === 'pending'"
+                    @click="regenerateTitles"
+                  >
+                    <RefreshCw
+                      :size="12"
+                      :class="{ spin: titleBusy || titleCandidates?.status === 'pending' }"
+                    />
+                    {{
+                      titleCandidates?.status === 'pending'
+                        ? '生成中…'
+                        : titleCandidates?.status === 'ready'
+                          ? '重新生成'
+                          : '生成标题'
+                    }}
+                  </button>
                 </div>
-                <div class="card card--pad" style="margin-bottom: 6px">
-                  <div class="mono muted">摘要 120 字</div>
-                  <p style="margin: 6px 0 0; line-height: 1.7">{{ titleCandidates.summary || '尚未生成' }}</p>
-                  <div class="mono muted" style="margin-top: 10px">封面文案</div>
-                  <p style="margin: 6px 0 0; line-height: 1.7">{{ titleCandidates.cover_copy || '尚未生成' }}</p>
+
+                <div v-if="titleCandidates?.status === 'pending'" class="card card--pad">
+                  <div class="mono muted">正在生成标题候选</div>
+                  <p style="margin: 6px 0 0; line-height: 1.7">
+                    正在基于当前正文生成 5 个不同风格的标题、摘要和封面文案，通常需要十几秒。
+                  </p>
                 </div>
-                <button
-                  v-for="(item, index) in titleCandidates.titles"
-                  :key="item.title"
-                  class="card card--pad"
-                  style="text-align: left; cursor: pointer"
-                  @click="selectTitle(item.title)"
-                >
-                  <div class="row" style="gap: 8px">
-                    <span class="chip chip--plain">{{ item.style }}</span>
-                    <strong class="grow">{{ item.title }}</strong>
-                    <span v-if="index === titleCandidates.recommended_index" class="chip chip--accent">推荐</span>
+
+                <template v-else>
+                  <div v-if="titleCandidates?.status === 'failed'" class="card card--pad">
+                    <div class="mono muted">上次生成失败</div>
+                    <p style="margin: 6px 0 0; line-height: 1.7">
+                      {{ titleCandidates.error || '标题生成任务失败，可以直接重试。' }}
+                    </p>
                   </div>
-                  <p class="muted" style="margin: 7px 0 0; font-size: var(--text-sm)">承诺：{{ item.promise }}</p>
-                  <p v-if="item.risk" class="mono muted" style="margin: 4px 0 0">风险：{{ item.risk }}</p>
-                </button>
+                  <div
+                    v-else-if="titleCandidates?.status === 'missing' || !titleCandidates?.titles.length"
+                    class="card card--pad"
+                  >
+                    <div class="mono muted">还没有完整的爆款标题</div>
+                    <p style="margin: 6px 0 0; line-height: 1.7">
+                      这篇成稿还没有生成标题候选。点右上角「生成标题」，会基于当前正文产出 5 个备选标题、摘要和封面文案。
+                    </p>
+                  </div>
+
+                  <template v-else>
+                    <span
+                      v-if="titleCandidates.stale"
+                      class="chip chip--warn"
+                      style="align-self: flex-start"
+                    >
+                      正文已更新，这组标题基于旧版生成，建议重新生成
+                    </span>
+
+                    <div class="card card--pad">
+                      <div class="row" style="gap: 8px; align-items: center">
+                        <span class="mono muted grow">推荐标题</span>
+                        <span v-if="titleCandidates.degraded" class="chip chip--warn">降级</span>
+                        <button
+                          class="btn btn--sm btn--ghost"
+                          @click="copyTitle(titleCandidates.recommended_title)"
+                        >
+                          <Copy :size="12" />复制
+                        </button>
+                      </div>
+                      <strong
+                        class="selectable"
+                        style="display: block; margin-top: 6px; font-size: var(--text-lg); line-height: 1.5"
+                      >
+                        {{ titleCandidates.recommended_title }}
+                      </strong>
+                      <div class="mono muted" style="margin-top: 12px">摘要</div>
+                      <p style="margin: 6px 0 0; line-height: 1.7">
+                        {{ titleCandidates.summary || '尚未生成' }}
+                      </p>
+                      <div class="mono muted" style="margin-top: 10px">封面文案</div>
+                      <p style="margin: 6px 0 0; line-height: 1.7">
+                        {{ titleCandidates.cover_copy || '尚未生成' }}
+                      </p>
+                    </div>
+
+                    <div
+                      v-for="(item, index) in titleCandidates.titles"
+                      :key="`${index}-${item.title}`"
+                      class="card card--pad"
+                    >
+                      <div class="row" style="gap: 8px; align-items: flex-start">
+                        <span class="chip chip--plain">
+                          {{ TITLE_STYLE_LABEL[item.style] ?? item.style }}
+                        </span>
+                        <strong class="grow" style="line-height: 1.5">{{ item.title }}</strong>
+                        <span
+                          v-if="detail.title === item.title"
+                          class="chip chip--ok"
+                        >当前</span>
+                        <span
+                          v-else-if="index === titleCandidates.recommended_index"
+                          class="chip chip--accent"
+                        >推荐</span>
+                      </div>
+                      <p class="muted" style="margin: 7px 0 0; font-size: var(--text-sm)">
+                        承诺：{{ item.promise || '—' }}
+                      </p>
+                      <p v-if="item.risk" class="mono muted" style="margin: 4px 0 0">
+                        风险：{{ item.risk }}
+                      </p>
+                      <div class="row gap-2" style="margin-top: 8px">
+                        <button
+                          class="btn btn--sm"
+                          :disabled="!canWrite || detail.title === item.title"
+                          @click="selectTitle(item.title)"
+                        >
+                          {{ detail.title === item.title ? '当前标题' : '设为标题' }}
+                        </button>
+                        <button class="btn btn--sm btn--ghost" @click="copyTitle(item.title)">
+                          <Copy :size="12" />复制
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </template>
               </div>
             </template>
 
@@ -1179,27 +1579,48 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             </template>
 
             <template v-else-if="detailTab === 'variants'">
-              <div v-if="variantLoading" class="muted" style="font-size: var(--text-xs)">读取变体中…</div>
-              <div v-else-if="!variantRows.length" class="empty" style="padding: var(--s8) var(--s4)">
-                <GitBranch :size="18" :stroke-width="1.6" />
-                <span style="font-size: var(--text-sm)">还没有派生变体</span>
-                <span class="empty__body">用「派生变体」把这篇长文压成帖子、脚本或清单。</span>
-                <button class="btn btn--sm" :disabled="!canWrite" @click="openVariant">派生第一个变体</button>
-              </div>
-              <div v-else class="col gap-2">
-                <article v-for="item in variantRows" :key="item.id" class="card card--pad">
-                  <div class="row gap-2" style="flex-wrap: wrap">
-                    <span class="chip chip--plain">{{ TYPE_LABEL[item.asset_type] ?? item.asset_type }}</span>
-                    <StatusChip :status="item.status" />
-                    <span class="mono muted">第 {{ item.current_version_number }} 版</span>
-                  </div>
-                  <strong style="display: block; margin-top: 8px">{{ item.title }}</strong>
-                  <p v-if="item.summary" class="muted" style="font-size: var(--text-xs); margin: 6px 0 0">{{ item.summary }}</p>
-                  <div class="row gap-2" style="margin-top: 10px">
-                    <button class="btn btn--sm" @click="router.push(`/library/${item.id}`)">打开</button>
-                    <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="detachVariantRow(item)">脱钩</button>
-                  </div>
-                </article>
+              <div class="variant-home">
+                <p class="variant-home__lead">不再只生成一篇换皮文字。选一个平台，直接得到可发布的 3:4 贴图卡组、发布文案和可下载文件。</p>
+                <button class="variant-format" :disabled="!canWrite" @click="openStudio('wechat')">
+                  <span class="variant-format__mark is-wechat"><Images :size="17" /></span>
+                  <span class="variant-format__copy">
+                    <b>微信贴图</b>
+                    <em>观点卡组 · 3:4 竖图 · 标题与正文</em>
+                  </span>
+                  <span class="variant-format__cta">开始制作</span>
+                </button>
+                <button class="variant-format" :disabled="!canWrite" @click="openStudio('xiaohongshu')">
+                  <span class="variant-format__mark is-xhs"><Images :size="17" /></span>
+                  <span class="variant-format__copy">
+                    <b>小红书贴图</b>
+                    <em>封面 + 判断页 + 收尾 · 6 张卡组</em>
+                  </span>
+                  <span class="variant-format__cta">开始制作</span>
+                </button>
+
+                <div class="variant-saved__head">
+                  <span>已保存的分发包</span>
+                  <button class="link" @click="openVariants">刷新</button>
+                </div>
+                <div v-if="variantLoading" class="muted" style="font-size: var(--text-xs); padding: 12px 0">读取中…</div>
+                <div v-else-if="!variantRows.length" class="variant-empty">
+                  <span>还没有保存分发包</span>
+                  <em>做完第一套后点「保存到资产库」，它就会出现在这里，后续可以直接打开继续改。</em>
+                </div>
+                <div v-else class="col gap-2">
+                  <article v-for="item in variantRows" :key="item.id" class="variant-row">
+                    <div class="row gap-2" style="flex-wrap: wrap">
+                      <span class="chip" :class="isSocialVariant(item) ? 'chip--accent' : 'chip--plain'">{{ variantPlatformLabel(item) }}</span>
+                      <StatusChip :status="item.status" />
+                    </div>
+                    <strong>{{ item.title }}</strong>
+                    <p v-if="item.summary" class="muted">{{ item.summary }}</p>
+                    <div class="row gap-2" style="margin-top: 4px">
+                      <button class="btn btn--sm" @click="router.push(`/library/${item.id}`)">打开</button>
+                      <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="detachVariantRow(item)">脱钩</button>
+                    </div>
+                  </article>
+                </div>
               </div>
             </template>
 
@@ -1250,17 +1671,17 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <button class="btn btn--sm btn--ghost" @click="openVersions">
               <History :size="13" />版本
             </button>
-            <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openVariant">
-              <GitBranch :size="13" />派生变体
+            <button class="btn btn--sm btn--ghost" @click="illustrationOpen = true">
+              <LayoutTemplate :size="13" />文中信息图
+            </button>
+            <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openStudio('wechat')">
+              <Images :size="13" />贴图工坊
             </button>
             <button class="btn btn--sm btn--ghost" :disabled="exporting === 'one'" @click="exportOne">
               <Download :size="13" />{{ exporting === 'one' ? '导出中…' : '导出' }}
             </button>
-            <button class="btn btn--sm btn--ghost" @click="openWechat">
+            <button class="btn btn--sm btn--ghost" @click="wechatOpen = true">
               <LayoutTemplate :size="13" />排版导出
-            </button>
-            <button class="btn btn--sm btn--ghost" @click="backendWechatOpen = true">
-              <LayoutTemplate :size="13" />服务端公众号
             </button>
             <button v-if="detail.status !== 'ARCHIVED'" class="btn btn--sm btn--ghost" :disabled="!canWrite || extraBusy === 'archive'" @click="archiveCurrent">
               <Archive :size="13" />归档
@@ -1290,12 +1711,12 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
     <BaseModal
       :open="importOpen"
       title="导入资产"
-      subtitle="文本、文件、URL 都会走同一条解析、切块与索引链路。"
+      subtitle="文本、文件、URL、ZIP、OPML 与 RSS 都走同一条解析、切块与索引链路；批量任务可逐条追踪进度。"
       :width="680"
       @close="importOpen = false"
     >
       <div class="col gap-4">
-        <div class="segmented" style="align-self: flex-start">
+        <div class="segmented" style="align-self: flex-start; flex-wrap: wrap">
           <button
             v-for="m in importModes"
             :key="m.key"
@@ -1319,9 +1740,11 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
               v-model="importForm.text"
               class="textarea"
               rows="12"
-              placeholder="粘贴 Markdown 或纯文本。单篇上限 50MB。"
+              placeholder="粘贴 Markdown 或纯文本。单篇上限 200 万字符。"
             />
-            <span class="field__hint">{{ importForm.text.length }} 字 · 分块 512 token，重叠 64</span>
+            <span class="field__hint" :class="{ 'text-danger': importForm.text.length > MAX_TEXT_CHARS }">
+              {{ importForm.text.length }} / {{ MAX_TEXT_CHARS.toLocaleString() }} 字符 · 分块 512 token，重叠 64
+            </span>
           </div>
         </template>
 
@@ -1331,7 +1754,7 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
             <Upload :size="22" :stroke-width="1.5" />
             <strong>{{ importFileValue ? importFileValue.name : '选择或拖入文件' }}</strong>
             <span v-if="importFileValue" class="mono muted">{{ formatSize(importFileValue.size) }}</span>
-            <span v-else>支持 PDF / DOCX / Markdown / 纯文本 / HTML，单篇上限 50MB</span>
+            <span v-else>支持 PDF / DOCX / Markdown / 纯文本 / HTML，单篇上限 {{ MAX_UPLOAD_MB }}MB</span>
           </button>
           <div class="field">
             <label class="field__label">标题<em class="muted" style="font-style: normal; font-weight: 400">（默认取文件名）</em></label>
@@ -1346,7 +1769,7 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
           </label>
         </template>
 
-        <template v-else>
+        <template v-else-if="importMode === 'url'">
           <div class="field">
             <label class="field__label">网页地址</label>
             <input v-model="importUrlValue" class="input" placeholder="https://example.com/article" spellcheck="false" />
@@ -1354,9 +1777,146 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
           </div>
         </template>
 
-        <div class="field">
+        <template v-else-if="importMode === 'urls'">
+          <div class="field">
+            <label class="field__label">网页地址列表</label>
+            <textarea
+              v-model="importUrlsText"
+              class="textarea"
+              rows="8"
+              placeholder="每行一个 URL，例如：&#10;https://example.com/article-1&#10;https://example.com/article-2"
+              spellcheck="false"
+            />
+            <span class="field__hint">
+              最多 200 个。跟踪参数会被清理；同批次或已导入的地址会标为「跳过」并回填已有资产。
+            </span>
+          </div>
+        </template>
+
+        <template v-else-if="importMode === 'files'">
+          <input ref="filesInput" type="file" hidden multiple @change="onFilesPicked" />
+          <button class="dropzone" type="button" @click="pickFiles">
+            <FileUp :size="22" :stroke-width="1.5" />
+            <strong>{{ importFilesValue.length ? `已选择 ${importFilesValue.length} 个文件` : '选择多个文件' }}</strong>
+            <span v-if="importFilesValue.length" class="mono muted">
+              {{ formatSize(importFilesValue.reduce((sum, file) => sum + file.size, 0)) }}
+            </span>
+            <span v-else>单文件 ≤ {{ MAX_UPLOAD_MB }}MB，总大小 ≤ 200MB，最多 50 个</span>
+          </button>
+          <div v-if="importFilesValue.length" class="batch-file-list">
+            <span v-for="file in importFilesValue.slice(0, 6)" :key="file.name" class="truncate">
+              {{ file.name }} · {{ formatSize(file.size) }}
+            </span>
+            <span v-if="importFilesValue.length > 6" class="muted">
+              还有 {{ importFilesValue.length - 6 }} 个…
+            </span>
+          </div>
+        </template>
+
+        <template v-else-if="importMode === 'zip'">
+          <input ref="zipInput" type="file" hidden accept=".zip,application/zip" @change="onZipPicked" />
+          <button class="dropzone" type="button" @click="pickZip">
+            <Archive :size="22" :stroke-width="1.5" />
+            <strong>{{ importZipValue ? importZipValue.name : '选择 ZIP 压缩包' }}</strong>
+            <span v-if="importZipValue" class="mono muted">{{ formatSize(importZipValue.size) }}</span>
+            <span v-else>最多展开 200 个文件，解压后总大小 ≤ 200MB，拒绝路径穿越</span>
+          </button>
+        </template>
+
+        <template v-else-if="importMode === 'opml'">
+          <input ref="opmlInput" type="file" hidden accept=".opml,.xml,text/xml,application/xml" @change="onOpmlPicked" />
+          <button class="dropzone" type="button" @click="pickOpml">
+            <FolderClosed :size="22" :stroke-width="1.5" />
+            <strong>{{ importOpmlValue ? importOpmlValue.name : '选择 OPML 订阅列表' }}</strong>
+            <span v-if="importOpmlValue" class="mono muted">{{ formatSize(importOpmlValue.size) }}</span>
+            <span v-else>解析 OPML 里的 feed 地址，已存在的订阅源会自动跳过</span>
+          </button>
+        </template>
+
+        <template v-else-if="importMode === 'rss'">
+          <div class="batch-rss-head">
+            <label class="field__label">未导入的 RSS 内容</label>
+            <button
+              v-if="importRssRows.length"
+              class="btn btn--sm btn--ghost"
+              type="button"
+              @click="selectAllRssItems"
+            >
+              {{ importRssSelected.length === importRssRows.length ? '取消全选' : '全选' }}
+            </button>
+          </div>
+          <div v-if="importRssLoading" class="import-status"><span class="dot" />正在加载 RSS 条目…</div>
+          <div v-else-if="!importRssRows.length" class="field__hint">
+            没有待导入的 RSS 内容。请先在「运营 → RSS」采集，或确认是否都已导入。
+          </div>
+          <div v-else class="batch-rss-list">
+            <label v-for="row in importRssRows" :key="row.id" class="batch-rss-row">
+              <input
+                type="checkbox"
+                :checked="importRssSelected.includes(row.id)"
+                @change="toggleRssSelection(row.id)"
+              />
+              <span class="batch-rss-row__text">
+                <strong>{{ row.title }}</strong>
+                <em>{{ row.source_name || 'RSS' }}<template v-if="row.summary"> · {{ row.summary }}</template></em>
+              </span>
+            </label>
+          </div>
+          <span v-if="importRssRows.length" class="field__hint">
+            已选 {{ importRssSelected.length }} / {{ importRssRows.length }} 条，最多 200 条。
+          </span>
+        </template>
+
+        <div
+          v-if="['text', 'file', 'url', 'urls', 'files', 'zip'].includes(importMode)"
+          class="field"
+        >
           <label class="field__label">归入集合<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label>
           <BaseSelect v-model="importForm.collection_id" :options="collectionMoveOptions" />
+        </div>
+
+        <div v-if="batchJob" class="batch-panel">
+          <div class="batch-panel__head">
+            <strong>{{ batchStatusText }}</strong>
+            <span class="mono muted">
+              {{ batchJob.succeeded_items }} 成功 · {{ batchJob.skipped_items }} 跳过 ·
+              {{ batchJob.failed_items }} 失败 · {{ batchJob.cancelled_items }} 取消
+            </span>
+          </div>
+          <div class="batch-bar"><span :style="{ width: `${batchProgressPercent}%` }" /></div>
+          <div class="batch-items">
+            <div v-for="item in batchJob.items.slice(0, 8)" :key="item.id" class="batch-item">
+              <span class="batch-item__dot" :class="`is-${item.status.toLowerCase()}`" />
+              <span class="truncate">{{ item.title || item.source_ref }}</span>
+              <span class="batch-item__status">{{ itemStatusLabel(item.status) }}</span>
+            </div>
+            <span v-if="batchJob.items.length > 8" class="field__hint">
+              还有 {{ batchJob.items.length - 8 }} 条，完整明细见批次详情。
+            </span>
+          </div>
+          <div class="batch-actions">
+            <button
+              v-if="!IMPORT_TERMINAL.has(batchJob.status)"
+              class="btn btn--sm"
+              @click="cancelBatch"
+            >
+              取消批次
+            </button>
+            <button
+              v-if="batchJob.failed_items && IMPORT_TERMINAL.has(batchJob.status)"
+              class="btn btn--sm"
+              @click="retryFailedBatch"
+            >
+              重试失败项
+            </button>
+            <button
+              v-if="IMPORT_TERMINAL.has(batchJob.status)"
+              class="btn btn--sm btn--primary"
+              @click="closeBatch"
+            >
+              完成
+            </button>
+          </div>
         </div>
 
         <div v-if="importStatus" class="import-status">
@@ -1365,16 +1925,32 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
         </div>
       </div>
       <template #footer>
-        <button class="btn" @click="importOpen = false">取消</button>
+        <button class="btn" @click="batchJob ? closeBatch() : (importOpen = false)">
+          {{ batchJob ? '关闭' : '取消' }}
+        </button>
         <button
+          v-if="!batchJob"
           class="btn btn--primary"
           :disabled="importing
-            || (importMode === 'text' && (!importForm.title.trim() || !importForm.text.trim()))
-            || (importMode === 'file' && !importFileValue)
-            || (importMode === 'url' && !importUrlValue.trim())"
+            || (importMode === 'text' && (!importForm.title.trim() || !importForm.text.trim() || importForm.text.length > MAX_TEXT_CHARS))
+            || (importMode === 'file' && (!importFileValue || importFileValue.size > MAX_UPLOAD_MB * 1024 * 1024))
+            || (importMode === 'url' && !importUrlValue.trim())
+            || (importMode === 'urls' && !importUrlsText.trim())
+            || (importMode === 'files' && !importFilesValue.length)
+            || (importMode === 'zip' && !importZipValue)
+            || (importMode === 'opml' && !importOpmlValue)
+            || (importMode === 'rss' && !importRssSelected.length)"
           @click="submitImport"
         >
-          {{ importing ? '处理中…' : importMode === 'file' ? '解析并导入' : importMode === 'url' ? '抓取并导入' : '导入并建索引' }}
+          {{ importing
+            ? '处理中…'
+            : importMode === 'file'
+              ? '解析并导入'
+              : importMode === 'url'
+                ? '抓取并导入'
+                : ['urls', 'files', 'zip', 'opml', 'rss'].includes(importMode)
+                  ? '创建批次'
+                  : '导入并建索引' }}
         </button>
       </template>
     </BaseModal>
@@ -1469,86 +2045,52 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       </template>
     </BaseModal>
 
-    <BaseModal
-      :open="wechatOpen"
-      title="公众号排版"
-      subtitle="左侧为文颜开源主题，点一下右侧立刻换版；复制后到公众号编辑器粘贴，图片需在编辑器里重新上传。"
-      :width="1040"
+    <WechatExportModal
+      :workspace-id="app.currentWorkspaceId"
+      :asset-id="detail?.id ?? ''"
+      :content-id="detail?.id ?? ''"
+      :version-number="detail?.current_version_number ?? 1"
+      :title="detail?.title ?? '公众号排版'"
+      :summary="detail?.summary ?? ''"
+      :body="detail?.current_version?.body ?? ''"
+      :open="wechatOpen && !!detail"
       @close="wechatOpen = false"
+    />
+
+    <BaseModal
+      :open="illustrationOpen && !!detail"
+      title="文中信息图"
+      subtitle="信息图与自动配图统一在这里管理；选中的视觉内容会显示在正文，信息图可随公众号导出一起复制。"
+      :width="1120"
+      @close="illustrationOpen = false"
     >
-      <div class="wechat-layout">
-        <div class="wechat-list">
-          <div class="wechat-list__head">
-            <span>选择模板</span>
-            <span>{{ wechatTemplates.length }} 套</span>
-          </div>
-          <button
-            v-for="tpl in wechatTemplates"
-            :key="tpl.id"
-            class="wechat-card"
-            :class="{ 'is-active': wechatTemplate === tpl.id }"
-            :style="
-              wechatTemplate === tpl.id
-                ? { borderColor: tpl.accent, boxShadow: `inset 0 0 0 1px ${tpl.accent}` }
-                : undefined
-            "
-            @click="pickWechatTemplate(tpl.id)"
-          >
-            <span class="wechat-card__swatch" :style="{ background: tpl.paper, borderColor: tpl.accent }">
-              <b :style="{ color: tpl.accent }">Aa</b>
-            </span>
-            <span class="wechat-card__meta">
-              <strong>{{ tpl.name }}</strong>
-              <em>{{ tpl.tagline }}</em>
-            </span>
-          </button>
-        </div>
-        <div class="wechat-preview">
-          <div class="wechat-preview__bar">
-            <span>{{ currentWechat?.name ?? '模板' }} · 预览</span>
-            <label class="wechat-toggle">
-              <input v-model="wechatWithTitle" type="checkbox" @change="reloadWechatPreview" />
-              正文含标题
-            </label>
-          </div>
-          <div class="wechat-preview__stage">
-            <div class="wechat-preview__paper" :style="{ borderTop: `4px solid ${currentWechat?.accent ?? '#d9d4c8'}` }">
-              <div v-if="wechatPreviewLoading" class="wechat-empty">正在生成排版…</div>
-              <iframe
-                v-else-if="wechatPreview"
-                :key="`${wechatTemplate}:${wechatWithTitle ? 1 : 0}`"
-                ref="wechatFrame"
-                :srcdoc="wechatPreviewDoc"
-                sandbox="allow-same-origin"
-                :style="{ height: `${wechatFrameHeight}px` }"
-                title="公众号排版预览"
-                @load="resizeWechatFrame"
-              />
-              <div v-else class="wechat-empty">选择模板后生成预览</div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <span class="muted" style="font-size: var(--text-xs); margin-right: auto">
-          复制后到编辑器里 Ctrl/⌘+V；链接会保留，图片需重新上传。
-        </span>
-        <button
-          class="btn btn--sm btn--ghost"
-          :disabled="wechatBusy !== '' || wechatPreviewLoading"
-          @click="downloadWechat"
-        >
-          <Download :size="13" />下载 HTML
-        </button>
-        <button
-          class="btn btn--sm btn--primary"
-          :disabled="wechatBusy !== '' || wechatPreviewLoading || !wechatPreview"
-          @click="copyWechat"
-        >
-          <Copy :size="13" />{{ wechatBusy === 'copy' ? '复制中…' : '复制到公众号' }}
-        </button>
-      </template>
+      <ArticleVisualWorkspace
+        v-if="detail"
+        :workspace-id="app.currentWorkspaceId"
+        :content-id="detail.id"
+        :version-number="detail.current_version_number"
+        :title="detail.title"
+        :body="detail.current_version?.body ?? ''"
+        :visible="illustrationOpen"
+        @changed="illustrationRefreshKey++"
+      />
     </BaseModal>
+
+    <SocialStudioModal
+      :workspace-id="app.currentWorkspaceId"
+      :asset-id="detail?.id ?? ''"
+      :platform="studioPlatform"
+      :title="detail?.title ?? ''"
+      :summary="detail?.summary ?? ''"
+      :body="detail?.current_version?.body ?? ''"
+      :tags="detail?.tags ?? []"
+      :version-number="detail?.current_version_number ?? 1"
+      :collection-id="detail?.collection_id ?? null"
+      :can-save="canWrite"
+      :open="studioOpen && !!detail"
+      @close="studioOpen = false"
+      @saved="onStudioSaved"
+    />
 
     <ConfirmDialog
       :open="pending !== null"
@@ -1558,14 +2100,6 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       :danger="pendingCopy.danger"
       :on-confirm="runPending"
       @close="closePending"
-    />
-
-    <WechatExportModal
-      :workspace-id="app.currentWorkspaceId"
-      :asset-id="detail?.id ?? ''"
-      :title="detail?.title ?? '公众号导出'"
-      :open="backendWechatOpen && !!detail"
-      @close="backendWechatOpen = false"
     />
 
     <BaseModal :open="versionsOpen" title="版本历史" subtitle="每次人工修改都新增一版，旧版永远保留。" :width="760" @close="versionsOpen = false">
@@ -1586,22 +2120,6 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
       <template #footer>
         <button class="btn" @click="versionsOpen = false">关闭</button>
         <button class="btn btn--primary" :disabled="!canWrite || extraBusy === 'version' || !versionForm.body.trim()" @click="saveVersion"><Loader2 v-if="extraBusy === 'version'" :size="14" class="spin" />保存为新版本</button>
-      </template>
-    </BaseModal>
-
-    <BaseModal :open="variantOpen" title="派生变体" subtitle="用 Skill 从母文生成帖子、脚本、清单或摘要。" :width="560" @close="variantOpen = false">
-      <div class="col gap-4">
-        <div class="grid-2">
-          <div class="field"><label class="field__label">目标形态</label><BaseSelect v-model="variantForm.asset_type" :options="VARIANT_TYPE_OPTIONS" /></div>
-          <div class="field"><label class="field__label">Skill</label><input v-model="variantForm.skill_key" class="input mono" /></div>
-        </div>
-        <div class="field"><label class="field__label">受众</label><input v-model="variantForm.audience" class="input" placeholder="例如：产品负责人" /></div>
-        <div class="field"><label class="field__label">额外要求</label><textarea v-model="variantForm.instruction" class="textarea" rows="4" placeholder="例如：保留原文引用，开头更直接" /></div>
-        <div class="field"><label class="field__label">Skill 参数（JSON，可选）</label><textarea v-model="variantForm.params" class="textarea mono" rows="4" placeholder='{"tone":"更直接","max_length":800}' /></div>
-      </div>
-      <template #footer>
-        <button class="btn" @click="variantOpen = false">取消</button>
-        <button class="btn btn--primary" :disabled="extraBusy === 'variant'" @click="submitVariant"><Loader2 v-if="extraBusy === 'variant'" :size="14" class="spin" /><GitBranch v-else :size="14" />生成变体</button>
       </template>
     </BaseModal>
 
@@ -1985,6 +2503,146 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
   animation: pulse-dot 1.2s ease-in-out infinite;
 }
 
+.batch-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 96px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
+
+.batch-rss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.batch-rss-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.batch-rss-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.batch-rss-row:last-child {
+  border-bottom: 0;
+}
+
+.batch-rss-row input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.batch-rss-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-rss-row__text em {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.batch-panel__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  font-size: var(--text-sm);
+}
+
+.batch-bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.batch-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.batch-items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: var(--text-xs);
+}
+
+.batch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.batch-item > .truncate {
+  flex: 1;
+}
+
+.batch-item__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.batch-item__dot.is-succeeded { background: var(--ok, #3f9d68); }
+.batch-item__dot.is-running { background: var(--accent); animation: pulse-dot 1.2s ease-in-out infinite; }
+.batch-item__dot.is-failed { background: var(--danger, #c94a4a); }
+.batch-item__dot.is-skipped { background: var(--warn, #c89b3c); }
+
+.batch-item__status {
+  flex: none;
+  color: var(--muted);
+}
+
+.batch-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
 @keyframes pulse-dot {
   50% { opacity: 0.25; }
 }
@@ -2076,186 +2734,292 @@ const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'C
 
 
 
-.wechat-layout {
-  display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
-  gap: var(--s4);
-  min-height: 500px;
-}
-
-.wechat-list {
+.variant-home {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 520px;
-  overflow: auto;
-  padding-right: 4px;
+  gap: 9px;
 }
 
-
-.wechat-list__head {
-  display: flex;
-  justify-content: space-between;
-  padding: 0 2px 3px;
-  color: var(--muted);
-  font-size: var(--text-2xs);
+.variant-home__lead {
+  margin: 0 0 3px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  line-height: 1.65;
 }
 
-.wechat-card {
+.variant-format {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
+  width: 100%;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--surface);
   text-align: left;
-  cursor: pointer;
-  transition: border-color var(--t-fast), background var(--t-fast);
+  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
 }
 
-.wechat-card:hover {
+.variant-format:hover:not(:disabled) {
   border-color: var(--line-strong);
-}
-
-.wechat-card.is-active {
-  border-color: var(--accent);
   background: var(--surface-2);
+  transform: translateY(-1px);
 }
 
-.wechat-card__swatch {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+.variant-format:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.variant-format__mark {
+  display: grid;
+  place-items: center;
   flex: 0 0 auto;
-  width: 34px;
-  height: 44px;
-  padding-bottom: 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  width: 38px;
+  height: 46px;
+  border-radius: 7px;
 }
 
-.wechat-card__swatch b {
-  font-family: Georgia, 'Songti SC', serif;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.5px;
+.variant-format__mark.is-wechat {
+  background: #e2efe7;
+  color: #236348;
 }
 
-.wechat-card__meta {
+.variant-format__mark.is-xhs {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.variant-format__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
+  flex: 1;
 }
 
-.wechat-card__meta strong {
-  display: block;
-  font-size: var(--text-xs);
-  font-weight: 600;
+.variant-format__copy b {
   color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
-.wechat-card__meta em {
-  display: block;
-  margin-top: 2px;
-  overflow: hidden;
+.variant-format__copy em {
   color: var(--muted);
   font-size: var(--text-2xs);
   font-style: normal;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.45;
 }
 
-.wechat-preview {
+.variant-format__cta {
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.variant-saved__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+.variant-empty {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
+  gap: 4px;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.variant-empty em {
+  font-size: var(--text-2xs);
+  font-style: normal;
+}
+
+.variant-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-2);
 }
 
-.wechat-preview__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-size: var(--text-2xs);
-}
-
-
-.wechat-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  color: var(--ink-3);
-  font-size: var(--text-2xs);
-}
-
-.wechat-toggle input {
-  accent-color: var(--accent);
-}
-
-.wechat-preview__stage {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 16px;
-  background: #ece9e2;
-}
-
-.wechat-preview__paper {
-  width: min(100%, 677px);
-  min-height: 460px;
-  background: #fff;
-  box-shadow: 0 2px 12px rgb(23 19 15 / 0.12);
-}
-
-.wechat-preview__paper iframe {
-  display: block;
-  width: 100%;
-  height: 470px;
-  border: 0;
-  background: #fff;
-}
-
-.wechat-empty {
-  padding: 80px 20px;
-  color: var(--muted);
+.variant-row strong {
+  color: var(--ink);
   font-size: var(--text-xs);
-  text-align: center;
+  font-weight: 600;
+  line-height: 1.45;
 }
 
-
-
-@media (max-width: 820px) {
-  .wechat-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .wechat-list {
-    flex-direction: row;
-    max-height: none;
-    padding-bottom: 4px;
-    overflow-x: auto;
-  }
-
-  .wechat-list__head {
-    display: none;
-  }
-
-  .wechat-card {
-    flex: 0 0 200px;
-  }
-
-  .wechat-preview__stage {
-    padding: 12px;
-  }
+.variant-row p {
+  margin: 0;
+  font-size: var(--text-2xs);
+  line-height: 1.5;
 }
 
+/* ── v2 视觉升级 ─────────────────────────────────────────────── */
+.lib {
+  background:
+    radial-gradient(760px 420px at 92% -8%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 62%),
+    var(--surface);
+}
+
+.lib__head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 22px 24px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lib__title-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.lib__title-row .eyebrow {
+  color: var(--accent);
+  letter-spacing: 0.18em;
+}
+
+.lib__title-row .page-head__title {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.lib__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.lib__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib__search {
+  margin-left: 0;
+  flex: 1 1 260px;
+  max-width: 360px;
+  width: auto;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.lib__search:focus-within {
+  background: var(--surface);
+}
+
+.lib__body {
+  background: var(--surface);
+}
+
+.lib__list {
+  background: var(--surface);
+}
+
+.list-head {
+  padding: 10px 24px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  letter-spacing: 0.1em;
+  border-bottom-color: var(--line);
+}
+
+.list-row {
+  padding: 11px 24px;
+  gap: 12px;
+  transition: background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.list-row:hover {
+  background: var(--surface-2);
+}
+
+.list-row.is-active {
+  background: var(--accent-soft);
+}
+
+.list-row__bar {
+  width: 3px;
+}
+
+.list-row > span:not(.list-row__bar):not(.grow) {
+  flex: none;
+}
+
+.list-row__title {
+  font-weight: 550;
+  letter-spacing: -0.005em;
+}
+
+.list-row__sub {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.inspector {
+  width: 408px;
+  background: var(--paper);
+}
+
+.inspector__head {
+  padding: 20px 20px 16px;
+}
+
+.inspector__title {
+  font-size: var(--text-xl);
+  letter-spacing: -0.015em;
+}
+
+.inspector__summary {
+  line-height: 1.68;
+}
+
+.inspector__tabs {
+  gap: 18px;
+  padding: 0 20px;
+}
+
+.inspector__tabs button {
+  transition: color var(--t-fast), border-color var(--t-fast);
+}
+
+.inspector__tabs button:hover {
+  color: var(--ink);
+}
+
+.inspector__scroll {
+  padding: 20px;
+}
+
+@media (max-width: 1180px) {
+  .inspector {
+    width: 348px;
+  }
+}
 </style>

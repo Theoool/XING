@@ -9,18 +9,21 @@ workspaces / workspace_members 没有开 RLS（它们是租户的源头，开 RL
 
 from __future__ import annotations
 
-from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, select
+import structlog
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.authz import Perm, has_permission
 from xing.core.errors import ApiError
-from xing.models.core import Workspace, WorkspaceMember, WorkspaceRole
+from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceRole
 from xing.schemas.workspace import WorkspaceOut
 
+log = structlog.get_logger(__name__)
 
-def _member_scope(stmt: Select[Any], user_id: UUID) -> Select[Any]:
+
+def _member_scope[*Ts](stmt: Select[*Ts], user_id: UUID) -> Select[*Ts]:
     """把「必须是成员」这个条件钉进查询。
 
     抽成函数是为了让新增查询不可能漏掉它 —— 漏掉的后果是跨租户读取。
@@ -28,6 +31,16 @@ def _member_scope(stmt: Select[Any], user_id: UUID) -> Select[Any]:
     return stmt.join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id).where(
         WorkspaceMember.user_id == user_id
     )
+
+
+def _require_role(role: str, permission: Perm) -> None:
+    if not has_permission(role, permission):
+        raise ApiError(
+            403,
+            "FORBIDDEN",
+            f"当前角色（{role}）没有这个操作的权限",
+            details={"permission": str(permission), "role": role},
+        )
 
 
 async def list_workspaces(
@@ -42,6 +55,21 @@ async def list_workspaces(
 
 
 async def create_workspace(session: AsyncSession, *, user_id: UUID, name: str) -> WorkspaceOut:
+    user = await session.get(User, user_id)
+    if user is None:
+        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+
+    # 注册时已经自动建了首个工作区；再建第二个起要求邮箱已验证，
+    # 防止用未验证邮箱批量刷工作区。
+    if user.email_verified_at is None:
+        owned = await session.scalar(
+            select(func.count())
+            .select_from(WorkspaceMember)
+            .where(WorkspaceMember.user_id == user_id)
+        )
+        if int(owned or 0) > 0:
+            raise ApiError(403, "EMAIL_NOT_VERIFIED", "请先验证邮箱后再创建新的工作区")
+
     workspace = Workspace(name=name, status="ACTIVE", created_by=user_id)
     session.add(workspace)
     await session.flush()
@@ -83,21 +111,21 @@ async def update_workspace(
     name: str | None = None,
     status: str | None = None,
 ) -> WorkspaceOut:
-    if name is None and status is None:
-        return await get_workspace(session, workspace_id=workspace_id, user_id=user_id)
-
-    workspace = (
+    row = (
         await session.execute(
-            _member_scope(select(Workspace), user_id)
+            _member_scope(select(Workspace, WorkspaceMember.role), user_id)
             .where(Workspace.id == workspace_id)
             # 只锁 workspaces 这一侧：FOR UPDATE 默认会把 join 里的
             # workspace_members 也锁上，那是没必要的争用。
             .with_for_update(of=Workspace)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
 
-    if workspace is None:
+    if row is None:
         raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+
+    workspace, role = row
+    _require_role(role, Perm.WORKSPACE_UPDATE)
 
     if name is not None:
         workspace.name = name
@@ -106,3 +134,27 @@ async def update_workspace(
 
     await session.commit()
     return await get_workspace(session, workspace_id=workspace_id, user_id=user_id)
+
+
+async def delete_workspace(session: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:
+    row = (
+        await session.execute(
+            _member_scope(select(Workspace, WorkspaceMember.role), user_id)
+            .where(Workspace.id == workspace_id)
+            .with_for_update(of=Workspace)
+        )
+    ).one_or_none()
+
+    if row is None:
+        raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+
+    workspace, role = row
+    _require_role(role, Perm.WORKSPACE_DELETE)
+
+    await session.delete(workspace)
+    await session.commit()
+    log.info(
+        "workspace.deleted",
+        workspace_id=str(workspace_id),
+        actor_id=str(user_id),
+    )

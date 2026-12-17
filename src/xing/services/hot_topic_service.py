@@ -36,7 +36,6 @@ async def list_hot_topics(
     session: AsyncSession, *, workspace_id: UUID, limit: int = 20
 ) -> list[HotTopicOut]:
     now = datetime.now(UTC)
-    ctx = await lead_relevance.load_context(session, workspace_id=workspace_id)
     events = (
         await session.execute(
             select(ExternalEvent)
@@ -48,6 +47,12 @@ async def list_hot_topics(
             .limit(max(limit * 6, 60))
         )
     ).scalars().all()
+    ctx = await lead_relevance.load_context(
+        session,
+        workspace_id=workspace_id,
+        corpus=[f"{event.title or ''} {event.summary or ''}" for event in events],
+    )
+    await lead_relevance.prepare_semantic(session, ctx, events)
 
     results: list[HotTopicOut] = []
     for event in events:
@@ -60,6 +65,7 @@ async def list_hot_topics(
             occurred_at=event.source_published_at or event.discovered_at,
             url=event.url,
             now=now,
+            semantic=lead_relevance.semantic_match(ctx, event),
         )
         results.append(
             HotTopicOut(

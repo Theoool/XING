@@ -88,6 +88,18 @@ async def _register(anon: AsyncClient, email: str, password: str = "strong-passw
     )
 
 
+async def _verify_email(anon: AsyncClient, email: str) -> None:
+    """从 dev 邮箱里取出该账号最新的验证链接并完成验证。"""
+    mailbox = await anon.get(f"{API}/dev/mailbox")
+    assert mailbox.status_code == 200
+    letter = next(
+        item for item in mailbox.json() if item["to"] == email and "/verify-email" in item["text"]
+    )
+    token = letter["text"].split("token=")[1].split()[0]
+    verified = await anon.post(f"{API}/auth/verify-email", json={"token": token})
+    assert verified.status_code == 200, verified.text
+
+
 # ---------------------------------------------------------------- 注册
 
 
@@ -336,10 +348,10 @@ async def test_github_button_hidden_without_credentials(client: AsyncClient) -> 
 
 
 async def test_viewer_cannot_write(client: AsyncClient, cleanup: None) -> None:
-    """角色真的被执行：同一租户内，VIEWER 能读、不能写。
+    """角色在两层都被执行：同一租户内，VIEWER 能读、不能写。
 
-    这是「权限不是只有 RLS」的可执行证明 —— RLS 只判断是不是成员，
-    VIEWER 和 OWNER 在库层是等价的，拦住写操作的是应用层的 require()。
+    应用层 ``require()`` 先返回 403；RLS 的 ``*_write_guard`` 再兜底
+    （即使新路由忘了挂 ``require()``，数据库也不会让 VIEWER 写穿）。
     """
     email = _email("viewer")
     body = (await _register(client, email)).json()
@@ -432,6 +444,8 @@ async def test_invite_accept_grants_role_and_write_access(
     owner_email = _email("owner")
     body = (await _register(client, owner_email)).json()
     workspace_id = body["workspaces"][0]["id"]
+    # 邀请成员要求邀请人邮箱已验证。
+    await _verify_email(anon, owner_email)
 
     invitee_email = _email("invitee")
     created = await client.post(
@@ -468,8 +482,10 @@ async def test_invite_requires_matching_email(
     client: AsyncClient, anon: AsyncClient, cleanup: None
 ) -> None:
     """链接被转发到别的邮箱时不能加入 —— 否则邀请函等于随便送人。"""
-    body = (await _register(client, _email("owner2"))).json()
+    owner_email = _email("owner2")
+    body = (await _register(client, owner_email)).json()
     workspace_id = body["workspaces"][0]["id"]
+    await _verify_email(anon, owner_email)
 
     created = await client.post(
         f"{API}/workspaces/{workspace_id}/invites",

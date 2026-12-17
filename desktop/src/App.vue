@@ -49,24 +49,38 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
   const dark = app.theme === 'dark'
   return {
     common: {
-      primaryColor: dark ? '#dd6f4e' : '#b4432a',
-      primaryColorHover: dark ? '#e88465' : '#9d3821',
-      primaryColorPressed: dark ? '#c95f42' : '#8f301c',
-      primaryColorSuppl: dark ? '#dd6f4e' : '#b4432a',
-      bodyColor: dark ? '#191613' : '#fffdf8',
-      cardColor: dark ? '#191613' : '#fffdf8',
-      modalColor: dark ? '#191613' : '#fffdf8',
-      popoverColor: dark ? '#211d19' : '#fffdf8',
-      textColorBase: dark ? '#f2ece1' : '#1a1611',
-      textColor1: dark ? '#f2ece1' : '#1a1611',
-      textColor2: dark ? '#c8bfb0' : '#4c453b',
-      textColor3: dark ? '#a2988a' : '#6f6659',
-      borderColor: dark ? '#2c2620' : '#e2dcd0',
-      dividerColor: dark ? '#2c2620' : '#e2dcd0',
-      borderRadius: '8px',
-      borderRadiusSmall: '5px',
+      primaryColor: dark ? '#ea7a59' : '#b33f26',
+      primaryColorHover: dark ? '#f38d6d' : '#97331f',
+      primaryColorPressed: dark ? '#d96a49' : '#852c1a',
+      primaryColorSuppl: dark ? '#ea7a59' : '#b33f26',
+      bodyColor: dark ? '#161311' : '#fbf9f4',
+      cardColor: dark ? '#161311' : '#fbf9f4',
+      modalColor: dark ? '#161311' : '#fbf9f4',
+      popoverColor: dark ? '#1f1b17' : '#fbf9f4',
+      textColorBase: dark ? '#f5efe3' : '#171410',
+      textColor1: dark ? '#f5efe3' : '#171410',
+      textColor2: dark ? '#cfc5b6' : '#3f392f',
+      textColor3: dark ? '#a3998a' : '#655d51',
+      borderColor: dark ? '#2b251f' : '#e3ddd1',
+      dividerColor: dark ? '#2b251f' : '#e3ddd1',
+      borderRadius: '9px',
+      borderRadiusSmall: '6px',
       fontFamily: "'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif",
-      fontSize: '13.5px',
+      fontSize: '14px',
+    },
+    Button: {
+      fontWeight: '500',
+      borderRadiusMedium: '7px',
+      borderRadiusSmall: '6px',
+      heightMedium: '34px',
+      heightSmall: '28px',
+    },
+    Tag: {
+      borderRadius: '999px',
+      fontWeight: '500',
+    },
+    Card: {
+      borderRadius: '12px',
     },
   }
 })
@@ -148,15 +162,17 @@ watch(
 }
 
 .boot__mark {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  border-radius: var(--r-md);
-  background: var(--ink);
-  color: var(--paper);
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-ink);
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 21px;
+  font-weight: 700;
+  box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 80%, transparent);
   animation: pulse 1.6s var(--ease) infinite;
 }
 

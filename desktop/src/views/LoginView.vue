@@ -115,10 +115,10 @@ async function githubLogin() {
   <div class="auth">
     <section class="auth__brand">
       <div class="auth__brand-top">
-        <div class="brand__mark" style="background: var(--invert-fg); color: var(--invert-bg)">星</div>
+        <div class="brand__mark">星</div>
         <div class="col" style="gap: 0">
-          <span class="brand__name" style="color: var(--invert-fg)">XING</span>
-          <span class="brand__sub" style="color: color-mix(in srgb, var(--invert-fg) 55%, transparent)">内容工作台</span>
+          <span class="brand__name">XING</span>
+          <span class="brand__sub">内容工作台</span>
         </div>
       </div>
 
@@ -444,4 +444,129 @@ async function githubLogin() {
     display: none;
   }
 }
+
+/* ── v2 视觉与交互升级 ──────────────────────────────────────── */
+.auth {
+  grid-template-columns: minmax(380px, 0.96fr) minmax(420px, 1.04fr);
+  background: var(--surface);
+}
+
+.auth__brand {
+  isolation: isolate;
+  background:
+    radial-gradient(520px 520px at 96% 100%, rgb(240 124 91 / 0.28), transparent 66%),
+    linear-gradient(158deg, var(--rail-bg-2) 0%, var(--rail-bg) 58%);
+  color: var(--rail-fg);
+  border-right: 1px solid var(--rail-line);
+  padding: 42px 48px 34px;
+  gap: 34px;
+}
+
+.auth__brand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(rgb(255 248 236 / 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 28%, transparent 88%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 28%, transparent 88%);
+  pointer-events: none;
+}
+
+.auth__brand::after {
+  right: -160px;
+  bottom: -190px;
+  width: 520px;
+  height: 520px;
+  opacity: 0.26;
+  filter: blur(6px);
+}
+
+.auth__brand-top { position: relative; z-index: 1; }
+
+.auth__statement {
+  position: relative;
+  z-index: 1;
+  gap: 16px;
+  max-width: 32ch;
+}
+
+.auth__statement .eyebrow {
+  color: var(--rail-accent);
+  letter-spacing: 0.18em;
+}
+
+.auth__quote {
+  font-size: clamp(32px, 3.3vw, 46px);
+  font-weight: 600;
+  line-height: 1.26;
+  letter-spacing: -0.02em;
+}
+
+.auth__desc {
+  font-size: var(--text-sm);
+  line-height: 1.85;
+  color: color-mix(in srgb, var(--rail-fg) 68%, transparent);
+}
+
+.auth__points {
+  position: relative;
+  z-index: 1;
+  gap: 12px;
+  border-top-color: var(--rail-line);
+}
+
+.auth__points li {
+  font-size: var(--text-xs);
+  color: color-mix(in srgb, var(--rail-fg) 60%, transparent);
+  line-height: 1.65;
+}
+
+.auth__points strong { color: var(--rail-fg); }
+.auth__points .mono { color: var(--rail-accent); }
+
+.auth__foot {
+  position: relative;
+  z-index: 1;
+  font-size: 10px;
+  color: var(--rail-muted);
+}
+
+.auth__form-wrap {
+  background:
+    radial-gradient(680px 420px at 88% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 64%),
+    var(--surface);
+  padding: 36px;
+}
+
+.auth__form {
+  width: min(400px, 100%);
+  gap: 20px;
+  padding: 30px 30px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 30px 64px -36px rgb(23 20 16 / 0.38), var(--shadow-1);
+}
+
+.auth__head .eyebrow {
+  color: var(--accent);
+  letter-spacing: 0.18em;
+}
+
+.auth__title {
+  font-size: var(--text-2xl);
+  letter-spacing: -0.02em;
+  margin-top: 8px;
+}
+
+.auth__form .input { height: 40px; padding: 0 12px; }
+.auth__form .pwd .input { padding-right: 38px; }
+.auth__form .pwd__toggle { right: 8px; width: 28px; height: 28px; }
+.auth__form .btn { height: 42px; }
+.auth__form .btn--primary { justify-content: center; gap: 8px; }
+.auth__hint { font-size: 10px; margin-top: 2px; }
+.auth__error { border-radius: var(--r-sm); padding: 9px 11px; }
+
 </style>

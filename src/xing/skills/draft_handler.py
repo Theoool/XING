@@ -49,6 +49,7 @@ async def write_article_draft(task: TaskContext) -> dict[str, Any]:
         },
         task_id=task.id,
         goal=f"生成文章初稿: {brief_id}",
+        attempt=task.attempt,
     )
     output = result.output
     title = str(output["title"])[:300]

@@ -11,14 +11,19 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
 from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
-from xing.models.taxonomy import ContentCollection, ContentCollectionItem
+from xing.models.taxonomy import (
+    ContentAssetTag,
+    ContentCollection,
+    ContentCollectionItem,
+    ContentTag,
+)
 from xing.schemas.asset import (
     AssetBriefUpdate,
     AssetCreate,
@@ -177,6 +182,16 @@ async def create_asset(
         )
     )
     await session.commit()
+    if payload.body:
+        from xing.services import reindex_service
+
+        await reindex_service.enqueue_reindex(
+            session,
+            workspace_id=workspace_id,
+            content_id=content.id,
+            version=1,
+            check_acl=False,
+        )
     return await get_asset(session, workspace_id=workspace_id, content_id=content.id)
 
 
@@ -207,6 +222,7 @@ async def list_assets(
     collection_id: UUID | None = None,
     q: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[AssetOut]:
     stmt = select(Content).where(
         Content.workspace_id == workspace_id,
@@ -228,10 +244,28 @@ async def list_assets(
         )
     if q:
         needle = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(Content.title.ilike(needle), Content.summary.ilike(needle))
+        tag_match = exists(
+            select(1)
+            .select_from(ContentAssetTag)
+            .join(ContentTag, ContentTag.id == ContentAssetTag.tag_id)
+            .where(
+                ContentAssetTag.content_id == Content.id,
+                ContentAssetTag.workspace_id == workspace_id,
+                ContentTag.name.ilike(needle),
+            )
         )
-    stmt = stmt.order_by(Content.updated_at.desc()).limit(limit)
+        stmt = stmt.where(
+            or_(
+                Content.title.ilike(needle),
+                Content.summary.ilike(needle),
+                tag_match,
+            )
+        )
+    stmt = (
+        stmt.order_by(Content.updated_at.desc(), Content.id.desc())
+        .offset(max(0, offset))
+        .limit(limit)
+    )
 
     rows = (await session.execute(stmt)).scalars().all()
     return [_to_summary(row) for row in rows]
@@ -375,6 +409,15 @@ async def add_version(
         current=next_number,
         machine_authored=bool((extra_metadata or {}).get("agent")),
     )
+    from xing.services import reindex_service
+
+    await reindex_service.enqueue_reindex(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        version=next_number,
+        check_acl=False,
+    )
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -426,6 +469,11 @@ async def update_brief(
     )
     if content is None:
         raise ApiError(404, "ASSET_NOT_FOUND", "资产不存在")
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     latest = await session.scalar(
         select(ContentVersion)
         .where(
@@ -458,6 +506,15 @@ async def update_brief(
         )
     )
     await session.commit()
+    from xing.services import reindex_service
+
+    await reindex_service.enqueue_reindex(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        version=next_version,
+        check_acl=False,
+    )
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -470,6 +527,11 @@ async def create_variant(
     payload: AssetVariantCreate,
 ) -> AssetOut:
     parent = await _lock_asset(session, workspace_id=workspace_id, content_id=content_id)
+    acl_service.require(
+        await acl_service.can_write_content(session, content_id),
+        action="修改",
+        resource="资产",
+    )
     parent_version = (
         await session.execute(
             select(ContentVersion).where(
@@ -528,6 +590,15 @@ async def create_variant(
         )
     )
     await session.commit()
+    from xing.services import reindex_service
+
+    await reindex_service.enqueue_reindex(
+        session,
+        workspace_id=workspace_id,
+        content_id=child.id,
+        version=1,
+        check_acl=False,
+    )
     return await get_asset(session, workspace_id=workspace_id, content_id=child.id)
 
 

@@ -289,3 +289,17 @@ async def test_agent_sse_stream(client: AsyncClient, workspace: dict) -> None:
     assert '"type": "tool"' in body
     assert '"type": "answer"' in body
     assert '"type": "done"' in body
+
+    import json
+
+    events = [
+        json.loads(line[6:])
+        for line in body.splitlines()
+        if line.startswith("data: ")
+    ]
+    types = [event["type"] for event in events]
+    assert "delta" in types, "最终回答必须逐段下发，而不是只给一个整包 answer"
+    assert types.index("delta") < types.index("answer")
+    streamed = "".join(event["text"] for event in events if event["type"] == "delta")
+    answer = next(event["text"] for event in events if event["type"] == "answer")
+    assert streamed == answer

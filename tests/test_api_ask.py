@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -190,3 +191,79 @@ async def test_ask_workspace_embeds_once(
     )
     # 防止「没有检索所以没有 embedding」的假通过。
     assert sent.json()["assistant_message"]["metadata"]["citations"]
+
+
+def _sse_events(body: str) -> list[dict]:
+    events: list[dict] = []
+    for block in body.split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+    return events
+
+
+async def _stream_ask(client: AsyncClient, workspace_id: str, conversation_id: str, content: str):
+    chunks: list[str] = []
+    async with client.stream(
+        "POST",
+        f"{API}/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/stream",
+        json={"content": content},
+    ) as response:
+        assert response.status_code == 200, await response.aread()
+        assert response.headers["content-type"].startswith("text/event-stream")
+        async for chunk in response.aiter_text():
+            chunks.append(chunk)
+    return _sse_events("".join(chunks))
+
+
+async def test_ask_stream_emits_citations_deltas_then_done(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    await _import_asset(client, workspace_id)
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/ask/conversations",
+        json={"scope_type": "WORKSPACE"},
+    )
+    conversation_id = created.json()["id"]
+
+    events = await _stream_ask(client, workspace_id, conversation_id, "内容资产的核心是什么？")
+    types = [event["type"] for event in events]
+    assert types[0] == "citations"
+    assert "delta" in types
+    assert types[-1] == "done"
+    assert types.index("delta") < types.index("done")
+    assert events[0]["citations"], "有命中的提问应先把引用推给前端"
+
+    streamed = "".join(event["text"] for event in events if event["type"] == "delta")
+    done = events[-1]
+    assert streamed == done["assistant_message"]["content"]
+    assert done["assistant_message"]["role"] == "assistant"
+    assert done["assistant_message"]["metadata"]["citations"]
+    assert done["user_message"]["role"] == "user"
+
+    detail = await client.get(
+        f"{API}/workspaces/{workspace_id}/ask/conversations/{conversation_id}"
+    )
+    assert len(detail.json()["messages"]) == 2
+
+
+async def test_ask_stream_without_hits_still_uses_delta(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/ask/conversations",
+        json={"scope_type": "WORKSPACE"},
+    )
+    conversation_id = created.json()["id"]
+
+    events = await _stream_ask(client, workspace_id, conversation_id, "没有资料的问题")
+    assert events[0]["type"] == "citations"
+    assert events[0]["citations"] == []
+    deltas = [event for event in events if event["type"] == "delta"]
+    assert deltas, "没有引用时也要走 delta，前端只有一条渲染路径"
+    answer = "".join(event["text"] for event in deltas)
+    assert "没有找到足够依据" in answer
+    assert events[-1]["type"] == "done"
+    assert events[-1]["assistant_message"]["content"] == answer

@@ -40,7 +40,13 @@ from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
 from xing.hotlist import service as hotlist_service
-from xing.services import digest_service, rss_service, trash_service
+from xing.services import (
+    digest_service,
+    import_service,
+    knowledge_service,
+    rss_service,
+    trash_service,
+)
 from xing.worker import queue, reaper, runner
 from xing.worker.db import WorkerSession, dispose
 from xing.worker.handlers import registered_types
@@ -149,6 +155,14 @@ async def _maintenance(stop: asyncio.Event) -> None:
                 purged = await trash_service.purge_expired(session)
             if purged:
                 log.info("worker.trash_purged", count=purged)
+            async with WorkerSession() as session:
+                stale_pending = await knowledge_service.purge_stale_pending(session)
+            if stale_pending:
+                log.info("worker.knowledge_pending_purged", count=stale_pending)
+            async with WorkerSession() as session:
+                orphan_objects = await import_service.cleanup_orphan_storage(session)
+            if orphan_objects:
+                log.info("worker.import_orphans_purged", count=orphan_objects)
 
         await asyncio.sleep(MAINTENANCE_TICK)
 

@@ -202,6 +202,8 @@ class Settings(BaseSettings):
     hotlist_batch: int = 4
     hotlist_default_interval_minutes: int = 15
     hotlist_fetch_timeout_seconds: float = 10.0
+    #: 热榜历史快照保留天数。超过后采集时顺手清理，避免时序表无限增长。
+    hotlist_snapshot_retention_days: int = 14
     #: 连续失败多少次自动停用该源。0 = 不自动停用。
     hotlist_auto_pause_after_failures: int = 5
     #: newsnow 服务地址。为空时视为未配置：采集跳过，接口照常返回已有数据。

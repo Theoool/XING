@@ -1,39 +1,59 @@
 /* ────────────────────────────────────────────────────────────────
-   XING 桌面端 · 设计令牌
-   气质：编辑部工作台。暖纸面 + 墨色骨架 + 朱红落款。
-   桌面端比 Web 更需要「密度」和「边界」：所有面板都有 1px 实线，
-   不用大面积阴影堆层次，避免窗口最大化后发灰。
+   XING 桌面端 · 设计令牌 v2「墨与纸 / Ink & Paper」
+   编辑部工作台：暖纸画布 + 墨色导轨 + 朱砂落款。
+   所有颜色、字号、间距、圆角、阴影、动效都从这里取值，
+   组件与页面不再书写裸色值。
    ──────────────────────────────────────────────────────────────── */
 
 :root {
-  /* 纸面（浅色为默认） */
-  --paper: #f6f4ee;
-  --surface: #fffdf8;
-  --surface-2: #efece3;
-  --surface-3: #e7e3d8;
-  --ink: #1a1611;
-  --ink-2: #4c453b;
-  --ink-3: #6f6659;
-  --muted: #8d8477;
-  --line: #e2dcd0;
-  --line-strong: #cfc7b8;
+  color-scheme: light;
 
-  /* 朱红：唯一的强调色，只用于「当前」「落款」「危险但可恢复」 */
-  --accent: #b4432a;
-  --accent-hover: #9d3821;
-  --accent-ink: #fff7f2;
-  --accent-soft: #fbeae3;
-  --accent-line: #edcbbf;
+  /* 纸面层次：paper 是窗口底，surface 是画布/卡片，2/3 逐级加深 */
+  --paper: #efeae0;
+  --surface: #fbf9f4;
+  --surface-2: #f2ede4;
+  --surface-3: #e5ded1;
+  --surface-4: #d6cdbc;
 
-  /* 语义色，饱和度压低，和纸面共处 */
-  --ok: #2c6a4d;
-  --ok-soft: #e6f0e9;
-  --warn: #8d6414;
-  --warn-soft: #f6eed8;
-  --bad: #9d2b22;
-  --bad-soft: #f8e7e4;
-  --info: #365a78;
-  --info-soft: #e6eef4;
+  /* 墨色文字：ink 主文 / ink-2 次文 / ink-3 辅文 / muted 占位与元信息 */
+  --ink: #171410;
+  --ink-2: #3f392f;
+  --ink-3: #655d51;
+  --muted: #736a5d;
+
+  /* 分隔线 */
+  --line: #e3ddd1;
+  --line-strong: #cec5b4;
+
+  /* 朱砂：唯一强调色 —— 当前项、落款、主操作、危险确认 */
+  --accent: #b33f26;
+  --accent-hover: #97331f;
+  --accent-ink: #fff8f2;
+  --accent-soft: #f7e4db;
+  --accent-line: #e9c3b3;
+
+  /* 语义色：低饱和、与纸面共处；仅表达状态，不做装饰 */
+  --ok: #236348;
+  --ok-soft: #e2efe7;
+  --warn: #7d5a12;
+  --warn-soft: #f4ecd8;
+  --bad: #a13227;
+  --bad-soft: #f8e5e2;
+  --info: #2f5875;
+  --info-soft: #e6eef3;
+
+  /* 深色导轨：与浅色画布形成明确的前后景 */
+  --rail-bg: #16130f;
+  --rail-bg-2: #1d1915;
+  --rail-fg: #f5efe4;
+  --rail-fg-2: #cbc2b3;
+  --rail-muted: #8e8577;
+  --rail-line: rgb(245 239 228 / 0.09);
+  --rail-line-strong: rgb(245 239 228 / 0.16);
+  --rail-hover: rgb(245 239 228 / 0.065);
+  --rail-active: rgb(245 239 228 / 0.115);
+  --rail-accent: #f07c5b;
+  --rail-accent-soft: rgb(240 124 91 / 0.16);
 
   /* 字体 */
   --font-ui: 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei',
@@ -43,15 +63,16 @@
   --font-mono: 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', Consolas,
     ui-monospace, monospace;
 
-  --text-2xs: 10.5px;
-  --text-xs: 11.5px;
-  --text-sm: 12.5px;
-  --text-base: 13.5px;
-  --text-md: 15px;
-  --text-lg: 18px;
-  --text-xl: 23px;
-  --text-2xl: 30px;
-  --text-3xl: 40px;
+  /* 字号阶梯（桌面端密度优先，正文 14px） */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15.5px;
+  --text-lg: 19px;
+  --text-xl: 25px;
+  --text-2xl: 34px;
+  --text-3xl: 46px;
 
   /* 间距：4 的倍数，桌面端默认 8 */
   --s1: 4px;
@@ -64,68 +85,91 @@
   --s10: 40px;
   --s12: 48px;
 
-  --r-xs: 3px;
-  --r-sm: 5px;
-  --r-md: 8px;
-  --r-lg: 12px;
+  /* 圆角 */
+  --r-xs: 4px;
+  --r-sm: 7px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
   --r-full: 999px;
 
-  --shadow-1: 0 1px 2px rgb(26 22 17 / 0.06);
-  --shadow-2: 0 8px 24px -12px rgb(26 22 17 / 0.24);
-  --shadow-3: 0 24px 60px -20px rgb(26 22 17 / 0.32);
+  /* 阴影：暖墨色投影，只用于浮层与悬浮反馈 */
+  --shadow-1: 0 1px 2px rgb(23 20 16 / 0.05), 0 1px 0 rgb(23 20 16 / 0.02);
+  --shadow-2: 0 10px 28px -14px rgb(23 20 16 / 0.28);
+  --shadow-3: 0 28px 68px -22px rgb(23 20 16 / 0.38);
 
-  /* 反白块：浅色主题下是墨块，深色主题下退成深一层的纸，避免大片刺眼高光 */
-  --invert-bg: #1a1611;
-  --invert-fg: #fffdf8;
-  --invert-line: rgb(255 253 248 / 0.16);
+  /* 反白块：深色主题下退成深一层的纸，避免刺眼 */
+  --invert-bg: #171410;
+  --invert-fg: #fffaf0;
+  --invert-line: rgb(255 250 240 / 0.16);
 
-  --rail-w: 236px;
-  --rail-w-collapsed: 68px;
-  --titlebar-h: 38px;
-  --inspector-w: 340px;
+  /* 窗口尺度 */
+  --rail-w: 232px;
+  --rail-w-collapsed: 64px;
+  --titlebar-h: 44px;
+  --inspector-w: 360px;
+  --page-max: 1240px;
 
+  /* 动效：短促、只做位移与透明度，不做弹跳 */
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --t-fast: 120ms var(--ease);
-  --t-base: 220ms var(--ease);
-  --t-slow: 420ms var(--ease);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 130ms var(--ease);
+  --t-base: 240ms var(--ease);
+  --t-slow: 460ms var(--ease);
 }
 
 [data-theme='dark'] {
-  --paper: #12100d;
-  --surface: #191613;
-  --surface-2: #211d19;
-  --surface-3: #2a251f;
-  --ink: #f2ece1;
-  --ink-2: #c8bfb0;
-  --ink-3: #a2988a;
-  --muted: #857b6d;
-  --line: #2c2620;
-  --line-strong: #3d362d;
+  color-scheme: dark;
 
-  --accent: #dd6f4e;
-  --accent-hover: #e88465;
-  --accent-ink: #1b0f0a;
-  --accent-soft: #2b1a14;
-  --accent-line: #4a2b20;
+  --paper: #0f0d0b;
+  --surface: #161311;
+  --surface-2: #1f1b17;
+  --surface-3: #2a241e;
+  --surface-4: #383028;
 
-  --ok: #6fbf94;
-  --ok-soft: #16241c;
-  --warn: #d8ac5c;
-  --warn-soft: #251e12;
-  --bad: #e08573;
-  --bad-soft: #2a1714;
-  --info: #8db6d4;
-  --info-soft: #141f28;
+  --ink: #f5efe3;
+  --ink-2: #cfc5b6;
+  --ink-3: #a3998a;
+  --muted: #918779;
+
+  --line: #2b251f;
+  --line-strong: #3e362d;
+
+  --accent: #ea7a59;
+  --accent-hover: #f38d6d;
+  --accent-ink: #1f0f09;
+  --accent-soft: #2c1913;
+  --accent-line: #51301f;
+
+  --ok: #6fc094;
+  --ok-soft: #16251c;
+  --warn: #d9ad5d;
+  --warn-soft: #261f12;
+  --bad: #e18875;
+  --bad-soft: #2c1713;
+  --info: #8fb8d6;
+  --info-soft: #14202a;
+
+  --rail-bg: #0c0a08;
+  --rail-bg-2: #13100d;
+  --rail-fg: #f5efe4;
+  --rail-fg-2: #c9c0b1;
+  --rail-muted: #877e70;
+  --rail-line: rgb(245 239 228 / 0.08);
+  --rail-line-strong: rgb(245 239 228 / 0.17);
+  --rail-hover: rgb(245 239 228 / 0.06);
+  --rail-active: rgb(245 239 228 / 0.11);
+  --rail-accent: #ee8263;
+  --rail-accent-soft: rgb(238 130 99 / 0.16);
 
   --invert-bg: #1c1814;
-  --invert-fg: #f2ece1;
-  --invert-line: rgb(242 236 225 / 0.12);
+  --invert-fg: #f5efe3;
+  --invert-line: rgb(245 239 227 / 0.12);
 
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-2: 0 10px 30px -12px rgb(0 0 0 / 0.6);
-  --shadow-3: 0 30px 70px -24px rgb(0 0 0 / 0.75);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.42);
+  --shadow-2: 0 12px 32px -14px rgb(0 0 0 / 0.62);
+  --shadow-3: 0 32px 76px -24px rgb(0 0 0 / 0.78);
 }
-
 
 /* 键盘焦点：只在键盘导航时出现，鼠标点击不画圈 */
 :focus-visible {
@@ -134,7 +178,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

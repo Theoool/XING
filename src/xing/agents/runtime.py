@@ -25,6 +25,7 @@ import hashlib
 import json
 import math
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -39,7 +40,7 @@ from sqlalchemy.exc import DBAPIError
 from xing.agents.actor import get_model_actor
 from xing.agents.model_resolver import ResolvedChat, resolve_chat, resolve_embedding
 from xing.agents.pricing import cost_of, cost_with, price_of, reserve_upper_bound, reserve_with
-from xing.agents.provider import EmbeddingProvider, LlmProvider, LlmResponse
+from xing.agents.provider import EmbeddingProvider, LlmProvider, LlmResponse, chunk_text
 from xing.agents.routing import downgrade, model_for
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
@@ -54,6 +55,9 @@ from xing.models.runtime import (
 )
 
 log = structlog.get_logger(__name__)
+
+#: 流式调用时把一段文本增量交给调用方的回调（SSE 队列、打字机 UI……）。
+DeltaCallback = Callable[[str], Awaitable[None]]
 
 #: 预留额里额外算给 system prompt 与模板包装的字符数
 PROMPT_OVERHEAD_CHARS = 32
@@ -248,6 +252,7 @@ async def _call_once(
     temperature: float | None = None,
     json_object: bool = False,
     escalate: int = 0,
+    on_delta: DeltaCallback | None = None,
 ) -> LlmResponse:
     """预留 → 调用（事务外）→ 结算。三步各自独立事务。
 
@@ -263,6 +268,11 @@ async def _call_once(
     ``json_object`` 与 ``temperature`` 同样进键：开了 JSON 模式的那次和没开的，
     是两次不同的请求，输出形状也不同。少了这一维，回放可能把「随手写的一段话」
     交给一个指望 JSON 的调用方。
+
+    ``on_delta`` 非空时走向量式的 ``prov.stream``：每个文本增量先交给回调，
+    结束后仍然用聚合出的 :class:`LlmResponse` 走同一套结算与回放。失败时把
+    已经吐出去的部分文本记进 ``llm_calls.response``（``partial=True``），
+    「失败时保留已生成的部分」这件事必须可查，不能只留在浏览器内存里。
     """
     # ---- 0. 解析模型（短事务，不持连接）--------------------------------
     async with WorkerSession() as session:
@@ -309,6 +319,7 @@ async def _call_once(
     )
 
     # ---- 1. 预留（事务内）---------------------------------------------
+    replayed: LlmResponse | None = None
     async with WorkerSession() as session:
         if allow_replay:
             replayed = await _replay(
@@ -316,31 +327,61 @@ async def _call_once(
             )
             if replayed is not None:
                 await session.commit()
-                log.info(
-                    "agent.call_replayed",
-                    run_id=str(run_id),
-                    step=step_no,
-                    purpose=purpose,
-                    key=replay_key[:12],
-                )
-                return replayed
+        if replayed is None:
+            await _reserve_cost(session, run_id, amount)
+            await session.commit()
 
-        await _reserve_cost(session, run_id, amount)
-        await session.commit()
+    if replayed is not None:
+        log.info(
+            "agent.call_replayed",
+            run_id=str(run_id),
+            step=step_no,
+            purpose=purpose,
+            key=replay_key[:12],
+        )
+        if on_delta is not None:
+            # 回放也按增量喂给前端：同一段文本的首屏体验必须一致，否则
+            # 「这次是复读」会表现为突然整段蹦出来。
+            for piece in chunk_text(replayed.text):
+                await on_delta(piece)
+        return replayed
 
     # ---- 2. 调用（事务外，不持连接）-----------------------------------
     started = time.perf_counter()
+    partial: list[str] = []
     try:
-        response = await prov.complete(
-            model=mdl,
-            system=system,
-            prompt=prompt,
-            max_output_tokens=max_out,
-            shape=shape,
-            web_search=web_search,
-            temperature=temperature,
-            json_object=json_object,
-        )
+        if on_delta is None:
+            response = await prov.complete(
+                model=mdl,
+                system=system,
+                prompt=prompt,
+                max_output_tokens=max_out,
+                shape=shape,
+                web_search=web_search,
+                temperature=temperature,
+                json_object=json_object,
+            )
+        else:
+            handle = await prov.stream(
+                model=mdl,
+                system=system,
+                prompt=prompt,
+                max_output_tokens=max_out,
+                shape=shape,
+                web_search=web_search,
+                temperature=temperature,
+                json_object=json_object,
+            )
+            try:
+                async for piece in handle:
+                    if not piece:
+                        continue
+                    partial.append(piece)
+                    await on_delta(piece)
+                response = await handle.result()
+            finally:
+                with contextlib.suppress(BaseException):
+                    await handle.aclose()
     except BaseException as exc:
         # 取消 / 网络抖动 / 供应商 5xx 都到这里。明细仍然要落 —— 失败调用
         # 可能已经计费，账本不能只记成功的那部分。
@@ -356,6 +397,7 @@ async def _call_once(
             connection_id=connection_id,
             billing_mode=billing_mode,
             exc=exc,
+            partial_text="".join(partial) if partial else None,
         )
         raise
     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -486,6 +528,91 @@ async def call_model(
         cheaper = (
             None
             if exc.code != "BUDGET_EXCEEDED" or model is not None
+            else (resolved.downgrade(chosen) if resolved is not None else downgrade(chosen))
+        )
+        if cheaper is None:
+            raise
+        log.warning(
+            "agent.budget_downgrade",
+            run_id=str(run_id),
+            purpose=purpose,
+            from_model=chosen,
+            to_model=cheaper,
+        )
+        return await _call_once(run_id, model=cheaper, **common)
+
+
+async def call_model_stream(
+    run_id: UUID,
+    *,
+    purpose: str,
+    step_no: int,
+    prompt: str,
+    on_delta: DeltaCallback | None = None,
+    system: str = "",
+    provider: LlmProvider | None = None,
+    model: str | None = None,
+    max_output_tokens: int | None = None,
+    allow_replay: bool = True,
+    shape: dict[str, Any] | None = None,
+    web_search: bool = False,
+    prompt_overhead: int | None = None,
+    temperature: float | None = None,
+    escalate: int = 0,
+) -> LlmResponse:
+    """选模型 → **流式**调用一次；与 :func:`call_model` 共用预算/记账/回放。
+
+    文本增量通过 ``on_delta`` 交给调用方（SSE 队列 / 打字机 UI），返回值仍是
+    聚合好的 :class:`LlmResponse`：结算、回放键、``llm_calls`` 明细与非流式
+    完全同形，调用方只需要换一个函数名。
+
+    预算不足时的降档重试只在**一个增量都没吐出去**之前发生：把已经发给用户的
+    半段回答作废重发，比直接报错更糟。流式路径不支持 ``json_object`` /
+    ``shape``（结构化输出必须等整包 JSON 校验，不走流式）。
+    """
+    resolved = None
+    if provider is None:
+        async with WorkerSession() as session:
+            run = await session.get(AgentRun, run_id)
+            if run is None:
+                raise RunNotRunning(f"run 不存在: {run_id}")
+            resolved = await resolve_chat(session, run)
+
+    chosen = model or (
+        resolved.model_for(purpose, escalate=escalate)
+        if resolved is not None
+        else model_for(purpose, escalate=escalate)
+    )
+    emitted = False
+
+    async def forward(piece: str) -> None:
+        nonlocal emitted
+        emitted = True
+        if on_delta is not None:
+            await on_delta(piece)
+
+    common: dict[str, Any] = {
+        "purpose": purpose,
+        "step_no": step_no,
+        "prompt": prompt,
+        "system": system,
+        "provider": provider,
+        "resolved": resolved,
+        "max_output_tokens": max_output_tokens,
+        "allow_replay": allow_replay,
+        "shape": shape,
+        "web_search": web_search,
+        "prompt_overhead": prompt_overhead,
+        "temperature": temperature,
+        "json_object": False,
+        "on_delta": forward,
+    }
+    try:
+        return await _call_once(run_id, model=chosen, **common)
+    except BudgetExceeded as exc:
+        cheaper = (
+            None
+            if emitted or exc.code != "BUDGET_EXCEEDED" or model is not None
             else (resolved.downgrade(chosen) if resolved is not None else downgrade(chosen))
         )
         if cheaper is None:
@@ -1155,8 +1282,14 @@ async def _settle_failure(
     exc: BaseException,
     connection_id: UUID | None = None,
     billing_mode: str = "PLATFORM",
+    partial_text: str | None = None,
 ) -> None:
-    """失败也要留明细：供应商可能已经计费，账本只记成功的调用等于挑好看的记。"""
+    """失败也要留明细：供应商可能已经计费，账本只记成功的调用等于挑好看的记。
+
+    ``partial_text`` 是流式中途失败前已经吐给用户的文本。落进 ``response``
+    并标 ``partial=True`` —— 用户已经看到的半段回答必须能在账本里对上，
+    否则「失败时保留已生成的部分」只是一句空话。
+    """
 
     async def _run() -> None:
         async with WorkerSession() as session:
@@ -1185,6 +1318,11 @@ async def _settle_failure(
                     status=LlmCallStatus.FAILED,
                     completed_at=datetime.now(UTC),
                     error={"code": type(exc).__name__, "message": str(exc)[:2000]},
+                    response=(
+                        {"text": partial_text[:20000], "partial": True}
+                        if partial_text
+                        else None
+                    ),
                     replay_key=replay_key,
                 )
             )

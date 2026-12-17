@@ -1,4 +1,4 @@
-/* 验证「切换模板 -> 预览变化 -> 复制内联 HTML」整条链路 */
+/* 验证「切换模板 -> 预览变化 -> 复制内联图文 -> 仅复制文字」整条链路 */
 const { chromium } = require('playwright-core')
 const path = require('node:path')
 const os = require('node:os')
@@ -11,7 +11,7 @@ const exe = path.join(
   'chrome.exe',
 )
 
-async function readClipboard(page) {
+async function readClipboardHtml(page) {
   return page.evaluate(async () => {
     const items = await navigator.clipboard.read()
     const item = items.find((row) => row.types.includes('text/html'))
@@ -22,17 +22,29 @@ async function readClipboard(page) {
 
 async function previewSignature(page) {
   return page.evaluate(() => {
-    const frame = document.querySelector('.wechat-preview iframe')
-    const doc = frame?.contentDocument
-    const h2 = doc?.querySelector('h2')
-    const style = h2 ? getComputedStyle(h2) : null
-    return [
-      frame?.getAttribute('srcdoc')?.length ?? 0,
-      style ? style.borderBottomColor : '',
-      style ? style.backgroundColor : '',
-      doc?.querySelector('h1')?.textContent?.slice(0, 8) ?? '',
-    ].join('|')
+    const frame = document.querySelector('.wx-phone iframe')
+    const srcdoc = frame?.getAttribute('srcdoc') ?? ''
+    return `${srcdoc.length}|${srcdoc.includes('orangeheart')}|${srcdoc.includes('data:image/png;base64')}`
   })
+}
+
+async function ensureApp(page) {
+  await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
+  await page.waitForTimeout(600)
+  const email = page.locator('input[type="email"]')
+  if (await email.count()) {
+    await email.fill('designer@xing-demo.com')
+    await page.locator('input[type="password"]').fill('XingDemo2026')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.waitForTimeout(1400)
+  }
+  const demo = page.getByRole('button', { name: /用演示数据看看/ })
+  if (await demo.count()) {
+    await demo.click()
+    await page.waitForTimeout(900)
+  }
+  await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
+  await page.waitForTimeout(700)
 }
 
 ;(async () => {
@@ -42,74 +54,48 @@ async function previewSignature(page) {
     permissions: ['clipboard-read', 'clipboard-write'],
   })
   const page = await context.newPage()
+  await ensureApp(page)
+  if (!(await page.locator('.list-row').count())) throw new Error('资产库没有可测试的成稿')
 
-  await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
-  await page.waitForTimeout(700)
-  if (await page.locator('input[type="email"]').count()) {
-    await page.locator('input[type="email"]').fill('designer@xing-demo.com')
-    await page.locator('input[type="password"]').fill('XingDemo2026')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
-    await page.waitForTimeout(1500)
-  }
-  await page.goto('http://localhost:5174/#/library', { waitUntil: 'networkidle' })
-  await page.waitForTimeout(900)
   await page.locator('.list-row').first().click()
-  await page.waitForTimeout(700)
-  await page.getByRole('button', { name: '排版导出' }).click()
-  await page.waitForSelector('.wechat-layout')
-
-  const defaultText = await previewSignature(page)
-  await page.locator('.wechat-card', { hasText: '橙心' }).click()
+  await page.waitForSelector('.inspector__tabs')
+  const articleTitle = (await page.locator('.inspector__title').textContent())?.trim() ?? ''
+  await page.getByRole('button', { name: /排版导出/ }).click()
+  await page.waitForSelector('.wx-layout')
+  await page.waitForSelector('.wx-phone iframe')
   await page.waitForTimeout(500)
-  const orangeText = await previewSignature(page)
-  if (defaultText === orangeText) throw new Error('切换模板后预览没有变化')
 
-  const h2Color = await page
-    .frameLocator('.wechat-preview iframe')
-    .locator('h2')
-    .first()
-    .evaluate((el) => getComputedStyle(el).borderBottomColor)
-    .catch(() => '')
-  console.log('h2 border', h2Color)
+  const defaultSig = await previewSignature(page)
+  await page.locator('.theme-card', { hasText: '橙心' }).click()
+  await page.waitForTimeout(900)
+  const orangeSig = await previewSignature(page)
+  if (defaultSig === orangeSig) throw new Error('切换模板后预览没有变化')
 
-  await page.getByRole('button', { name: /复制到公众号/ }).click()
+  await page.getByRole('button', { name: /复制图文到公众号/ }).click()
+  await page.waitForTimeout(800)
+  const full = await readClipboardHtml(page)
+  if (!full.html.includes('style="')) throw new Error('剪贴板 HTML 没有内联样式')
+  if (full.html.includes('<style')) throw new Error('剪贴板 HTML 仍含有被微信丢弃的 style 标签')
+  if (!full.html.includes('data:image/png;base64')) throw new Error('剪贴板 HTML 没有内嵌文中信息图')
+  if (articleTitle && !full.html.includes(articleTitle.slice(0, 6))) throw new Error('剪贴板 HTML 不包含文章标题')
+
+  const visualToggle = page.locator('.toggle-row', { hasText: '内嵌文中信息图' }).locator('input')
+  await visualToggle.uncheck()
+  await page.waitForTimeout(900)
+  await page.getByRole('button', { name: /仅复制文字/ }).click()
   await page.waitForTimeout(700)
-  const orange = await readClipboard(page)
+  const textOnly = await readClipboardHtml(page)
+  if (textOnly.html.includes('data:image/png;base64')) throw new Error('仅复制文字仍带入了信息图')
 
-  await page.locator('.wechat-card', { hasText: '派' }).click()
-  await page.waitForTimeout(500)
-  await page.getByRole('button', { name: /复制到公众号/ }).click()
-  await page.waitForTimeout(700)
-  const pie = await readClipboard(page)
-
-  await page.locator('.wechat-toggle input').uncheck()
-  await page.waitForTimeout(400)
-  await page.getByRole('button', { name: /复制到公众号/ }).click()
-  await page.waitForTimeout(700)
-  const noTitle = await readClipboard(page)
-
-  const result = {
-    previewChanged: defaultText !== orangeText,
-    orangeTagged: orange.html.includes('data-wenyan-theme="orangeheart"'),
-    pieTagged: pie.html.includes('data-wenyan-theme="pie"'),
-    differentHtml: orange.html !== pie.html,
-    inlineStyle: pie.html.includes('style="'),
-    withTitleH1: orange.html.includes('<h1'),
-    noTitleH1: noTitle.html.includes('<h1'),
-    liSection: pie.html.includes('<li') ? pie.html.includes('<section>') : true,
-  }
-  console.log(result)
-  if (
-    !result.previewChanged ||
-    !result.orangeTagged ||
-    !result.pieTagged ||
-    !result.differentHtml ||
-    !result.inlineStyle ||
-    !result.withTitleH1 ||
-    result.noTitleH1
-  ) {
-    throw new Error('clipboard QA failed')
-  }
-  console.log('clipboard QA ok')
+  console.log({
+    previewChanged: defaultSig !== orangeSig,
+    inlineStyles: (full.html.match(/style="/g) || []).length,
+    embeddedImages: (full.html.match(/data:image\/png;base64/g) || []).length,
+    textOnlyImages: (textOnly.html.match(/data:image\/png;base64/g) || []).length,
+  })
+  console.log('wechat export QA ok')
   await browser.close()
-})()
+})().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})

@@ -29,7 +29,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -43,6 +46,7 @@ from xing.content import intent
 from xing.content import segments as segment_tools
 from xing.content.length import VALID_CONTENT_TYPES
 from xing.core.errors import ApiError
+from xing.db.session import SessionLocal, bind_rls
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import (
     ARCHIVED,
@@ -277,12 +281,96 @@ async def add_message(
     return [_message_out(user_message), _message_out(reply)]
 
 
+async def stream_add_message(
+    *,
+    workspace_id: UUID,
+    conversation_id: UUID,
+    user_id: UUID,
+    payload: MessageCreate,
+) -> AsyncIterator[dict[str, Any]]:
+    """对话修订的流式版：``delta``* → ``done``；异常以 ``error`` 收尾。
+
+    意图是「排动作」时（改段落/整篇改写）没有模型文本，事件直接以 ``done``
+    收尾 —— 前端只有一条渲染路径，不需要区分两条事件协议。助手失败依旧是
+    NOTICE 消息（用户那条已经落库，不丢）。
+    """
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def emit(event: dict[str, Any]) -> None:
+        await queue.put(event)
+
+    async def work() -> None:
+        try:
+            async with SessionLocal() as session:
+                await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+                conversation = await _require(
+                    session, workspace_id=workspace_id, conversation_id=conversation_id
+                )
+                user_message = ConversationMessage(
+                    workspace_id=workspace_id,
+                    conversation_id=conversation_id,
+                    role=USER,
+                    kind=TEXT,
+                    content=payload.content.strip(),
+                    extra_metadata={},
+                    created_by=user_id,
+                )
+                session.add(user_message)
+                if conversation.title is None:
+                    conversation.title = payload.content.strip()[:TITLE_CHARS]
+                await session.commit()
+                await session.refresh(user_message)
+                user_out = _message_out(user_message).model_dump(mode="json")
+
+                async def on_delta(text: str) -> None:
+                    await emit({"type": "delta", "text": text})
+
+                reply = await _act_or_chat(
+                    session,
+                    conversation=conversation,
+                    user_id=user_id,
+                    payload=payload,
+                    on_delta=on_delta,
+                )
+                session.add(reply)
+                await session.commit()
+                await session.refresh(reply)
+                await emit(
+                    {
+                        "type": "done",
+                        "user_message": user_out,
+                        "assistant_message": _message_out(reply).model_dump(mode="json"),
+                    }
+                )
+        except BaseException as exc:
+            if isinstance(exc, Exception):
+                await emit({"type": "error", "message": str(exc)[:500]})
+            else:
+                raise
+        finally:
+            await queue.put(None)
+
+    worker = asyncio.create_task(work())
+    try:
+        while True:
+            event = await queue.get()
+            if event is None:
+                break
+            yield event
+    finally:
+        if not worker.done():
+            worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+
+
 async def _act_or_chat(
     session: AsyncSession,
     *,
     conversation: Conversation,
     user_id: UUID,
     payload: MessageCreate,
+    on_delta: runtime.DeltaCallback | None = None,
 ) -> ConversationMessage:
     """一句话要么落成动作，要么就是聊天。
 
@@ -320,6 +408,7 @@ async def _act_or_chat(
         conversation=conversation,
         user_id=user_id,
         prompt=prompt,
+        on_delta=on_delta,
     )
 
 
@@ -501,6 +590,7 @@ async def _chat_reply(
     conversation: Conversation,
     user_id: UUID,
     prompt: str,
+    on_delta: runtime.DeltaCallback | None = None,
 ) -> ConversationMessage:
     """一次对话调用。历史取最近 20 条，含刚插进去的那条用户消息。"""
     history = await _recent_history(session, conversation.id)
@@ -518,16 +608,27 @@ async def _chat_reply(
         )
         step_no = await runtime.begin_step(run_id)
         system, text = compose.compose_chat(history=history)
-        response = await runtime.call_model(
-            run_id,
-            # 没有 CHAT 这个用途：成本要能按用途拆，而「对话」与「按简报写正文」
-            # 在账单上是同一件事（一次生成）。为它新开一类只会让成本表多一档空值。
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=system,
-            prompt=text,
-            max_output_tokens=1200,
-        )
+        # 没有 CHAT 这个用途：成本要能按用途拆，而「对话」与「按简报写正文」
+        # 在账单上是同一件事（一次生成）。为它新开一类只会让成本表多一档空值。
+        if on_delta is None:
+            response = await runtime.call_model(
+                run_id,
+                purpose=LlmPurpose.GENERATE,
+                step_no=step_no,
+                system=system,
+                prompt=text,
+                max_output_tokens=1200,
+            )
+        else:
+            response = await runtime.call_model_stream(
+                run_id,
+                purpose=LlmPurpose.GENERATE,
+                step_no=step_no,
+                system=system,
+                prompt=text,
+                max_output_tokens=1200,
+                on_delta=on_delta,
+            )
         await runtime.finish_run(run_id, output={"chars": len(response.text)})
         content = response.text.strip() or "（模型没有返回内容）"
         kind = TEXT
@@ -915,4 +1016,5 @@ __all__ = [
     "get_detail",
     "list_conversations",
     "rename",
+    "stream_add_message",
 ]

@@ -4,7 +4,6 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { useAppStore } from '@/stores/app'
-import { emit } from '@/lib/bus'
 
 const app = useAppStore()
 const route = useRoute()
@@ -40,8 +39,8 @@ async function close() {
     </div>
 
     <div class="titlebar__right no-drag">
-      <button v-if="app.authed" class="cmd-hint" @click="emit('palette:open')">
-        <Command :size="12" :stroke-width="1.7" />
+      <button v-if="app.authed" class="cmd-hint" aria-label="打开命令面板" @click="app.paletteOpen = true">
+        <Command :size="13" :stroke-width="1.8" />
         <span>搜索与命令</span>
         <kbd class="kbd">⌘K</kbd>
       </button>
@@ -106,13 +105,13 @@ async function close() {
 .crumbs {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: var(--text-xs);
   min-width: 0;
 }
 
 .crumbs__ws {
-  color: var(--ink-3);
+  color: var(--ink-2);
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -125,39 +124,45 @@ async function close() {
 
 .crumbs__page {
   color: var(--ink);
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .titlebar__right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cmd-hint {
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 25px;
-  padding: 0 8px 0 9px;
+  height: 30px;
+  padding: 0 8px 0 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--muted);
+  background: var(--surface-2);
+  color: var(--ink-3);
   font-size: var(--text-xs);
-  transition: border-color var(--t-fast), color var(--t-fast);
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
 
 .cmd-hint:hover {
   border-color: var(--line-strong);
-  color: var(--ink-2);
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .cmd-hint .kbd {
-  height: 16px;
-  min-width: 24px;
-  font-size: 9.5px;
+  height: 19px;
+  padding: 0 5px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 10px;
   border-bottom-width: 1px;
 }
 </style>

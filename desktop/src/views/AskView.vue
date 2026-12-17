@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, BookOpen, Loader2, MessageSquare, Plus, Quote, Save, Send, Sparkles } from 'lucide-vue-next'
+import { ArrowRight, BookOpen, Loader2, MessageSquare, Plus, Quote, Save, Send, Sparkles, Square } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -9,7 +9,7 @@ import {
   getAskConversation,
   listAskConversations,
   saveAskAnswerAsAsset,
-  sendAskMessage,
+  streamAskMessage,
   type AskCitation,
   type AskConversation,
   type AskMessage,
@@ -19,15 +19,24 @@ import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHead from '@/components/PageHead.vue'
+import { useChatScroll } from '@/composables/useChatScroll'
 import { relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
+
+type UiAskMessage = AskMessage & {
+  /** 本地稳定 key：流式占位换成落库消息后不变，避免 DOM 重挂 / 滚动跳动。 */
+  clientKey?: string
+  streaming?: boolean
+  stopped?: boolean
+  error?: string | null
+}
 
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
 const conversations = ref<AskConversation[]>([])
-const messages = ref<AskMessage[]>([])
+const messages = ref<UiAskMessage[]>([])
 const assets = ref<Asset[]>([])
 const assetOptions = computed(() => [
   { value: '', label: '选择一篇' },
@@ -38,6 +47,12 @@ const draft = ref('')
 const loading = ref(true)
 const sending = ref(false)
 const savingId = ref('')
+/** 流式期间接管右侧「引用与来源」：先清空旧引用，等 citations 事件到达后再展示。 */
+const citationsLive = ref(false)
+const citationsReady = ref(false)
+const liveCitations = ref<AskCitation[]>([])
+const messagesEl = ref<HTMLElement | null>(null)
+const { onScroll, scrollToBottom, jumpToBottom, hasNewBelow, pinned } = useChatScroll(messagesEl)
 const newOpen = ref(false)
 const newForm = ref<{ title: string; scope_type: 'WORKSPACE' | 'ASSET'; scope_id: string }>({
   title: '',
@@ -45,8 +60,11 @@ const newForm = ref<{ title: string; scope_type: 'WORKSPACE' | 'ASSET'; scope_id
   scope_id: '',
 })
 
+let abortController: AbortController | null = null
+
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null)
 const latestCitations = computed<AskCitation[]>(() => {
+  if (citationsLive.value) return liveCitations.value
   for (let i = messages.value.length - 1; i >= 0; i--) {
     const citations = messages.value[i].metadata?.citations
     if (citations?.length) return citations
@@ -59,6 +77,11 @@ const scopeLabel = computed(() => {
   if (c.scope_type === 'ASSET' && c.scope_id) return `单篇：${assets.value.find((a) => a.id === c.scope_id)?.title ?? c.scope_id}`
   return '全工作区'
 })
+
+function abortStream() {
+  abortController?.abort()
+  abortController = null
+}
 
 async function load() {
   const wsId = app.currentWorkspaceId
@@ -80,10 +103,16 @@ async function load() {
 async function openConversation(id: string) {
   const wsId = app.currentWorkspaceId
   if (!wsId) return
+  abortStream()
+  sending.value = false
   activeId.value = id
+  citationsLive.value = false
+  citationsReady.value = false
+  liveCitations.value = []
   if (route.params.id !== id) await router.replace(`/ask/${id}`)
   const detail = await getAskConversation(wsId, id).catch(() => null)
   messages.value = detail?.messages ?? []
+  jumpToBottom()
 }
 
 async function createNew() {
@@ -102,19 +131,111 @@ async function createNew() {
   } catch (e) { app.toast(e instanceof Error ? e.message : '创建失败', 'bad') }
 }
 
+function stop() {
+  abortController?.abort()
+}
+
 async function send() {
   const wsId = app.currentWorkspaceId
-  const text = draft.value.trim()
-  if (!wsId || !activeId.value || !text || sending.value) return
+  const content = draft.value.trim()
+  const conversationId = activeId.value
+  if (!wsId || !conversationId || !content || sending.value) return
+
   sending.value = true
+  citationsLive.value = true
+  citationsReady.value = false
+  liveCitations.value = []
+
+  const stamp = Date.now()
+  const userKey = `local-u-${stamp}`
+  const assistantKey = `local-a-${stamp}`
+  const createdAt = new Date().toISOString()
+  messages.value.push(
+    { id: userKey, clientKey: userKey, role: 'USER', kind: 'TEXT', content, metadata: {}, task_id: null, created_at: createdAt },
+    { id: assistantKey, clientKey: assistantKey, role: 'ASSISTANT', kind: 'TEXT', content: '', metadata: {}, task_id: null, created_at: createdAt, streaming: true },
+  )
+  draft.value = ''
+  scrollToBottom(true)
+
+  const controller = new AbortController()
+  abortController = controller
+  const assistantRow = () => messages.value.find((m) => m.clientKey === assistantKey)
+  const userRow = () => messages.value.find((m) => m.clientKey === userKey)
+  let streamError = ''
+
   try {
-    const out = await sendAskMessage(wsId, activeId.value, text)
-    messages.value.push(out.user_message, out.assistant_message)
-    draft.value = ''
-    const conv = conversations.value.find((c) => c.id === activeId.value)
-    if (conv) conv.updated_at = new Date().toISOString()
-  } catch (e) { app.toast(e instanceof Error ? e.message : '发送失败', 'bad') }
-  finally { sending.value = false }
+    await streamAskMessage(
+      wsId,
+      conversationId,
+      content,
+      {
+        onCitations: (citations) => {
+          liveCitations.value = citations
+          citationsReady.value = true
+        },
+        onDelta: (chunk) => {
+          const row = assistantRow()
+          if (row) row.content += chunk
+          scrollToBottom()
+        },
+        onDone: (out) => {
+          const u = userRow()
+          if (u) Object.assign(u, out.user_message, { clientKey: userKey })
+          const a = assistantRow()
+          if (a) {
+            Object.assign(a, out.assistant_message, {
+              clientKey: assistantKey,
+              streaming: false,
+              stopped: false,
+              error: null,
+            })
+          }
+          citationsLive.value = false
+          const conv = conversations.value.find((c) => c.id === conversationId)
+          if (conv) conv.updated_at = new Date().toISOString()
+          scrollToBottom()
+        },
+        onError: (message) => {
+          streamError = message
+        },
+      },
+      controller.signal,
+    )
+    if (streamError) {
+      const row = assistantRow()
+      if (row) {
+        row.streaming = false
+        row.error = `回答失败：${streamError}`
+      }
+      // 检索都没跑完时，右侧引用面板不能永远停在「正在检索」。
+      if (!citationsReady.value) citationsLive.value = false
+      scrollToBottom(true)
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      const row = assistantRow()
+      if (row) {
+        row.streaming = false
+        row.stopped = true
+      }
+    } else {
+      const message = error instanceof Error ? error.message : '请求失败'
+      const row = assistantRow()
+      if (row) {
+        row.streaming = false
+        row.error = `回答失败：${message}`
+      }
+      citationsLive.value = false
+      if (!draft.value.trim()) draft.value = content
+      scrollToBottom(true)
+    }
+  } finally {
+    if (abortController === controller) {
+      abortController = null
+      sending.value = false
+    }
+    scrollToBottom()
+  }
 }
 
 async function saveAsAsset(message: AskMessage) {
@@ -169,25 +290,44 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
               </div>
               <span class="chip chip--plain">{{ activeConversation.status }}</span>
             </div>
-            <div class="messages">
+            <div ref="messagesEl" class="messages" @scroll="onScroll">
               <div v-if="!messages.length" class="empty" style="padding: var(--s8)">
                 <Sparkles :size="18" /><span>问一个和资产有关的问题</span>
                 <span class="empty__body">例如：我的资产里关于 AI 采用率有哪些互相矛盾的判断？</span>
               </div>
-              <article v-for="m in messages" :key="m.id" class="msg" :class="`msg--${m.role.toLowerCase()}`">
+              <article
+                v-for="m in messages"
+                :key="m.clientKey ?? m.id"
+                class="msg"
+                :class="[`msg--${m.role.toLowerCase()}`, { 'msg--error': m.error }]"
+              >
                 <div class="msg__role mono">{{ m.role === 'USER' ? '你' : 'XING' }}</div>
-                <div class="msg__body">{{ m.content }}</div>
-                <div v-if="m.role === 'ASSISTANT'" class="msg__actions">
+                <div class="msg__body">
+                  <template v-if="m.content">{{ m.content }}<span v-if="m.streaming" class="stream-caret" /></template>
+                  <span v-else-if="m.streaming" class="msg__pending">
+                    <Loader2 :size="13" class="spin" />
+                    {{ citationsReady ? '正在生成回答…' : '正在检索资料…' }}
+                  </span>
+                  <span v-if="m.error" class="msg__error">{{ m.error }}</span>
+                  <span v-else-if="m.stopped" class="msg__note">已停止生成</span>
+                </div>
+                <div v-if="m.role === 'ASSISTANT' && !m.streaming && !m.error" class="msg__actions">
                   <button class="link" :disabled="savingId === m.id" @click="saveAsAsset(m)">
                     <Save :size="12" />{{ savingId === m.id ? '保存中…' : '存为资产' }}
                   </button>
                 </div>
               </article>
+              <button v-if="hasNewBelow && !pinned" class="scroll-pill" type="button" @click="scrollToBottom(true)">
+                回到底部
+              </button>
             </div>
             <div class="composer">
               <textarea v-model="draft" class="textarea" rows="3" placeholder="问你的资产… ⌘Enter 发送" @keydown.meta.enter.prevent="send" @keydown.ctrl.enter.prevent="send" />
-              <button class="btn btn--primary" :disabled="sending || !draft.trim()" @click="send">
-                <Loader2 v-if="sending" :size="14" class="spin" /><Send v-else :size="14" />{{ sending ? '回答中…' : '发送' }}
+              <button v-if="sending" class="btn" type="button" @click="stop">
+                <Square :size="13" />停止
+              </button>
+              <button v-else class="btn btn--primary" type="button" :disabled="!draft.trim()" @click="send">
+                <Send :size="14" />发送
               </button>
             </div>
           </template>
@@ -205,7 +345,14 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
               <span class="mono muted">{{ c.source_type }} · {{ c.score.toFixed(3) }}</span>
             </button>
           </div>
-          <EmptyState v-else title="还没有引用" body="发一个问题，回答用到的材料会出现在这里。">
+          <div v-else-if="citationsLive && !citationsReady" class="col gap-2" style="padding: 14px">
+            <span class="row gap-2 muted" style="font-size: var(--text-xs)"><Loader2 :size="12" class="spin" />正在检索相关资料…</span>
+          </div>
+          <EmptyState
+            v-else
+            :title="citationsLive ? '这次没有可引用的资料' : '还没有引用'"
+            :body="citationsLive ? '回答会基于已有上下文给出，但不会带来源标号。' : '发一个问题，回答用到的材料会出现在这里。'"
+          >
             <template #icon><Quote :size="18" /></template>
           </EmptyState>
           <div class="pane__foot-note"><BookOpen :size="12" /><span>引用来自检索命中，不是模型自述。</span></div>
@@ -258,4 +405,12 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
 .cite-card:hover { border-color: var(--accent); }
 .cite-card p { font-size: var(--text-xs); line-height: 1.6; color: var(--ink-2); }
 @media (max-width: 1200px) { .ask-layout { grid-template-columns: 220px minmax(0, 1fr); } .ask-cites { grid-column: 1 / -1; max-height: 260px; } }
+
+.msg__pending { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-xs); }
+.msg__error { display: block; margin-top: 6px; color: var(--bad); font-size: var(--text-xs); line-height: 1.6; }
+.msg__note { display: block; margin-top: 6px; color: var(--muted); font-size: var(--text-2xs); }
+.msg--error { border-color: color-mix(in srgb, var(--bad) 30%, var(--line)); }
+.stream-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px; background: currentColor; animation: caret-blink 1s steps(2, start) infinite; }
+@keyframes caret-blink { to { visibility: hidden; } }
+.scroll-pill { position: sticky; bottom: 0; align-self: center; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: var(--text-2xs); cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
 </style>

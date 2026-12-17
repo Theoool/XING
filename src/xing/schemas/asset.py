@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from xing.schemas.brief import BriefDoc
 from xing.schemas.content import ContentVersionOut
@@ -73,6 +73,14 @@ class AssetUpdate(BaseModel):
     visibility: AssetVisibility | None = None
     language: str | None = Field(default=None, min_length=2, max_length=16)
 
+    @model_validator(mode="after")
+    def _reject_explicit_null(self) -> AssetUpdate:
+        nullable = {"summary", "source_ref", "collection_id"}
+        for name in self.model_fields_set:
+            if name not in nullable and getattr(self, name) is None:
+                raise ValueError(f"{name} 不能为 null")
+        return self
+
 
 class AssetReady(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
@@ -116,6 +124,14 @@ class TrashedAssetOut(AssetOut):
     days_left: int
 
 
+class TrashEmptyOut(BaseModel):
+    """清空回收站的结果。被下游产物引用的资产会跳过而不是让整批失败。"""
+
+    purged: int
+    skipped: int = 0
+    in_use_ids: list[UUID] = Field(default_factory=list)
+
+
 class AssetVariantCreate(BaseModel):
     """从母资产派生一个变体。body 为空时复制母资产当前版本。"""
 
@@ -154,6 +170,14 @@ class AssetBriefUpdate(BaseModel):
 
 class AssetUrlImport(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
+    title: str | None = Field(default=None, max_length=300)
+    summary: str | None = Field(default=None, max_length=2000)
+    asset_type: AssetType = "ARTICLE"
+    asset_kind: AssetKind = "SOURCE"
+    parent_asset_id: UUID | None = None
+    collection_id: UUID | None = None
+    visibility: AssetVisibility = "WORKSPACE"
+    language: str = Field(default="zh", min_length=2, max_length=16)
 
 
 class AssetImportOut(BaseModel):
@@ -178,5 +202,6 @@ __all__ = [
     "AssetType",
     "AssetUpdate",
     "AssetVisibility",
+    "TrashEmptyOut",
     "TrashedAssetOut",
 ]

@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('xing', {
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   saveFile: (name, data) => ipcRenderer.invoke('file:save', { name, data }),
   pickFiles: () => ipcRenderer.invoke('dialog:open-files'),
+  clipboard: {
+    writeHtml: (html, text) => ipcRenderer.invoke('clipboard:write-html', { html, text }),
+    writeImage: (dataUrl) => ipcRenderer.invoke('clipboard:write-image', dataUrl),
+  },
 
   menu: {
     onImport: on('menu:import'),

@@ -2,7 +2,7 @@
 
 内容资产与创作工作台的桌面客户端。Electron + Vue 3 + Vite。
 
-> 设计与架构说明见 [`docs/FRONTEND_PLAN.md`](docs/FRONTEND_PLAN.md)。
+> 设计与架构说明见 [`docs/FRONTEND_PLAN.md`](docs/FRONTEND_PLAN.md)；视觉与交互规范见 [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)。
 
 ## 运行
 

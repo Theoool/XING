@@ -1,8 +1,11 @@
 """LLM provider 抽象。
 
-只有一个方法 ``complete``，因为 Runtime 需要的就这一件事：给上下文、拿文本
-和 token 数。工具调用、结构化输出都放在上层用 prompt + Pydantic 校验解决，
-直到真的需要函数调用再扩 —— 提前抽象会先锁死一条还不存在的路径。
+对外两个方法：
+
+- ``complete``：给上下文、拿整段文本和 token 数（结构化输出 / worker 任务用）。
+- ``stream``：同样的入参，但按文本增量迭代，结束后取聚合好的 :class:`LlmResponse`
+  （聊天问答等「人正盯着等」的路径用）。工具调用、结构化输出仍放在上层用
+  prompt + Pydantic 校验解决，直到真的需要函数调用再扩。
 
 两个实现：
 
@@ -15,8 +18,10 @@
 """
 
 import hashlib
+import inspect
 import json
 import math
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Protocol, cast
@@ -44,6 +49,23 @@ class LlmResponse:
     replayed: bool = False
 
 
+class LlmStream(Protocol):
+    """一次流式补全的句柄。
+
+    先 ``async for delta in stream`` 消费文本增量；迭代结束后 ``await stream.result()``
+    取聚合好的 :class:`LlmResponse`（与非流式 ``complete`` 同形，记账/回放共用）。
+    中途取消或出错时调用 ``await stream.aclose()`` 释放供应商连接。
+    """
+
+    def __aiter__(self) -> AsyncIterator[str]: ...
+
+    async def __anext__(self) -> str: ...
+
+    async def result(self) -> LlmResponse: ...
+
+    async def aclose(self) -> None: ...
+
+
 class LlmProvider(Protocol):
     name: str
 
@@ -59,6 +81,31 @@ class LlmProvider(Protocol):
         temperature: float | None = None,
         json_object: bool = False,
     ) -> LlmResponse: ...
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_output_tokens: int,
+        shape: dict[str, Any] | None = None,
+        web_search: bool = False,
+        temperature: float | None = None,
+        json_object: bool = False,
+    ) -> LlmStream: ...
+
+
+def chunk_text(text: str, *, size: int = 24) -> Iterator[str]:
+    """把完整文本切成固定大小的增量。
+
+    只给「不是真流式」的路径用：stub、回放缓存、无引用时的固定话术。
+    固定尺寸保证同一段文本每次切出来一样，测试可断言。
+    """
+    if not text:
+        return
+    for start in range(0, len(text), size):
+        yield text[start : start + size]
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +214,30 @@ class StubProvider:
             response={"text": body, "finish_reason": "stop", "stub": True},
         )
 
+    async def stream(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_output_tokens: int,
+        shape: dict[str, Any] | None = None,
+        web_search: bool = False,
+        temperature: float | None = None,
+        json_object: bool = False,
+    ) -> LlmStream:
+        response = await self.complete(
+            model=model,
+            system=system,
+            prompt=prompt,
+            max_output_tokens=max_output_tokens,
+            shape=shape,
+            web_search=web_search,
+            temperature=temperature,
+            json_object=json_object,
+        )
+        return _StubStream(response)
+
     async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
         """确定性伪向量。token 数按字符数算 —— 与 chat 的 stub 同一口径：
         字符数是 token 数的上界，所以预留额仍然是上界。"""
@@ -177,6 +248,33 @@ class StubProvider:
             request={"count": len(texts), "dimensions": dimensions, "stub": True},
             response={"count": len(texts), "dimensions": dimensions, "stub": True},
         )
+
+
+class _StubStream:
+    """StubProvider 的流式句柄：把确定性文本按固定块吐出来。"""
+
+    def __init__(self, response: LlmResponse, *, size: int = 24) -> None:
+        self._chunks = list(chunk_text(response.text, size=size))
+        self._index = 0
+        self._response = response
+
+    def __aiter__(self) -> "_StubStream":
+        return self
+
+    async def __anext__(self) -> str:
+        if self._index >= len(self._chunks):
+            raise StopAsyncIteration
+        piece = self._chunks[self._index]
+        self._index += 1
+        return piece
+
+    async def result(self) -> LlmResponse:
+        if self._index < len(self._chunks):
+            raise RuntimeError("stream 尚未读完，不能取 result()")
+        return self._response
+
+    async def aclose(self) -> None:
+        self._index = len(self._chunks)
 
 
 def _pseudo_text(seed: int, length: int) -> str:
@@ -232,18 +330,17 @@ class OpenAIProvider:
         # None 表示完全不发这个字段：它是 qwen 系私有参数，发给 OpenAI 会 400。
         self._extra_body = {} if enable_thinking is None else {"enable_thinking": enable_thinking}
 
-    async def complete(
+    def _chat_payload(
         self,
         *,
         model: str,
         system: str,
         prompt: str,
         max_output_tokens: int,
-        shape: dict[str, Any] | None = None,
-        web_search: bool = False,
-        temperature: float | None = None,
-        json_object: bool = False,
-    ) -> LlmResponse:
+        web_search: bool,
+        temperature: float | None,
+        json_object: bool,
+    ) -> dict[str, Any]:
         # shape 只对 stub 有意义：真实模型靠 system 里的输出指令，
         # 把结构描述塞进 prompt 只会多花 token。
         extra = dict(self._extra_body)
@@ -265,7 +362,30 @@ class OpenAIProvider:
         if json_object:
             # 让「合法 JSON」由解码保证，而不是靠 prompt 求模型守规矩。
             # 这条路走通之后，漏引号/把数组写成键值对这类坏法在生成阶段就不存在了。
-            payload["response_format"] = {"type": "json_object"}
+            return {**payload, "response_format": {"type": "json_object"}}
+        return payload
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_output_tokens: int,
+        shape: dict[str, Any] | None = None,
+        web_search: bool = False,
+        temperature: float | None = None,
+        json_object: bool = False,
+    ) -> LlmResponse:
+        payload = self._chat_payload(
+            model=model,
+            system=system,
+            prompt=prompt,
+            max_output_tokens=max_output_tokens,
+            web_search=web_search,
+            temperature=temperature,
+            json_object=json_object,
+        )
 
         try:
             resp = await self._client.chat.completions.create(**payload)
@@ -296,6 +416,64 @@ class OpenAIProvider:
                 "json_object": json_object,
             },
             response={"text": text, "finish_reason": choice.finish_reason},
+        )
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        max_output_tokens: int,
+        shape: dict[str, Any] | None = None,
+        web_search: bool = False,
+        temperature: float | None = None,
+        json_object: bool = False,
+    ) -> LlmStream:
+        """流式补全。
+
+        先请求 ``stream_options={"include_usage": True}``：大多数 OpenAI 兼容网关
+        在最后一个 chunk 里回 usage，结算因此与非流式同口径。网关不认这个字段
+        时会 400 —— 退一步去掉它重试，usage 缺失时用字符数上界估算（与 stub 同口径，
+        预算预留本来就是按字符上界算的，不会结算撞顶）。
+        """
+        payload = self._chat_payload(
+            model=model,
+            system=system,
+            prompt=prompt,
+            max_output_tokens=max_output_tokens,
+            web_search=web_search,
+            temperature=temperature,
+            json_object=json_object,
+        )
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
+        try:
+            raw = await self._client.chat.completions.create(**payload)
+        except Exception as exc:
+            message = str(exc).lower()
+            if "stream_options" in message:
+                payload.pop("stream_options", None)
+                raw = await self._client.chat.completions.create(**payload)
+            elif json_object and "response_format" in message:
+                payload.pop("response_format", None)
+                raw = await self._client.chat.completions.create(**payload)
+            else:
+                raise
+
+        return _OpenAIStream(
+            raw,
+            model=model,
+            request={
+                "system": system,
+                "prompt": prompt,
+                "max_output_tokens": max_output_tokens,
+                "web_search": web_search,
+                "temperature": payload["temperature"],
+                "json_object": json_object,
+                "stream": True,
+            },
+            fallback_input_tokens=len(system) + len(prompt),
         )
 
     async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
@@ -342,6 +520,97 @@ class OpenAIProvider:
                 "dimensions": len(ordered[0].embedding) if ordered else 0,
             },
         )
+
+
+class _OpenAIStream:
+    """把 SDK 的流式响应包成「迭代 delta → 结束后取聚合结果」。"""
+
+    def __init__(
+        self,
+        raw: Any,
+        *,
+        model: str,
+        request: dict[str, Any],
+        fallback_input_tokens: int,
+    ) -> None:
+        self._raw = raw
+        self._model = model
+        self._request = request
+        self._fallback_input_tokens = fallback_input_tokens
+        self._parts: list[str] = []
+        self._usage: Any = None
+        self._finish_reason: str | None = None
+        self._done = False
+        self._response: LlmResponse | None = None
+
+    def __aiter__(self) -> "_OpenAIStream":
+        return self
+
+    async def __anext__(self) -> str:
+        if self._done:
+            raise StopAsyncIteration
+        try:
+            while True:
+                chunk = await self._raw.__anext__()
+                choices = getattr(chunk, "choices", None) or []
+                if choices:
+                    choice = choices[0]
+                    delta = getattr(choice, "delta", None)
+                    content = getattr(delta, "content", None) if delta is not None else None
+                    if content:
+                        self._parts.append(content)
+                        return str(content)
+                    finish = getattr(choice, "finish_reason", None)
+                    if finish:
+                        self._finish_reason = str(finish)
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    self._usage = usage
+        except StopAsyncIteration:
+            self._done = True
+            self._finalize()
+            raise
+
+    def _finalize(self) -> None:
+        text = "".join(self._parts)
+        usage = self._usage
+        if usage is not None:
+            input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+            output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        else:
+            # 网关没有回 usage：字符数上界估算，与 StubProvider 同一口径。
+            input_tokens = self._fallback_input_tokens
+            output_tokens = len(text)
+        self._response = LlmResponse(
+            text=text,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            model=self._model,
+            request=self._request,
+            response={
+                "text": text,
+                "finish_reason": self._finish_reason or "stop",
+                "streamed": True,
+                "usage_estimated": usage is None,
+            },
+        )
+
+    async def result(self) -> LlmResponse:
+        if not self._done or self._response is None:
+            raise RuntimeError("stream 尚未读完，不能取 result()")
+        return self._response
+
+    async def aclose(self) -> None:
+        self._done = True
+        close = getattr(self._raw, "close", None) or getattr(self._raw, "aclose", None)
+        if close is None:
+            return
+        try:
+            outcome = close()
+            if inspect.isawaitable(outcome):
+                await outcome
+        except Exception:  # noqa: BLE001 - 关闭失败不该盖掉主流程的异常/取消
+            pass
 
 
 @lru_cache(maxsize=1)

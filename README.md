@@ -49,43 +49,57 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 ```
 .
 ├── docker-compose.yml
-├── Makefile / dev.sh           # 命令入口，二选一
+├── Makefile / dev.sh             # 命令入口，二选一
+├── pyproject.toml / uv.lock      # 依赖与工具配置
 ├── docker/
-│   ├── api/Dockerfile          # dev / prod 两个 target
-│   ├── api/entrypoint.sh       # 迁移 + 启动
-│   └── postgres/init/          # 首次建库执行的 SQL
-├── src/xing/
-│   ├── main.py                 # 应用工厂与 lifespan
-│   ├── core/                   # 配置、日志、错误契约、dev 身份
-│   ├── db/                     # 引擎、会话（含 RLS 上下文注入）
-│   ├── cache/                  # Redis 连接池
+│   ├── api/Dockerfile            # dev / prod 两个 target
+│   ├── api/entrypoint.sh         # 迁移 + 启动
+│   └── postgres/init/            # 首次建库执行的 SQL
+├── src/xing/                     # 后端唯一源码根（src-layout）
+│   ├── main.py                   # 应用工厂与 lifespan
 │   ├── api/
-│   │   ├── deps.py             # 当前用户 + 带 RLS 上下文的会话
-│   │   ├── pagination.py       # 键集分页
-│   │   ├── routes/health.py    # 探针
-│   │   └── v1/                 # 业务路由（workspaces/strategies/...）
-│   ├── schemas/                # Pydantic 请求/响应模型
-│   ├── models/                 # 20 张表的 ORM 映射（唯一 schema 真相）
-│   ├── services/               # 业务逻辑（全部 ORM，无手写 SQL）
-│   ├── worker/                 # 队列：领取 / 续租 / 回收 / 收尾（fencing）
-│   ├── agents/                 # Agent 运行时：定价 / provider / runtime / writer
-│   └── search/                 # 检索后端（tavily/qwen/stub）+ 来源分类（sources.py）
+│   │   ├── deps.py               # 当前用户 + 带 RLS 上下文的会话
+│   │   ├── pagination.py         # 键集分页
+│   │   ├── routes/health.py      # 探针
+│   │   └── v1/                   # 业务路由，按 6 个业务域分包，域内 router.py 聚合
+│   ├── models/                   # ORM 映射（schema 唯一真相）
+│   ├── schemas/                  # Pydantic 请求/响应模型
+│   ├── services/                 # 应用服务：事务 + ORM + 领域编排
+│   ├── core/                     # 配置、日志、错误契约、dev 身份
+│   ├── db/                       # 引擎、会话（含 RLS 上下文注入）
+│   ├── cache/                    # Redis 连接池与心跳
+│   ├── worker/                   # 队列：领取 / 续租 / 回收 / fencing
+│   ├── agents/                   # Agent 运行时：provider / runtime / writer / tools
+│   ├── skills/                   # 技能运行时与工具网关
+│   ├── content/                  # 领域逻辑：证据 / 意图 / 篇幅 / 分段
+│   ├── editorial/                # 领域逻辑：编辑流水线 / 闸门 / 状态机
+│   ├── creative/                 # 领域逻辑：创意多样性 / 交接 / 信号
+│   ├── knowledge/                # 领域逻辑：解析 / 切块 / 向量 / 词频
+│   ├── media/                    # 领域逻辑：取图 / 生图 / 视觉判定
+│   ├── search/                   # 检索后端（tavily/qwen/stub）+ 来源分类
+│   ├── retrieval/                # 检索编排与内容召回
+│   ├── rss/                      # RSS 抓取 / 解析 / 入库
+│   ├── style/                    # 文风度量 / GEPA / 标题
+│   ├── storage/                  # 对象存储（MinIO）
+│   └── prompts/                  # 提示词模板
 ├── alembic/
-│   ├── sql/v01_schema.sql      # v0.1 DDL 正文
-│   └── versions/               # 迁移：0003 P0 …… 0009 选题管线、0010 证据引文、
-│                               #       0011 立场、0012 取证轨迹
-├── scripts/app_role.sql        # 应用角色与授权（RLS 前提；含轨迹表 append-only）
-├── scripts/worker_role.sql     # worker 角色（BYPASSRLS，仅运行期表）
-├── docker/postgres/init/       # 首次建库：扩展、参数、应用角色
-├── desktop/                    # Electron + Vue 3 桌面端（创作 / 资产 / 洞察 / 任务 / 设置）
-│   ├── electron/               # 主进程、内置静态服务器、/api 反向代理（重写 Set-Cookie）
-│   └── src/                    # 渲染层：views / components / stores / lib
-└── tests/
-    ├── sql/                    # smoke_v01 / p0_check / rls_check
-    ├── test_health.py
-    ├── test_api_flow.py        # 业务链 + 租户隔离 + 错误契约
-    └── test_rls_context.py     # RLS 上下文注入回归
+│   ├── sql/                      # 手写 DDL 正文
+│   └── versions/                 # 迁移，按时间顺序编号
+├── scripts/                      # 只放入口脚本，按用途分层
+│   ├── db/                       # 回填与数据修复
+│   ├── eval/                     # 离线评测与实验
+│   ├── dev/                      # 本地联调、冒烟、文档生成
+│   ├── app_role.sql              # 应用角色与授权（RLS 前提）
+│   └── worker_role.sql           # worker 角色（BYPASSRLS）
+├── docs/                         # 设计与架构文档
+├── evals/                        # 金标数据集与评分规则
+├── desktop/                      # Electron + Vue 3 桌面端
+│   ├── electron/                 # 主进程、静态服务器、/api 反向代理
+│   └── src/                      # 渲染层：views / components / stores / lib
+└── tests/                        # pytest 回归，与 src 镜像
 ```
+
+先看 [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)（请求链路 + 常见任务改哪里），目录规则见 [docs/PROJECT_LAYOUT.md](docs/PROJECT_LAYOUT.md)，全部文档见 [docs/README.md](docs/README.md)。
 
 ## 常用命令
 
@@ -113,8 +127,15 @@ make help          # 装了 make（macOS / Linux / WSL）
 | ORM 模型校验 | `make ormcheck` | `./dev.sh ormcheck` |
 | 起 Adminer | `make tools` | `./dev.sh tools` |
 | 清空数据卷 | `make reset` | `./dev.sh reset` |
+| 生成 API 文档 | `make apidoc` | `./dev.sh apidoc` |
+| 校验文档最新 | `make apidoc-check` | `./dev.sh apidoc-check` |
+| 前端接口契约校验 | `make frontend-api-check` | `./dev.sh frontend-api-check` |
+| 契约总校验 | `make contract-check` | `./dev.sh contract-check` |
 
-两者都只是 `docker compose` 的薄封装，任何命令都可以直接手敲，例如 `docker compose exec api pytest -q`。
+两者都只是 `docker compose` 的薄封装，任何命令都可以直接手敲；两类例外：
+
+- **测试**：`./dev.sh test` 会先重建独立测试库 `xing_test`（开发库 `xing` 不受影响），不要直接 `docker compose exec api pytest`。
+- **文档与契约校验**：`apidoc`、`apidoc-check`、`frontend-api-check`、`contract-check` 固定在**宿主机 Python**（`.venv`）执行——`api` 容器没挂 `docs/` 与 `desktop/`，在容器里跑会写进容器或扫到镜像里的旧前端。
 
 ## 开发流程
 
@@ -201,20 +222,25 @@ workspace → strategy(+v1) → 新增版本 → activate
 
 ### 几个已知缺口
 
-- **已有一个真实 Agent**：`write_content` 会把任务变成 `contents` + v1 草稿，并留下
-  `agent_runs` / `llm_calls` 完整账目。但只有这一个，编排（Planner / 多 Agent 串联）还没做（Phase 2）。
+- **Agent 层已落地**：worker 注册了 `plan_content`（Orchestrator）、选题三段
+  （`expand_topics` / `check_opinion` / `score_topics`）、`deepen_topic`，以及
+  `research_topic` / `write_content` / `review_content` 三个执行 Agent。
+  模型只能通过工具目录调用数据，过程记在 `agent_runs` / `llm_calls`。
 - 默认 provider 是 `stub`（确定性、不联网）。要接真实模型需设 `LLM_PROVIDER=openai` + `OPENAI_API_KEY`。
 - `recommend` 的打分是规则式（战略关键词命中率 / 24h 衰减 / 素材完备度），不含 LLM；`risk_score` 恒为 NULL，留给 AI Runtime。
 - `dev/users` 接口只在 development 下可用，它没有鉴权，不能带进生产。
-- **ORM 已全覆盖**：20 张表全部有映射（`src/xing/models/`），服务层与路由里**没有手写 SQL**，
+- **ORM 已全覆盖**：全部业务表都有映射（`src/xing/models/`，迁移已到 `0080`），服务层与路由里**没有手写 SQL**，
   全部走 `select()` / `update()` / `pg_insert()`。唯一保留的 `text()` 是 RLS 上下文注入
   （`set_config`）和健康检查的 `select 1`。
   `./dev.sh ormcheck`（`alembic check`）是漂移防线：模型改了但没写迁移时它会报出待执行的 upgrade。
 
 ## 数据库
 
+> 下面两段是 **v0.1 的历史基线**。当前迁移已到 `0080`，实际表数以 `alembic/versions/` 与
+> `src/xing/models/` 为准（`./dev.sh ormcheck` 做漂移检查）。
+
 v0.1 schema 共 **19 张表**，迁移 `0002_v01_schema`，DDL 正文在 `alembic/sql/v01_schema.sql`，可直接审阅和 diff。
-`0005_agent_layer` 把 `agent_runs` 正名为 `llm_calls` 并新增 run 级的 `agent_runs`，现共 **20 张表**。
+`0005_agent_layer` 把 `agent_runs` 正名为 `llm_calls` 并新增 run 级的 `agent_runs`，当时共 **20 张表**。
 
 `0003_p0_fixes` 是它的修正补丁，只加约束不加表：
 
@@ -298,19 +324,18 @@ docker compose exec db psql -U xing -d xing -c \
 ./dev.sh test        # pytest，含 RLS 上下文注入与 worker 并发回归
 ```
 
-本地不经 `dev.sh` 直接跑 `pytest` 时，用命令行覆盖连接串，**不要改 `.env`**：
+测试库与开发库隔离：`./dev.sh test` / `./dev.sh test-local` 每次都会重建 `xing_test`、
+迁移并授权，Redis 使用 db 1。`tests/conftest.py` 强制要求连接串库名以 `_test` 结尾，
+指向开发库会直接报错——旧流程在 `xing` 上跑测试，累计留下了 1679 个测试账号和
+139 个测试工作区。
 
 ```bash
 ./dev.sh test-local     # 容器只提供 db/redis，pytest 跑在宿主机（自动挑 .venv 的 python）
 make test-local         # 等价入口（需要 make）
 ```
 
-等价的裸命令：
-
-```bash
-DATABASE_ADMIN_URL=postgresql+asyncpg://xing:xing_dev_pwd@localhost:5432/xing \
-  python -m pytest -q
-```
+`test-local` 会自动完成测试库重建与连接串注入；**不要改 `.env`**（compose 用它给容器
+注入 `db:5432` 的连接串）。若手工起 pytest，必须自行把三个连接串指向 `xing_test`。
 
 为什么不能改 `.env`：`docker-compose.yml` 里写的是
 `DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-...@db:5432/...}`，而 `.env` 定义了这个

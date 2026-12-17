@@ -6,11 +6,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
+from xing.db.worker import WorkerSession
+from xing.models.task import Task
 
 API = "/api/v1"
 
@@ -282,3 +284,198 @@ async def test_variant_creation_and_listing(client: AsyncClient, workspace: dict
     )
     assert listed.status_code == 200, listed.text
     assert [item["id"] for item in listed.json()] == [row["id"]]
+
+
+async def test_patch_rejects_explicit_null_for_non_nullable_fields(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets",
+        json={"title": "可空校验", "summary": "原摘要", "asset_type": "NOTE"},
+    )
+    assert created.status_code == 201, created.text
+    asset_id = created.json()["id"]
+
+    for field in ("title", "asset_type", "visibility", "language", "asset_kind"):
+        response = await client.patch(
+            f"{API}/workspaces/{workspace_id}/assets/{asset_id}",
+            json={field: None},
+        )
+        assert response.status_code == 422, (field, response.text)
+
+    cleared = await client.patch(
+        f"{API}/workspaces/{workspace_id}/assets/{asset_id}",
+        json={"summary": None, "collection_id": None, "source_ref": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["summary"] is None
+    assert cleared.json()["collection_id"] is None
+    assert cleared.json()["source_ref"] is None
+
+
+async def test_import_file_accepts_metadata_in_one_request(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    collection = await client.post(
+        f"{API}/workspaces/{workspace_id}/collections",
+        json={"name": "导入集合", "kind": "PROJECT"},
+    )
+    assert collection.status_code == 201, collection.text
+    collection_id = collection.json()["id"]
+
+    body = ("文件导入元数据一次提交。" * 40).encode()
+    imported = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/import-file",
+        files={"file": ("note.txt", body, "text/plain")},
+        data={
+            "title": "自定义文件标题",
+            "summary": "导入摘要",
+            "collection_id": collection_id,
+            "visibility": "PRIVATE",
+            "language": "en",
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    asset = imported.json()["asset"]
+    assert asset["title"] == "自定义文件标题"
+    assert asset["summary"] == "导入摘要"
+    assert asset["collection_id"] == collection_id
+    assert asset["visibility"] == "PRIVATE"
+    assert asset["language"] == "en"
+
+
+async def test_import_url_accepts_metadata(
+    client: AsyncClient, workspace: dict, monkeypatch
+) -> None:
+    from xing.knowledge.parser import FetchedPage, ParsedDocument
+    from xing.services import ingest_service
+
+    workspace_id = workspace["id"]
+    collection = await client.post(
+        f"{API}/workspaces/{workspace_id}/collections",
+        json={"name": "网页集合", "kind": "SERIES"},
+    )
+    assert collection.status_code == 201, collection.text
+
+    async def fake_fetch(url: str) -> FetchedPage:
+        return FetchedPage(html=b"<html></html>", final_url=url)
+
+    def fake_parse(data: bytes, filename: str, mime: str) -> ParsedDocument:
+        return ParsedDocument(text="网页正文。" * 80, title="解析标题", kind="HTML")
+
+    monkeypatch.setattr(ingest_service, "fetch_html", fake_fetch)
+    monkeypatch.setattr(ingest_service, "parse_document", fake_parse)
+
+    imported = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/import-url",
+        json={
+            "url": "https://example.com/meta",
+            "title": "自定义网页标题",
+            "summary": "网页摘要",
+            "collection_id": collection.json()["id"],
+            "visibility": "SHARED",
+            "language": "zh",
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    asset = imported.json()["asset"]
+    assert asset["title"] == "自定义网页标题"
+    assert asset["summary"] == "网页摘要"
+    assert asset["collection_id"] == collection.json()["id"]
+    assert asset["visibility"] == "SHARED"
+
+
+async def test_list_assets_searches_tags_and_paginates(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    created_ids: list[str] = []
+    for index in range(3):
+        response = await client.post(
+            f"{API}/workspaces/{workspace_id}/assets",
+            json={"title": f"分页资产 {index}", "asset_type": "NOTE"},
+        )
+        assert response.status_code == 201, response.text
+        created_ids.append(response.json()["id"])
+
+    tag = await client.post(
+        f"{API}/workspaces/{workspace_id}/taxonomy/tags",
+        json={"dimension": "TOPIC", "name": "深度报道"},
+    )
+    assert tag.status_code == 201, tag.text
+    tagged = await client.put(
+        f"{API}/workspaces/{workspace_id}/assets/{created_ids[0]}/tags",
+        json={"tag_ids": [tag.json()["id"]]},
+    )
+    assert tagged.status_code == 200, tagged.text
+
+    found = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets", params={"q": "深度"}
+    )
+    assert found.status_code == 200, found.text
+    assert [row["id"] for row in found.json()] == [created_ids[0]]
+
+    full = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets", params={"limit": 10}
+    )
+    full_ids = [row["id"] for row in full.json()]
+    assert len(full_ids) == 3
+    page = await client.get(
+        f"{API}/workspaces/{workspace_id}/assets",
+        params={"limit": 2, "offset": 1},
+    )
+    assert page.status_code == 200, page.text
+    assert [row["id"] for row in page.json()] == full_ids[1:3]
+
+
+async def test_versions_and_variants_enqueue_reindex(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets",
+        json={"title": "自动重索引", "body": "第一版正文。" * 30, "asset_type": "NOTE"},
+    )
+    assert created.status_code == 201, created.text
+    asset_id = created.json()["id"]
+
+    versioned = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/{asset_id}/versions",
+        json={"body": "第二版正文。" * 30},
+    )
+    assert versioned.status_code == 201, versioned.text
+    assert versioned.json()["current_version_number"] == 2
+
+    variant = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/{asset_id}/variants",
+        json={"title": "变体", "asset_type": "POST"},
+    )
+    assert variant.status_code == 201, variant.text
+    variant_id = variant.json()["id"]
+
+    async with WorkerSession() as session:
+        tasks = (
+            await session.scalars(
+                select(Task)
+                .where(
+                    Task.workspace_id == UUID(workspace_id),
+                    Task.task_type == "reindex_content",
+                )
+                .order_by(Task.id)
+            )
+        ).all()
+
+    by_content: dict[str, list[Task]] = {}
+    for task in tasks:
+        content_id = str((task.input or {}).get("content_id"))
+        by_content.setdefault(content_id, []).append(task)
+
+    assert [task.dedup_key for task in by_content.get(asset_id, [])] == [
+        f"reindex_content:{asset_id}:v1",
+        f"reindex_content:{asset_id}:v2",
+    ]
+    assert [task.dedup_key for task in by_content.get(variant_id, [])] == [
+        f"reindex_content:{variant_id}:v1"
+    ]

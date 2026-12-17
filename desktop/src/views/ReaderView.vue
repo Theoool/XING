@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {
   ArrowLeft,
   ExternalLink,
@@ -10,9 +10,9 @@ import { NButton, NEmpty, NInput, NSelect, NSkeleton, NTag } from 'naive-ui'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { fetchEventFeed, fetchEventText, generateEventClues, updateLeadVerdictStatus, waitForTask } from '@/api'
+import { fetchEventFeed, fetchEventText, generateEventClues, updateLeadVerdictStatus } from '@/api'
 import type { EventClue, EventFeedItem } from '@/api/types'
-import { createTopicResearch } from '@/api/topics'
+import { createWorkflow } from '@/api/workflows'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -200,17 +200,14 @@ async function researchClue(item: EventFeedItem, clue: EventClue) {
   researchingClueId.value = clue.id
   try {
     await updateLeadVerdictStatus(app.currentWorkspaceId, clue.id, 'RESEARCHING')
-    const ref = await createTopicResearch(app.currentWorkspaceId, {
+    const result = await createWorkflow(app.currentWorkspaceId, {
       seed_type: 'event',
       event_id: item.id,
     })
-    const task = await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1500, 240_000)
-    if (task.status === 'FAILED') throw new Error(task.error?.message ?? '调研失败')
-    const ids = Array.isArray(task.output?.topic_ids) ? (task.output.topic_ids as string[]) : []
     const row = clues[item.id]?.find((entry) => entry.id === clue.id)
-    if (row) row.status = 'TOPIC'
-    if (ids[0]) void router.push(`/topics/${ids[0]}`)
-    else app.toast('调研完成，但没有生成候选选题', 'plain')
+    if (row) row.status = 'RESEARCHING'
+    app.toast('调研工作流已开始', 'ok')
+    void router.push(`/workflows/${result.workflow_id}`)
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '发起调研失败', 'bad')
   } finally {

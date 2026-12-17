@@ -1,4 +1,4 @@
-"""内容服务（ORM 版）。
+﻿"""内容服务（ORM 版）。
 
 审批的唯一写入口是 approvals 表：
     approve / reject 只插入审批记录，``contents.status`` 由数据库触发器推导。
@@ -20,7 +20,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
@@ -35,10 +35,11 @@ from xing.models.content import (
     ContentVersion,
 )
 from xing.models.editorial import EditorialRun
-from xing.models.task import Task
+from xing.models.task import Task, TaskStatus
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
+    ContentHumanize,
     ContentOut,
     ContentRevise,
     ContentVersionOut,
@@ -205,46 +206,218 @@ def _with_derived_segments(out: ContentOut) -> ContentOut:
     return out
 
 
+#: 标题任务在途状态。正在生成的任务不该被当成「没有候选」，
+#: 也不该被重复排一条。
+_TITLE_ACTIVE = (
+    TaskStatus.PENDING,
+    TaskStatus.READY,
+    TaskStatus.RUNNING,
+    TaskStatus.RETRYING,
+)
+
+
+async def _title_task_rows(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    source_task_id: UUID | None,
+) -> list[Task]:
+    """与这篇内容相关的全部标题任务，最新在前。
+
+    两种关联方式都要认：新链路（编辑流程 / 手动重生成）在输入里带
+    ``content_id``；旧链路（deepener 的直链）只带 ``upstream_task_id``。
+    """
+    conditions = [Task.input["content_id"].astext == str(content_id)]
+    if source_task_id is not None:
+        conditions.append(Task.input["upstream_task_id"].astext == str(source_task_id))
+    return list(
+        (
+            await session.execute(
+                select(Task)
+                .where(
+                    Task.workspace_id == workspace_id,
+                    Task.task_type == "generate_titles",
+                    or_(*conditions),
+                )
+                .order_by(Task.created_at.desc())
+                .limit(10)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _fallback_title_candidate(title: str) -> dict[str, Any]:
+    return {
+        "title": title,
+        "style": "OPINION",
+        "promise": "原标题",
+        "risk": "",
+    }
+
+
+def _task_error_message(task: Task | None) -> str | None:
+    if task is None or not isinstance(task.error, dict):
+        return None
+    for key in ("message", "detail", "code"):
+        value = task.error.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "标题生成失败"
+
+
 async def get_title_candidates(
     session: AsyncSession, *, workspace_id: UUID, content_id: UUID
 ) -> dict[str, Any]:
     content = await get_content(session, workspace_id=workspace_id, content_id=content_id)
-    if content.source_task_id is None:
-        return {"content_id": str(content_id), "titles": [], "recommended_title": content.title}
-    row = (
-        await session.execute(
-            select(Task)
-            .where(
-                Task.workspace_id == workspace_id,
-                Task.task_type == "generate_titles",
-                Task.input["upstream_task_id"].astext == str(content.source_task_id),
-            )
-            .order_by(Task.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    output = dict(row.output or {}) if row is not None else {}
-    titles = output.get("titles") or []
-    if not titles:
-        # 旧内容还没有标题环节：至少把当前标题作为可选项返回，页面不空。
+    rows = await _title_task_rows(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        source_task_id=content.source_task_id,
+    )
+
+    # 优先取最新一条「成功且有候选」的任务；最新一条失败不该抹掉上一次的好结果。
+    success: Task | None = None
+    for row in rows:
+        if row.status != TaskStatus.SUCCEEDED or not isinstance(row.output, dict):
+            continue
+        if not row.output.get("titles"):
+            continue
+        success = row
+        if not row.output.get("degraded"):
+            break
+
+    if success is not None:
+        output = dict(success.output or {})
         titles = [
-            {
-                "title": content.title,
-                "style": "OPINION",
-                "promise": "原标题",
-                "risk": "",
-            }
+            item
+            for item in (output.get("titles") or [])
+            if isinstance(item, dict) and str(item.get("title") or "").strip()
         ]
+        if titles:
+            raw_index = output.get("recommended_index", 0)
+            try:
+                recommended_index = max(0, min(int(raw_index), len(titles) - 1))
+            except (TypeError, ValueError):
+                recommended_index = 0
+            task_version = output.get("version_number")
+            stale = (
+                isinstance(task_version, int | float)
+                and int(task_version) != int(content.current_version_number)
+            )
+            return {
+                "content_id": str(content_id),
+                "titles": titles,
+                "recommended_index": recommended_index,
+                "recommended_title": output.get("recommended_title")
+                or str(titles[recommended_index].get("title") or content.title),
+                "summary": output.get("summary") or content.summary or "",
+                "cover_copy": output.get("cover_copy") or "",
+                "degraded": bool(output.get("degraded")),
+                "status": "degraded" if output.get("degraded") else "ready",
+                "task_id": str(success.id),
+                "task_status": success.status,
+                "error": None,
+                "stale": stale,
+                "can_regenerate": True,
+            }
+
+    active = next((row for row in rows if row.status in _TITLE_ACTIVE), None)
+    if active is not None:
+        return {
+            "content_id": str(content_id),
+            "titles": [],
+            "recommended_index": 0,
+            "recommended_title": content.title,
+            "summary": content.summary or "",
+            "cover_copy": "",
+            "degraded": False,
+            "status": "pending",
+            "task_id": str(active.id),
+            "task_status": active.status,
+            "error": None,
+            "stale": False,
+            "can_regenerate": True,
+        }
+
+    failed = next(
+        (row for row in rows if row.status in (TaskStatus.FAILED, TaskStatus.CANCELLED)),
+        None,
+    )
     return {
         "content_id": str(content_id),
-        "titles": titles,
-        "recommended_index": output.get("recommended_index", 0),
-        "recommended_title": output.get("recommended_title") or content.title,
-        "summary": output.get("summary") or content.summary or "",
-        "cover_copy": output.get("cover_copy") or "",
-        "degraded": output.get("degraded", row is None),
-        "task_id": str(row.id) if row is not None else None,
+        "titles": [_fallback_title_candidate(content.title)],
+        "recommended_index": 0,
+        "recommended_title": content.title,
+        "summary": content.summary or "",
+        "cover_copy": "",
+        "degraded": True,
+        "status": "failed" if failed is not None else "missing",
+        "task_id": str(failed.id) if failed is not None else None,
+        "task_status": failed.status if failed is not None else None,
+        "error": _task_error_message(failed),
+        "stale": False,
+        "can_regenerate": True,
     }
+
+
+async def request_title_generation(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_id: UUID,
+    user_id: UUID,
+) -> dict[str, Any]:
+    """手动（重新）生成标题候选。
+
+    成稿可能来自旧链路、生成失败过，或正文已经改过一版 —— 都需要一个
+    明确的重新触发入口。已有在途任务时直接复用，避免连点排出一串重复任务。
+    """
+    content = (
+        await session.execute(
+            select(Content)
+            .options(lazyload(Content.current_version))
+            .where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if content is None:
+        raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
+
+    rows = await _title_task_rows(
+        session,
+        workspace_id=workspace_id,
+        content_id=content_id,
+        source_task_id=content.source_task_id,
+    )
+    if not any(row.status in _TITLE_ACTIVE for row in rows):
+        payload: dict[str, Any] = {
+            "content_id": str(content_id),
+            "version_number": int(content.current_version_number),
+            "actor_id": str(user_id),
+        }
+        if content.source_task_id is not None:
+            payload["upstream_task_id"] = str(content.source_task_id)
+        await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            payload=TaskCreate(
+                task_type="generate_titles",
+                input=payload,
+                assigned_agent="title_editor",
+            ),
+        )
+    return await get_title_candidates(
+        session, workspace_id=workspace_id, content_id=content_id
+    )
 
 
 async def select_title(
@@ -336,6 +509,50 @@ async def revise_content(
                 base=f"revise:{content_id}:{base_version}:{digest}",
             ),
             assigned_agent="rewriter",
+        ),
+    )
+    return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
+
+
+async def humanize_content(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    content_id: UUID,
+    payload: ContentHumanize,
+) -> TaskRef:
+    """Queue the registered style.humanize Skill for the current version."""
+    content = (
+        await session.execute(
+            select(Content).where(
+                Content.id == content_id,
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if content is None:
+        raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
+
+    instruction = (payload.instruction or "").strip()
+    digest = hashlib.sha256(instruction.encode()).hexdigest()[:12]
+    task_input: dict[str, Any] = {"content_id": str(content_id)}
+    if instruction:
+        task_input["instruction"] = instruction
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        payload=TaskCreate(
+            task_type="humanize_content",
+            input=task_input,
+            dedup_key=await task_service.retry_aware_key(
+                session,
+                workspace_id=workspace_id,
+                base=f"humanize:{content_id}:{content.current_version_number}:{digest}",
+            ),
+            assigned_agent="humanizer",
         ),
     )
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
@@ -572,12 +789,23 @@ async def _in_editorial_run(
     session: AsyncSession, *, workspace_id: UUID, content_id: UUID
 ) -> bool:
     """这篇稿子是否挂着一条编辑流程（任意状态，含已中断）。"""
+    content_topic_id = await session.scalar(
+        select(Content.topic_id).where(
+            Content.id == content_id,
+            Content.workspace_id == workspace_id,
+        )
+    )
+    conditions = [EditorialRun.content_id == content_id]
+    # topic 入口创建的 run 在 draft 完成前 content_id 仍为空；只按 content_id
+    # 判断会把同一篇稿误认为「不在 editorial run 里」，驳回时又排一条旁路修订。
+    if content_topic_id is not None:
+        conditions.append(EditorialRun.topic_id == content_topic_id)
     return (
         await session.scalar(
             select(EditorialRun.id)
             .where(
-                EditorialRun.content_id == content_id,
                 EditorialRun.workspace_id == workspace_id,
+                or_(*conditions),
             )
             .limit(1)
         )

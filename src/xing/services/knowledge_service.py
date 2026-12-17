@@ -18,7 +18,7 @@ from pathlib import PurePosixPath
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -125,10 +125,12 @@ async def presign(
         storage_key=key,
         status="PENDING",
     )
+    # 先拿签名再落占位行：签名失败（桶不可达/配置错误）时不会留下一条
+    # 永远等不到上传的 PENDING 行。
+    url = await store.presign_put(key)
     session.add(asset)
     await session.commit()
 
-    url = await store.presign_put(key)
     return AssetPresignOut(
         asset_id=asset_id,
         upload_url=url,
@@ -200,16 +202,29 @@ async def commit(
         # 先取出 key 再删行：commit 之后实例过期，再读属性会触发一次异步懒加载，
         # 在 async 会话里那就是 MissingGreenlet。
         discarded_id, discarded_key = asset.id, asset.storage_key
+        existing_id, existing_status = existing.id, existing.status
+        if existing_status == "FAILED":
+            existing.status = "PENDING"
+            existing.error = None
         await session.delete(asset)
         await session.commit()
         await _discard(store, discarded_key)
+        if existing_status in {"FAILED", "PENDING"}:
+            # 占位行已经存在但解析任务没跑成（进程中断、失败后重传等）。
+            # 再次提交同一份文件时补排，避免永久停在 PENDING/FAILED。
+            await _enqueue_parse_task(
+                session, workspace_id=workspace_id, asset_id=existing_id
+            )
+        refreshed = await session.get(KnowledgeAsset, existing_id)
         log.info(
             "knowledge.duplicate_upload",
             workspace_id=str(workspace_id),
-            asset_id=str(existing.id),
+            asset_id=str(existing_id),
             discarded=str(discarded_id),
         )
-        return AssetCommitOut(asset=AssetOut.model_validate(existing), duplicate=True)
+        return AssetCommitOut(
+            asset=AssetOut.model_validate(refreshed or existing), duplicate=True
+        )
 
     asset.sha256 = digest
     asset.size_bytes = info.size
@@ -237,20 +252,30 @@ async def commit(
         await _discard(store, key)
         return AssetCommitOut(asset=AssetOut.model_validate(winner), duplicate=True)
 
+    await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset.id)
+
+    await session.refresh(asset)
+    return AssetCommitOut(asset=AssetOut.model_validate(asset), duplicate=False)
+
+
+async def _enqueue_parse_task(
+    session: AsyncSession, *, workspace_id: UUID, asset_id: UUID
+) -> None:
+    """排解析任务；如果旧任务已经 FAILED/CANCELLED，用带重试后缀的新键。"""
+    dedup_key = await task_service.retry_aware_key(
+        session, workspace_id=workspace_id, base=f"knowledge:{asset_id}:parse"
+    )
     await task_service.create_task(
         session,
         workspace_id=workspace_id,
         payload=TaskCreate(
             task_type="parse_knowledge",
             priority=_PARSE_PRIORITY,
-            input={"asset_id": str(asset.id)},
+            input={"asset_id": str(asset_id)},
             # 幂等键钉在资产上：重试、重复提交、人工补跑都只会有一条解析任务。
-            dedup_key=f"knowledge:{asset.id}:parse",
+            dedup_key=dedup_key,
         ),
     )
-
-    await session.refresh(asset)
-    return AssetCommitOut(asset=AssetOut.model_validate(asset), duplicate=False)
 
 
 async def import_url(
@@ -279,10 +304,29 @@ async def import_url(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        return AssetOut.model_validate(existing)
+        existing_id = existing.id
+        if existing.status == "FAILED":
+            existing.status = "PENDING"
+            existing.error = None
+            await session.commit()
+            await _enqueue_parse_task(
+                session, workspace_id=workspace_id, asset_id=existing_id
+            )
+        elif existing.status == "PENDING":
+            # 上次可能只落了占位行（对象写入或排任务失败）。补排解析任务，
+            # 不重新写对象 —— 同一 digest 的对象理论上已就位；若确实缺失，
+            # 解析任务会把它标成 FAILED，而不是永久 PENDING。
+            await _enqueue_parse_task(
+                session, workspace_id=workspace_id, asset_id=existing_id
+            )
+        refreshed = await session.get(KnowledgeAsset, existing_id)
+        return AssetOut.model_validate(refreshed or existing)
 
     asset_id = await _next_id(session)
     key = asset_key(workspace_id, asset_id, filename)
+    # 先写对象再落库：对象写入失败时不会留下带 sha256 的 PENDING 行，
+    # 否则后续导入相同 URL 会被去重直接命中这个永远解析不了的占位资产。
+    await store.put(key, page.html, content_type="text/html; charset=utf-8")
     asset = KnowledgeAsset(
         id=asset_id,
         workspace_id=workspace_id,
@@ -294,21 +338,82 @@ async def import_url(
         status="PENDING",
     )
     session.add(asset)
-    await session.commit()
-
-    await store.put(key, page.html, content_type="text/html; charset=utf-8")
-    await task_service.create_task(
-        session,
-        workspace_id=workspace_id,
-        payload=TaskCreate(
-            task_type="parse_knowledge",
-            priority=_PARSE_PRIORITY,
-            input={"asset_id": str(asset.id)},
-            dedup_key=f"knowledge:{asset.id}:parse",
-        ),
-    )
+    try:
+        await session.flush()
+        # create_task 会提交整个事务（资产行 + 解析任务一起落库）。
+        await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
+    except IntegrityError:
+        # 两个请求同时导入同一个 URL：唯一索引给出答案，返回先写入的那一份。
+        await session.rollback()
+        await _discard_storage(store, key)
+        winner = (
+            await session.execute(
+                select(KnowledgeAsset).where(
+                    KnowledgeAsset.workspace_id == workspace_id,
+                    KnowledgeAsset.sha256 == digest,
+                )
+            )
+        ).scalar_one_or_none()
+        if winner is None:
+            raise
+        return AssetOut.model_validate(winner)
+    except BaseException:
+        await session.rollback()
+        await _discard_storage(store, key)
+        raise
     await session.refresh(asset)
     return AssetOut.model_validate(asset)
+
+
+async def cancel_upload(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    asset_id: UUID,
+    storage: Storage | None = None,
+) -> None:
+    """取消一个尚未 commit 的上传占位行，并尽力清掉可能已到达的对象。"""
+    asset = await session.get(KnowledgeAsset, asset_id)
+    if asset is None or asset.workspace_id != workspace_id:
+        raise ApiError(404, "ASSET_NOT_FOUND", "没有这份文件")
+    if asset.status != "PENDING":
+        raise ApiError(409, "ASSET_NOT_PENDING", "只有等待上传的文件可以取消")
+    key = asset.storage_key
+    await session.delete(asset)
+    await session.commit()
+    await _discard(storage or get_storage(), key)
+
+
+async def purge_stale_pending(
+    session: AsyncSession,
+    *,
+    older_than: timedelta = timedelta(hours=24),
+    storage: Storage | None = None,
+) -> int:
+    """清掉长期停在 PENDING 的上传占位行（预签名 15 分钟过期，24 小时足够宽限）。
+
+    这些行是用户申请了上传位但从未 commit 留下的；它们会占着列表、也可能
+    在重复上传相同内容时被 sha256 去重命中（虽然 import_url 已不再留下这种行）。
+    删除数据库行后尽力删除对象。
+    """
+    cutoff = datetime.now(UTC) - older_than
+    rows = (
+        await session.execute(
+            select(KnowledgeAsset.id, KnowledgeAsset.storage_key).where(
+                KnowledgeAsset.status == "PENDING",
+                KnowledgeAsset.created_at < cutoff,
+            )
+        )
+    ).all()
+    if not rows:
+        return 0
+    ids = [row.id for row in rows]
+    await session.execute(delete(KnowledgeAsset).where(KnowledgeAsset.id.in_(ids)))
+    await session.commit()
+    store = storage or get_storage()
+    for row in rows:
+        await _discard_storage(store, row.storage_key)
+    return len(rows)
 
 
 def _page_name(url: str) -> str:

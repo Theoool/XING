@@ -19,6 +19,7 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core import security
@@ -133,6 +134,16 @@ async def remove_member(
     )
 
 
+async def _require_verified_inviter(db: AsyncSession, inviter_id: UUID) -> None:
+    row = (
+        await db.execute(select(User.email_verified_at).where(User.id == inviter_id))
+    ).one_or_none()
+    if row is None:
+        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+    if row[0] is None:
+        raise ApiError(403, "EMAIL_NOT_VERIFIED", "请先验证邮箱后再邀请成员")
+
+
 async def create_invite(
     db: AsyncSession,
     *,
@@ -142,6 +153,7 @@ async def create_invite(
     role: str,
 ) -> tuple[WorkspaceInvite, str]:
     email = security.normalize_email(email)
+    await _require_verified_inviter(db, inviter_id)
 
     # 已经是成员就别再发邀请：接受时会变成「ALREADY_MEMBER」，用户白点一次。
     existing = (
@@ -157,6 +169,21 @@ async def create_invite(
     if existing is not None:
         raise ApiError(409, "ALREADY_MEMBER", "这个邮箱已经是工作区成员了")
 
+    now = datetime.now(UTC)
+    # 过期的 pending 邀请仍占用部分唯一索引 workspace_invites_pending_unique；
+    # 先标记撤销，否则「过期后重新邀请同一邮箱」会撞成 409。
+    await db.execute(
+        update(WorkspaceInvite)
+        .where(
+            WorkspaceInvite.workspace_id == workspace_id,
+            func.lower(WorkspaceInvite.email) == email,
+            WorkspaceInvite.accepted_at.is_(None),
+            WorkspaceInvite.revoked_at.is_(None),
+            WorkspaceInvite.expires_at <= now,
+        )
+        .values(revoked_at=now)
+    )
+
     raw = security.generate_token()
     invite = WorkspaceInvite(
         workspace_id=workspace_id,
@@ -164,16 +191,46 @@ async def create_invite(
         role=role,
         token_hash=security.hash_token(raw),
         invited_by=inviter_id,
-        expires_at=datetime.now(UTC) + INVITE_TTL,
+        expires_at=now + INVITE_TTL,
     )
     db.add(invite)
     try:
         await db.commit()
-    except Exception as exc:  # noqa: BLE001
+    except IntegrityError as exc:
         await db.rollback()
         # 部分唯一索引 workspace_invites_pending_unique 兜住「同一邮箱重复邀请」。
         raise ApiError(409, "INVITE_PENDING", "这个邮箱已经有一张待接受的邀请了") from exc
 
+    return invite, raw
+
+
+async def resend_invite(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    invite_id: UUID,
+    inviter_id: UUID,
+) -> tuple[WorkspaceInvite, str]:
+    await _require_verified_inviter(db, inviter_id)
+    invite = (
+        await db.execute(
+            select(WorkspaceInvite)
+            .where(
+                WorkspaceInvite.id == invite_id,
+                WorkspaceInvite.workspace_id == workspace_id,
+                WorkspaceInvite.accepted_at.is_(None),
+                WorkspaceInvite.revoked_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if invite is None:
+        raise ApiError(404, "INVITE_NOT_FOUND", "邀请不存在或已被处理")
+
+    raw = security.generate_token()
+    invite.token_hash = security.hash_token(raw)
+    invite.expires_at = datetime.now(UTC) + INVITE_TTL
+    await db.commit()
     return invite, raw
 
 
@@ -182,6 +239,7 @@ def invite_link(raw_token: str) -> str:
 
 
 async def list_invites(db: AsyncSession, *, workspace_id: UUID) -> list[WorkspaceInvite]:
+    now = datetime.now(UTC)
     return list(
         (
             await db.execute(
@@ -190,6 +248,7 @@ async def list_invites(db: AsyncSession, *, workspace_id: UUID) -> list[Workspac
                     WorkspaceInvite.workspace_id == workspace_id,
                     WorkspaceInvite.accepted_at.is_(None),
                     WorkspaceInvite.revoked_at.is_(None),
+                    WorkspaceInvite.expires_at > now,
                 )
                 .order_by(WorkspaceInvite.created_at.desc())
             )
@@ -228,9 +287,7 @@ async def accept_invite(
     """
     row = (
         await db.execute(
-            text(
-                "select workspace_id, role, outcome from app.accept_invite(:hash, :uid, :email)"
-            ),
+            text("select workspace_id, role, outcome from app.accept_invite(:hash, :uid, :email)"),
             {"hash": security.hash_token(raw_token), "uid": user_id, "email": user_email},
         )
     ).one()
@@ -243,6 +300,8 @@ async def accept_invite(
         raise ApiError(403, "INVITE_EMAIL_MISMATCH", "这张邀请不是发给当前账号的")
     if outcome == "EXPIRED":
         raise ApiError(410, "INVITE_EXPIRED", "邀请已过期，请让管理员重新发送")
+    if outcome == "WORKSPACE_ARCHIVED":
+        raise ApiError(410, "WORKSPACE_ARCHIVED", "工作区已归档，无法加入")
     if outcome == "ALREADY_ACCEPTED":
         raise ApiError(409, "INVITE_ACCEPTED", "这张邀请已经被使用过了")
 
@@ -254,6 +313,31 @@ async def accept_invite(
         outcome=outcome,
     )
     return workspace_id, role, outcome
+
+
+async def leave_workspace(db: AsyncSession, *, workspace_id: UUID, user_id: UUID) -> None:
+    """主动离开工作区。最后一个 OWNER 不能离开，必须先转让或删除工作区。"""
+    members = await _locked_members(db, workspace_id)
+    member = next((m for m in members if m.user_id == user_id), None)
+    if member is None:
+        raise ApiError(404, "MEMBER_NOT_FOUND", "你不是这个工作区的成员")
+
+    if member.role == WorkspaceRole.OWNER:
+        owners = [m for m in members if m.role == WorkspaceRole.OWNER]
+        if len(owners) <= 1:
+            raise ApiError(
+                409,
+                "LAST_OWNER",
+                "工作区至少要有一个 OWNER；请先转让所有权或删除工作区",
+            )
+
+    await db.delete(member)
+    await db.commit()
+    log.info(
+        "member.left",
+        workspace_id=str(workspace_id),
+        user_id=str(user_id),
+    )
 
 
 async def transfer_ownership(

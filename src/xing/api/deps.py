@@ -29,7 +29,7 @@ from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
-from xing.models.core import User, WorkspaceMember
+from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceStatus
 from xing.services import auth_service
 
 
@@ -103,6 +103,25 @@ class WorkspaceContext:
         return bool(self.role)
 
 
+async def _membership(workspace_id: UUID, user_id: UUID) -> tuple[str, str]:
+    """返回 (role, status)；非成员一律 404，不区分不存在与无权访问。"""
+    async with SessionLocal() as db:
+        row = (
+            await db.execute(
+                select(WorkspaceMember.role, Workspace.status)
+                .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+                .where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id == user_id,
+                )
+            )
+        ).one_or_none()
+
+    if row is None:
+        raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+    return row[0], row[1]
+
+
 async def get_workspace_context(
     workspace_id: UUID,
     user_id: CurrentUserId,
@@ -111,19 +130,33 @@ async def get_workspace_context(
 
     这一步在 RLS 绑定之前发生（成员表没有 RLS），所以查询必须显式带 user_id。
     非成员返回 404 而不是 403：不区分「不存在」与「无权访问」，避免探测。
+    归档工作区仍然对成员可见（详情/列表），但所有租户上下文中的业务入口
+    统一返回 410，避免在只读语义之外继续产生写操作。
     """
-    async with SessionLocal() as db:
-        role = (
-            await db.execute(
-                select(WorkspaceMember.role).where(
-                    WorkspaceMember.workspace_id == workspace_id,
-                    WorkspaceMember.user_id == user_id,
-                )
-            )
-        ).scalar_one_or_none()
+    role, status = await _membership(workspace_id, user_id)
+    if status == WorkspaceStatus.ARCHIVED:
+        raise ApiError(410, "WORKSPACE_ARCHIVED", "工作区已归档")
+    set_model_actor(user_id=user_id, workspace_id=workspace_id)
+    return WorkspaceContext(workspace_id=workspace_id, user_id=user_id, role=role)
 
-    if role is None:
-        raise ApiError(404, "WORKSPACE_NOT_FOUND", "工作区不存在或无权访问")
+
+async def get_workspace_delete_context(
+    workspace_id: UUID,
+    user_id: CurrentUserId,
+) -> WorkspaceContext:
+    """删除工作区的上下文：归档工作区也允许 OWNER 删除。
+
+    不能复用会返回 410 的 ``get_workspace_context``，否则「归档后再删除」
+    这条最自然的清理路径会走不通；权限仍在依赖里按 ``WORKSPACE_DELETE`` 校验。
+    """
+    role, _status = await _membership(workspace_id, user_id)
+    if not has_permission(role, Perm.WORKSPACE_DELETE):
+        raise ApiError(
+            403,
+            "FORBIDDEN",
+            f"当前角色（{role}）没有这个操作的权限",
+            details={"permission": str(Perm.WORKSPACE_DELETE), "role": role},
+        )
     set_model_actor(user_id=user_id, workspace_id=workspace_id)
     return WorkspaceContext(workspace_id=workspace_id, user_id=user_id, role=role)
 
@@ -219,6 +252,7 @@ KnowledgeWrite = Annotated[WorkspaceContext, Depends(require(Perm.KNOWLEDGE_WRIT
 MemberInvite = Annotated[WorkspaceContext, Depends(require(Perm.MEMBER_INVITE))]
 MemberManage = Annotated[WorkspaceContext, Depends(require(Perm.MEMBER_UPDATE_ROLE))]
 WorkspaceUpdate = Annotated[WorkspaceContext, Depends(require(Perm.WORKSPACE_UPDATE))]
+WorkspaceDelete = Annotated[WorkspaceContext, Depends(get_workspace_delete_context)]
 AnalyticsRead = Annotated[WorkspaceContext, Depends(require(Perm.ANALYTICS_READ))]
 AnalyticsCost = Annotated[WorkspaceContext, Depends(require(Perm.ANALYTICS_COST))]
 ActivityRead = Annotated[WorkspaceContext, Depends(require(Perm.ACTIVITY_READ))]

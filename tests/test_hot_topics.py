@@ -5,11 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
-
 import pytest
-from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -32,7 +29,7 @@ async def isolated_workspace(client):
     只有 0.014，必然被别人的数据挤出前 100 —— 用例于是失败在「找不到条目」，
     而它真正想验证的「衰减是否生效」根本没被执行到。
     """
-    created = await client.post(f"/api/v1/workspaces", json={"name": f"hot-{uuid4()}"})
+    created = await client.post("/api/v1/workspaces", json={"name": f"hot-{uuid4()}"})
     assert created.status_code == 201, created.text
     workspace_id = created.json()["id"]
     yield workspace_id

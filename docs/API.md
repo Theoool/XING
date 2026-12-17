@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-18 00:37 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-18 01:05 中国标准时间
 > **覆盖范围** 264 条路径 · 324 个操作 · 294 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -2969,11 +2969,15 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 404 | `VERDICT_NOT_FOUND` | 线索判定不存在 |
 | 404 | `VERSION_NOT_FOUND` | 正文版本不存在 |
 | 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
+| 404 | `WORKFLOW_NOT_FOUND` | 工作流不存在 |
+| 404 | `WORKFLOW_STEP_NOT_FOUND` | 工作流步骤不存在 |
+| 409 | `ACTION_NOT_SUPPORTED` | 只有作品工作流支持该动作 / 该工作流不支持放弃选题 / 该工作流不支持重试 / 该工作流已经进入制作阶段 |
 | 409 | `ASSET_ARCHIVED` | 已归档的资产不能修改 |
 | 409 | `ASSET_EMPTY` | 母资产还没有正文版本，不能生成变体 / 资产还没有正文版本，不能标记 READY |
 | 409 | `ASSET_NOT_ARCHIVED` | 资产未归档 |
 | 409 | `CANDIDATE_FAILED` | 这张候选图不可用 |
 | 409 | `CONTENT_HAS_NO_BODY` | 这篇内容还没有正文，先写点什么再提取 |
+| 409 | `CONTENT_NOT_READY` | 还没有可终审的稿件 |
 | 409 | `IMPORT_JOB_CANCELLED` | 已取消的批次不能重试失败项 |
 | 409 | `IMPORT_JOB_NOT_CANCELLABLE` | 批次已经结束，无法取消 |
 | 409 | `IMPORT_JOB_NO_FAILED_ITEMS` | 没有失败项需要重试 |
@@ -2987,10 +2991,18 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 409 | `RSS_SOURCE_COOLDOWN` | 刚抓取过，请稍后再试 |
 | 409 | `RSS_SOURCE_EXISTS` | 这个 RSS 地址已经添加过了 |
 | 409 | `RUN_CANCELLED` | 作品已中断，请重新开始一条作品 |
+| 409 | `STEP_NOT_FOUND` | 上游环节还没有成功，不能重跑这一步 |
+| 409 | `STEP_NOT_RETRYABLE` | 当前没有可重试的失败任务 / 当前没有可重试的失败步骤 |
 | 409 | `TASK_NOT_CANCELLABLE` | 任务已结束，无法取消 |
 | 409 | `TASK_NOT_RETRYABLE` | 只有失败或已取消的任务可以重试；成功任务请新建任务 |
 | 409 | `TOPIC_IN_USE` | 这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产 |
+| 409 | `TOPIC_NOT_IN_WORKFLOW` | 这条选题不属于当前工作流 |
+| 409 | `TOPIC_NOT_SELECTABLE` | 这个选题当前不能选定 |
+| 409 | `TOPIC_NOT_SELECTED` | 选题还没选定，不能重跑后续环节 |
 | 409 | `UPLOAD_MISSING` | 上传未完成或已过期 |
+| 409 | `WORKFLOW_NOT_CANCELLABLE` | 工作流当前状态不能中断 |
+| 409 | `WORKFLOW_NOT_CANCELLED` | 只有已中断的工作流可以重新开始 |
+| 409 | `WORKFLOW_NOT_WAITING_HUMAN` | 当前工作流不在人工终审阶段 |
 | 409 | `WORK_NOT_CANCELLABLE` | 作品当前状态不能中断 |
 | 409 | `WORK_NOT_CANCELLED` | 只有已中断的作品可以重新开始 |
 | 422 | `ACL_DUPLICATE_GRANT` | 同一主体和权限不能重复授权 |
@@ -3000,6 +3012,7 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 422 | `BAD_CONTENT_ID` | content_id 不是合法 UUID |
 | 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `BAD_VERSION_SOURCE` | API 新增版本的 source 只接受 human: 前缀（机器版本由 worker 写入） |
+| 422 | `COMMENT_REQUIRED` | 驳回修订需要填写修改意见 |
 | 422 | `EMPTY_IMPORT` | 没有可导入的文件 |
 | 422 | `EMPTY_TEXT` | 文本为空，无法建立索引 |
 | 422 | `EMPTY_ZIP` | ZIP 里没有可导入的文件 |
@@ -3012,7 +3025,10 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 422 | `NOTHING_TO_CHANGE` | 没有提供任何要修改的字段 |
 | 422 | `OPML_EMPTY` | OPML 里没有可导入的订阅源 |
 | 422 | `RUN_SOURCE_REQUIRED` | 必须且只能指定 topic_id 或 content_id |
+| 422 | `TOPIC_REQUIRED` | 放弃动作需要 topic_id / 选定动作需要 topic_id |
+| 422 | `UNKNOWN_ACTION` | 未知的工作流动作 |
 | 422 | `VOICE_NO_SAMPLES` | 还没有可用来学习风格的正文（导入或定稿后会自动学习） |
+| 422 | `WORKFLOW_SOURCE_MISSING` | 这条工作流没有可重启的来源 |
 | 422 | `WORK_TOPIC_MISSING` | 这条作品没有选题，无法重新开始 |
 | 422 | `ZIP_ENCRYPTED` | 不支持加密的 ZIP 文件 |
 
@@ -7870,7 +7886,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer \| null | 否 | — | 默认 hot=48、match=168 小时；显式传入可覆盖；默认 hot=48、match=168 小时；显式传入可覆盖 |
+| `hours` | query | integer \| null | 否 | — | 省略时使用服务端按 kind 配置的默认窗口；省略时使用服务端按 kind 配置的默认窗口 |
 
 **响应**
 
@@ -7940,7 +7956,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer \| null | 否 | — | 默认 hot=48、match=168 小时；显式传入可覆盖；默认 hot=48、match=168 小时；显式传入可覆盖 |
+| `hours` | query | integer \| null | 否 | — | 省略时使用服务端按 kind 配置的默认窗口；省略时使用服务端按 kind 配置的默认窗口 |
 
 **响应**
 

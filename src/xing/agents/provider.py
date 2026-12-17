@@ -223,8 +223,7 @@ class LlmCallLimiter:
                 await semaphore.acquire()
         except TimeoutError as exc:
             raise LlmCapacityError(
-                "模型并发槽位已满，等待超过 "
-                f"{settings.llm_queue_timeout_seconds:g}s"
+                f"模型并发槽位已满，等待超过 {settings.llm_queue_timeout_seconds:g}s"
             ) from exc
 
     def release(self) -> None:

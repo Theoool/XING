@@ -51,6 +51,10 @@ CMD ["uvicorn", "xing.main:app", "--host", "0.0.0.0", "--port", "8000", \
 
 # ---------------------------------------------------------------- 生产镜像
 FROM runtime AS prod
+# 生产镜像默认就是 production，并关闭 debug；若缺少安全配置会在加载 Settings 时直接失败，
+# 而不是悄悄沿用开发默认值。
+ENV APP_ENV=production \
+    APP_DEBUG=false
 COPY --from=deps-prod /opt/venv /opt/venv
 COPY docker/api/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh

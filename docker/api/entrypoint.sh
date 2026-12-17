@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# 迁移不再是 API/worker 启动的副作用：多副本会并发升级，滚动发布时旧进程还会
+# 与未完成的新 schema 交错。必须由独立 migrate Job 串行执行。
 if [ "${RUN_MIGRATIONS:-0}" = "1" ]; then
-  echo "[entrypoint] applying database migrations -> head"
-  # 迁移走 DATABASE_ADMIN_URL（表 owner），应用运行时走 DATABASE_URL（受限角色）
-  alembic upgrade head
-  echo "[entrypoint] migrations applied"
+  echo "[entrypoint] 拒绝启动：RUN_MIGRATIONS 已废弃，请改用一次性 migrate Job" >&2
+  exit 1
+fi
+
+# 一次性迁移 Job 只使用 DATABASE_ADMIN_URL，不运行应用角色的 RLS 检查。
+if [ "${PROCESS_ROLE:-api}" = "migrate" ]; then
+  exec "$@"
 fi
 
 # RLS 前置检查

@@ -202,7 +202,7 @@ async function collectAllDue() {
   busy.value = 'due'
   try {
     const out = await collectDueRss(app.currentWorkspaceId)
-    app.toast(`已排队 ${out.queued} 个源`, 'ok')
+    app.toast(`已排队 ${out.enqueued} 个源`, 'ok')
     setTimeout(() => void load(), 1500)
   } catch (e) { app.toast(e instanceof Error ? e.message : '采集失败', 'bad') }
   finally { busy.value = '' }

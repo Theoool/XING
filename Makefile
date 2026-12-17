@@ -9,7 +9,7 @@ HOST_PY := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/p
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
         migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
         lint fmt typecheck tools health reset desktop desktop-install desktop-build \
-        apidoc apidoc-check frontend-api-check contract-check eval-gate eval-live
+        apidoc apidoc-check frontend-api-check migration-check contract-check         eval-gate eval-live
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -49,8 +49,8 @@ db: ## 进入 psql
 redis: ## 进入 redis-cli
 	$(COMPOSE) exec redis redis-cli
 
-migrate: ## 应用迁移到最新
-	$(COMPOSE) exec api alembic upgrade head
+migrate: ## 用一次性 Job 应用迁移到最新
+	$(COMPOSE) run --rm migrate
 
 approle: ## 创建/修复 xing_app 应用角色并授权（RLS 前提）
 	$(COMPOSE) exec -T db psql -U $${POSTGRES_USER:-xing} -d $${POSTGRES_DB:-xing} \
@@ -128,7 +128,11 @@ apidoc-check: ## 校验 docs/API.md 是否最新（过期时打印差异并失�
 frontend-api-check: ## 校验桌面端 API 调用与后端 OpenAPI 是否一致（宿主机 Python）
 	$(HOST_PY) scripts/dev/check_frontend_api.py
 
-contract-check: apidoc-check frontend-api-check ## 文档与前端接口契约校验（CI 入口）
+MIGRATION_BASE ?= origin/main
+migration-check: ## 检查相对基线的迁移是否兼容滚动升级
+	$(HOST_PY) scripts/dev/check_migration_safety.py --base $(MIGRATION_BASE)
+
+contract-check: apidoc-check frontend-api-check migration-check ## 文档、前端契约与迁移安全校验（CI 入口）
 
 eval-gate: ## AI 质量离线门禁（不调模型；CI 必跑）
 	$(HOST_PY) scripts/eval/eval_gate.py

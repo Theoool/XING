@@ -277,7 +277,7 @@ case "$cmd" in
   sh)        "${COMPOSE[@]}" exec api bash ;;
   db)        "${COMPOSE[@]}" exec db psql -U "${POSTGRES_USER:-xing}" -d "${POSTGRES_DB:-xing}" ;;
   redis)     "${COMPOSE[@]}" exec redis redis-cli ;;
-  migrate)   "${COMPOSE[@]}" exec api alembic upgrade head ;;
+  migrate)   "${COMPOSE[@]}" run --rm migrate ;;
   dbsmoke)
     for f in tests/sql/smoke_v01.sql tests/sql/p0_check.sql tests/sql/agent_check.sql; do
       echo "== ${f} =="
@@ -327,6 +327,7 @@ case "$cmd" in
   contract-check)
     "$(host_python)" scripts/dev/generate_api_doc.py --check
     "$(host_python)" scripts/dev/check_frontend_api.py
+    "$(host_python)" scripts/dev/check_migration_safety.py --base origin/main
     ;;
   reset)
     echo "即将删除数据卷 xing-pgdata / xing-redisdata，数据不可恢复。"

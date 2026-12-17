@@ -36,10 +36,10 @@ class Settings(BaseSettings):
     editorial_auto_advance: bool = True
 
     # ---------------- 实时事件 ----------------
-    realtime_heartbeat_seconds: float = 15.0
+    realtime_heartbeat_seconds: float = Field(default=15.0, gt=0)
     #: 通知丢失时的兜底重算周期；正常情况下完全由 Redis 通知驱动。
-    realtime_resync_seconds: float = 60.0
-    realtime_redis_max_connections: int = 1000
+    realtime_resync_seconds: float = Field(default=60.0, gt=0)
+    realtime_redis_max_connections: int = Field(default=1000, ge=1)
 
     # ---------------- 认证 ----------------
     #
@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     # ---------------- 用户模型连接（BYOK） ----------------
     #: 开启后，运行时优先使用用户/工作区配置的模型连接；关闭则完全回退平台配置。
     model_connections_enabled: bool = True
-    #: 加密模型 API Key 的主密钥，base64 编码的 32 字节。开发环境可留空。
+    #: 模型 Key 加密主密钥（base64 32 字节）。留空时从 APP_SECRET_KEY 做域分离派生。
     model_credential_key: str = ""
     #: 测试连接的超时时间。
     model_connection_test_timeout: float = 20.0
@@ -145,17 +145,17 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     openai_base_url: str = ""
-    #: 所有 OpenAI 兼容调用共享的硬约束（SDK 超时、并发闸门、单次输出上限）。
-    llm_request_timeout_seconds: float = 60.0
-    llm_connect_timeout_seconds: float = 10.0
-    llm_queue_timeout_seconds: float = 10.0
+    #: 所有 OpenAI 兼容调用共享的硬约束（SDK 超时、并发闸门、输入/输出预算）。
+    llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
+    llm_connect_timeout_seconds: float = Field(default=10.0, gt=0)
+    llm_queue_timeout_seconds: float = Field(default=10.0, gt=0)
     #: 重试交给任务队列/用户显式重跑，SDK 内重试会把一次超时放大数倍。
-    llm_max_retries: int = 0
-    llm_max_concurrency: int = 8
-    llm_max_input_chars: int = 200_000
-    llm_max_output_tokens: int = 16384
+    llm_max_retries: int = Field(default=0, ge=0)
+    llm_max_concurrency: int = Field(default=8, ge=1)
+    llm_max_input_chars: int = Field(default=200_000, ge=1)
+    llm_max_output_tokens: int = Field(default=16384, ge=1)
     #: 在线线索判定是面向 HTTP 的批处理，额外限制整批总耗时。
-    lead_judge_timeout_seconds: float = 30.0
+    lead_judge_timeout_seconds: float = Field(default=30.0, gt=0)
 
     # stub = 确定性、不联网（默认）。openai = 真实调用，需要 key。
     # 默认 stub 的理由：没有 key 也要能把「预算 → 调用 → 记账 → 回放」跑通，

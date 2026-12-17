@@ -7,8 +7,9 @@
 - 详情：一次返回 run/topic/content/gate；
 - 事件流：阶段级 SSE，先把「现在走到哪」实时推给前端，token 流后续再接。
 
-SSE 当前用服务端轮询数据库实现，不引入新的消息中间件；等 token 级流式
-需要更高吞吐时，再把生成器替换成 Redis Streams，事件协议不变。
+SSE 由写入方在事务提交后发布 Redis Pub/Sub 失效通知；每个连接只在收到
+信号时用短会话重算一次快照，其余时间仅发送 heartbeat，并以低频兜底重算
+防止通知丢失。连接本身不再按秒轮询数据库。
 """
 
 from __future__ import annotations

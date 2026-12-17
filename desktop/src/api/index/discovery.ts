@@ -23,9 +23,11 @@ export async function fetchLeads(
   limit = 30,
   hours?: number,
 ): Promise<Lead[]> {
-  const windowHours = hours ?? (kind === 'match' ? 168 : 48)
+  const params = new URLSearchParams({ kind, limit: String(limit) })
+  // 默认窗口属于后端业务规则；未显式覆盖时不把 48/168 再写一遍。
+  if (hours !== undefined) params.set('hours', String(hours))
   return withDemo(
-    () => http.get<Lead[]>(`${ws(workspaceId)}/leads?kind=${kind}&limit=${limit}&hours=${windowHours}`),
+    () => http.get<Lead[]>(`${ws(workspaceId)}/leads?${params.toString()}`),
     () => demo.demoLeads.slice(0, limit),
   )
 }
@@ -44,11 +46,12 @@ export async function judgeLeads(
   limit = 20,
   hours?: number,
 ): Promise<{ judged: number; topic: number; material: number; none: number }> {
-  const windowHours = hours ?? (kind === 'match' ? 168 : 48)
+  const params = new URLSearchParams({ kind, limit: String(limit) })
+  if (hours !== undefined) params.set('hours', String(hours))
   return withDemo(
     () =>
       http.post<{ judged: number; topic: number; material: number; none: number }>(
-        `${ws(workspaceId)}/leads/judge?kind=${kind}&limit=${limit}&hours=${windowHours}`,
+        `${ws(workspaceId)}/leads/judge?${params.toString()}`,
       ),
     () => ({ judged: 0, topic: 0, material: 0, none: 0 }),
   )

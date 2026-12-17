@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from xing.core.config import settings
 
 _DEV_KEY_SEED = b"xing-dev-model-credential-key-v1"
+_APP_SECRET_DOMAIN = b"xing-model-credential-from-app-secret-v1"
 
 
 def _master_key() -> bytes:
@@ -29,9 +30,14 @@ def _master_key() -> bytes:
         if len(key) != 32:
             raise RuntimeError("MODEL_CREDENTIAL_KEY 解码后必须是 32 字节")
         return key
+    app_secret = settings.app_secret_key.get_secret_value().strip()
+    if app_secret and app_secret != "dev-only-change-me":
+        # 未单独配置 MODEL_CREDENTIAL_KEY 时，用应用主密钥做域分离派生。
+        # 生产配置校验已保证 APP_SECRET_KEY 不是开发默认值且足够长。
+        return hashlib.sha256(_APP_SECRET_DOMAIN + b"\x00" + app_secret.encode()).digest()
     if settings.is_dev:
         return hashlib.sha256(_DEV_KEY_SEED).digest()
-    raise RuntimeError("生产环境必须配置 MODEL_CREDENTIAL_KEY（base64 32 字节）")
+    raise RuntimeError("生产环境必须配置 APP_SECRET_KEY 或 MODEL_CREDENTIAL_KEY")
 
 
 def encrypt_secret(value: str, *, aad: str) -> str:

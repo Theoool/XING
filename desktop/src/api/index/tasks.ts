@@ -33,10 +33,10 @@ export async function enqueueDraft(
   workspaceId: string,
   conversationId: string,
   payload: { brief_message_id: string; content_type?: string; title?: string },
-): Promise<{ task_id: string; dedup_key?: string }> {
+): Promise<{ task_id: string; dedup_key?: string | null }> {
   return withDemo(
     () =>
-      http.post<{ task_id: string; dedup_key?: string }>(
+      http.post<{ task_id: string; dedup_key?: string | null }>(
         `${ws(workspaceId)}/conversations/${conversationId}/drafts`,
         payload,
       ),

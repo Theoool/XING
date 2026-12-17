@@ -45,7 +45,7 @@ async def list_leads(
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
     hours: Annotated[
         int | None,
-        Query(ge=6, le=720, description="默认 hot=48、match=168 小时；显式传入可覆盖"),
+        Query(ge=6, le=720, description="省略时使用服务端按 kind 配置的默认窗口"),
     ] = None,
 ) -> list[LeadOut]:
     window_hours = lead_service.resolve_window_hours(kind, hours)
@@ -140,7 +140,7 @@ async def judge(
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
     hours: Annotated[
         int | None,
-        Query(ge=6, le=720, description="默认 hot=48、match=168 小时；显式传入可覆盖"),
+        Query(ge=6, le=720, description="省略时使用服务端按 kind 配置的默认窗口"),
     ] = None,
 ) -> JudgeResult:
     brief = await brief_service.get_brief(session, workspace_id)

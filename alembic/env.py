@@ -1,9 +1,10 @@
 """Alembic 环境，异步驱动（asyncpg）。"""
 
 import asyncio
+import contextlib
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from xing.core.config import settings
@@ -18,6 +19,9 @@ config.set_main_option(
 )
 
 target_metadata = Base.metadata
+
+#: PostgreSQL advisory lock 的固定键：同库同时只允许一个迁移进程进入。
+MIGRATION_LOCK_KEY = 0x58494E47
 
 
 def run_migrations_offline() -> None:
@@ -53,7 +57,22 @@ async def run_async_migrations() -> None:
         poolclass=pool.NullPool,
     )
     async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+        # 会话级 advisory lock 跨事务保留：即使多个发布 Job 同时启动，也只有一个
+        # 真正执行 upgrade，其余排队。进程异常断开时 PostgreSQL 自动释放锁。
+        await connection.execute(
+            text("SELECT pg_advisory_lock(:key)"), {"key": MIGRATION_LOCK_KEY}
+        )
+        await connection.commit()
+        try:
+            await connection.run_sync(do_run_migrations)
+        finally:
+            with contextlib.suppress(Exception):
+                await connection.rollback()
+            with contextlib.suppress(Exception):
+                await connection.execute(
+                    text("SELECT pg_advisory_unlock(:key)"), {"key": MIGRATION_LOCK_KEY}
+                )
+                await connection.commit()
     await connectable.dispose()
 
 

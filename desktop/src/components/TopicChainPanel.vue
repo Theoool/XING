@@ -6,7 +6,7 @@ import AsyncStatePanel from '@/components/AsyncStatePanel.vue'
 import InspectorDrawer from '@/components/InspectorDrawer.vue'
 import { errorMessage } from '@/api/client'
 import { getTopicChain, retryTopicChain, type ChainStatus, type ChainStep } from '@/api/topics'
-import { getTaskTrail } from '@/api/skills-tasks'
+import { getTaskTrail } from '@/api/recipes-tasks'
 
 const props = defineProps<{ workspaceId: string; topicId: string }>()
 

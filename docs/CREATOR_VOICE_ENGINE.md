@@ -18,8 +18,8 @@
 |---|---|---|
 | `creator_voice_profiles`（作者身份） | `ip_profiles`：`display_name/headline/bio/domain/positioning/differentiation/target_audience/audience_pain/business_goal`，一工作区一行 | **复用**。身份归 `ip_profiles`，风格归新表，两者独立演进 |
 | `style_profile_versions` | `ip_profile_versions`：不可变快照 + `version_number` + `evidence`，指针由 service 在行锁内推进 | **照抄这套模式**到 `creator_voice_versions`，不发明第二套版本机制 |
-| `style_fingerprints` | `measure_style`（`skills/tool_handlers.py`）算 9 个统计量写进 `ip_profiles.voice`，`confidence = min(1, n/5)` | **替换**为 30 项指纹，落在版本快照里，不单表 |
-| `style_rules` | `ip.profile` skill 由 LLM 反推 `tone/rhythm/preferred/banned` | **保留该 skill**，产出改为写进 voice 版本，`banned` 升为硬约束 |
+| `style_fingerprints` | `measure_style`（`recipes/tool_handlers.py`）算 9 个统计量写进 `ip_profiles.voice`，`confidence = min(1, n/5)` | **替换**为 30 项指纹，落在版本快照里，不单表 |
+| `style_rules` | `ip.profile` recipe 由 LLM 反推 `tone/rhythm/preferred/banned` | **保留该 recipe**，产出改为写进 voice 版本，`banned` 升为硬约束 |
 | `style_variants` | 无。`content_type` 已在 writer / titles 里透传，但没有按类型分档的风格 | **新建**，但设样本门槛（见 §2.2） |
 | `style_exemplars` | 无。`prompts` 目录下 `示例/范文/exemplar/few-shot` 零命中 | **新建**（唯一的"必建表"） |
 | `style_feedback_events` | 无。`rewriter` 产出新 `ContentVersion`，前后差异不落库 | **新建**，且在 Phase 1 第一步就建（数据有滞后） |

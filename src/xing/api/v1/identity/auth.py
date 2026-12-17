@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import json
 import secrets
 from dataclasses import dataclass
@@ -57,6 +59,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 #: 每个 provider 独立命名空间；state 里同时存 PKCE verifier。
 OAUTH_STATE_PREFIX = "oauth:"
 OAUTH_STATE_TTL = 600
+OAUTH_BINDING_COOKIE = "xing_oauth_binding"
+OAUTH_BINDING_PATH = "/api/v1/auth/oauth"
 
 #: 桌面端回调后，后端把 code + verifier 换成 60 秒一次性票据。
 DESKTOP_TICKET_PREFIX = "oauth:desktop:ticket:"
@@ -66,6 +70,8 @@ DESKTOP_TICKET_TTL = 60
 @dataclass(frozen=True, slots=True)
 class OAuthState:
     verifier: str
+    #: 浏览器流程必须带上：只存 hash，原始随机值在 HttpOnly Cookie 里。
+    binding_hash: str | None = None
     #: 只有桌面端流程才有；值是已校验的 127.0.0.1 回环地址。
     desktop_redirect_uri: str | None = None
 
@@ -73,17 +79,61 @@ class OAuthState:
 # ---------------------------------------------------------------- 辅助
 
 
-def client_ip(request: Request) -> str | None:
-    """取客户端 IP。
+def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """解析直连地址或 XFF 单跳；兼容 ``[v6]:port`` 与 ``v4:port``。"""
+    value = raw.strip().strip('"')
+    if not value:
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end == -1:
+            return None
+        value = value[1:end]
+    try:
+        parsed = ipaddress.ip_address(value)
+    except ValueError:
+        # XFF 中少数代理会附端口；只有「一个冒号」时才按 v4:port 尝试，避免误拆 v6。
+        if value.count(":") != 1:
+            return None
+        host, port = value.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+        try:
+            parsed = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return parsed.ipv4_mapped
+    return parsed
 
-    信任 ``X-Forwarded-For`` 的第一段。这在直连时是可伪造的 —— 但伪造只影响
-    限流维度（让攻击者换个 IP 继续试），不影响认证本身。生产必须由反向代理
-    覆盖这个头，否则限流会退化成「按伪造值计数」。
+
+def client_ip(request: Request) -> str | None:
+    """返回用于限流的客户端 IP。
+
+    ``X-Forwarded-For`` 只有在 TCP 直连对端属于 ``TRUSTED_PROXY_CIDRS`` 时才
+    可信。解析时从右向左跳过可信代理，取最右侧的不可信跳；绝不直接采用
+    客户端可控制的左起第一段。直连部署默认没有可信代理，因此任何伪造的
+    XFF 都会被忽略。
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()[:64] or None
-    return request.client.host if request.client else None
+    peer_raw = request.client.host if request.client else ""
+    peer = _parse_ip(peer_raw)
+    if peer is None:
+        return peer_raw[:64] or None
+
+    networks = settings.trusted_proxy_networks
+    if not networks or not any(peer in network for network in networks):
+        return str(peer)
+
+    hops: list[str] = []
+    for header in request.headers.getlist("x-forwarded-for"):
+        hops.extend(header.split(","))
+    for raw in reversed(hops):
+        hop = _parse_ip(raw)
+        if hop is None:
+            continue
+        if not any(hop in network for network in networks):
+            return str(hop)
+    return str(peer)
 
 
 def _set_session_cookie(response: Response, issued: auth_service.IssuedSession) -> None:
@@ -107,6 +157,49 @@ def _clear_session_cookie(response: Response) -> None:
         secure=settings.session_cookie_secure,
         samesite="lax",
     )
+
+
+def _oauth_binding_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _set_oauth_binding_cookie(response: Response, binding: str) -> None:
+    response.set_cookie(
+        key=OAUTH_BINDING_COOKIE,
+        value=binding,
+        max_age=OAUTH_STATE_TTL,
+        httponly=True,
+        secure=settings.session_cookie_secure,
+        samesite="lax",
+        path=OAUTH_BINDING_PATH,
+    )
+
+
+def _clear_oauth_binding_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=OAUTH_BINDING_COOKIE,
+        path=OAUTH_BINDING_PATH,
+        httponly=True,
+        secure=settings.session_cookie_secure,
+        samesite="lax",
+    )
+
+
+def _oauth_callback_redirect(url: str, *, clear_binding: bool = True) -> RedirectResponse:
+    response = RedirectResponse(url, status_code=302)
+    if clear_binding:
+        _clear_oauth_binding_cookie(response)
+    return response
+
+
+def _oauth_binding_matches(request: Request, expected_hash: str | None) -> bool:
+    # 桌面流程没有浏览器绑定 Cookie；它的安全边界是 127.0.0.1 回环监听 + 一次性票据。
+    if expected_hash is None:
+        return True
+    binding = request.cookies.get(OAUTH_BINDING_COOKIE)
+    if not binding:
+        return False
+    return secrets.compare_digest(_oauth_binding_hash(binding), expected_hash)
 
 
 async def _build_me(db: AsyncSession, user: User) -> MeOut:
@@ -327,7 +420,14 @@ async def oauth_start(provider: str) -> RedirectResponse:
     # GitHub 的 code_verifier 要求 43-128 字符；token_urlsafe(32) 正好 43 个。
     # PKCE 的 verifier 必须和 state 一起存，回调时才能完成换取。
     verifier = secrets.token_urlsafe(32)
-    payload = json.dumps({"provider": provider, "verifier": verifier})
+    binding = secrets.token_urlsafe(32)
+    payload = json.dumps(
+        {
+            "provider": provider,
+            "verifier": verifier,
+            "binding_hash": _oauth_binding_hash(binding),
+        }
+    )
     try:
         await get_redis().setex(_oauth_state_key(provider, state), OAUTH_STATE_TTL, payload)
     except Exception as exc:  # noqa: BLE001 - Redis 不可用时给出明确错误
@@ -335,7 +435,9 @@ async def oauth_start(provider: str) -> RedirectResponse:
         raise ApiError(503, "OAUTH_UNAVAILABLE", "登录服务暂时不可用") from exc
 
     url = await oauth.authorization_url(config, state=state, code_verifier=verifier)
-    return RedirectResponse(url, status_code=302)
+    response = RedirectResponse(url, status_code=302)
+    _set_oauth_binding_cookie(response, binding)
+    return response
 
 
 @router.post(
@@ -392,9 +494,9 @@ async def oauth_callback(
     base = settings.app_public_base_url.rstrip("/")
     config = oauth.get_provider(provider)
     if config is None:
-        return RedirectResponse(f"{base}/login?error=oauth_disabled", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_disabled")
     if not state:
-        return RedirectResponse(f"{base}/login?error=oauth_cancelled", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_cancelled")
 
     redis = get_redis()
     if not code:
@@ -404,25 +506,25 @@ async def oauth_callback(
             raw = await redis.getdel(_oauth_state_key(provider, state))
         except Exception as exc:  # noqa: BLE001
             log.error("oauth.state_read_failed", provider=provider, error=str(exc))
-            return RedirectResponse(f"{base}/login?error=oauth_unavailable", status_code=302)
+            return _oauth_callback_redirect(f"{base}/login?error=oauth_unavailable")
         saved = _read_state(raw, provider)
         if saved and saved.desktop_redirect_uri:
-            return RedirectResponse(
+            return _oauth_callback_redirect(
                 f"{saved.desktop_redirect_uri}?{urlencode({'error': 'access_denied'})}",
-                status_code=302,
+                clear_binding=False,
             )
-        return RedirectResponse(f"{base}/login?error=oauth_cancelled", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_cancelled")
 
     try:
         # GETDEL 是原子的：同一个 state 被重放第二次就取不到，天然一次性。
         raw = await redis.getdel(_oauth_state_key(provider, state))
     except Exception as exc:  # noqa: BLE001
         log.error("oauth.state_read_failed", provider=provider, error=str(exc))
-        return RedirectResponse(f"{base}/login?error=oauth_unavailable", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_unavailable")
 
     saved = _read_state(raw, provider)
-    if saved is None:
-        return RedirectResponse(f"{base}/login?error=oauth_state", status_code=302)
+    if saved is None or not _oauth_binding_matches(request, saved.binding_hash):
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_state")
 
     # 桌面端流程：不在这里种 Cookie（浏览器 origin 不是桌面应用），
     # 而是把 code + verifier 封成 60 秒一次性票据，302 到本机回环地址。
@@ -435,23 +537,23 @@ async def oauth_callback(
             await redis.setex(_desktop_ticket_key(ticket), DESKTOP_TICKET_TTL, ticket_payload)
         except Exception as exc:  # noqa: BLE001
             log.error("oauth.ticket_store_failed", provider=provider, error=str(exc))
-            return RedirectResponse(
+            return _oauth_callback_redirect(
                 f"{saved.desktop_redirect_uri}?{urlencode({'error': 'oauth_unavailable'})}",
-                status_code=302,
+                clear_binding=False,
             )
-        return RedirectResponse(
+        return _oauth_callback_redirect(
             f"{saved.desktop_redirect_uri}?{urlencode({'ticket': ticket})}",
-            status_code=302,
+            clear_binding=False,
         )
 
     try:
         profile = await oauth.fetch_profile(config, code=code, code_verifier=saved.verifier)
     except ApiError as exc:
         log.warning("oauth.profile_failed", provider=provider, code=exc.code)
-        return RedirectResponse(f"{base}/login?error=oauth_failed", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_failed")
     except Exception as exc:  # noqa: BLE001
         log.error("oauth.callback_error", provider=provider, error=str(exc))
-        return RedirectResponse(f"{base}/login?error=oauth_failed", status_code=302)
+        return _oauth_callback_redirect(f"{base}/login?error=oauth_failed")
 
     async with SessionLocal() as db:
         user, issued = await auth_service.login_with_oauth(
@@ -466,6 +568,7 @@ async def oauth_callback(
         )
 
     response = RedirectResponse(f"{base}/", status_code=302)
+    _clear_oauth_binding_cookie(response)
     _set_session_cookie(response, issued)
     log.info("oauth.login_ok", provider=provider, user_id=str(user.id))
     return response
@@ -539,10 +642,12 @@ def _desktop_ticket_key(ticket: str) -> str:
     return f"{DESKTOP_TICKET_PREFIX}{ticket}"
 
 
-def _read_state(raw: str | None, provider: str) -> OAuthState | None:
+def _read_state(raw: bytes | str | None, provider: str) -> OAuthState | None:
     """校验 Redis 里的 state 载荷，返回 PKCE verifier 与可选的桌面回环地址。"""
     if raw is None:
         return None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="strict")
     try:
         saved = json.loads(raw)
     except (TypeError, ValueError):
@@ -552,9 +657,21 @@ def _read_state(raw: str | None, provider: str) -> OAuthState | None:
     verifier = saved.get("verifier")
     if not isinstance(verifier, str) or not verifier:
         return None
+    binding_hash = saved.get("binding_hash")
+    if binding_hash is not None and (
+        not isinstance(binding_hash, str)
+        or len(binding_hash) != 64
+        or any(ch not in "0123456789abcdef" for ch in binding_hash)
+    ):
+        return None
     desktop = saved.get("desktop_redirect_uri")
     if desktop is not None and (
         not isinstance(desktop, str) or not oauth.is_loopback_redirect_uri(desktop)
+        or binding_hash is not None
     ):
         return None
-    return OAuthState(verifier=verifier, desktop_redirect_uri=desktop)
+    return OAuthState(
+        verifier=verifier,
+        binding_hash=binding_hash,
+        desktop_redirect_uri=desktop,
+    )

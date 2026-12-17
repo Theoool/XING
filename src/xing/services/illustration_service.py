@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.agents.illustration_schemas import IllustrationPlan, PlannedSlot
@@ -390,7 +390,7 @@ async def select_candidate(
         raise ApiError(409, "CANDIDATE_FAILED", "这张候选图不可用")
 
     await session.execute(
-        IllustrationCandidate.__table__.update()
+        update(IllustrationCandidate)
         .where(
             IllustrationCandidate.slot_id == slot.id,
             IllustrationCandidate.status == "SELECTED",

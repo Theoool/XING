@@ -37,7 +37,7 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 | `db/` | 引擎、会话、RLS 上下文 | 改连接、事务、行级权限 |
 | `worker/` | 队列、领取、续租、回收、分发 | 改任务调度与重试 |
 | `agents/` | LLM 运行时：provider、routing、writer、tools | 改 Agent 行为 |
-| `skills/` | 技能运行时与工具网关 | 加技能、改工具调用 |
+| `recipes/` | 配方运行时与工具网关 | 加配方、改工具调用 |
 | `content/` | 正文纯逻辑：证据、意图、篇幅、分段 | 改文本算法 |
 | `editorial/` | 编辑流水线：编译、闸门、状态机 | 改流程推进规则 |
 | `creative/` | 创意挖掘：多样性、信号、交接 | 改选题灵感 |
@@ -62,7 +62,7 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 
 **知识库**：`knowledge_service` `collection_service` `taxonomy_service` `reindex_service` `atom_service`
 
-**Agent 与风格**：`agent_service` `ask_service` `memory_service` `memory_graph_service` `voice_service` `skill_service` `ip_profile_service` `ip_insight_service`
+**Agent 与风格**：`agent_service` `ask_service` `memory_service` `memory_graph_service` `voice_service` `recipe_service` `ip_profile_service` `ip_insight_service`
 
 **平台与观测**：`task_service` `activity_service` `analytics_service` `retro_service` `trace_service` `strategy_service` `variant_service` `wechat_templates`
 

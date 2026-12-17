@@ -131,6 +131,28 @@ async def _seed_discovery(
         return good.id, bad.id
 
 
+async def test_create_discovery_with_event_seed_serializes_uuid(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """event 种子含 UUID，写入任务 JSONB input 前必须转成字符串。"""
+    await _activate_strategy(client, workspace["id"])
+    event_id = uuid4()
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/workflows",
+        json={"seed_type": "event", "event_id": str(event_id)},
+    )
+    assert created.status_code == 201, created.text
+    workflow_id = created.json()["workflow_id"]
+    seed_task_id = UUID(workflow_id.removeprefix("seed_"))
+
+    async with WorkerSession() as session:
+        task = await session.get(Task, seed_task_id)
+        assert task is not None
+        assert task.input["seed_type"] == "event"
+        assert task.input["event_id"] == str(event_id)
+
+
 async def test_discovery_snapshot_and_select_action_is_idempotent(
     client: AsyncClient, workspace: dict
 ) -> None:

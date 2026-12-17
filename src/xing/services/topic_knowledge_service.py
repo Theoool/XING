@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -158,7 +159,7 @@ async def link(
         )
         session.add(row)
     else:
-        row.weight = payload.weight
+        row.weight = Decimal(str(payload.weight))
         if payload.note is not None:
             row.note = payload.note
         if created_by is not None:

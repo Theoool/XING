@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend quality gates
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: xing
+          POSTGRES_PASSWORD: xing_dev_pwd
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U xing -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      LLM_PROVIDER: stub
+      LLM_MODEL: stub-1
+      SEARCH_PROVIDER: stub
+      VISION_ENABLED: "false"
+      TAVILY_IMAGE_SEARCH_ENABLED: "false"
+      DATABASE_URL: postgresql+asyncpg://xing_app:xing_app_dev_pwd@localhost:5432/xing_test
+      DATABASE_ADMIN_URL: postgresql+asyncpg://xing:xing_dev_pwd@localhost:5432/xing_test
+      WORKER_DATABASE_URL: postgresql+asyncpg://xing_worker:xing_worker_dev_pwd@localhost:5432/xing_test
+      REDIS_URL: redis://localhost:6379/1
+      S3_ENDPOINT: localhost:9000
+      S3_PUBLIC_ENDPOINT: ""
+      S3_ACCESS_KEY: xing_minio
+      S3_SECRET_KEY: xing_minio_dev_pwd
+      S3_BUCKET: xing
+      S3_SECURE: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install Python dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Start and wait for MinIO
+        run: |
+          docker run -d --name xing-minio \
+            -p 9000:9000 \
+            -e MINIO_ROOT_USER=xing_minio \
+            -e MINIO_ROOT_PASSWORD=xing_minio_dev_pwd \
+            minio/minio:RELEASE.2023-03-20T20-16-18Z server /data
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9000/minio/health/live; then exit 0; fi
+            sleep 1
+          done
+          docker logs xing-minio >&2
+          exit 1
+
+      - name: Prepare isolated test database and roles
+        run: |
+          export PGPASSWORD=xing_dev_pwd
+          psql -h localhost -U xing -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE xing_test OWNER xing TEMPLATE template0 ENCODING 'UTF8'"
+          psql -h localhost -U xing -d xing_test -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION IF NOT EXISTS vector" \
+            -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
+            -c "CREATE EXTENSION IF NOT EXISTS btree_gin"
+          uv run alembic upgrade head
+          psql -h localhost -U xing -d xing_test -v ON_ERROR_STOP=1 -f scripts/app_role.sql
+          psql -h localhost -U xing -d xing_test -v ON_ERROR_STOP=1 -f scripts/worker_role.sql
+
+      - name: Lint and type-check
+        run: |
+          uv run ruff check src tests scripts/eval/eval_gate.py
+          uv run mypy src/xing
+
+      - name: Offline AI quality gate
+        run: uv run python scripts/eval/eval_gate.py
+
+      - name: API documentation and frontend contract gate
+        run: |
+          uv run python scripts/dev/generate_api_doc.py --check
+          uv run python scripts/dev/check_frontend_api.py
+
+      - name: Backend tests
+        run: uv run pytest -q
+
+  frontend:
+    name: Frontend quality gates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit and component tests
+        run: npm run test:unit
+
+      - name: Type-check and production build
+        run: npm run build

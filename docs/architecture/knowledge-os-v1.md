@@ -85,7 +85,7 @@
 13. 无统一收件箱、无轻量捕获（存一句话要走完整上传）。
 14. 无结构模板实体（只有 `contents.asset_type='TEMPLATE'` 这个枚举值）。
 15. 备份无自动化：Makefile 无 dump/restore，`backups/` 是人工杂物间。
-16. 写作入口四条（七环 / `plan_content` / skills `article_*` / creative brief→draft），边界靠文档。
+16. 写作入口四条（七环 / `plan_content` / recipes `article_*` / creative brief→draft），边界靠文档。
 
 ---
 

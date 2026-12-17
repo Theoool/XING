@@ -9,7 +9,7 @@ HOST_PY := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/p
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
         migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
         lint fmt typecheck tools health reset desktop desktop-install desktop-build \
-        apidoc apidoc-check frontend-api-check contract-check
+        apidoc apidoc-check frontend-api-check contract-check eval-gate eval-live
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -129,3 +129,9 @@ frontend-api-check: ## 校验桌面端 API 调用与后端 OpenAPI 是否一致�
 	$(HOST_PY) scripts/dev/check_frontend_api.py
 
 contract-check: apidoc-check frontend-api-check ## 文档与前端接口契约校验（CI 入口）
+
+eval-gate: ## AI 质量离线门禁（不调模型；CI 必跑）
+	$(HOST_PY) scripts/eval/eval_gate.py
+
+eval-live: ## 真实模型跑分并按阈值验收（会花钱，需 XING_ALLOW_PAID_EVALS=1）
+	$(HOST_PY) scripts/eval/eval_gate.py --run-live

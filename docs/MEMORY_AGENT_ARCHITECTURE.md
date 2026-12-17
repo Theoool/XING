@@ -15,7 +15,7 @@ L0 activity_events        追加型事实账本
 L1 conversations          工作记忆
 L2 daily_digests          情景摘要
 L3 memory_items           带时态的语义记忆
-L4 skills / tools / tasks 程序记忆
+L4 recipes / tools / tasks 程序记忆
 ```
 
 读取侧：
@@ -137,7 +137,7 @@ task.cancel
 knowledge.link  （挂选题，写 PENDING 关系；人确认才 CONFIRMED）
 ```
 
-工具审计写入 `tool_calls`：`run_id` + `tool_key` + `input/output/error/latency`。`skill_run_id` / `tool_id` 可为空。
+工具审计写入 `tool_calls`：`run_id` + `tool_key` + `input/output/error/latency`。`recipe_run_id` / `tool_id` 可为空。
 
 ## 6. 路由与循环
 
@@ -190,7 +190,7 @@ GRAPHITI_URL=
 
 ## 9. 运维注意
 
-- worker 是 `BYPASSRLS`，后台 Agent 读用户数据必须用 `tasks.created_by` 绑定 app 角色会话。
+- 无 actor 的 worker 路径仍是 `BYPASSRLS`；带 `tasks.created_by` 的后台 Agent 会切到 `NOBYPASSRLS` 的 `xing_worker_scoped` 并绑定租户上下文，无 actor 系统任务则必须显式按 `workspace_id` 查询。
 - `daily_digests` 的 RLS 允许本人与 OWNER/ADMIN 读取；服务层仍按 user_id 过滤。
 - `memory_items` RLS：WORKSPACE 记忆全员可读，USER 记忆仅本人可读。
 - 摘要调度在 worker maintenance 协程里，每 60 秒检查一次，唯一键兜底防重复。
@@ -212,7 +212,7 @@ GRAPHITI_URL=
 
 ## 11. 任务归属
 
-所有用户发起的任务（任务接口、写作、创意、选题、Skill、洞察、变体、对话）都把 `created_by` 写进 `tasks`；Agent 内部拆出的子任务继承父任务的 `created_by`。后台 Agent 读用户数据时用这个字段绑定 RLS。
+所有用户发起的任务（任务接口、写作、创意、选题、Recipe、洞察、变体、对话）都把 `created_by` 写进 `tasks`；Agent 内部拆出的子任务继承父任务的 `created_by`。后台 Agent 读用户数据时用这个字段绑定 RLS。
 
 ## 12. 已知边界
 

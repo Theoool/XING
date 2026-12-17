@@ -15,6 +15,8 @@ from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentVersion
 from xing.models.insight import IpInsightSnapshot
 from xing.models.profile import IpProfile
+from xing.recipes.runtime import run_recipe
+from xing.recipes.tool_handlers import measure_style
 from xing.schemas.insight import (
     OpinionAnalysisOut,
     OpinionChangeOut,
@@ -25,8 +27,6 @@ from xing.schemas.insight import (
 )
 from xing.schemas.profile import ProfileCreate, ProfileFields, ProfilePatch
 from xing.services import insight_service, ip_profile_service
-from xing.skills.runtime import run_skill
-from xing.skills.tool_handlers import measure_style
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -188,9 +188,9 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError("缺少 user_id", code="INVALID_INPUT")
     user_id = UUID(str(raw_user))
     asset_ids = await _resolve_asset_ids(task)
-    result = await run_skill(
+    result = await run_recipe(
         workspace_id=task.workspace_id,
-        skill_key="ip.profile",
+        recipe_key="ip.profile",
         input_data={
             "asset_ids": [str(item) for item in asset_ids],
             **(
@@ -252,13 +252,13 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
         profile_id=str(profile.id),
         version=profile.current_version_number,
         gaps=len(gaps),
-        skill_run_id=str(result.id),
+        recipe_run_id=str(result.id),
     )
     return {
         "profile_id": str(profile.id),
         "version": profile.current_version_number,
         "evidence_gaps": gaps,
-        "skill_run_id": str(result.id) if result.id else None,
+        "recipe_run_id": str(result.id) if result.id else None,
     }
 
 
@@ -288,9 +288,9 @@ def _point(
 @handler(insight_service.OPINION_TASK)
 async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
     asset_ids = await _resolve_asset_ids(task)
-    result = await run_skill(
+    result = await run_recipe(
         workspace_id=task.workspace_id,
-        skill_key="ip.opinion_map",
+        recipe_key="ip.opinion_map",
         input_data={"asset_ids": [str(item) for item in asset_ids]},
         task_id=task.id,
         goal=f"分析 {len(asset_ids)} 篇资产的观点聚类与变化",
@@ -359,7 +359,7 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
         changes=changes,
         points=list(all_points.values()),
         warnings=warnings,
-        skill_run_id=result.id,
+        recipe_run_id=result.id,
         created_at=now,
     )
     async with WorkerSession() as session:
@@ -367,7 +367,7 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
             workspace_id=task.workspace_id,
             kind="OPINION_MAP",
             data=payload.model_dump(mode="json"),
-            skill_run_id=result.id,
+            recipe_run_id=result.id,
         )
         session.add(row)
         await session.commit()
@@ -384,5 +384,5 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
         "clusters": len(clusters),
         "changes": len(changes),
         "warnings": len(warnings),
-        "skill_run_id": str(result.id) if result.id else None,
+        "recipe_run_id": str(result.id) if result.id else None,
     }

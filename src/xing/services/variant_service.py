@@ -1,4 +1,4 @@
-"""Variant-group operations and Skill-driven variant enqueueing."""
+"""Variant-group operations and Recipe-driven variant enqueueing."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.models.content import Content
+from xing.recipes.schema import SchemaError, validate
 from xing.schemas.asset import AssetOut, VariantGenerate, VariantGroupOut
 from xing.schemas.conversation import TaskRef
 from xing.schemas.task import TaskCreate
-from xing.services import acl_service, asset_service, skill_service, task_service
-from xing.skills.schema import SchemaError, validate
+from xing.services import acl_service, asset_service, recipe_service, task_service
 
 
-def _skill_params(payload: VariantGenerate) -> dict[str, Any]:
+def _recipe_params(payload: VariantGenerate) -> dict[str, Any]:
     params = dict(payload.params or {})
     if "source_asset_id" in params:
         raise ApiError(422, "VARIANT_PARAMS_INVALID", "source_asset_id 由服务端设置")
@@ -39,15 +39,17 @@ async def enqueue_variant(
     payload: VariantGenerate,
 ) -> TaskRef:
     await asset_service.get_asset(session, workspace_id=workspace_id, content_id=content_id)
-    skill = await skill_service.get_skill(session, workspace_id=workspace_id, key=payload.skill_key)
-    params = _skill_params(payload)
+    recipe = await recipe_service.get_recipe(
+        session, workspace_id=workspace_id, key=payload.recipe_key
+    )
+    params = _recipe_params(payload)
     try:
-        validate({"source_asset_id": str(content_id), **params}, skill.version.input_schema)
+        validate({"source_asset_id": str(content_id), **params}, recipe.version.input_schema)
     except SchemaError as exc:
         raise ApiError(
             422,
             "VARIANT_PARAMS_INVALID",
-            f"变体参数不符合 Skill 表单：{exc}",
+            f"变体参数不符合配方表单：{exc}",
             details={"path": exc.path, "message": exc.message},
         ) from exc
     task = await task_service.create_task(
@@ -62,7 +64,7 @@ async def enqueue_variant(
                 "source_asset_id": str(content_id),
                 "user_id": str(user_id),
                 "asset_type": payload.asset_type,
-                "skill_key": payload.skill_key,
+                "recipe_key": payload.recipe_key,
                 "params": params,
                 "collection_id": str(payload.collection_id) if payload.collection_id else None,
             },

@@ -34,13 +34,12 @@ import {
   listInvites,
   listKnowledgeAssets,
   listMembers,
-  listSkills,
+  listRecipes,
   listTools,
   probeBackend,
   removeMember,
   resendInvite,
   revokeInvite,
-  setDataMode,
   transferOwnership,
   updateMemberRole,
   waitForTask,
@@ -62,17 +61,17 @@ import {
 } from '@/api/account'
 import {
   getQueueStatus,
-  getSkillRun,
+  getRecipeRun,
   getTaskTrail,
   listTaskRetries,
   retryTask,
-  runSkill,
+  runRecipe,
   type QueueStatus,
-  type SkillRun,
+  type RecipeRun,
   type TaskRetry,
   type TaskTrace,
-} from '@/api/skills-tasks'
-import type { KnowledgeAsset, Skill, Task, Tool, Workspace, WorkspaceInvite, WorkspaceMember } from '@/api/types'
+} from '@/api/recipes-tasks'
+import type { KnowledgeAsset, Recipe, Task, Tool, Workspace, WorkspaceInvite, WorkspaceMember } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
 import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -112,7 +111,7 @@ const inviteForm = ref<{ email: string; role: 'ADMIN' | 'EDITOR' | 'VIEWER' }>({
 const inviteLink = ref('')
 const inviteBusy = ref(false)
 
-const skills = ref<Skill[]>([])
+const recipes = ref<Recipe[]>([])
 const tools = ref<Tool[]>([])
 const knowledgeAssets = ref<KnowledgeAsset[]>([])
 const registryLoading = ref(false)
@@ -130,11 +129,11 @@ const trailOpen = ref(false)
 const trailLoading = ref(false)
 const trail = ref<TaskTrace | null>(null)
 const trailRetries = ref<TaskRetry[]>([])
-const skillOpen = ref(false)
-const skillForm = ref({ key: '', input: '{}', goal: '', version: 1 })
-const skillRunBusy = ref(false)
-const skillRunOpen = ref(false)
-const skillRunDetail = ref<SkillRun | null>(null)
+const recipeOpen = ref(false)
+const recipeForm = ref({ key: '', input: '{}', goal: '', version: 1 })
+const recipeRunBusy = ref(false)
+const recipeRunOpen = ref(false)
+const recipeRunDetail = ref<RecipeRun | null>(null)
 
 const tabs = [
   { key: 'appearance', label: '外观', icon: Palette },
@@ -150,7 +149,7 @@ const tabs = [
 
 watch(tab, (t) => {
   router.replace({ query: { ...route.query, tab: t } })
-  if (t === 'capabilities' && !skills.value.length) void loadRegistry()
+  if (t === 'capabilities' && !recipes.value.length) void loadRegistry()
 })
 
 watch(
@@ -206,11 +205,11 @@ async function loadRegistry() {
   registryLoading.value = true
   try {
     const [s, t, k] = await Promise.all([
-      listSkills(wsId).catch(() => []),
+      listRecipes(wsId).catch(() => []),
       listTools(wsId).catch(() => []),
       listKnowledgeAssets(wsId).catch(() => []),
     ])
-    skills.value = s
+    recipes.value = s
     tools.value = t
     knowledgeAssets.value = k
   } finally {
@@ -485,36 +484,36 @@ async function cancelOne(taskId: string) {
   catch (e) { app.toast(e instanceof Error ? e.message : '取消失败', 'bad') }
 }
 
-function openSkillRun(skill: Skill) {
-  skillForm.value = {
-    key: skill.key,
+function openRecipeRun(recipe: Recipe) {
+  recipeForm.value = {
+    key: recipe.key,
     input: '{}',
     goal: '',
-    version: skill.current_version,
+    version: recipe.current_version,
   }
-  skillOpen.value = true
+  recipeOpen.value = true
 }
 
-async function submitSkillRun() {
-  skillRunBusy.value = true
+async function submitRecipeRun() {
+  recipeRunBusy.value = true
   try {
-    const parsed = JSON.parse(skillForm.value.input)
+    const parsed = JSON.parse(recipeForm.value.input)
     if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) throw new Error('输入必须是 JSON 对象')
-    const ref = await runSkill(app.currentWorkspaceId, skillForm.value.key, {
+    const ref = await runRecipe(app.currentWorkspaceId, recipeForm.value.key, {
       input: parsed,
-      goal: skillForm.value.goal || undefined,
-      version: skillForm.value.version || undefined,
+      goal: recipeForm.value.goal || undefined,
+      version: recipeForm.value.version || undefined,
     })
     const done = await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1200, 180000)
-    const runId = typeof done.output?.skill_run_id === 'string' ? done.output.skill_run_id : ''
+    const runId = typeof done.output?.recipe_run_id === 'string' ? done.output.recipe_run_id : ''
     if (runId) {
-      skillRunDetail.value = await getSkillRun(app.currentWorkspaceId, runId)
-      skillRunOpen.value = true
+      recipeRunDetail.value = await getRecipeRun(app.currentWorkspaceId, runId)
+      recipeRunOpen.value = true
     }
-    skillOpen.value = false
-    app.toast('Skill 执行完成', 'ok')
+    recipeOpen.value = false
+    app.toast('配方执行完成', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '执行失败', 'bad') }
-  finally { skillRunBusy.value = false }
+  finally { recipeRunBusy.value = false }
 }
 
 const roleLabel: Record<string, string> = {
@@ -545,7 +544,6 @@ async function testConnection() {
   testResult.value = alive
     ? { ok: true, text: '已连接后端' }
     : { ok: false, text: '无法连接；检查后端是否在 8000 端口运行' }
-  if (!alive) setDataMode('demo')
   testing.value = false
 }
 
@@ -957,24 +955,24 @@ const toolSideEffectLabel: Record<string, string> = {
             <div class="block">
               <div class="row" style="margin-bottom: var(--s4)">
                 <div>
-                  <h2 class="block__title" style="margin: 0">Skill / Tool 注册表</h2>
+                  <h2 class="block__title" style="margin: 0">配方 / 工具注册表</h2>
                   <p class="block__sub" style="margin: 4px 0 0">只读能力目录；版本由服务端管理，桌面端不直接改写定义。</p>
                 </div>
                 <span class="spacer" />
-                <span class="chip chip--plain">{{ skills.length }} Skill</span>
+                <span class="chip chip--plain">{{ recipes.length }} 个配方</span>
                 <span class="chip chip--plain">{{ tools.length }} Tool</span>
                 <button class="btn btn--sm btn--ghost" :disabled="registryLoading" @click="loadRegistry">
                   <RefreshCw :size="13" :class="{ spin: registryLoading }" />刷新
                 </button>
               </div>
 
-              <div v-if="registryLoading && !skills.length" class="col gap-2">
+              <div v-if="registryLoading && !recipes.length" class="col gap-2">
                 <div v-for="i in 4" :key="i" class="skeleton" style="height: 60px" />
               </div>
               <template v-else>
-                <div class="section__head"><span class="section__title">Skills</span></div>
+                <div class="section__head"><span class="section__title">配方</span></div>
                 <div class="registry">
-                  <div v-for="s in skills" :key="s.key" class="registry-card">
+                  <div v-for="s in recipes" :key="s.key" class="registry-card">
                     <div class="row gap-2">
                       <Sparkles :size="14" style="color: var(--accent)" />
                       <strong>{{ s.name }}</strong>
@@ -982,7 +980,7 @@ const toolSideEffectLabel: Record<string, string> = {
                       <span class="spacer" />
                       <span class="chip chip--plain">v{{ s.current_version }}</span>
                       <span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ s.status }}</span>
-                      <button class="btn btn--sm btn--ghost" @click="openSkillRun(s)"><Play :size="12" />运行</button>
+                      <button class="btn btn--sm btn--ghost" @click="openRecipeRun(s)"><Play :size="12" />运行</button>
                     </div>
                     <p>{{ s.description }}</p>
                     <span v-if="s.version.tool_allowlist.length" class="registry-meta">
@@ -1126,14 +1124,14 @@ const toolSideEffectLabel: Record<string, string> = {
     </div>
   </BaseModal>
 
-  <BaseModal :open="skillOpen" title="运行 Skill" :width="620" @close="skillOpen = false">
+  <BaseModal :open="recipeOpen" title="运行配方" :width="620" @close="recipeOpen = false">
     <div class="col gap-4">
-      <div class="field"><label class="field__label">Skill</label><input v-model="skillForm.key" class="input mono" readonly /></div>
-      <div class="field"><label class="field__label">Goal<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="skillForm.goal" class="input" /></div>
-      <div class="field"><label class="field__label">版本</label><input v-model.number="skillForm.version" class="input" type="number" min="1" /></div>
-      <div class="field"><label class="field__label">输入 JSON</label><textarea v-model="skillForm.input" class="textarea mono" rows="8" /></div>
+      <div class="field"><label class="field__label">配方</label><input v-model="recipeForm.key" class="input mono" readonly /></div>
+      <div class="field"><label class="field__label">Goal<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="recipeForm.goal" class="input" /></div>
+      <div class="field"><label class="field__label">版本</label><input v-model.number="recipeForm.version" class="input" type="number" min="1" /></div>
+      <div class="field"><label class="field__label">输入 JSON</label><textarea v-model="recipeForm.input" class="textarea mono" rows="8" /></div>
     </div>
-    <template #footer><button class="btn" @click="skillOpen = false">取消</button><button class="btn btn--primary" :disabled="skillRunBusy" @click="submitSkillRun">{{ skillRunBusy ? '执行中…' : '运行' }}</button></template>
+    <template #footer><button class="btn" @click="recipeOpen = false">取消</button><button class="btn btn--primary" :disabled="recipeRunBusy" @click="submitRecipeRun">{{ recipeRunBusy ? '执行中…' : '运行' }}</button></template>
   </BaseModal>
 
   <ConfirmDialog
@@ -1146,10 +1144,10 @@ const toolSideEffectLabel: Record<string, string> = {
     @close="closeDanger"
   />
 
-  <BaseModal :open="skillRunOpen" title="Skill 运行结果" :width="720" @close="skillRunOpen = false">
-    <div v-if="skillRunDetail" class="col gap-4">
-      <div class="row gap-2"><span class="chip chip--plain">{{ skillRunDetail.skill_key }}</span><span class="chip" :class="skillRunDetail.status === 'SUCCEEDED' ? 'chip--ok' : 'chip--warn'">{{ skillRunDetail.status }}</span><span class="spacer" /><span class="mono muted">成本 {{ skillRunDetail.cost }} · {{ skillRunDetail.step_count }} 步</span></div>
-      <pre class="trace-json">{{ JSON.stringify({ input: skillRunDetail.input, output: skillRunDetail.output, error: skillRunDetail.error, tool_calls: skillRunDetail.tool_calls }, null, 2) }}</pre>
+  <BaseModal :open="recipeRunOpen" title="配方运行结果" :width="720" @close="recipeRunOpen = false">
+    <div v-if="recipeRunDetail" class="col gap-4">
+      <div class="row gap-2"><span class="chip chip--plain">{{ recipeRunDetail.recipe_key }}</span><span class="chip" :class="recipeRunDetail.status === 'SUCCEEDED' ? 'chip--ok' : 'chip--warn'">{{ recipeRunDetail.status }}</span><span class="spacer" /><span class="mono muted">成本 {{ recipeRunDetail.cost }} · {{ recipeRunDetail.step_count }} 步</span></div>
+      <pre class="trace-json">{{ JSON.stringify({ input: recipeRunDetail.input, output: recipeRunDetail.output, error: recipeRunDetail.error, tool_calls: recipeRunDetail.tool_calls }, null, 2) }}</pre>
     </div>
   </BaseModal>
 </template>

@@ -1,6 +1,6 @@
 """Processed insight snapshots.
 
-Raw Skill output is kept in ``skill_runs``. This table stores only the
+Raw Recipe output is kept in ``recipe_runs``. This table stores only the
 post-validated, UI-ready payload (for now the opinion map), so callers do not
 have to re-run quote checks just to read the latest analysis.
 """
@@ -33,12 +33,12 @@ class IpInsightSnapshot(Base):
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    skill_run_id: Mapped[UUID | None] = mapped_column(
+    recipe_run_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey(
-            "skill_runs.id",
+            "recipe_runs.id",
             ondelete="SET NULL",
-            name="ip_insight_snapshots_skill_run_id_fkey",
+            name="ip_insight_snapshots_recipe_run_id_fkey",
         ),
     )
     created_at: Mapped[datetime] = mapped_column(

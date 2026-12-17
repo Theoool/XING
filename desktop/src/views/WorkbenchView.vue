@@ -143,6 +143,11 @@ function openWork(id: string) {
   void router.push(`/workflows/work_${id}`)
 }
 
+/** 未成稿（待终审）阶段的去 AI 味：进入作品页并自动打开改写弹窗。 */
+function openWorkHumanize(id: string) {
+  void router.push({ path: `/workflows/work_${id}`, query: { humanize: '1' } })
+}
+
 function openStudio(platform: SocialPlatform = 'wechat') {
   if (!content.value) return
   studioPlatform.value = platform
@@ -365,33 +370,40 @@ function statusText(work: WorkSummary) {
                 </template>
               </NEmpty>
             </div>
-            <button
-              v-for="work in activeWorks"
-              :key="work.run.id"
-              class="work-row"
-              @click="openWork(work.run.id)"
-            >
-              <div class="work-row__main">
-                <div class="row gap-2">
-                  <NTag :type="work.run.status === 'WAITING_HUMAN' ? 'warning' : 'info'" size="small">
-                    {{ statusText(work) }}
-                  </NTag>
-                  <span class="mono muted">{{ relativeTime(work.run.updated_at) }}</span>
+            <div v-for="work in activeWorks" :key="work.run.id" class="work-row-wrap">
+              <button class="work-row" @click="openWork(work.run.id)">
+                <div class="work-row__main">
+                  <div class="row gap-2">
+                    <NTag :type="work.run.status === 'WAITING_HUMAN' ? 'warning' : 'info'" size="small">
+                      {{ statusText(work) }}
+                    </NTag>
+                    <span class="mono muted">{{ relativeTime(work.run.updated_at) }}</span>
+                  </div>
+                  <strong>{{ work.title }}</strong>
+                  <span class="work-row__reason">{{ work.run.reason }}</span>
                 </div>
-                <strong>{{ work.title }}</strong>
-                <span class="work-row__reason">{{ work.run.reason }}</span>
-              </div>
-              <div class="work-row__side">
-                <NProgress
-                  type="line"
-                  :percentage="Math.round(work.progress * 100)"
-                  :show-indicator="false"
-                  :height="4"
-                  :color="work.run.status === 'WAITING_HUMAN' ? 'var(--warn)' : 'var(--accent)'"
-                />
-                <span class="mono">{{ work.nextLabel }}</span>
-              </div>
-            </button>
+                <div class="work-row__side">
+                  <NProgress
+                    type="line"
+                    :percentage="Math.round(work.progress * 100)"
+                    :show-indicator="false"
+                    :height="4"
+                    :color="work.run.status === 'WAITING_HUMAN' ? 'var(--warn)' : 'var(--accent)'"
+                  />
+                  <span class="mono">{{ work.nextLabel }}</span>
+                </div>
+              </button>
+              <NButton
+                v-if="work.run.status === 'WAITING_HUMAN'"
+                class="work-row-wrap__action"
+                secondary
+                size="small"
+                @click="openWorkHumanize(work.run.id)"
+              >
+                <template #icon><Sparkles :size="13" /></template>
+                去 AI 味
+              </NButton>
+            </div>
           </section>
 
           <section id="done-works" class="work-group">
@@ -818,6 +830,24 @@ function statusText(work: WorkSummary) {
 .work-group__head h2 {
   font-size: var(--text-md);
   font-weight: 600;
+}
+
+.work-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.work-row-wrap .work-row {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.work-row-wrap__action {
+  flex: none;
+  align-self: center;
 }
 
 .work-row {

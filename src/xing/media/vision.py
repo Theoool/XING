@@ -185,7 +185,7 @@ def _extract_json(text: str) -> dict[str, object] | None:
 
 def _clamp(value: object) -> float:
     try:
-        number = float(value)
+        number = float(str(value))
     except (TypeError, ValueError):
         return 0.35
     return round(max(0.0, min(number, 1.0)), 4)
@@ -193,9 +193,13 @@ def _clamp(value: object) -> float:
 
 def _int(value: object) -> int:
     try:
-        return max(0, int(value))
+        return max(0, int(str(value)))
     except (TypeError, ValueError):
         return 0
+
+
+def match_score(vision: VisionResult | None) -> float:
+    return vision.matches_brief if vision is not None else 0.0
 
 
 def _safety(value: object) -> str:
@@ -203,4 +207,4 @@ def _safety(value: object) -> str:
     return text if text in {"PASS", "REVIEW", "BLOCK", "UNKNOWN"} else "UNKNOWN"
 
 
-__all__ = ["VisionResult", "inspect_image"]
+__all__ = ["VisionResult", "inspect_image", "match_score"]

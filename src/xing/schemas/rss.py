@@ -107,6 +107,7 @@ class RssSourceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    share_group_id: UUID
     name: str
     url: str
     site_url: str | None

@@ -12,7 +12,7 @@ import {
   researchHotlistItem,
   type HotlistItem,
 } from '@/api/hotlist'
-import { getQueueStatus } from '@/api/skills-tasks'
+import { getQueueStatus } from '@/api/recipes-tasks'
 import PageHead from '@/components/PageHead.vue'
 import HotItemRow from '@/components/hotlist/HotItemRow.vue'
 import PlatformRail from '@/components/hotlist/PlatformRail.vue'
@@ -124,7 +124,7 @@ const statusText = computed(() => {
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead title="热榜" sub="各平台实时热搜。公共数据，每 15 分钟采集一次；挑中哪条，点「调研」才进入你的选题管线。">
+      <PageHead title="热榜" sub="各平台实时热搜。公共数据，每 15 分钟采集一次">
         <template #actions>
           <NButton size="small" quaternary :loading="platformsQuery.isFetching.value" @click="refresh">
             <template #icon><RefreshCw :size="14" /></template>

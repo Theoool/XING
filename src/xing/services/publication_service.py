@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -151,9 +152,11 @@ async def record_metrics(
         "engagement_rate": engagement,
         "raw_metrics": payload.raw_metrics,
     }
-    update = {key: value for key, value in values.items() if key not in {
-        "workspace_id", "publication_id", "age_bucket"
-    }}
+    update: dict[str, Any] = {
+        key: value
+        for key, value in values.items()
+        if key not in {"workspace_id", "publication_id", "age_bucket"}
+    }
     update["captured_at"] = func.now()
     snapshot_id = await session.scalar(
         pg_insert(PerformanceSnapshot)

@@ -17,10 +17,13 @@
 | 文档 | 内容 |
 |---|---|
 | [architecture/as-built.md](architecture/as-built.md) | 现状架构（实际长什么样） |
+| [architecture/MVP_BOUNDARIES.md](architecture/MVP_BOUNDARIES.md) | MVP 边界、依赖方向与文件体量 ratchet |
+| [SECURITY_MODEL.md](SECURITY_MODEL.md) | 数据库角色与 RLS 的真实边界和非保证 |
 | [architecture/TDD-v2.0.md](architecture/TDD-v2.0.md) | 技术设计 v2.0（最全的一份） |
 | [architecture/spec-1.0.md](architecture/spec-1.0.md) | 1.0 工程规格（8 周） |
 | [architecture/layers-v3.md](architecture/layers-v3.md) | 分层架构 v3 |
 | [AGENT_DESIGN.md](AGENT_DESIGN.md) | Agent 层设计（冻结稿） |
+| [RECIPES.md](RECIPES.md) | 配方（Recipe）层：表、运行时、API、新增一版 |
 | [TOPIC_PIPELINE.md](TOPIC_PIPELINE.md) | 选题管线 |
 | [AUTH_DESIGN.md](AUTH_DESIGN.md) | 认证与权限 |
 | [MEMORY_AGENT_ARCHITECTURE.md](MEMORY_AGENT_ARCHITECTURE.md) | 记忆与 Agent 架构 |

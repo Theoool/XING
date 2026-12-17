@@ -215,8 +215,9 @@ ALTER TABLE llm_calls DROP COLUMN task_id;
 -- agent_name 移到 run 上（同一 run 内不换 Agent）
 ALTER TABLE llm_calls DROP COLUMN agent_name;
 
--- 租户绑定：run 必须属于这个 workspace。worker 是 BYPASSRLS，
--- 写错 workspace_id 不会被策略挡住，只有这条复合外键能拦。
+-- 租户绑定：run 必须属于这个 workspace。无 actor 的 worker 系统路径绕过 RLS，
+-- 写错 workspace_id 不会被策略挡住，只有这条复合外键能拦；带 actor 的 handler
+-- 会切到 NOBYPASSRLS 的 xing_worker_scoped。
 ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_id_workspace_key UNIQUE (id, workspace_id);
 ALTER TABLE llm_calls ADD CONSTRAINT llm_calls_run_workspace_fkey
     FOREIGN KEY (run_id, workspace_id)
@@ -624,7 +625,7 @@ Phase 4 才考虑。届时 MCP 只是 `ToolSpec.handler` 的一种实现来源�
 
 `xing_app` 是 `NOBYPASSRLS`，而 worker 的**领取查询必须跨租户**（它要扫所有 workspace 的 `READY` 任务，此时还不知道会领到哪个租户）。因此 worker 不能复用应用角色。
 
-新增 `scripts/worker_role.sql`，建 `xing_worker`：
+新增 `scripts/worker_role.sql`，建 `xing_worker`（队列/系统任务）和 `xing_worker_scoped`（业务执行）：
 
 ```sql
 CREATE ROLE xing_worker LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
@@ -632,15 +633,25 @@ GRANT USAGE ON SCHEMA public, app TO xing_worker;
 GRANT SELECT, INSERT, UPDATE ON tasks, agent_runs, llm_calls, productions TO xing_worker;
 GRANT SELECT ON workspaces, workspace_members TO xing_worker;
 GRANT EXECUTE ON FUNCTION app.is_workspace_member(uuid) TO xing_worker;
+CREATE ROLE xing_worker_scoped NOLOGIN NOSUPERUSER INHERIT NOBYPASSRLS;
+GRANT xing_worker_scoped TO xing_worker;
 ```
 
-这是本项目唯一一处有意绕过 RLS 的地方，因此配套三条硬规则：
+`xing_worker` 的 `BYPASSRLS` 只服务队列领取、回收、调度与无 actor 的系统任务；
+具体业务 handler 在带 `created_by` 时切到不登录、`NOBYPASSRLS` 的 `xing_worker_scoped`，
+并注入 `app.user_id/app.workspace_id`。scoped 角色拿到 worker+app 的合并表权限，
+两条原始角色各自的权限边界不会被扩大。
 
-1. `xing_worker` **不给** `users` / `approvals` / `feedback` 的权限。跑任务不需要读审批与用户资料。
-2. worker 拿到任务后，`task.workspace_id` 是它后续所有查询的**唯一租户上下文**，必须显式传参。现有 7 个 service 的签名都要求 `workspace_id`，天然满足。
-3. worker **不提供 HTTP 接口**，只接受队列驱动。绕过 RLS 的能力不外露给请求侧。
+配套规则：
 
-`rlscheck` 需同时验证：`xing_worker` 读 `users` 被拒；`xing_app` 读 `agent_runs` 有租户隔离。
+1. `xing_worker` 不授予 `users` / `feedback` 等非运行期权限；`approvals` 仅保留流程产出所需的 `SELECT/INSERT`。
+2. 无 actor 的系统任务仍在 `xing_worker` 的 `BYPASSRLS` 身份下执行，`task.workspace_id`
+   是唯一租户上下文，所有查询必须显式带 `workspace_id`，跨表引用继续使用复合外键。
+3. worker 不提供 HTTP 接口，只接受队列驱动；scoped 角色不可登录，能力不外露给请求侧。
+4. worker 与 API 的启动守卫必须分别检查 `rolsuper/rolbypassrls`，不能把一个连接的身份假设套到另一个上。
+
+`rlscheck` / pytest 需同时验证：`xing_app` 与 `xing_worker_scoped` 都是
+`NOBYPASSRLS`、跨租户查询不可见；`xing_worker` 仍只用于队列与无 actor 系统任务。
 
 ### 8.1 领取
 
@@ -732,7 +743,7 @@ UPDATE tasks
 | 迁移 | `0005_agent_layer`（表与状态机）+ `0006_task_lease_fencing`（fencing 与依赖初始化） |
 | 队列 | `worker/queue.py`：`claim_one` / `heartbeat` / `reclaim_expired` / `promote_retrying` / `finalize` |
 | 执行 | `worker/runner.py`：handler + 心跳 + 租约竞速 |
-| 角色 | `scripts/worker_role.sql`：`xing_worker`（BYPASSRLS） |
+| 角色 | `scripts/worker_role.sql`：`xing_worker`（领取/系统任务 BYPASSRLS）+ `xing_worker_scoped`（业务执行 NOBYPASSRLS） |
 | 契约 | `tests/sql/agent_check.sql`：状态机 64 组合 + 三种创建顺序 + fencing |
 | 并发 | `tests/test_worker.py`：12 worker × 20 任务 + 旧代次写入被拒 |
 
@@ -877,7 +888,7 @@ src/xing/worker/
 | 2 | `step_count` 两处各加一次（传 `plan` 加 0、传默认 `step` 加 2） | 触发器不再碰；Runtime 条件 UPDATE 原子递增；删掉 `LlmPurpose.STEP` 与列默认值 | `runtime.begin_step`、触发器函数 |
 | 3 | 无依赖任务、以及「上游早已成功」后创建的下游会永久 `PENDING` | `AFTER INSERT` 触发器与上游完成路径共用 `app.dependencies_satisfied()` | `0006` |
 | 4 | 租约只有身份没有代次，回收后旧 worker 仍能写成功 | `lease_generation` + 所有写入带 `WHERE lease_generation = :gen` | `0006`、`queue.finalize` |
-| 5 | worker 是 BYPASSRLS，写错 `workspace_id` 不会被策略挡住 | `(run_id, workspace_id)` 复合外键指向 `agent_runs(id, workspace_id)` | `0007` |
+| 5 | 无 actor 的 worker 系统路径是 BYPASSRLS，写错 `workspace_id` 不会被策略挡住 | `(run_id, workspace_id)` 复合外键指向 `agent_runs(id, workspace_id)` | `0007` |
 | 6 | `attempt` 同时被当 run 级和调用级，同一 step 重试就撞唯一键 | 拆成 run 级 `attempt` + 调用级 `call_seq`；唯一键改 `(run_id, call_seq)` | `0007` |
 | 7 | `parent_run_id` 级联删除会带走子 run 的审计 | CASCADE → RESTRICT，并撤销 `xing_app` 对两张运行表的 DELETE | `0007` |
 | 8 | `replay_key` 全局唯一，B 租户会撞上 A 已录制的键并读到别人响应 | 唯一范围改 `(workspace_id, replay_key)`，且只约束 `SUCCEEDED` | `0007` |

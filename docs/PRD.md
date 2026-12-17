@@ -222,7 +222,7 @@ P6 是本次新增，也是"可托付"这个定语的唯一落点。功能做得
 | 复杂审批链 | 单人或小团队，`READY` 署名足够 |
 | 计费 / 套餐 / 发票 | 先证明价值 |
 | 企业 SSO / 私有化 | 暂不服务该客群 |
-| 通用 Agent 平台 / 任意 DAG 编排 | 只做固定链路 + 可版本化 Skill |
+| 通用 Agent 平台 / 任意 DAG 编排 | 只做固定链路 + 可版本化 Recipe |
 | 多工作区团队产品化 | 架构保留，产品后置到 S5 之后 |
 | 热点正文全文转载 | 版权风险，只存标题、摘要、链接与片段 |
 | 复杂记忆系统（偏好抽取、事实归并、自动摘要注入） | 查询记录只做"证据"，不做"理解"；一旦引入衰减与冲突消解，维护成本远高于收益 |
@@ -387,7 +387,7 @@ S2 洞察接资产（本期）
 | F1-06 | 标签与集合 | P0 | 单资产 ≤8 个标签；六维受控 | 已完成 |
 | F1-07 | 状态收敛为 3 值 | **P0** | `DRAFT` / `READY` / `ARCHIVED` | 见 §9.4，三处同时改，缺一即失败 |
 | F1-08 | 原子可挂到内容资产 | **P0** | `knowledge_items.asset_id` 改可空，新增 `source_asset_id`，CHECK 至少一个非空 | **已完成**（`0024_atoms_source_asset`）；迁移可升降、旧查询回归通过 |
-| F1-09 | 原子提取 Skill | **P0** | 只从正文抽，不补全；每条必带 quote；quote 非原文子串即丢弃 | **已完成**（`extract_atoms`，§9.7）；丢弃计数在任务输出与 `ATOM_EXTRACTED` 事件里 |
+| F1-09 | 原子提取 Recipe | **P0** | 只从正文抽，不补全；每条必带 quote；quote 非原文子串即丢弃 | **已完成**（`extract_atoms`，§9.7）；丢弃计数在任务输出与 `ATOM_EXTRACTED` 事件里 |
 | F1-10 | 原子人工确认 | P1 | 未确认原子不进入"事实"检索 | ASK 默认只引用已确认原子 |
 | F1-11 | 批量打标/移动/归档 | P2 | 逐条返回结果，幂等 | 延迟至 S5 后 |
 | F1-12 | 相似资产与合并 | P2 | 只归档不物理删除 | 延迟至 S5 后 |
@@ -930,7 +930,7 @@ created_at
 | `creative_briefs` | 新增 `conversation_id` / `brief_message_id`，接现有 DRAFT 会话 | `0028_creative_brief_conversation`（已完成） |
 | `contents` | 新增 `deleted_at` / `deleted_by` + 活动/回收站部分索引；worker 获物理清理权限 | `0029_content_trash`（已完成） |
 | `contents` | 新增 `variant_group_id uuid NULL`、`detached_at timestamptz NULL` | S3 待定 |
-| `prompt_templates` / `skills` / `skill_runs` | 新建 | S3 待定 |
+| `prompt_templates` / `recipes` / `recipe_runs` | 新建 | S3 待定 |
 | `retrieval_traces` | 新增可空 `query_record_id`，与 `query_records` 建外键 | S3 待定 |
 | `creative_ideas` / `creative_briefs` / `creative_feedback` | 新建 | `0026`… 之前插入，编号在 W4 落地时确定 |
 
@@ -974,7 +974,7 @@ created_at
 | 会话 | `creative_sessions` / `creative_signals` 已落地（`0025`），`conversations.kind` 仍 3 值不变 | 缺 `creative_ideas` / `creative_briefs` / `creative_feedback`（W4） |
 | 原子 | 来源二选一 + 引文 + 版本号（`0024`）；提取与幂等（`extract_atoms`） | 无切块与向量，暂不参与 ASK |
 | 状态 | `contents.status` 已收敛为 `DRAFT`/`READY`/`ARCHIVED`（`0022`） | 无 |
-| Skill 注册表 | 无 | 需新建三表 |
+| Recipe 注册表 | 无 | 需新建三表 |
 | 导出 | 无 | 需新建 |
 | 热点 | `external_events` 表存在，仅调研用 | 需接采集与评分 |
 | 查询记录 | `query_records`（`0023`）已在 ASK、`GET /knowledge/search`、保存为资产三处埋点，**只写不读** | 缺复用（S3 的 L1/L2/L3），当前按设计刻意不做 |
@@ -1031,7 +1031,7 @@ created_at
 | 创建创作会话 | ✓ | ✓ | ✓ | ✗ |
 | 采纳创意 | ✓ | ✓ | ✓ | ✗ |
 | 管理标签词表 | ✓ | ✓ | ✗ | ✗ |
-| 管理 Skill / Prompt | ✓ | ✓ | ✗ | ✗ |
+| 管理 Recipe / Prompt | ✓ | ✓ | ✗ | ✗ |
 | 邀请/移除成员 | ✓ | ✓ | ✗ | ✗ |
 | 转让工作区 | ✓ | ✗ | ✗ | ✗ |
 | 查看成本统计 | ✓ | ✓ | ✗ | ✗ |
@@ -1107,13 +1107,13 @@ AI 行为约束三层：
 | 周 | 内容 | 交付 |
 |---|---|---|
 | W1 | 状态收敛（`0022_status_three`，已完成）+ `knowledge_items` 改造 + 迁移；**查询埋点（`0023_query_records`，只写不读）** | 迁移可升降，回归通过；ASK 每次恰好 1 条记录 |
-| W2 | 原子提取 Skill + worker | 抽取可用，quote 机检生效 |
+| W2 | 原子提取 Recipe + worker | 抽取可用，quote 机检生效 |
 | W3 | 创作会话 + 信号挖掘（THEME/GAP/POSITION） | 信号可产出、可回溯 |
 | W4 | 创意生成（7 类型 + 13 字段 + 打分 + 去重） | 创意板数据可用 |
 | W5 | 采纳/拒绝/反馈 + 简报 + 初稿 | 端到端闭环 |
 | W6 | 导出 + 回收站 + 回归 + 文档 | 全绿 |
 
-**S3 多形态（3–4 周）**：先落 Skill / Tool 能力注册表与执行骨架，再做变体组、四种形态、事实校验、脱钩；F7 的 L1/L2 短路（默认关，按工作区灰度）。详细设计见 `docs/S3_PLAN.md`（已归档，见 git 历史）。
+**S3 多形态（3–4 周）**：先落 Recipe / Tool 能力注册表与执行骨架，再做变体组、四种形态、事实校验、脱钩；F7 的 L1/L2 短路（默认关，按工作区灰度）。详细设计见 `docs/S3_PLAN.md`（已归档，见 git 历史）。
 **S4 热点（3–4 周）**：采集、衰减评分、交集检索、融合排序；F7 的 L3 增量复用（仅当"单篇改动影响面 <5%"成立）。
 **S5 想法梳理（2–3 周）**：画像、观点地图、风格档案。
 
@@ -1201,7 +1201,7 @@ AI 行为约束三层：
 |---|---|---|---|
 | Q1 | 前端现有 9 个导航项与目标 4 项差距大 | 前端改造工作量大 | S2 后专项评估，先隐藏不删 |
 | Q2 | `approvals` 表与"不做审批"定位冲突 | 已决 | 保留表，语义重映射为「署名留痕」（见 §9.4） |
-| Q3 | 第一代 agent（writer/reviewer 等）与生成引擎职责重叠 | 可能出现两套生成 | 已决：S3 用 Skill Registry 包装现有 writer，不另起一套生成引擎；见 `docs/S3_PLAN.md`（已归档，见 git 历史） |
+| Q3 | 第一代 agent（writer/reviewer 等）与生成引擎职责重叠 | 可能出现两套生成 | 已决：S3 用 Recipe Registry 包装现有 writer，不另起一套生成引擎；见 `docs/S3_PLAN.md`（已归档，见 git 历史） |
 | Q4 | `topics` 表（事件驱动）与 `creative_ideas` 并存 | 两套选题 | F4 落地前决定：`topics` 降为热点缓存或废弃 |
 | Q5 | 多工作区团队产品化时点未定 | IA 需预留 | 保持架构不改 UI |
 | Q6 | ASK 的跨源合并只按名次（`src/xing/services/ask_service.py:192-194`），knowledge 与 content 同分 | 记录下来的榜单本身带偏移，复用会放大 | 本期只复用 `hits` 不复用排序；跨源分数归一化单独立项 |
@@ -1216,7 +1216,7 @@ AI 行为约束三层：
 |---|---|---|---|---|---|
 | F1-07 | 状态收敛 3 值 | §9.4 | — | TC-STATUS-01 | 已完成（0022） |
 | F1-08 | 原子挂到资产 | §10.3 | US-03 | TC-ATOM-01 | 已完成 |
-| F1-09 | 原子提取 Skill | §7.1 | US-03 | TC-ATOM-02 | 已完成 |
+| F1-09 | 原子提取 Recipe | §7.1 | US-03 | TC-ATOM-02 | 已完成 |
 | F2-01 | 创建会话 | §7.2 | US-03 | TC-SESS-01 | 已完成 |
 | F2-02 | 资产范围 | §7.2 | US-03 | TC-SESS-02 | 已完成 |
 | F2-05 | 主题信号 | §7.2 | US-03 | TC-SIG-01 | 已完成 |

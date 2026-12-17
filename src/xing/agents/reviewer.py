@@ -338,7 +338,7 @@ async def _load_title_candidates(task: TaskContext, content_id: UUID) -> str:
         ]
         if candidates:
             row = next(
-                (item for item in candidates if not item.output.get("degraded")),
+                (item for item in candidates if not (item.output or {}).get("degraded")),
                 candidates[0],
             )
     if row is None or not row.output:

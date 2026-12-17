@@ -474,7 +474,7 @@ class SlotDecision(BaseModel):
 
 ## 7. 工具清单
 
-所有工具通过现有 `tools` / `tool_calls` 注册与审计。`call_tool` 需要把 `skill_run_id` 改成可选（FK 已允许 NULL），illustration run 只关联 `agent_runs`。
+所有工具通过现有 `tools` / `tool_calls` 注册与审计。`call_tool` 需要把 `recipe_run_id` 改成可选（FK 已允许 NULL），illustration run 只关联 `agent_runs`。
 
 ### 7.1 `media.search_library`
 

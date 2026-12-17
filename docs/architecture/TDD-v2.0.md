@@ -13,7 +13,7 @@
 | `docs/architecture/gap-audit.md` | 离目标差什么 | 本文把它升级为**可执行的技术方案** |
 | `docs/architecture/semantic-fidelity.md` | 偏离发生在哪一跳 | 本文的 P0 全部来自它的实测结论 |
 | `docs/architecture/agent-refactor-plan.md` | 对话侧主 Agent 怎么接 | **已落地**（迁移 0051–0055）。本文不复述，只在其上补"创作侧主控" |
-| `docs/GITHUB_SKILL_RESEARCH.md`（已归档，见 git 历史） | 外部 Skill 生态有什么 | 本文 §10、§19 引用其结论，不重复调研 |
+| `docs/GITHUB_RECIPE_RESEARCH.md`（已归档，见 git 历史） | 外部 Recipe 生态有什么 | 本文 §10、§19 引用其结论，不重复调研 |
 
 **读者**：本项目唯一的开发者 + 未来可能加入的 1–2 名工程师。因此本文不写"给领导看的愿景"，只写"下一个人能照着做的东西"。
 
@@ -36,11 +36,11 @@
 
 **一句话：Agent 数量够了，上下文没有共享，所以"起作用"是局部的、不可复现的。**
 
-- 系统里已有 **23 类任务 / 11 个内容生产 Agent / 8 个 Tool handler / 6–7 个 Skill key**，对话侧还有一个已落地的 orchestrator（`agents/orchestrator.py` + `agents/router.py` + `agent_service`）。
+- 系统里已有 **23 类任务 / 11 个内容生产 Agent / 8 个 Tool handler / 6–7 个 Recipe key**，对话侧还有一个已落地的 orchestrator（`agents/orchestrator.py` + `agents/router.py` + `agent_service`）。
 - 但创作链上的每个 Agent 各自拼 prompt、各自查库，**没有一份共同的"这篇文章的当前状态"**。同一篇稿子，deepener 知道的、writer 知道的、reviewer 知道的，是三份不同的现实（见 §3.4 逐条对照）。
 - 因此上下文工程目前处在 **C1（全局拼装）向 C2（分层打包）过渡**的阶段，尚未到 C3（编译 + 校验）。成熟度模型见 §7.1。
 
-### 问题二：我现在是否需要"一个主 Agent"去统筹所有工作链、tools、skills、状态、上下文、RAG？
+### 问题二：我现在是否需要"一个主 Agent"去统筹所有工作链、tools、recipes、状态、上下文、RAG？
 
 **需要主控层，不需要全能主 Agent。** 这是本文最重要的一条判断。
 
@@ -143,7 +143,7 @@
 | **P1** | 资产库 Asset Vault | 你有什么：导入、解析、检索、引用、导出 | `knowledge_assets` `knowledge_chunks` `contents` `knowledge_items` | ✅ 约 80%（导入/检索/导出/回收站齐全） | 补"资产→证据"接口 |
 | **P2** | 研究台 Research Desk | 这事到底怎么回事：取证、立场、反例、断言 | `topics` `topic_events` `topic_stances` `opinion_stances` `claims`(新) | ⚠️ 约 40%（有取证与反例，无断言层） | **本期核心** |
 | **P3** | 创作工坊 Editorial Studio | 这篇怎么写才成立：简报、初稿、评审、修订 | `briefs` `contents` `content_versions` `review`(新) | ⚠️ 约 60%（能出稿，不能收敛） | **本期核心** |
-| **P4** | 交付层 Delivery | 一稿多形态、导出、发布、回流 | `contents.variant_group_id` `skills variant.*` | ⚠️ 约 70%（变体有，发布无） | 后置 |
+| **P4** | 交付层 Delivery | 一稿多形态、导出、发布、回流 | `contents.variant_group_id` `recipes variant.*` | ⚠️ 约 70%（变体有，发布无） | 后置 |
 | **P5** | 学习回路 Learning Loop | 越写越像你：声音、偏好、编辑记忆 | `voice` `memory_items` `creative_feedback` | ⚠️ 约 30%（有 voice，无编辑记忆） | 本期只埋点 |
 
 **为什么这样拆**：P2 与 P3 是唯一无法被通用写作工具复制的部分——它们依赖"你的素材"和"你的判断"。P4 谁都能做，P5 需要 P2/P3 先产生足够的高质量信号。
@@ -212,8 +212,8 @@
 | 任务类型（handler） | **23**（含 `echo`） | `@handler("...")` 全仓计数 |
 | 内容生产 Agent | **11** | `agents/{planner,expander,scorer,opinion,deepener,researcher,briefer,writer,reviewer,rewriter,titles}.py` |
 | Agent 基础设施 | **9** | `agents/{runtime,provider,pricing,router,routing,schemas,orchestrator,upstream,voice}.py` |
-| Tool handler | **8** | `skills/tool_handlers.py` 中 8 个 `async def` 业务函数 |
-| Skill key | **6–7** | `variant.post`(v3) `variant.note` `variant.script` `variant.summary` `voice.profile` `article.brief` `article.draft` |
+| Tool handler | **8** | `recipes/tool_handlers.py` 中 8 个 `async def` 业务函数 |
+| Recipe key | **6–7** | `variant.post`(v3) `variant.note` `variant.script` `variant.summary` `voice.profile` `article.brief` `article.draft` |
 | API 路由文件 | **30**（29 业务模块 + 汇总 router） | `src/xing/api/v1/*.py` |
 | 测试文件 | **55** + `conftest.py` | `tests/` |
 | 后端服务模块 | **45 个文件**（44 个模块 + `__init__`） | `src/xing/services/*.py` |
@@ -232,8 +232,8 @@
               │ 同步读 → 直接返回
               │ 重活   → 投递 task，返回 202 + TaskRef
 领域层   纯函数：retrieval/fusion、creative/signals、creative/ideas、
-           knowledge/extractor、skills/schema、factcheck/checker
-执行层   worker/handlers（23 类任务） → agents/* / skills/*
+           knowledge/extractor、recipes/schema、factcheck/checker
+执行层   worker/handlers（23 类任务） → agents/* / recipes/*
 持久层   models/（29 个模块，65 表） → PostgreSQL 16 + pgvector
            storage/minio · cache/redis
 ```
@@ -241,7 +241,7 @@
 三条硬边界（必须保持，本文所有方案都不得破坏）：
 
 1. **API 进程不调模型、不直接写业务表**（`xing_app` 是 `NOBYPASSRLS`）。
-2. **Agent 与 Skill 共用一套记账**（`agent_runs` / `llm_calls` / `skill_runs` / `tool_calls`）。
+2. **Agent 与 Recipe 共用一套记账**（`agent_runs` / `llm_calls` / `recipe_runs` / `tool_calls`）。
 3. **纯函数与 IO 分离**（这是 55 个测试文件能在一分钟内跑完的原因，也是重构时最容易丢的东西）。
 
 ## 2.3 任务类型全集（23）与其 Agent 归属
@@ -260,9 +260,9 @@
 | `rewrite_content` / `rewrite_segment` | rewriter | 修订 | 是 |
 | `generate_titles` | titles | 写作 | 是 |
 | `derive_voice` / `capture_style_feedback` | voice | 学习 | 部分是 |
-| `write_article_brief` / `write_article_draft` | article_brief/draft_service | 资产链 | 是（经 Skill） |
-| `write_variant` | variant_service | 交付 | 是（经 Skill） |
-| `run_skill` | skills/runtime | 通用 | 视 Skill |
+| `write_article_brief` / `write_article_draft` | article_brief/draft_service | 资产链 | 是（经 Recipe） |
+| `write_variant` | variant_service | 交付 | 是（经 Recipe） |
+| `run_recipe` | recipes/runtime | 通用 | 视 Recipe |
 | `parse_knowledge` / `reindex_content` | knowledge | 资产 | 否（解析/向量） |
 | `extract_memories` | memory_service | 记忆 | 是 |
 | `build_daily_digest` | digest_service | 摘要 | 是 |
@@ -535,7 +535,7 @@ async def reject_content(...):
 ┌───────────────────────────────▼──────────────────────────────────────────┐
 │ 执行层（已有）                                                             │
 │   worker/handlers（23 类） → agents/*（11 个） → runtime（预算/记账/重试）  │
-│                            → skills/*（Skill Runtime + Tool Gateway）      │
+│                            → recipes/*（Recipe Runtime + Tool Gateway）      │
 └───────────────────────────────┬──────────────────────────────────────────┘
                                 │ 读写
 ┌───────────────────────────────▼──────────────────────────────────────────┐
@@ -556,7 +556,7 @@ async def reject_content(...):
 | **Context Compiler** | 按阶段/角色生成"最小充分包"，并输出清单 | `EditorialState` + `StageSpec` + 预算 | `ContextPack` + `ContextManifest` | `editorial/compiler.py` | 新建（替代两套旧上下文） |
 | **Stage Registry** | 阶段 → 任务类型 → Agent → 产物 schema 的唯一映射 | — | 声明式表 | `editorial/registry.py` | 新建 |
 | **Managing Editor** | 在规则无法判定时做一次受限判断 | 打包后的摘要 + 可选项 | 枚举动作 + 理由 | `agents/managing_editor.py` | 新建（薄） |
-| **Tool Gateway / Skill Runtime** | 工具白名单、schema、超时、审计；Skill 版本化执行 | — | — | `skills/*` | **已存在，不改** |
+| **Tool Gateway / Recipe Runtime** | 工具白名单、schema、超时、审计；Recipe 版本化执行 | — | — | `recipes/*` | **已存在，不改** |
 
 ### 为什么这些必须是"代码"而不是"Agent"
 
@@ -586,7 +586,7 @@ async def reject_content(...):
 |---|---|---|
 | `tasks` 队列（租约、围栏、DAG、dedup、retry 审计） | **复用，不改** | 比多数开源方案严谨（见 `agent-refactor-plan.md` §1④） |
 | `agents/runtime.py`（预算预留、`llm_calls` 记账、结构化修复） | **复用，不改** | 所有 LLM 调用必须经过它 |
-| `skills/tool_gateway.py` | **复用，不改** | 新增工具 = handler + 注册行 |
+| `recipes/tool_gateway.py` | **复用，不改** | 新增工具 = handler + 注册行 |
 | `agents/{planner,expander,scorer,opinion,deepener,writer,reviewer,rewriter,titles}` | **改造输入契约** | 不改调用方式，改"收到什么、输出什么" |
 | `content/evidence.py` | **重构为 EvidenceBundle** | 保留"简报编号 = 正文编号"不变量 |
 | `context/builder.py` | **废弃** | 能力并入 Compiler |
@@ -1352,23 +1352,23 @@ async def attribute_paragraphs(draft: str, claims: list[Claim]) -> list[Attribut
 
 ---
 
-# 10. 工具与 Skill 体系
+# 10. 工具与 Recipe 体系
 
 ## 10.1 三层能力模型（不要混）
 
 | 层 | 是什么 | 谁调用 | 例子 | 版本化 |
 |---|---|---|---|---|
-| **Tool** | 确定性函数，无 LLM，可审计 | Agent / Skill | `content.evidence` `retrieval.search` `style.measure` | `tool_versions` |
-| **Skill** | 一个可复用的生产能力（可能调 LLM），有输入/输出 schema | 用户 / 任务 | `variant.post` `article.brief` `voice.profile` | `skill_versions` |
+| **Tool** | 确定性函数，无 LLM，可审计 | Agent / Recipe | `content.evidence` `retrieval.search` `style.measure` | `tool_versions` |
+| **Recipe** | 一个可复用的生产能力（可能调 LLM），有输入/输出 schema | 用户 / 任务 | `variant.post` `article.brief` `voice.profile` | `recipe_versions` |
 | **Stage Agent** | 创作流水线中的一个阶段，有上下文契约 | Control Plane | writer / reviewer | 代码版本 |
 
 判断标准：
 
 - 能写成纯函数 + 一次查询 → **Tool**；
-- 需要 LLM 但"可独立复用"（同一能力被多个入口调用）→ **Skill**；
+- 需要 LLM 但"可独立复用"（同一能力被多个入口调用）→ **Recipe**；
 - 只服务于"这篇文章"的某个阶段 → **Stage Agent**。
 
-**反模式**：把 reviewer 做成 Skill（它依赖整篇作品的状态）；把 `format.markdown` 做成 Agent（它是纯函数）。
+**反模式**：把 reviewer 做成 Recipe（它依赖整篇作品的状态）；把 `format.markdown` 做成 Agent（它是纯函数）。
 
 ## 10.2 现有能力清单
 
@@ -1383,7 +1383,7 @@ async def attribute_paragraphs(draft: str, claims: list[Claim]) -> list[Attribut
 | `format.markdown` | `format_markdown` | 格式转换 |
 | `fact.check` | `fact_check_tool` | 数字/日期/专名冲突机检 |
 
-> 文档口径不一（`as-built.md` 记 5 个 key），以 `tool_handlers.py` 的 8 个 handler 为准。§18 的 CI 里加一条：Tool/Skill 清单由 DB 查询生成。
+> 文档口径不一（`as-built.md` 记 5 个 key），以 `tool_handlers.py` 的 8 个 handler 为准。§18 的 CI 里加一条：Tool/Recipe 清单由 DB 查询生成。
 
 ## 10.3 本期新增（按需，不预先建）
 
@@ -1783,7 +1783,6 @@ views/StudioView.vue（容器，<200 行：路由参数 + 数据加载 + 布局�
 def upgrade():
     op.execute("""
         ALTER TABLE editorial_runs ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE editorial_runs FORCE ROW LEVEL SECURITY;
         CREATE POLICY editorial_runs_tenant ON editorial_runs
           USING (workspace_id = current_setting('app.workspace_id', true)::uuid)
           WITH CHECK (workspace_id = current_setting('app.workspace_id', true)::uuid);
@@ -1792,7 +1791,7 @@ def upgrade():
     """)
 ```
 
-验收（每个新表一条测试）：用 `xing_app` 连接，跨租户查询返回 0 行；`FORCE ROW LEVEL SECURITY` 对表 owner 也生效。
+验收（每个新表一条测试）：用非表 owner 且 `NOBYPASSRLS` 的 `xing_app` 连接，跨租户查询返回 0 行。迁移当前不做 `FORCE ROW LEVEL SECURITY`；表 owner / 超级用户 / `BYPASSRLS` 角色（包括 `xing_worker` 的队列与无 actor 系统任务）不受 policy 保护，必须另有显式 workspace 过滤与复合外键。
 
 ## 15.3 回填顺序
 
@@ -2067,7 +2066,7 @@ api  ─────►  services / editorial  ─────►  agents / cont
 |---|---|---|
 | 任务类型 | `动词_名词` 蛇形 | `write_content` `deepen_topic` |
 | Tool key | `域.动作` | `content.evidence` `claims.verify` |
-| Skill key | `域.形态.版本` | `variant.post` `article.brief` |
+| Recipe key | `域.形态.版本` | `variant.post` `article.brief` |
 | 表 | 复数蛇形 | `editorial_runs` `evidence_spans` |
 | 迁移 | `00NN_描述` | `0060_editorial_runs` |
 | 阶段 | 蛇形，与 Registry 一致 | `editorial_plan` `human_approval` |
@@ -2702,7 +2701,7 @@ async def test_editorial_runs_rls(app_session):
 | 持久化 | 自有 checkpoint 表（thread/checkpoint/writes/blob） | `tasks` + `agent_runs` + `content_versions` | 第二套状态；"这篇稿子到哪了"有两个答案 |
 | 重试 | 节点级重试 + 从 checkpoint 重放 | `retry_count/max_retries` + `task_retries` 审计 + 租约围栏 | 重放会重跑已付费的节点 → 需给每次调用加幂等键，否则**重复计费** |
 | 人工介入 | `interrupt()` 挂起线程，恢复时重放 | `approvals(PENDING)` + 前端轮询 | 审批要跨两个系统；`approvals` 的部分唯一索引失去意义 |
-| 多租户 | `thread_id` 由调用方给，无 RLS 概念 | 65 表全 RLS（`FORCE ROW LEVEL SECURITY`） | checkpoint 表不在 RLS 覆盖内 → 要么绕过隔离，要么 fork 官方 checkpointer |
+| 多租户 | `thread_id` 由调用方给，无 RLS 概念 | 租户表启用 RLS；API 与带 actor 的 worker 任务走 `NOBYPASSRLS`，队列/无 actor 系统任务仍为 `BYPASSRLS` | checkpoint 表不在 RLS 覆盖内 → 要么绕过隔离，要么 fork 官方 checkpointer |
 | 依赖体积 | `langchain-core` 整棵树 | 只有 `langchain-text-splitters` | 供应链面积与升级噪音显著增加 |
 | 调试 | Studio（好看） | `agent_runs` 已有结构化 trace | 两套 trace 格式，审计故事分裂 |
 

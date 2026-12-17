@@ -75,7 +75,7 @@ ALTER TABLE tool_calls
     ADD CONSTRAINT tool_calls_status_check
     CHECK (status IN ('RUNNING', 'SUCCEEDED', 'FAILED'));
 
--- 复合外键：worker 是 BYPASSRLS，RLS 挡不住写错租户，只有这条能挡（见 0007）。
+-- 复合外键：无 actor 的 worker 系统路径是 BYPASSRLS，RLS 挡不住写错租户，只有这条能挡（见 0007）。
 ALTER TABLE tool_calls
     ADD CONSTRAINT tool_calls_run_workspace_fkey
     FOREIGN KEY (run_id, workspace_id) REFERENCES agent_runs (id, workspace_id)

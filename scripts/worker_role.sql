@@ -7,7 +7,7 @@
 --   用 xing_app 连接，worker 只能看到「当前上下文租户」的任务，队列直接失效。
 --
 -- 所以这是本项目唯一一处有意绕过 RLS 的角色。三条硬规则配套：
---   1. 不给 users / approvals / feedback 的权限 —— 跑任务不需要读审批与用户资料
+--   1. 不给 users / feedback 的权限；approvals 只允许流程产出所需的 SELECT/INSERT
 --   2. worker 拿到任务后，task.workspace_id 是后续所有查询的唯一租户上下文，
 --      必须显式传参（现有 service 签名都要求 workspace_id）
 --   3. worker 不提供 HTTP 接口，只接受队列驱动，绕过 RLS 的能力不外露给请求侧
@@ -44,6 +44,40 @@ END
 $$;
 
 GRANT USAGE ON SCHEMA public, app TO xing_worker;
+
+-- 业务 handler 执行时需要：worker 的完整表权限 + 不绕过 RLS。
+-- 不能借用 xing_app：应用角色刻意收回了 rss_fetch_runs 等后台写权限。
+-- 专用 scoped 角色不登录、继承 worker 的表权限，但不继承 BYPASSRLS
+-- （角色属性不会随成员关系继承），handler 在每个租户事务里 SET LOCAL ROLE。
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'xing_worker_scoped') THEN
+        CREATE ROLE xing_worker_scoped
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+    ELSE
+        ALTER ROLE xing_worker_scoped
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+    END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA public, app TO xing_worker_scoped;
+GRANT xing_worker_scoped TO xing_worker;
+-- 旧实现曾允许 worker 切到应用角色；改用 scoped 角色后收回这条无关权限。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM pg_auth_members am
+          JOIN pg_roles granted ON granted.oid = am.roleid
+          JOIN pg_roles member ON member.oid = am.member
+         WHERE granted.rolname = 'xing_app'
+           AND member.rolname = 'xing_worker'
+    ) THEN
+        EXECUTE 'REVOKE xing_app FROM xing_worker';
+    END IF;
+END
+$$;
 
 -- 只给运行期真正需要的表。逐表列出而不是 GRANT ALL：
 -- 「把权限列出来」这件事本身就是文档，漏一张会被下一行注释暴露。
@@ -201,3 +235,60 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_sources   TO xing_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_items     TO xing_worker;
 GRANT SELECT, INSERT, DELETE         ON hotlist_snapshots TO xing_worker;
 REVOKE UPDATE, TRUNCATE ON hotlist_snapshots FROM xing_worker;
+
+-- 只在 xing_worker 已获准的运行期表集合内，补 xing_app 的 SELECT/INSERT/UPDATE：
+-- 例如 creative_briefs UPDATE，但不把 users / feedback 等非运行期表带进来，
+-- 也不继承 app 的 DELETE（删除边界仍以 worker 显式授权为准）。每次重跑先清空
+-- 再复制，避免以后收回权限后残留。
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM xing_worker_scoped;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM xing_worker_scoped;
+
+DO $$
+DECLARE
+    item record;
+BEGIN
+    FOR item IN
+        SELECT table_name,
+               string_agg(DISTINCT privilege_type, ', ' ORDER BY privilege_type) AS privileges
+          FROM information_schema.role_table_grants
+         WHERE table_schema = 'public'
+           AND (
+               grantee = 'xing_worker'
+               OR (
+                   grantee = 'xing_app'
+                   AND privilege_type IN ('SELECT', 'INSERT', 'UPDATE')
+               )
+           )
+           AND table_name IN (
+               SELECT DISTINCT table_name
+                 FROM information_schema.role_table_grants
+                WHERE table_schema = 'public'
+                  AND grantee = 'xing_worker'
+           )
+         GROUP BY table_name
+    LOOP
+        EXECUTE format(
+            'GRANT %s ON TABLE public.%I TO xing_worker_scoped',
+            item.privileges,
+            item.table_name
+        );
+    END LOOP;
+END
+$$;
+
+DO $$
+DECLARE
+    fn record;
+BEGIN
+    FOR fn IN
+        SELECT p.oid::regprocedure AS signature
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'app'
+    LOOP
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO xing_worker_scoped', fn.signature);
+    END LOOP;
+END
+$$;
+
+\echo 'worker role ready (claim=BYPASSRLS; handler=xing_worker_scoped NOBYPASSRLS)'

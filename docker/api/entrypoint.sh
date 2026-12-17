@@ -44,8 +44,14 @@ async def verify() -> None:
             row = (
                 await conn.execute(
                     text(
-                        "select current_user as role, r.rolsuper, r.rolbypassrls "
-                        "  from pg_roles r where r.rolname = current_user"
+                        "select current_user as role, r.rolsuper, r.rolbypassrls, "
+                        "       s.rolbypassrls as scoped_bypass, "
+                        "       CASE WHEN s.rolname IS NOT NULL "
+                        "            THEN pg_has_role(current_user, s.oid, 'MEMBER') ELSE false END "
+                        "            as scoped_member "
+                        "  from pg_roles r "
+                        "  left join pg_roles s on s.rolname = 'xing_worker_scoped' "
+                        " where r.rolname = current_user"
                     )
                 )
             ).one()
@@ -56,6 +62,17 @@ async def verify() -> None:
         f"[entrypoint] worker db role={row.role} "
         f"superuser={row.rolsuper} bypassrls={row.rolbypassrls}"
     )
+    if row.scoped_bypass is None or row.scoped_bypass or not row.scoped_member:
+        print(
+            "[entrypoint] 拒绝启动：xing_worker_scoped 缺失、仍可绕过 RLS，",
+            "或 xing_worker 无权切换过去；handler 将无法安全降权。",
+            file=sys.stderr,
+        )
+        print(
+            "[entrypoint] 修复：执行 ./dev.sh workerrole 重建 scoped 角色授权。",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     if not row.rolbypassrls:
         print(
             "[entrypoint] 拒绝启动：worker 连接不具备 BYPASSRLS，",

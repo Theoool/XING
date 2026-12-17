@@ -20,7 +20,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.models.content import Approval, Content, ContentVersion
 from xing.models.digest import DailyDigest
 from xing.models.knowledge import KnowledgeItem, TopicKnowledge
@@ -89,80 +88,78 @@ async def _latest_snapshots(
 
 
 async def _candidate_atoms(
+    session: AsyncSession,
     *,
     workspace_id: UUID,
     rows: list[tuple[Publication, Production, Content, ContentVersion]],
     snapshots: dict[UUID, PerformanceSnapshot],
 ) -> int:
-    rated = [
-        (row, snapshots.get(row[0].id))
-        for row in rows
-        if snapshots.get(row[0].id) is not None
-        and snapshots[row[0].id].completion_rate is not None
-    ]
+    rated: list[
+        tuple[tuple[Publication, Production, Content, ContentVersion], PerformanceSnapshot]
+    ] = []
+    for row in rows:
+        snapshot = snapshots.get(row[0].id)
+        if snapshot is not None and snapshot.completion_rate is not None:
+            rated.append((row, snapshot))
     if not rated:
         return 0
     rated.sort(key=lambda item: float(item[1].completion_rate or 0), reverse=True)
     top_n = max(1, ceil(len(rated) * 0.1))
     added = 0
 
-    # 写入走 worker 连接：knowledge_items 的 ACL policy 不允许应用角色凭空
-    # 插入一条没有 ACL 行的新原子，而「这个 workspace 的 RETRO 候选」是系统
-    # 派生事实，workspace_id 已由已鉴权调用方传入。
-    async with WorkerSession() as write:
-        for (_publication, production, content, version), _snap in rated[:top_n]:
-            body = version.body
-            if not body:
-                continue
+    for (_publication, production, content, version), _snap in rated[:top_n]:
+        body = version.body
+        if not body:
+            continue
+        paragraphs = [
+            " ".join(part.split())
+            for part in str(body).split("\n\n")
+            if len(" ".join(part.split())) >= MIN_PARAGRAPH_CHARS
+        ]
+        if len(paragraphs) <= 1:
             paragraphs = [
                 " ".join(part.split())
-                for part in str(body).split("\n\n")
+                for part in str(body).splitlines()
                 if len(" ".join(part.split())) >= MIN_PARAGRAPH_CHARS
             ]
-            if len(paragraphs) <= 1:
-                paragraphs = [
-                    " ".join(part.split())
-                    for part in str(body).splitlines()
-                    if len(" ".join(part.split())) >= MIN_PARAGRAPH_CHARS
-                ]
-            existing = set(
-                (
-                    await write.execute(
-                        select(KnowledgeItem.evidence_quote).where(
-                            KnowledgeItem.workspace_id == workspace_id,
-                            KnowledgeItem.source_asset_id == content.id,
-                            KnowledgeItem.origin == "RETRO",
-                        )
+        existing = set(
+            (
+                await session.execute(
+                    select(KnowledgeItem.evidence_quote).where(
+                        KnowledgeItem.workspace_id == workspace_id,
+                        KnowledgeItem.source_asset_id == content.id,
+                        KnowledgeItem.origin == "RETRO",
                     )
                 )
-                .scalars()
-                .all()
             )
-            for paragraph in paragraphs[:2]:
-                if added >= MAX_CANDIDATE_ATOMS:
-                    break
-                quote = paragraph[:1000]
-                if quote in existing:
-                    continue
-                write.add(
-                    KnowledgeItem(
-                        workspace_id=workspace_id,
-                        source_asset_id=content.id,
-                        source_version_number=production.content_version_number,
-                        kind="KNOWLEDGE",
-                        title=None,
-                        body=paragraph[:1000],
-                        evidence_quote=quote,
-                        confidence=Decimal("0.6"),
-                        library="INBOX",
-                        granularity="ATOM",
-                        origin="RETRO",
-                        confirmed_by_user=False,
-                    )
+            .scalars()
+            .all()
+        )
+        for paragraph in paragraphs[:2]:
+            if added >= MAX_CANDIDATE_ATOMS:
+                break
+            quote = paragraph[:1000]
+            if quote in existing:
+                continue
+            session.add(
+                KnowledgeItem(
+                    workspace_id=workspace_id,
+                    source_asset_id=content.id,
+                    source_version_number=production.content_version_number,
+                    kind="KNOWLEDGE",
+                    title=None,
+                    body=paragraph[:1000],
+                    evidence_quote=quote,
+                    confidence=Decimal("0.6"),
+                    library="INBOX",
+                    granularity="ATOM",
+                    origin="RETRO",
+                    confirmed_by_user=False,
                 )
-                existing.add(quote)
-                added += 1
-        await write.commit()
+            )
+            existing.add(quote)
+            added += 1
+    await session.commit()
     return added
 
 
@@ -257,7 +254,7 @@ async def build_weekly_review(
         open_loops.append(f"{pending_approvals} 条内容待审批")
 
     added_atoms = await _candidate_atoms(
-        workspace_id=workspace_id, rows=rows, snapshots=snapshots
+        session, workspace_id=workspace_id, rows=rows, snapshots=snapshots
     )
 
     suggestion = "样本量不足，本周不输出栏目结论；先把候选原子确认或删掉。"
@@ -313,24 +310,24 @@ async def build_weekly_review(
         "status": "READY",
         "period": "WEEK",
     }
-    async with WorkerSession() as write:
-        digest_id = await write.scalar(
-            pg_insert(DailyDigest)
-            .values(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                digest_date=monday,
-                timezone=tz_name,
-                **payload,
-            )
-            .on_conflict_do_update(
-                index_elements=["workspace_id", "user_id", "digest_date", "period"],
-                set_=payload,
-            )
-            .returning(DailyDigest.id)
+    digest_id = await session.scalar(
+        pg_insert(DailyDigest)
+        .values(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            digest_date=monday,
+            timezone=tz_name,
+            **payload,
         )
-        await write.commit()
-        row = await write.get(DailyDigest, digest_id)
+        .on_conflict_do_update(
+            index_elements=["workspace_id", "user_id", "digest_date", "period"],
+            set_=payload,
+        )
+        .returning(DailyDigest.id)
+    )
+    await session.commit()
+    row = await session.get(DailyDigest, digest_id)
+
     assert row is not None
     return DigestOut.model_validate(row)
 

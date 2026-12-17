@@ -42,6 +42,12 @@ x-app-env: &app-env
   # 启用前必须先在 agents/pricing.py 给 FAST 模型补价格，否则调用会报 UnknownModel。
   LLM_MODEL_SMART: ${LLM_MODEL_SMART:-}
   LLM_MODEL_FAST: ${LLM_MODEL_FAST:-}
+  # 容器出网代理。宿主机代理常只监听 127.0.0.1，容器内直接用会连到自己；
+  # dev.sh 会把回环地址改写成 host.docker.internal 后通过 XING_* 注入。
+  # 不用 HTTP_PROXY 直接透传：那会把 127.0.0.1:端口 原样塞进容器。
+  HTTP_PROXY: ${XING_HTTP_PROXY:-}
+  HTTPS_PROXY: ${XING_HTTPS_PROXY:-}
+  NO_PROXY: ${XING_NO_PROXY:-localhost,127.0.0.1,::1,db,redis,minio,api,host.docker.internal}
   # worker 进程内并发消费的泳道数。LLM 调用主要在等网络，串行等于空转。
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
   # 仅对思考型模型（qwen3 等）有意义。留空 = 不发送该字段。
@@ -106,6 +112,8 @@ services:
     image: pgvector/pgvector:pg18
     container_name: xing-db
     restart: unless-stopped
+    # 默认 /dev/shm 仅 64MB，构建 HNSW 索引时并行维护进程会报 No space left on device
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-xing}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-xing_dev_pwd}
@@ -215,6 +223,8 @@ services:
       - ./src:/app/src
       - ./alembic:/app/alembic
       - ./tests:/app/tests
+      # 架构/体量门禁会在容器内 pytest 时扫描前端；只读挂载避免扫到镜像旧树。
+      - ./desktop:/app/desktop:ro
       # 金标与跑批脚本：eval 会在容器里跑，写出的 .runs 也要回到宿主机。
       - ./evals:/app/evals
       - ./scripts:/app/scripts

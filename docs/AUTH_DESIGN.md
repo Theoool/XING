@@ -1,6 +1,6 @@
 # 认证与权限设计
 
-一句话：**认证靠服务端会话，授权靠工作区角色，跨租户靠 RLS 兜底。**
+一句话：**认证靠服务端会话，授权靠工作区角色，跨租户在 API 与带 actor 的 worker 任务上靠 RLS 兜底；无 actor 的队列/系统路径仍靠显式 workspace 过滤与复合外键。**
 
 三者是三条独立的线，不能互相替代：
 
@@ -142,8 +142,9 @@ t_delete_guard  FOR DELETE   USING (可写)
 permissive policy 之间是 OR、RESTRICTIVE 是 AND，所以读仍只看成员/ACL（同租户内
 VIEWER 能读所有内容是产品语义），写和删被收窄。拆成两条是因为 DELETE 不看
 `WITH CHECK`，而 `FOR ALL` 的 `USING` 会作用到 SELECT；`app.current_user_id() IS NULL`
-时放行（无租户上下文时 permissive policy 自身就匹配不上，不会开洞；worker 角色
-`BYPASSRLS` 不走 policy）。
+时放行（无租户上下文时 permissive policy 自身就匹配不上，不会开洞）。
+带 actor 的 worker handler 会切到 `NOBYPASSRLS` 的 `xing_worker_scoped`，同样走 policy；
+`xing_worker` 的 `BYPASSRLS` 仅用于跨租户领取与无 actor 系统任务，这部分不走 policy。
 
 现有例外都在策略里写清原因：
 
@@ -153,7 +154,7 @@ VIEWER 能读所有内容是产品语义），写和删被收窄。拆成两条�
   写守卫允许用户写自己的摘要（VIEWER 也能重建自己的摘要），删除仍要求 `can_write`。
 - `query_records`：`GET /knowledge/search` 是只读入口但会记录查询台账；允许
   `actor_id = 当前用户` 的写入，删除仍要求 `can_write`。
-- 只读表（`skills` / `tools` 及版本表、`skill_runs` / `tool_calls`）只有 SELECT
+- 只读表（`recipes` / `tools` 及版本表、`recipe_runs` / `tool_calls`）只有 SELECT
   policy，写操作本来就被 RLS 拒绝；`topic_stances` 无 `workspace_id` 由应用层负责；
   热榜公共表（`hotlist_sources` / `hotlist_items` / `hotlist_snapshots`）无
   `workspace_id`，有意不开 RLS。

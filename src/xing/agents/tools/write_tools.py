@@ -36,7 +36,7 @@ ALLOWED_TASK_TYPES = frozenset(
         "write_variant",
         "mine_signals",
         "generate_ideas",
-        "run_skill",
+        "run_recipe",
     }
 )
 

@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "dev:desktop": "concurrently -k \"vite\" \"wait-on tcp:5174 && cross-env XING_DEV_URL=http://localhost:5174 electron .\"",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "npm run typecheck && vite build",
     "build:only": "vite build",
     "preview": "vite preview --port 4174",
     "start": "electron .",
@@ -22,7 +22,13 @@
     "qa:wechat": "node scripts/qa-wechat-copy.cjs",
     "qa:studio": "node scripts/qa-studio.cjs",
     "qa:wechat:compat": "node scripts/qa-wechat-compat.cjs",
-    "qa:illustrations": "node scripts/qa-illustrations.cjs"
+    "qa:illustrations": "node scripts/qa-illustrations.cjs",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "eslint src vite.config.ts vitest.config.ts --max-warnings=0",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run lint && npm run test:unit && npm run typecheck"
   },
   "dependencies": {
     "@microsoft/fetch-event-source": "^2.0.1",
@@ -35,15 +41,23 @@
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/node": "^22.13.1",
     "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.6.0",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "^33.4.11",
     "electron-builder": "^25.1.8",
+    "eslint": "^9.39.4",
+    "eslint-plugin-vue": "^10.13.0",
+    "jsdom": "^26.1.0",
     "playwright-core": "^1.65.2",
     "typescript": "~5.7.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^6.1.0",
+    "vitest": "^3.2.7",
+    "vue-eslint-parser": "^10.5.1",
     "vue-tsc": "^2.2.0",
     "wait-on": "^8.0.2"
   },

@@ -75,7 +75,7 @@ export async function generateVariant(
   assetId: string,
   payload: {
     asset_type: string
-    skill_key?: string
+    recipe_key?: string
     instruction?: string
     audience?: string
     params?: Record<string, unknown>

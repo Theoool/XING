@@ -28,7 +28,9 @@ from uuid import UUID
 import structlog
 
 from xing.agents.actor import set_model_actor
+from xing.core import realtime
 from xing.core.config import settings
+from xing.db.worker import bind_worker_tenant
 from xing.models.task import Task, TaskStatus
 from xing.services import activity_service
 from xing.worker import failures, queue
@@ -157,6 +159,7 @@ async def run_task(
                         "message": f"没有注册 task_type={task_type!r} 的 handler",
                     },
                 )
+                await realtime.notify_task_changed(task)
                 return Outcome("FAILED", "NO_HANDLER")
 
             try:
@@ -191,6 +194,7 @@ async def run_task(
                 )
                 return Outcome("LEASE_LOST")
 
+            await realtime.notify_task_changed(task)
             try:
                 await activity_service.record(
                     session,
@@ -254,7 +258,11 @@ async def _maybe_auto_advance(task: Task) -> None:
     from xing.services import editorial_service
 
     try:
-        await editorial_service.auto_advance(run_id)
+        with bind_worker_tenant(
+            workspace_id=task.workspace_id,
+            user_id=getattr(task, "created_by", None),
+        ):
+            await editorial_service.auto_advance(run_id)
         log.info("editorial.auto_advanced", editorial_run_id=str(run_id), task_id=str(task.id))
     except Exception as exc:  # noqa: BLE001 —— 旁路失败不能污染任务结果
         log.warning(
@@ -346,6 +354,7 @@ async def _record_failure(
             )
             if not ok:
                 return Outcome("LEASE_LOST")
+            await realtime.notify_task_changed(task)
             log.warning(
                 "worker.task_grace_retry",
                 task_id=str(task_id),
@@ -370,6 +379,7 @@ async def _record_failure(
             )
             if not ok:
                 return Outcome("LEASE_LOST")
+            await realtime.notify_task_changed(task)
             log.warning(
                 "worker.task_retrying",
                 task_id=str(task_id),
@@ -412,8 +422,10 @@ async def _fail(
     if not ok:
         return Outcome("LEASE_LOST")
 
+    task = await session.get(Task, task_id)
+    if task is not None:
+        await realtime.notify_task_changed(task)
     try:
-        task = await session.get(Task, task_id)
         if task is not None:
             await activity_service.record(
                 session,

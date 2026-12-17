@@ -346,18 +346,18 @@ async def patch_profile(
             )
         )
     ).one_or_none()
-    current = current_row[0] if current_row is not None else None
-    if current is None:
+    if current_row is None or current_row[0] is None:
         # 指针指向一个不存在的版本。只可能是有人绕过服务层改过指针，
         # 或者迁移时数据没补全。合并一个「空基线」会静默丢掉所有旧字段。
         raise ApiError(
             409, "PROFILE_VERSION_MISSING", "当前版本快照缺失，无法增量修改，请整体提交一次"
         )
+    current, current_evidence, current_gaps = current_row
 
     merged = {**current, **changes}
     if evidence is None:
-        merged_evidence = dict(current_row[1] or {})
-        merged_gaps = set(current_row[2] or [])
+        merged_evidence = dict(current_evidence or {})
+        merged_gaps = set(current_gaps or [])
         for field in changes:
             merged_evidence.pop(field, None)
             if field not in merged_evidence:

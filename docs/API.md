@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-17 14:28 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-18 00:37 中国标准时间
 > **覆盖范围** 264 条路径 · 324 个操作 · 294 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -170,7 +170,7 @@
 | 42501 | 403 | `WORKSPACE_FORBIDDEN` | RLS 拒绝写入 |
 | 其他 | 500 | `DATABASE_ERROR` | `details.sqlstate` 便于排查 |
 
-全部业务错误码（当前共 239 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
+全部业务错误码（当前共 258 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
 
 ### 1.6 分页
 
@@ -2373,7 +2373,7 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 <a id="op-82"></a>
 #### 82. `POST /api/v1/workspaces/{workspace_id}/hotlist/{item_id}/research` — 把热榜条目推进调研
 
-幂等：同一条目重复点击会复用同一条外部事件与同一个调研任务。热榜默认不进线索池，只有这个动作才会写入 external_events。
+幂等：同一条目重复点击会复用同一条外部事件与同一个调研任务。热榜条目会作为公共候选参与发现页线索计算；这个动作会把它写入当前 workspace 的 external_events。
 
 **认证** 需要登录 · 权限 `topic:write`
 
@@ -3285,7 +3285,7 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 <a id="op-111"></a>
 #### 111. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/humanize` — 去 AI 味改写
 
-排一个 ``humanize_content`` 任务：通过 style.humanize Skill 扫描 AI 腔并生成新版正文。旧版本保留，结果以 DRAFT 版本落库，不会自动发布。
+排一个 ``humanize_content`` 任务：通过 style.humanize 配方扫描 AI 腔并生成新版正文。旧版本保留，结果以 DRAFT 版本落库，不会自动发布。
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -4309,10 +4309,10 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 404 | `MEDIA_NOT_FOUND` | 素材不存在 |
 | 404 | `PARENT_ASSET_NOT_FOUND` | 父资产不存在 |
 | 404 | `PARENT_TAG_NOT_FOUND` | 父标签不存在 |
+| 404 | `RECIPE_NOT_FOUND` | 配方不存在或不可用 |
+| 404 | `RECIPE_RUN_NOT_FOUND` | 配方执行记录不存在 |
 | 404 | `RESOURCE_NOT_FOUND` | 资源不存在或无权访问 |
 | 404 | `RSS_ITEM_NOT_FOUND` | 部分 RSS 条目不存在或不属于当前工作区 |
-| 404 | `SKILL_NOT_FOUND` | Skill 不存在或不可用 |
-| 404 | `SKILL_RUN_NOT_FOUND` | Skill 执行记录不存在 |
 | 404 | `TAG_NOT_FOUND` | 标签不存在 |
 | 404 | `TASK_NOT_FOUND` | 任务不存在 |
 | 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
@@ -4376,7 +4376,7 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 167 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-167) | 从母资产生成变体 | 登录 | `content:write` |
 | 168 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-168) | 资产变体列表 | 登录 | 成员 |
 | 169 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief`](#op-169) | 更新 Brief 资产（新增版本） | 登录 | `content:write` |
-| 170 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate`](#op-170) | 用 Skill 生成变体 | 登录 | `content:write` |
+| 170 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate`](#op-170) | 用配方生成变体 | 登录 | `content:write` |
 | 171 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/detach`](#op-171) | 变体脱钩 | 登录 | `content:write` |
 | 172 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variant-group`](#op-172) | 查看变体组 | 登录 | 成员 |
 | 173 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check`](#op-173) | 当前版本事实检查结果 | 登录 | 成员 |
@@ -4968,7 +4968,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-170"></a>
-#### 170. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate` — 用 Skill 生成变体
+#### 170. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate` — 用配方生成变体
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -4984,7 +4984,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `asset_type` | string | 否 | `"POST"` | 枚举：`ARTICLE` / `POST` / `SCRIPT` / `AUDIO` / `NOTE` / `SUMMARY` / `BRIEF` / `TEMPLATE` / `FAQ` / `VARIANT` |
-| `skill_key` | string | 否 | `"variant.post"` | 长度：1–100 |
+| `recipe_key` | string | 否 | `"variant.post"` | 长度：1–100 |
 | `instruction` | string \| null | 否 | — | — |
 | `audience` | string \| null | 否 | — | — |
 | `params` | object | 否 | — | — |
@@ -7870,7 +7870,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer | 否 | `48` | 取值：6–168 |
+| `hours` | query | integer \| null | 否 | — | 默认 hot=48、match=168 小时；显式传入可覆盖；默认 hot=48、match=168 小时；显式传入可覆盖 |
 
 **响应**
 
@@ -7940,7 +7940,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer | 否 | `48` | 取值：6–168 |
+| `hours` | query | integer \| null | 否 | — | 默认 hot=48、match=168 小时；显式传入可覆盖；默认 hot=48、match=168 小时；显式传入可覆盖 |
 
 **响应**
 
@@ -8389,7 +8389,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 <a id="domain-agent"></a>
 ### 2.15 智能体与能力（14 个操作）
 
-智能体对话支持同步执行与 SSE 流式进度；run notes 保存工作记忆并接受人工插话；技能与工具接口暴露只读注册表和运行审计。
+智能体对话支持同步执行与 SSE 流式进度；run notes 保存工作记忆并接受人工插话；配方与工具接口暴露只读注册表和运行审计。
 
 **本域错误码**
 
@@ -8400,8 +8400,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 404 | `CONVERSATION_NOT_FOUND` | Agent 对话不存在 |
 | 404 | `ITEM_NOT_FOUND` | 没有这条知识 |
 | 404 | `LINK_NOT_FOUND` | 这条知识没有挂在这个选题上 |
-| 404 | `SKILL_NOT_FOUND` | Skill 不存在或不可用 |
-| 404 | `SKILL_RUN_NOT_FOUND` | Skill 执行记录不存在 |
+| 404 | `RECIPE_NOT_FOUND` | 配方不存在或不可用 |
+| 404 | `RECIPE_RUN_NOT_FOUND` | 配方执行记录不存在 |
 | 404 | `TASK_NOT_FOUND` | 任务不存在 |
 | 404 | `TOPIC_NOT_FOUND` | 没有这个选题 |
 | 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
@@ -8425,11 +8425,11 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 303 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes`](#op-303) | 写一条 run 工作记忆 | 登录 | `agent:use` |
 | 304 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/interrupt`](#op-304) | 中途插一句话 | 登录 | `agent:use` |
 | 305 | GET | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}`](#op-305) | 查看执行详情 | 登录 | `agent:use` |
-| 306 | GET | [`/api/v1/workspaces/{workspace_id}/skills`](#op-306) | 可用 Skill 列表 | 登录 | 成员 |
-| 307 | GET | [`/api/v1/workspaces/{workspace_id}/skills/{key}`](#op-307) | Skill 详情 | 登录 | 成员 |
-| 308 | POST | [`/api/v1/workspaces/{workspace_id}/skills/{key}/runs`](#op-308) | 执行 Skill | 登录 | `content:write` |
+| 306 | GET | [`/api/v1/workspaces/{workspace_id}/recipes`](#op-306) | 可用配方列表 | 登录 | 成员 |
+| 307 | GET | [`/api/v1/workspaces/{workspace_id}/recipes/{key}`](#op-307) | 配方详情 | 登录 | 成员 |
+| 308 | POST | [`/api/v1/workspaces/{workspace_id}/recipes/{key}/runs`](#op-308) | 执行配方 | 登录 | `content:write` |
 | 309 | GET | [`/api/v1/workspaces/{workspace_id}/tools`](#op-309) | 可用 Tool 列表 | 登录 | 成员 |
-| 310 | GET | [`/api/v1/workspaces/{workspace_id}/skill-runs/{skill_run_id}`](#op-310) | Skill 执行详情 | 登录 | 成员 |
+| 310 | GET | [`/api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}`](#op-310) | 配方执行详情 | 登录 | 成员 |
 
 <a id="op-297"></a>
 #### 297. `GET /api/v1/workspaces/{workspace_id}/agent/conversations` — Agent 对话列表
@@ -8661,7 +8661,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-306"></a>
-#### 306. `GET /api/v1/workspaces/{workspace_id}/skills` — 可用 Skill 列表
+#### 306. `GET /api/v1/workspaces/{workspace_id}/recipes` — 可用配方列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8675,13 +8675,13 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | 状态 | 内容 |
 |---|---|
-| 200 | [SkillOut](#schema-SkillOut)[] |
+| 200 | [RecipeOut](#schema-RecipeOut)[] |
 | 422 | `VALIDATION_ERROR`（problem+json） |
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-307"></a>
-#### 307. `GET /api/v1/workspaces/{workspace_id}/skills/{key}` — Skill 详情
+#### 307. `GET /api/v1/workspaces/{workspace_id}/recipes/{key}` — 配方详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -8696,13 +8696,13 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | 状态 | 内容 |
 |---|---|
-| 200 | [SkillOut](#schema-SkillOut) |
+| 200 | [RecipeOut](#schema-RecipeOut) |
 | 422 | `VALIDATION_ERROR`（problem+json） |
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-308"></a>
-#### 308. `POST /api/v1/workspaces/{workspace_id}/skills/{key}/runs` — 执行 Skill
+#### 308. `POST /api/v1/workspaces/{workspace_id}/recipes/{key}/runs` — 执行配方
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -8713,7 +8713,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `key` | path | string | 是 | — | — |
 
-**请求体** · `application/json` · [SkillRunCreate](#schema-SkillRunCreate)
+**请求体** · `application/json` · [RecipeRunCreate](#schema-RecipeRunCreate)
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
@@ -8751,7 +8751,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-310"></a>
-#### 310. `GET /api/v1/workspaces/{workspace_id}/skill-runs/{skill_run_id}` — Skill 执行详情
+#### 310. `GET /api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}` — 配方执行详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -8760,13 +8760,13 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|---|
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `skill_run_id` | path | string | 是 | — | 格式：uuid |
+| `recipe_run_id` | path | string | 是 | — | 格式：uuid |
 
 **响应**
 
 | 状态 | 内容 |
 |---|---|
-| 200 | [SkillRunOut](#schema-SkillRunOut) |
+| 200 | [RecipeRunOut](#schema-RecipeRunOut) |
 | 422 | `VALIDATION_ERROR`（problem+json） |
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
@@ -9160,7 +9160,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 |---|---|---|
 | 用户 | `UserStatus` | `ACTIVE` / `SUSPENDED` / `DELETED` |
 | 工作区 | `WorkspaceStatus` | `ACTIVE` / `ARCHIVED` |
-| 技能运行 | `SkillRunStatus` | `RUNNING` / `SUCCEEDED` / `FAILED` / `SKIPPED` |
+| 配方运行 | `RecipeRunStatus` | `RUNNING` / `SUCCEEDED` / `FAILED` / `SKIPPED` |
 | 工具调用 | `ToolCallStatus` | `RUNNING` / `SUCCEEDED` / `FAILED` |
 | 内容 | `ContentStatus` | `DRAFT` / `READY` / `ARCHIVED` |
 | 审批 | `ApprovalStatus` | `PENDING` / `APPROVED` / `REJECTED` / `CANCELLED` |
@@ -9891,7 +9891,7 @@ Request an article draft from an existing BRIEF asset.
 <a id="schema-ContentHumanize"></a>
 ### ContentHumanize
 
-按 style.humanize Skill 生成一版更自然的正文。
+按 style.humanize 配方生成一版更自然的正文。
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
@@ -11353,7 +11353,7 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | `changes` | [OpinionChangeOut](#schema-OpinionChangeOut)[] | 是 | — | — |
 | `points` | [OpinionPointRef](#schema-OpinionPointRef)[] | 是 | — | — |
 | `warnings` | string[] | 否 | — | — |
-| `skill_run_id` | string \| null | 否 | — | — |
+| `recipe_run_id` | string \| null | 否 | — | — |
 | `created_at` | string | 是 | — | 格式：date-time |
 
 <a id="schema-OpinionChangeOut"></a>
@@ -11785,6 +11785,67 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | `oldest_wait_s` | integer \| null | 是 | — | — |
 | `stalled` | boolean | 是 | — | — |
 
+<a id="schema-RecipeOut"></a>
+### RecipeOut
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `key` | string | 是 | — | — |
+| `name` | string | 是 | — | — |
+| `description` | string | 是 | — | — |
+| `status` | string | 是 | — | — |
+| `current_version` | integer | 是 | — | — |
+| `workspace_id` | string \| null | 是 | — | — |
+| `version` | [RecipeVersionOut](#schema-RecipeVersionOut) | 是 | — | — |
+
+<a id="schema-RecipeRunCreate"></a>
+### RecipeRunCreate
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `input` | object | 否 | — | — |
+| `version` | integer \| null | 否 | — | — |
+| `goal` | string \| null | 否 | — | — |
+
+<a id="schema-RecipeRunOut"></a>
+### RecipeRunOut
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `id` | string | 是 | — | 格式：uuid |
+| `workspace_id` | string | 是 | — | 格式：uuid |
+| `run_id` | string | 是 | — | 格式：uuid |
+| `task_id` | string \| null | 是 | — | — |
+| `recipe_id` | string | 是 | — | 格式：uuid |
+| `recipe_key` | string | 是 | — | — |
+| `recipe_name` | string | 是 | — | — |
+| `recipe_version` | integer | 是 | — | — |
+| `status` | string | 是 | — | — |
+| `input` | object | 是 | — | — |
+| `output` | object \| null | 是 | — | — |
+| `error` | object \| null | 是 | — | — |
+| `step_count` | integer | 是 | — | — |
+| `cost` | string | 是 | — | — |
+| `started_at` | string | 是 | — | 格式：date-time |
+| `completed_at` | string \| null | 是 | — | — |
+| `created_at` | string | 是 | — | 格式：date-time |
+| `tool_calls` | [ToolCallOut](#schema-ToolCallOut)[] | 否 | — | — |
+
+<a id="schema-RecipeVersionOut"></a>
+### RecipeVersionOut
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `version` | integer | 是 | — | — |
+| `definition` | object | 是 | — | — |
+| `input_schema` | object | 是 | — | — |
+| `output_schema` | object | 是 | — | — |
+| `prompt_fragments` | object | 是 | — | — |
+| `tool_allowlist` | string[] | 是 | — | — |
+| `model_policy` | object | 是 | — | — |
+| `budget` | object | 是 | — | — |
+| `created_at` | string | 是 | — | 格式：date-time |
+
 <a id="schema-RecommendationClickIn"></a>
 ### RecommendationClickIn
 
@@ -11915,6 +11976,7 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `id` | string | 是 | — | 格式：uuid |
+| `share_group_id` | string | 是 | — | 格式：uuid |
 | `name` | string | 是 | — | — |
 | `url` | string | 是 | — | — |
 | `site_url` | string \| null | 是 | — | — |
@@ -12081,67 +12143,6 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | `text` | string | 是 | — | — |
 | `confidence` | number | 是 | — | — |
 | `evidences` | [EvidenceOut](#schema-EvidenceOut)[] | 是 | — | — |
-| `created_at` | string | 是 | — | 格式：date-time |
-
-<a id="schema-SkillOut"></a>
-### SkillOut
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `key` | string | 是 | — | — |
-| `name` | string | 是 | — | — |
-| `description` | string | 是 | — | — |
-| `status` | string | 是 | — | — |
-| `current_version` | integer | 是 | — | — |
-| `workspace_id` | string \| null | 是 | — | — |
-| `version` | [SkillVersionOut](#schema-SkillVersionOut) | 是 | — | — |
-
-<a id="schema-SkillRunCreate"></a>
-### SkillRunCreate
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `input` | object | 否 | — | — |
-| `version` | integer \| null | 否 | — | — |
-| `goal` | string \| null | 否 | — | — |
-
-<a id="schema-SkillRunOut"></a>
-### SkillRunOut
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `id` | string | 是 | — | 格式：uuid |
-| `workspace_id` | string | 是 | — | 格式：uuid |
-| `run_id` | string | 是 | — | 格式：uuid |
-| `task_id` | string \| null | 是 | — | — |
-| `skill_id` | string | 是 | — | 格式：uuid |
-| `skill_key` | string | 是 | — | — |
-| `skill_name` | string | 是 | — | — |
-| `skill_version` | integer | 是 | — | — |
-| `status` | string | 是 | — | — |
-| `input` | object | 是 | — | — |
-| `output` | object \| null | 是 | — | — |
-| `error` | object \| null | 是 | — | — |
-| `step_count` | integer | 是 | — | — |
-| `cost` | string | 是 | — | — |
-| `started_at` | string | 是 | — | 格式：date-time |
-| `completed_at` | string \| null | 是 | — | — |
-| `created_at` | string | 是 | — | 格式：date-time |
-| `tool_calls` | [ToolCallOut](#schema-ToolCallOut)[] | 否 | — | — |
-
-<a id="schema-SkillVersionOut"></a>
-### SkillVersionOut
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `version` | integer | 是 | — | — |
-| `definition` | object | 是 | — | — |
-| `input_schema` | object | 是 | — | — |
-| `output_schema` | object | 是 | — | — |
-| `prompt_fragments` | object | 是 | — | — |
-| `tool_allowlist` | string[] | 是 | — | — |
-| `model_policy` | object | 是 | — | — |
-| `budget` | object | 是 | — | — |
 | `created_at` | string | 是 | — | 格式：date-time |
 
 <a id="schema-StrategyCreate"></a>
@@ -12746,12 +12747,12 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 <a id="schema-VariantGenerate"></a>
 ### VariantGenerate
 
-Queue a Skill-driven variant generation, rather than copying the body.
+Queue a Recipe-driven variant generation, rather than copying the body.
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `asset_type` | string | 否 | `"POST"` | 枚举：`ARTICLE` / `POST` / `SCRIPT` / `AUDIO` / `NOTE` / `SUMMARY` / `BRIEF` / `TEMPLATE` / `FAQ` / `VARIANT` |
-| `skill_key` | string | 否 | `"variant.post"` | 长度：1–100 |
+| `recipe_key` | string | 否 | `"variant.post"` | 长度：1–100 |
 | `instruction` | string \| null | 否 | — | — |
 | `audience` | string \| null | 否 | — | — |
 | `params` | object | 否 | — | — |
@@ -13210,7 +13211,7 @@ Queue a Skill-driven variant generation, rather than copying the body.
 <a id="sec-errors"></a>
 ## 附录 B：错误码目录
 
-当前源码中可直接静态提取的业务错误共 239 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
+当前源码中可直接静态提取的业务错误共 258 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
 
 ### HTTP 400
 
@@ -13280,13 +13281,13 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `PILLAR_NOT_FOUND` | 内容支柱不存在 / 没有这个栏目 |
 | `PROFILE_NOT_FOUND` | IP Profile 不存在 / 还没有建立 IP Profile |
 | `PUBLICATION_NOT_FOUND` | 发布记录不存在 |
+| `RECIPE_NOT_FOUND` | 配方不存在或不可用 |
+| `RECIPE_RUN_NOT_FOUND` | 配方执行记录不存在 |
 | `RESOURCE_NOT_FOUND` | 资源不存在或无权访问 |
 | `RSS_ITEM_NOT_FOUND` | 这条内容不存在或不属于 RSS 采集 / 部分 RSS 条目不存在或不属于当前工作区 |
 | `RSS_SOURCE_NOT_FOUND` | RSS 源不存在 |
 | `RUN_NOT_FOUND` | 流程不存在 |
 | `SESSION_NOT_FOUND` | 会话不存在 / 创作会话不存在 |
-| `SKILL_NOT_FOUND` | Skill 不存在或不可用 |
-| `SKILL_RUN_NOT_FOUND` | Skill 执行记录不存在 |
 | `SLOT_NOT_FOUND` | 配图槽位不存在 |
 | `STRATEGY_NOT_FOUND` | 战略不存在 |
 | `TAG_NOT_FOUND` | 标签不存在 |
@@ -13297,12 +13298,15 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `VERDICT_NOT_FOUND` | 线索判定不存在 |
 | `VERSION_NOT_FOUND` | 正文版本不存在 |
 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
+| `WORKFLOW_NOT_FOUND` | 工作流不存在 |
+| `WORKFLOW_STEP_NOT_FOUND` | 工作流步骤不存在 |
 | `WORKSPACE_NOT_FOUND` | 工作区不存在或无权访问 |
 
 ### HTTP 409
 
 | code | 说明 |
 |---|---|
+| `ACTION_NOT_SUPPORTED` | 只有作品工作流支持该动作 / 该工作流不支持放弃选题 / 该工作流不支持重试 / 该工作流已经进入制作阶段 |
 | `ALREADY_MEMBER` | 这个邮箱已经是工作区成员了 |
 | `ASSET_ARCHIVED` | 已归档的资产不能修改 / 资产已归档，恢复后才能对话 |
 | `ASSET_EMPTY` | 母资产还没有正文版本，不能生成变体 / 资产还没有正文版本，不能标记 READY |
@@ -13314,6 +13318,7 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `CANDIDATE_FAILED` | 这张候选图不可用 |
 | `COLLECTION_EXISTS` | 集合名称已存在 |
 | `CONTENT_HAS_NO_BODY` | 这篇内容还没有正文，先写点什么再提取 |
+| `CONTENT_NOT_READY` | 还没有可终审的稿件 |
 | `DECISION_NOT_PROPOSED` | 只有 PROPOSED 状态的决策可以审核 |
 | `EMAIL_TAKEN` | 这个邮箱已经注册过了 |
 | `IDEA_ARCHIVED` | 已归档的创意不能拒绝 / 已归档的创意不能编辑 / 已归档的创意不能采纳 |
@@ -13351,15 +13356,21 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `SESSION_NO_SIGNALS` | 这次会话还没有信号，先挖掘一次再出题 |
 | `SESSION_NO_SOURCES` | 至少需要一批资产或一条选题调研 / 这次会话既没有资产，也没有关联选题 |
 | `STEP_NOT_FOUND` | 上游环节还没有成功，不能重跑这一步 |
+| `STEP_NOT_RETRYABLE` | 当前没有可重试的失败任务 / 当前没有可重试的失败步骤 |
 | `STRATEGY_ARCHIVED` | 已归档的战略不能新增版本 / 已归档的战略不能激活 |
 | `TAG_EXISTS` | 同一维度下已存在同名标签 |
 | `TASK_NOT_CANCELLABLE` | 任务已结束，无法取消 |
 | `TASK_NOT_RETRYABLE` | 只有失败或已取消的任务可以重试；成功任务请新建任务 |
 | `TEMPLATE_NAME_TAKEN` | 同名模板已存在 |
 | `TOPIC_IN_USE` | 这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产 |
+| `TOPIC_NOT_IN_WORKFLOW` | 这条选题不属于当前工作流 |
+| `TOPIC_NOT_SELECTABLE` | 这个选题当前不能选定 |
 | `TOPIC_NOT_SELECTED` | 选题还没选定，不能重跑后续环节 |
 | `TOPIC_NOT_USABLE` | 这条选题已被拒绝或过期 |
 | `UPLOAD_MISSING` | 上传未完成或已过期 / 对象存储里没有这个文件，上传可能没完成或已过期 |
+| `WORKFLOW_NOT_CANCELLABLE` | 工作流当前状态不能中断 |
+| `WORKFLOW_NOT_CANCELLED` | 只有已中断的工作流可以重新开始 |
+| `WORKFLOW_NOT_WAITING_HUMAN` | 当前工作流不在人工终审阶段 |
 | `WORK_NOT_CANCELLABLE` | 作品当前状态不能中断 |
 | `WORK_NOT_CANCELLED` | 只有已中断的作品可以重新开始 |
 
@@ -13387,6 +13398,7 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `CANNOT_REMOVE_SELF` | 不能移除自己 |
 | `CAPABILITY_REQUIRED` | 至少选择一种能力 |
 | `CHAT_MODEL_REQUIRED` | Chat 连接必须填写模型名 / 只有 Chat 连接才能设置 fast/smart 模型 |
+| `COMMENT_REQUIRED` | 驳回修订需要填写修改意见 |
 | `CONFIRM_IRREVERSIBLE` | 确认不可撤回；如果这条是错的，请删掉它，而不是取消确认 |
 | `CONTENT_EMPTY` | 内容还没有版本，不能登记发布 |
 | `CURRENT_PASSWORD_REQUIRED` | 请输入当前密码 |
@@ -13422,10 +13434,13 @@ Queue a Skill-driven variant generation, rather than copying the body.
 | `SESSION_AUDIENCE_REQUIRED` | 这条会话还没有受众：选题简报里没有，战略里也没有，请在创建时填写 |
 | `TAG_INVALID` | 包含不存在或已归档的标签 |
 | `TOO_MANY_TAGS` | 单资产最多 8 个标签 |
+| `TOPIC_REQUIRED` | 放弃动作需要 topic_id / 选定动作需要 topic_id |
+| `UNKNOWN_ACTION` | 未知的工作流动作 |
 | `USE_PERMISSIONS_ENDPOINT` | 改为 SHARED 时请通过集合权限接口同时提交授权 |
 | `VARIANT_PARAMS_INVALID` | source_asset_id 由服务端设置 |
 | `VOICE_NO_SAMPLES` | 还没有可用来学习风格的正文（导入或定稿后会自动学习） |
 | `WEAK_PASSWORD` | 密码不能全是数字 / 密码不能包含邮箱地址 / 这个密码太常见了，换一个 |
+| `WORKFLOW_SOURCE_MISSING` | 这条工作流没有可重启的来源 |
 | `WORK_TOPIC_MISSING` | 这条作品没有选题，无法重新开始 |
 | `ZIP_ENCRYPTED` | 不支持加密的 ZIP 文件 |
 

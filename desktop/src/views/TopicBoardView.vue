@@ -405,7 +405,7 @@ async function prepareTopic() {
   prepareBusy.value = true
   prepareStatus.value = '正在创建调研工作流…'
   try {
-    const queue = await import('@/api/skills-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
+    const queue = await import('@/api/recipes-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
     const result = await createWorkflow(wsId.value, {
       seed_type: selected.value.primary_event_id ? 'event' : 'direction',
@@ -427,7 +427,7 @@ async function startResearch() {
   if (!researchForm.value.trim() || researchBusy.value) return
   researchBusy.value = true
   try {
-    const queue = await import('@/api/skills-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
+    const queue = await import('@/api/recipes-tasks').then((api) => api.getQueueStatus(wsId.value)).catch(() => null)
     if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
     const result = await createWorkflow(wsId.value, { seed_type: 'direction', direction: researchForm.value.trim() })
     researchOpen.value = false

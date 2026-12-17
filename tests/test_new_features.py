@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.insights import handler as insight_handler
-from xing.models.capability import Skill, SkillVersion, Tool, ToolVersion
+from xing.models.capability import Recipe, RecipeVersion, Tool, ToolVersion
 from xing.models.task import Task
 from xing.worker import queue, runner
 from xing.worker.context import TaskContext
@@ -83,7 +83,7 @@ async def test_profile_evidence_and_opinion_analysis(client, temp_workspace, mon
         },
     }
 
-    async def fake_run_skill(**kwargs):
+    async def fake_run_recipe(**kwargs):
         return SimpleNamespace(id=uuid4(), output=profile_output)
 
     async def fake_style(*args, **kwargs):
@@ -95,7 +95,7 @@ async def test_profile_evidence_and_opinion_analysis(client, temp_workspace, mon
             "traits": ["短句密集"],
         }
 
-    monkeypatch.setattr(insight_handler, "run_skill", fake_run_skill)
+    monkeypatch.setattr(insight_handler, "run_recipe", fake_run_recipe)
     monkeypatch.setattr(insight_handler, "measure_style", fake_style)
 
     queued = await client.post(
@@ -155,7 +155,7 @@ async def test_profile_evidence_and_opinion_analysis(client, temp_workspace, mon
     async def fake_opinion(**kwargs):
         return SimpleNamespace(id=None, output=opinion_output)
 
-    monkeypatch.setattr(insight_handler, "run_skill", fake_opinion)
+    monkeypatch.setattr(insight_handler, "run_recipe", fake_opinion)
     opinion = await client.post(
         f"{API}/workspaces/{workspace_id}/ip-profiles/opinion-analysis",
         json={"asset_ids": [content_id]},
@@ -311,39 +311,39 @@ async def test_analytics_and_variant_params(client, temp_workspace):
     content_id = await _content(client, workspace_id, "变体参数", "一段用于测试变体参数的正文。")
     bad = await client.post(
         f"{API}/workspaces/{workspace_id}/assets/{content_id}/variants/generate",
-        json={"skill_key": "variant.post", "params": {"unknown": "x"}},
+        json={"recipe_key": "variant.post", "params": {"unknown": "x"}},
     )
     assert bad.status_code == 422, bad.text
     good = await client.post(
         f"{API}/workspaces/{workspace_id}/assets/{content_id}/variants/generate",
-        json={"skill_key": "variant.post", "params": {"instruction": "改短一点"}},
+        json={"recipe_key": "variant.post", "params": {"instruction": "改短一点"}},
     )
     assert good.status_code == 202, good.text
 
-async def test_insight_skills_reference_registered_tools():
-    """Skill 的 allowlist 和 tool step 必须指向真实存在的 Tool。
+async def test_insight_recipes_reference_registered_tools():
+    """Recipe 的 allowlist 和 tool step 必须指向真实存在的 Tool。
 
     0046 曾把 ``content.evidence_many`` 写成 allowlist，而工具实际叫
-    ``content.evidence_multi``。只 mock ``run_skill`` 的测试抓不到这种错误，
+    ``content.evidence_multi``。只 mock ``run_recipe`` 的测试抓不到这种错误，
     所以这里直接校验注册表。
     """
     async with WorkerSession() as session:
         rows = (
             await session.execute(
                 select(
-                    Skill.key,
-                    SkillVersion.tool_allowlist,
-                    SkillVersion.definition,
-                    SkillVersion.input_schema,
+                    Recipe.key,
+                    RecipeVersion.tool_allowlist,
+                    RecipeVersion.definition,
+                    RecipeVersion.input_schema,
                 )
                 .join(
-                    SkillVersion,
-                    (SkillVersion.skill_id == Skill.id)
-                    & (SkillVersion.version == Skill.current_version),
+                    RecipeVersion,
+                    (RecipeVersion.recipe_id == Recipe.id)
+                    & (RecipeVersion.version == Recipe.current_version),
                 )
                 .where(
-                    Skill.workspace_id.is_(None),
-                    Skill.key.in_(["ip.profile", "ip.opinion_map"]),
+                    Recipe.workspace_id.is_(None),
+                    Recipe.key.in_(["ip.profile", "ip.opinion_map"]),
                 )
             )
         ).all()

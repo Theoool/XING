@@ -70,7 +70,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 │   ├── cache/                    # Redis 连接池与心跳
 │   ├── worker/                   # 队列：领取 / 续租 / 回收 / fencing
 │   ├── agents/                   # Agent 运行时：provider / runtime / writer / tools
-│   ├── skills/                   # 技能运行时与工具网关
+│   ├── recipes/                   # 技能运行时与工具网关
 │   ├── content/                  # 领域逻辑：证据 / 意图 / 篇幅 / 分段
 │   ├── editorial/                # 领域逻辑：编辑流水线 / 闸门 / 状态机
 │   ├── creative/                 # 领域逻辑：创意多样性 / 交接 / 信号
@@ -90,7 +90,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 │   ├── eval/                     # 离线评测与实验
 │   ├── dev/                      # 本地联调、冒烟、文档生成
 │   ├── app_role.sql              # 应用角色与授权（RLS 前提）
-│   └── worker_role.sql           # worker 角色（BYPASSRLS）
+│   └── worker_role.sql           # worker（队列 BYPASSRLS）+ scoped（执行 NOBYPASSRLS）角色
 ├── docs/                         # 设计与架构文档
 ├── evals/                        # 金标数据集与评分规则
 ├── desktop/                      # Electron + Vue 3 桌面端
@@ -99,7 +99,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 └── tests/                        # pytest 回归，与 src 镜像
 ```
 
-先看 [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)（请求链路 + 常见任务改哪里），目录规则见 [docs/PROJECT_LAYOUT.md](docs/PROJECT_LAYOUT.md)，全部文档见 [docs/README.md](docs/README.md)。
+先看 [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)（请求链路 + 常见任务改哪里），目录规则见 [docs/PROJECT_LAYOUT.md](docs/PROJECT_LAYOUT.md)，MVP 边界见 [docs/architecture/MVP_BOUNDARIES.md](docs/architecture/MVP_BOUNDARIES.md)，安全模型见 [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)，全部文档见 [docs/README.md](docs/README.md)。
 
 ## 常用命令
 
@@ -131,11 +131,13 @@ make help          # 装了 make（macOS / Linux / WSL）
 | 校验文档最新 | `make apidoc-check` | `./dev.sh apidoc-check` |
 | 前端接口契约校验 | `make frontend-api-check` | `./dev.sh frontend-api-check` |
 | 契约总校验 | `make contract-check` | `./dev.sh contract-check` |
+| AI 质量离线门禁 | `make eval-gate` | `python scripts/eval/eval_gate.py` |
+| 真实模型质量评估 | `make eval-live` | `XING_ALLOW_PAID_EVALS=1 python scripts/eval/eval_gate.py --run-live` |
 
 两者都只是 `docker compose` 的薄封装，任何命令都可以直接手敲；两类例外：
 
 - **测试**：`./dev.sh test` 会先重建独立测试库 `xing_test`（开发库 `xing` 不受影响），不要直接 `docker compose exec api pytest`。
-- **文档与契约校验**：`apidoc`、`apidoc-check`、`frontend-api-check`、`contract-check` 固定在**宿主机 Python**（`.venv`）执行——`api` 容器没挂 `docs/` 与 `desktop/`，在容器里跑会写进容器或扫到镜像里的旧前端。
+- **文档与契约校验**：`apidoc`、`apidoc-check`、`frontend-api-check`、`contract-check` 固定在**宿主机 Python**（`.venv`）执行——`api` 容器没挂 `docs/`，`desktop/` 只以只读方式挂载供 pytest 架构门禁扫描；在容器里跑文档生成会写进容器文件系统。
 
 ## 开发流程
 
@@ -268,7 +270,7 @@ v0.1 schema 共 **19 张表**，迁移 `0002_v01_schema`，DDL 正文在 `alembi
 `tasks` 是唯一队列，worker 是 `tasks.status` 的唯一写入者（Agent 只写业务数据与 `agent_runs`）。
 
 ```bash
-./dev.sh workerrole   # 一次性：创建 xing_worker 角色（BYPASSRLS），老数据卷需要
+./dev.sh workerrole   # 创建 xing_worker（队列 BYPASSRLS）与 xing_worker_scoped（执行时 NOBYPASSRLS），老数据卷需要
 ./dev.sh worker       # 启动（profile: worker，默认不跑）
 ./dev.sh workerlog    # 跟踪日志
 ```
@@ -286,8 +288,11 @@ hostname:pid 往往完全相同。失效代次的写入是 0 行，worker 据此
 等上游完成。两条路径共用 `app.dependencies_satisfied`，所以在「上游早已完成之后才创建下游」
 这种顺序下也不会卡死。
 
-worker 用独立的 `xing_worker` 连接：它的领取查询必须**跨租户**，与 API 的 NOBYPASSRLS
-方向相反。两个进程的 entrypoint 会各自校验自己那一侧，连错角色直接拒绝启动。
+worker 用独立的 `xing_worker` 连接：领取查询必须**跨租户**，所以该角色带 `BYPASSRLS`。
+拿到任务后，带 `created_by` 的 handler 在每个事务里 `SET LOCAL ROLE xing_worker_scoped`；
+scoped 角色继承 worker/app 的合并表权限，但本身是 `NOBYPASSRLS`，并注入任务租户的 RLS
+上下文。无 actor 的历史系统任务仍以 `xing_worker` 执行，必须继续靠显式 `workspace_id`
+过滤与复合外键守租户边界。
 
 ### Agent 运行时
 
@@ -322,7 +327,15 @@ docker compose exec db psql -U xing -d xing -c \
 ./dev.sh dbsmoke     # 全链路插入 + 约束/触发器断言 + P0/Agent 契约，自动回滚
 ./dev.sh rlscheck    # 以 xing_app 角色验证租户隔离，自动回滚
 ./dev.sh test        # pytest，含 RLS 上下文注入与 worker 并发回归
+make eval-gate       # AI 质量离线门禁（不调模型，CI 必跑）
+make contract-check  # OpenAPI 文档与前端调用契约
+cd desktop && npm run check  # 前端 lint + 组件/单测 + vue-tsc
 ```
+
+`.github/workflows/ci.yml` 在每次 push/PR 运行同一组后端与前端门禁：
+ruff、mypy、架构边界与文件体量 ratchet、离线 AI 评测门禁、契约校验、pytest、
+ESLint、Vitest 与生产构建。真实模型评测不放进 PR 自动任务，避免产生未授权费用；
+发布前用 `make eval-live` 生成报告并传入 `--report` 按 `evals/gate.json` 阈值验收。
 
 测试库与开发库隔离：`./dev.sh test` / `./dev.sh test-local` 每次都会重建 `xing_test`、
 迁移并授权，Redis 使用 db 1。`tests/conftest.py` 强制要求连接串库名以 `_test` 结尾，
@@ -360,7 +373,9 @@ compose 已经注入了 `db:5432` 的版本。
 
 ### RLS 是怎么真正生效的
 
-17 张业务表开了 RLS，但 RLS 对**超级用户和表 owner 一律不生效** —— 「开了」不等于「生效」。三层保证缺一不可：
+带 `workspace_id` 的租户业务表启用了 RLS，但迁移使用的是 `ENABLE ROW LEVEL SECURITY`
+而不是 `FORCE ROW LEVEL SECURITY`；RLS 对超级用户、表 owner 和 `BYPASSRLS` 角色不生效，
+所以「开了」不等于「生效」。API 和带 actor 的 worker 任务依赖下面三层保证：
 
 **1. 连接身份。** `DATABASE_URL` 指向 `xing_app`（NOSUPERUSER / NOBYPASSRLS / 非表 owner），`DATABASE_ADMIN_URL` 只在迁移时使用。新建数据卷时 `docker/postgres/init/02-app-role.sql` 自动建角色；已有数据卷执行 `./dev.sh approle`。
 
@@ -380,6 +395,11 @@ compose 已经注入了 `db:5432` 的版本。
 ```python
 await bind_rls(session, user_id=..., workspace_id=...)
 ```
+
+**边界与非保证。** `xing_worker` 的跨租户领取、以及没有 actor 的系统任务仍以
+`BYPASSRLS` 身份执行；它们不受 RLS policy 拦截，必须靠显式 `workspace_id` 过滤和
+复合外键约束。带 actor 的 worker handler 会切到 `xing_worker_scoped`（NOBYPASSRLS），
+因此与 API 一样受 RLS 约束。完整说明见 [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)。
 
 ### 已知取舍
 

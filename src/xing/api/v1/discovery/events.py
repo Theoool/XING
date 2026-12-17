@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query, Response
 from sqlalchemy import select
 
 from xing.api.deps import ContentWrite, EventWrite, WorkspaceDb
+from xing.api.v1.discovery._lead_output import verdict_out
 from xing.models.event import ExternalEvent
 from xing.retrieval.fetch import content_hash, fetch_full_text
 from xing.schemas.common import Page
@@ -21,8 +22,7 @@ from xing.schemas.event import (
     EventIngestResult,
     EventOut,
 )
-from xing.schemas.lead import LeadVerdictOut
-from xing.services import event_service, lead_service
+from xing.services import event_service, lead_cache, lead_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/events", tags=["events"])
 
@@ -158,27 +158,10 @@ async def generate_event_clues(
     verdicts = await lead_service.judge_event_on_demand(
         session, workspace_id=workspace_id, event_id=event_id
     )
+    await lead_cache.invalidate(workspace_id)
     return EventCluesOut(
         event_id=event_id,
-        clues=[
-            LeadVerdictOut(
-                id=v.id,
-                event_id=v.event_id,
-                tier=v.tier,
-                kind=v.kind,
-                status=v.status,
-                clue_index=v.clue_index,
-                pillar_id=v.pillar_id,
-                pillar_name=v.pillar_name,
-                headline=v.headline,
-                angle=v.angle,
-                evidence=v.evidence,
-                evidence_field=v.evidence_field,
-                confidence=float(v.confidence),
-                reason=v.reason,
-            )
-            for v in verdicts
-        ],
+        clues=[verdict_out(v) for v in verdicts],
     )
 
 

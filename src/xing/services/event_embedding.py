@@ -27,7 +27,8 @@ import structlog
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.model_resolver import embedding_for
+from xing.agents.model_resolver import ResolvedEmbedding, embedding_for
+from xing.cache import json_cache
 from xing.core.config import settings
 from xing.models.event import ExternalEvent
 
@@ -42,10 +43,9 @@ _MAX_CHARS = 500
 _COSINE_FLOOR = 0.20
 _COSINE_CEIL = 0.75
 
-#: 兴趣向量进程内缓存上限。键是 ``(workspace_id, sha1(text))``，配置一改文本变，
-#: 键自然换新；上限只是防止长期进程累积旧版本向量。
+#: 兴趣向量进程内缓存上限。键包含模型与维度，切换 embedding 连接不会误用旧向量。
 _VECTOR_CACHE_MAX = 64
-_vector_cache: dict[tuple[UUID, str], list[float]] = {}
+_vector_cache: dict[tuple[UUID, str, str, int], list[float]] = {}
 
 
 def embedding_text(title: str | None, summary: str | None) -> str:
@@ -75,8 +75,59 @@ def semantic_score(cos: float) -> float:
     return round((cos - _COSINE_FLOOR) / (_COSINE_CEIL - _COSINE_FLOOR), 4)
 
 
-def _cache_key(workspace_id: UUID, text: str) -> tuple[UUID, str]:
-    return workspace_id, hashlib.sha1(text.encode("utf-8")).hexdigest()
+def _cache_key(
+    workspace_id: UUID, text: str, *, model: str, dimensions: int
+) -> tuple[UUID, str, str, int]:
+    return workspace_id, hashlib.sha1(text.encode("utf-8")).hexdigest(), model, dimensions
+
+
+def _redis_key(
+    workspace_id: UUID, text: str, *, model: str, dimensions: int
+) -> str:
+    text_digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    model_hash = hashlib.sha1(model.encode("utf-8")).hexdigest()
+    return f"xing:embedding:vector:{workspace_id}:{model_hash}:{dimensions}:{text_digest}"
+
+
+def _remember(key: tuple[UUID, str, str, int], vector: list[float]) -> None:
+    if len(_vector_cache) >= _VECTOR_CACHE_MAX:
+        _vector_cache.clear()
+    _vector_cache[key] = vector
+
+
+def _valid_vector(value: object, dimensions: int) -> list[float] | None:
+    if not isinstance(value, list) or len(value) != dimensions:
+        return None
+    if not all(isinstance(item, (int, float)) for item in value):
+        return None
+    return [float(item) for item in value]
+
+
+async def _embed_resolved(resolved: ResolvedEmbedding, texts: list[str]) -> list[list[float]]:
+    vectors: list[list[float]] = []
+    batch = max(1, settings.embedding_batch)
+    for start in range(0, len(texts), batch):
+        chunk = texts[start : start + batch]
+        response = await resolved.provider.embed(
+            model=resolved.model, texts=chunk, dimensions=resolved.dimensions
+        )
+        if len(response.vectors) != len(chunk):
+            log.warning(
+                "event_embedding.count_mismatch",
+                expected=len(chunk),
+                got=len(response.vectors),
+            )
+            raise ValueError("embedding count mismatch")
+        for vector in response.vectors:
+            if len(vector) != resolved.dimensions:
+                log.warning(
+                    "event_embedding.dimension_mismatch",
+                    expected=resolved.dimensions,
+                    got=len(vector),
+                )
+                raise ValueError("embedding dimension mismatch")
+        vectors.extend(response.vectors)
+    return vectors
 
 
 async def _embed(
@@ -87,30 +138,7 @@ async def _embed(
         return []
     try:
         resolved = await embedding_for(session, workspace_id=workspace_id)
-        vectors: list[list[float]] = []
-        batch = max(1, settings.embedding_batch)
-        for start in range(0, len(texts), batch):
-            chunk = texts[start : start + batch]
-            response = await resolved.provider.embed(
-                model=resolved.model, texts=chunk, dimensions=resolved.dimensions
-            )
-            if len(response.vectors) != len(chunk):
-                log.warning(
-                    "event_embedding.count_mismatch",
-                    expected=len(chunk),
-                    got=len(response.vectors),
-                )
-                return None
-            for vector in response.vectors:
-                if len(vector) != resolved.dimensions:
-                    log.warning(
-                        "event_embedding.dimension_mismatch",
-                        expected=resolved.dimensions,
-                        got=len(vector),
-                    )
-                    return None
-            vectors.extend(response.vectors)
-        return vectors
+        return await _embed_resolved(resolved, texts)
     except Exception as exc:  # noqa: BLE001 - 向量只是增强信号，不阻断入库/读取
         log.warning("event_embedding.failed", error=str(exc), workspace_id=str(workspace_id))
         return None
@@ -170,20 +198,46 @@ async def embed_events(
 
 
 async def query_vector(
-    session: AsyncSession, *, workspace_id: UUID, text: str
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    text: str,
+    allow_remote: bool = True,
 ) -> list[float] | None:
-    """工作区兴趣文本的向量（带进程内缓存）。失败返回 None。"""
-    key = _cache_key(workspace_id, text)
-    cached = _vector_cache.get(key)
+    """工作区兴趣文本向量：进程内 L1 + Redis L2，避免跨请求重复付费。"""
+    try:
+        resolved = await embedding_for(session, workspace_id=workspace_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event_embedding.failed", error=str(exc), workspace_id=str(workspace_id))
+        return None
+
+    memory_key = _cache_key(
+        workspace_id, text, model=resolved.model, dimensions=resolved.dimensions
+    )
+    cached = _vector_cache.get(memory_key)
     if cached is not None:
         return cached
-    vectors = await _embed(session, workspace_id=workspace_id, texts=[text])
-    if not vectors:
+
+    redis_key = _redis_key(
+        workspace_id, text, model=resolved.model, dimensions=resolved.dimensions
+    )
+    persisted = _valid_vector(await json_cache.get_json(redis_key), resolved.dimensions)
+    if persisted is not None:
+        _remember(memory_key, persisted)
+        return persisted
+    if not allow_remote:
+        return None
+
+    try:
+        vectors = await _embed_resolved(resolved, [text])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event_embedding.failed", error=str(exc), workspace_id=str(workspace_id))
         return None
     vector = vectors[0]
-    if len(_vector_cache) >= _VECTOR_CACHE_MAX:
-        _vector_cache.clear()
-    _vector_cache[key] = vector
+    _remember(memory_key, vector)
+    await json_cache.set_json(
+        redis_key, vector, ttl_seconds=settings.embedding_vector_cache_ttl_seconds
+    )
     return vector
 
 

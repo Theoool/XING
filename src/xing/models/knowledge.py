@@ -139,7 +139,7 @@ class KnowledgeItem(Base):
     )
     extraction_run_id: Mapped[UUID | None] = mapped_column(
         Uuid,
-        comment="Groups atoms from one extraction run. Plain uuid until skill_runs exists.",
+        comment="Groups atoms from one extraction run. Plain uuid until recipe_runs exists.",
     )
     #: 原文里的那一句。导入资料的条目 body 即原文，这一列为 NULL。
     evidence_quote: Mapped[str | None] = mapped_column(

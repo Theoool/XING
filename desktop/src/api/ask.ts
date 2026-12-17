@@ -1,6 +1,6 @@
-import { ApiError, http } from './client'
+import { http } from './client'
 import * as demo from './demo'
-import { dataMode, isDemo, withDemo, ws } from './index'
+import { isDemo, withDemo, ws } from './index'
 import { API_BASE, streamDemoText, streamPostSSE } from './stream'
 import type { Asset } from './types'
 
@@ -237,35 +237,26 @@ export async function streamAskMessage(
     await streamDemoAsk(content, handlers, signal)
     return
   }
-  try {
-    await streamPostSSE(
-      `${API_BASE}${ws(workspaceId)}/ask/conversations/${conversationId}/messages/stream`,
-      { content },
-      (event) => {
-        const type = String(event.type)
-        if (type === 'citations') {
-          handlers.onCitations?.((event.citations ?? []) as AskCitation[])
-        } else if (type === 'delta') {
-          handlers.onDelta?.(String(event.text ?? ''))
-        } else if (type === 'done') {
-          handlers.onDone?.({
-            user_message: event.user_message as AskMessage,
-            assistant_message: event.assistant_message as AskMessage,
-          })
-        } else if (type === 'error') {
-          handlers.onError?.(String(event.message ?? '问答失败'))
-        }
-      },
-      signal,
-    )
-  } catch (error) {
-    if (error instanceof ApiError && error.offline && !signal?.aborted) {
-      dataMode.value = 'demo'
-      await streamDemoAsk(content, handlers, signal)
-      return
-    }
-    throw error
-  }
+  await streamPostSSE(
+    `${API_BASE}${ws(workspaceId)}/ask/conversations/${conversationId}/messages/stream`,
+    { content },
+    (event) => {
+      const type = String(event.type)
+      if (type === 'citations') {
+        handlers.onCitations?.((event.citations ?? []) as AskCitation[])
+      } else if (type === 'delta') {
+        handlers.onDelta?.(String(event.text ?? ''))
+      } else if (type === 'done') {
+        handlers.onDone?.({
+          user_message: event.user_message as AskMessage,
+          assistant_message: event.assistant_message as AskMessage,
+        })
+      } else if (type === 'error') {
+        handlers.onError?.(String(event.message ?? '问答失败'))
+      }
+    },
+    signal,
+  )
 }
 
 export async function saveAskAnswerAsAsset(

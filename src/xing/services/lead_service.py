@@ -7,7 +7,7 @@
 标题二元组做大致的同故事归并（**只归并不落表**），把相同故事的事件合进一个
 ``StoryGroup``，``source_count`` 由此得到。
 
-代价是每次读取都要算一遍归并（48 小时窗口约一两千条，代价可接受），
+代价是每次读取都要算一遍归并（热点线 48 小时、匹配线默认 7 天，代价可接受），
 好处是没有第二份事实来源：库里的 ``external_events`` 是唯一真值。
 
 ## 两条线为什么必须分开算
@@ -42,14 +42,15 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from decimal import Decimal
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.provider import get_provider
+from xing.agents import runtime
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.creative import diversity
@@ -57,8 +58,16 @@ from xing.hotlist.event_momentum import load_event_momentum
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.rss import RssSource
+from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic
 from xing.services import brief_service, lead_relevance
+from xing.services.hotlist_candidates import (
+    HotlistCandidateEvent,
+    HotlistCandidateSource,
+    build_hotlist_candidates,
+    materialize_hotlist_events,
+)
+from xing.services.lead_fields import json_float, json_strings
 from xing.services.story_momentum import coverage_momentum
 
 log = structlog.get_logger(__name__)
@@ -67,8 +76,8 @@ TIER_TOPIC = "topic"
 TIER_MATERIAL = "material"
 TIER_NONE = "none"
 
-#: 判定并发。模型单次 3~10 秒，串行判 40 条会让接口超时。
-_JUDGE_CONCURRENCY = 8
+LeadEvent = ExternalEvent | HotlistCandidateEvent
+LeadEventSource = RssSource | HotlistCandidateSource
 
 #: 归一化标题时抹掉的字符：标点、空白、以及媒体爱加的前缀括号。
 _NOISE = re.compile(r"[\s\u3000，。！？、；：·…—\-–—|丨/\\（）()【】\[\]「」“”\"'‘’]+")
@@ -84,6 +93,29 @@ _MERGE_THRESHOLD = 0.62
 #: 这种标题的二元组交集会被前缀稀释，Jaccard 永远过不了阈值。
 _CONTAIN_RATIO = 0.45
 _CONTAIN_MIN_LEN = 6
+#: 倒排桶过大说明这个二元组是「中国 / 我们」这类泛词；跳过它避免 7 天窗口
+#: 下把上万组放进同一次候选比较。真正同故事仍会由稀有二元组或完全相同标题命中。
+_BLOCK_POSTING_CAP = 100
+
+
+def resolve_window_hours(kind: str, hours: int | None = None) -> int:
+    """线索时间窗口：匹配线用周窗口，热点线保持 48 小时。"""
+    if hours is not None:
+        return hours
+    return (
+        settings.lead_match_window_hours
+        if kind == "match"
+        else settings.lead_hot_window_hours
+    )
+
+
+def candidate_event_limit(kind: str) -> int:
+    """外部事件读取上限；匹配线按周窗口需要更大的候选预算。"""
+    return (
+        settings.lead_match_candidate_limit
+        if kind == "match"
+        else settings.lead_hot_candidate_limit
+    )
 
 
 def normalize_title(title: str) -> str:
@@ -99,8 +131,8 @@ def _bigrams(text: str) -> set[str]:
 class StoryGroup:
     """一个故事 + 报道它的全部事件。"""
 
-    representative: ExternalEvent
-    members: list[ExternalEvent] = field(default_factory=list)
+    representative: LeadEvent
+    members: list[LeadEvent] = field(default_factory=list)
     sources: dict[UUID, str] = field(default_factory=dict)
     #: 与 ``members`` 平行：每个报道者的源权重。slots 类不能动态挂属性，
     #: 所以必须是字段而不是临时 attribute。
@@ -126,7 +158,7 @@ def _hours_since(moment: datetime | None, now: datetime) -> float:
     return max(0.0, (now - moment).total_seconds() / 3600.0)
 
 
-def _social_from_event(event: ExternalEvent) -> float:
+def _social_from_event(event: LeadEvent) -> float:
     """热榜名次 → 0~1。第 1 名 1.0，第 50 名 0。"""
     if event.feed_kind != "HOT_LIST":
         return 0.0
@@ -136,7 +168,7 @@ def _social_from_event(event: ExternalEvent) -> float:
     return max(0.0, 1.0 - (rank - 1) / 50.0)
 
 
-def _source_weight(source: RssSource | None, event: ExternalEvent) -> float:
+def _source_weight(source: LeadEventSource | None, event: LeadEvent) -> float:
     """文章源的粗略权重。
 
     没有 ``authority`` 列（它是被回退掉的 0072 迁移引入的），所以这里只能按
@@ -169,7 +201,7 @@ def _heat(group: StoryGroup, now: datetime) -> float:
 
 
 async def build_groups_for(
-    session: AsyncSession, rows: list[tuple[ExternalEvent, RssSource | None]]
+    session: AsyncSession, rows: list[tuple[LeadEvent, LeadEventSource | None]]
 ) -> list[StoryGroup]:
     """加载事件的热榜势头后再归并。
 
@@ -183,7 +215,7 @@ async def build_groups_for(
 
 
 def build_groups(
-    rows: list[tuple[ExternalEvent, RssSource | None]],
+    rows: list[tuple[LeadEvent, LeadEventSource | None]],
     *,
     now: datetime | None = None,
     momentum: dict[UUID, float] | None = None,
@@ -196,6 +228,7 @@ def build_groups(
     now = now or datetime.now(UTC)
     groups: list[StoryGroup] = []
     index: dict[str, list[int]] = {}
+    exact_index: dict[str, int] = {}
     grams_cache: list[set[str]] = []
     texts: list[str] = []
 
@@ -206,8 +239,13 @@ def build_groups(
         # 只在共享二元组的组之间比较：包含关系必然共享被包含方的全部二元组，
         # 所以这一步同时覆盖「同一标题的转载」与「加前缀的转载」，不必全表再扫一遍。
         candidate_ids: set[int] = set()
+        exact = exact_index.get(normalized)
+        if exact is not None:
+            candidate_ids.add(exact)
         for gram in grams:
-            candidate_ids.update(index.get(gram, ()))
+            posting = index.get(gram)
+            if posting is not None and len(posting) <= _BLOCK_POSTING_CAP:
+                candidate_ids.update(posting)
 
         best_id = -1
         best_score = 0.0
@@ -257,6 +295,7 @@ def build_groups(
         )
         grams_cache.append(grams)
         texts.append(normalized)
+        exact_index[normalized] = len(groups) - 1
         for gram in grams:
             index.setdefault(gram, []).append(len(groups) - 1)
 
@@ -284,9 +323,20 @@ async def story_momentum_map(
 
 
 async def load_candidates(
-    session: AsyncSession, workspace_id: UUID, *, hours: int = 48
-) -> list[tuple[ExternalEvent, RssSource | None]]:
-    """取窗口内的事件。只取有正文或摘要可判的：没有内容的条目判不出东西。"""
+    session: AsyncSession,
+    workspace_id: UUID,
+    *,
+    hours: int = 48,
+    limit: int = 4000,
+    include_hotlist: bool = True,
+) -> list[tuple[LeadEvent, LeadEventSource | None]]:
+    """取窗口内的事件，并合并公共热榜作为只读候选。
+
+    外部事件仍只取当前 workspace 自己的 external_events；热榜是公共
+    hotlist_items，不复制到租户表，只在进入候选池时适配成事件形状。
+    已有同一条热榜的 external_events（例如之前调研过）会按 external_id
+    去重，避免同一来源在故事组里算两次。
+    """
     cutoff = datetime.now(UTC) - timedelta(hours=hours)
     rows = (
         await session.execute(
@@ -299,14 +349,28 @@ async def load_candidates(
                 ExternalEvent.url.isnot(None),
             )
             .order_by(ExternalEvent.discovered_at.desc())
-            .limit(4000)
+            .limit(limit)
         )
     ).all()
-    return [
+    candidates: list[tuple[LeadEvent, LeadEventSource | None]] = [
         (event, source)
-        for event, source in ((row[0], row[1]) for row in rows)
+        for event, source in rows
         if not _PAGE_HEADER.match(event.title or "")
     ]
+    if not include_hotlist:
+        return candidates
+
+    seen_external_ids = {event.external_id for event, _source in candidates}
+    for hot_event, hot_source in await build_hotlist_candidates(
+        session, workspace_id=workspace_id, cutoff=cutoff
+    ):
+        if hot_event.external_id in seen_external_ids:
+            continue
+        if _PAGE_HEADER.match(hot_event.title or ""):
+            continue
+        seen_external_ids.add(hot_event.external_id)
+        candidates.append((hot_event, hot_source))
+    return candidates
 
 
 # ---------------------------------------------------------------- 判定
@@ -315,8 +379,8 @@ async def load_candidates(
 def _compose_judge_prompt(brief: WorkspaceBrief, title: str, summary: str, body: str) -> str:
     pillars = "\n".join(
         f"- {p.get('id')} {p.get('name')}（份额 {p.get('share')}）\n"
-        f"  要：{'；'.join(p.get('must_have') or []) or '未定义'}\n"
-        f"  不要：{'；'.join(p.get('must_not') or []) or '无'}"
+        f"  要：{'；'.join(json_strings(p.get('must_have'))) or '未定义'}\n"
+        f"  不要：{'；'.join(json_strings(p.get('must_not'))) or '无'}"
         for p in brief.pillars
     )
     guards = "\n".join(f"- {diversity.normalize_guard(g)}" for g in brief.guards) or "- 无"
@@ -417,17 +481,21 @@ def _shorten(quote: str, limit: int = 80) -> str:
 
 def _clean_headline(headline: str | None, brief: WorkspaceBrief) -> str | None:
     rules = brief.title_rules or {}
-    limit = int(rules.get("max_chars") or 12)
+    limit = int(json_float(rules.get("max_chars"), 12))
     text = (headline or "").strip().strip("「」“”")
     if not text:
         return None
-    if any(token and token in text for token in (rules.get("forbid") or [])):
+    if any(token and token in text for token in json_strings(rules.get("forbid"))):
         return None
     return text if len(text) <= limit * 2 else None
 
 
 def _none_verdict(
-    brief: WorkspaceBrief, event: ExternalEvent, reason: str | None = None
+    brief: WorkspaceBrief,
+    event: ExternalEvent,
+    reason: str | None = None,
+    *,
+    model: str | None = None,
 ) -> LeadVerdict:
     """把「无关」也落成一行，避免同一条事件每次点开都重复付费判定。"""
     return LeadVerdict(
@@ -446,7 +514,7 @@ def _none_verdict(
         evidence_field=None,
         confidence=0.0,
         reason=(reason or "").strip() or None,
-        model=settings.llm_model,
+        model=model or settings.llm_model,
     )
 
 
@@ -458,12 +526,13 @@ def _verdict_from_payload(
     title: str,
     summary: str,
     body: str,
+    model: str | None = None,
 ) -> LeadVerdict | None:
     tier = str(parsed.get("tier") or "").strip().lower()
     if tier not in {TIER_TOPIC, TIER_MATERIAL, TIER_NONE}:
         return None
     if tier == TIER_NONE:
-        return _none_verdict(brief, event, str(parsed.get("reason") or ""))
+        return _none_verdict(brief, event, str(parsed.get("reason") or ""), model=model)
 
     evidence = _pick_evidence(
         str(parsed.get("evidence") or ""),
@@ -507,12 +576,15 @@ def _verdict_from_payload(
         evidence_field=evidence[1],
         confidence=confidence,
         reason=(str(parsed.get("reason") or "").strip() or None),
-        model=settings.llm_model,
+        model=model or settings.llm_model,
     )
 
 
 async def _judge_one(
-    brief: WorkspaceBrief, event: ExternalEvent, semaphore: asyncio.Semaphore
+    brief: WorkspaceBrief,
+    event: ExternalEvent,
+    semaphore: asyncio.Semaphore,
+    run_id: UUID,
 ) -> list[LeadVerdict]:
     title = (event.title or "").strip()
     summary = (event.summary or "").strip()
@@ -521,8 +593,11 @@ async def _judge_one(
 
     async with semaphore:
         try:
-            response = await get_provider().complete(
-                model=settings.llm_model,
+            step_no = await runtime.begin_step(run_id)
+            response = await runtime.call_model(
+                run_id,
+                purpose=LlmPurpose.ANALYZE,
+                step_no=step_no,
                 system=(
                     "你是这本刊物的责任编辑，只判断「这条能不能写成这个号的一篇稿」。"
                     "只输出 JSON。"
@@ -532,7 +607,10 @@ async def _judge_one(
                 temperature=0.2,
                 json_object=True,
             )
-        except Exception as exc:  # noqa: BLE001 —— 单条失败不该拖垮整批
+        except runtime.RunError:
+            # 预算/步数耗尽必须让整批停手，不能伪装成“这条没线索”。
+            raise
+        except Exception as exc:  # noqa: BLE001 —— 单条供应商失败不该拖垮整批
             log.warning("lead.judge_failed", event_id=str(event.id), error=str(exc)[:160])
             return []
 
@@ -551,14 +629,27 @@ async def _judge_one(
         # 模型明确说「没有」，落一行 none 作为缓存；否则下次点开还要再付费。
         tier = str(parsed.get("tier") or "").strip().lower()
         if tier == TIER_NONE:
-            return [_none_verdict(brief, event, str(parsed.get("reason") or ""))]
+            return [
+                _none_verdict(
+                    brief,
+                    event,
+                    str(parsed.get("reason") or ""),
+                    model=response.model,
+                )
+            ]
         return []
 
     verdicts: list[LeadVerdict] = []
     seen: set[tuple[str, str]] = set()
     for payload in payloads:
         verdict = _verdict_from_payload(
-            brief, event, payload, title=title, summary=summary, body=body
+            brief,
+            event,
+            payload,
+            title=title,
+            summary=summary,
+            body=body,
+            model=response.model,
         )
         if verdict is None or verdict.tier == TIER_NONE:
             continue
@@ -574,12 +665,89 @@ async def _judge_one(
     if not verdicts:
         tier = str(parsed.get("tier") or "").strip().lower()
         if tier == TIER_NONE and not isinstance(raw_clues, list):
-            return [_none_verdict(brief, event, str(parsed.get("reason") or ""))]
+            return [
+                _none_verdict(
+                    brief,
+                    event,
+                    str(parsed.get("reason") or ""),
+                    model=response.model,
+                )
+            ]
         return []
 
     for index, verdict in enumerate(verdicts[:3]):
         verdict.clue_index = index
     return verdicts[:3]
+
+
+async def _judge_with_runtime(
+    *,
+    workspace_id: UUID,
+    brief: WorkspaceBrief,
+    events: list[ExternalEvent],
+    timeout_seconds: float | None = None,
+) -> tuple[UUID, list[list[LeadVerdict]]]:
+    """显式判定批次统一走 Agent Runtime；由调用方在 verdict 落库后收尾 run。"""
+    if not events:
+        raise ValueError("events 不能为空")
+    max_cost = Decimal(str(settings.lead_judge_max_cost)) * Decimal(len(events))
+    max_cost = max(max_cost, Decimal(str(settings.lead_judge_max_cost)))
+    run_id = await runtime.start_run(
+        runtime.RunSpec(
+            workspace_id=workspace_id,
+            agent_name="lead_judge",
+            goal=f"线索判定批次：{len(events)} 条",
+            max_steps=len(events) + 2,
+            max_tokens=max(20_000, len(events) * 4_000),
+            max_cost=max_cost,
+        )
+    )
+    semaphore = asyncio.Semaphore(max(1, settings.llm_max_concurrency))
+    tasks = [
+        asyncio.create_task(_judge_one(brief, event, semaphore, run_id))
+        for event in events
+    ]
+    try:
+        if timeout_seconds is None:
+            judged = list(await asyncio.gather(*tasks))
+        else:
+            done_tasks, still_running = await asyncio.wait(
+                tasks, timeout=max(0.1, timeout_seconds)
+            )
+            for task in still_running:
+                task.cancel()
+            await asyncio.gather(*still_running, return_exceptions=True)
+            if still_running:
+                log.warning(
+                    "lead.judge_deadline",
+                    workspace_id=str(workspace_id),
+                    requested=len(events),
+                    completed=len(done_tasks),
+                    timeout_seconds=timeout_seconds,
+                )
+            judged = []
+            for task in done_tasks:
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                if isinstance(exc, runtime.RunError):
+                    raise exc
+                if exc is not None:
+                    log.warning(
+                        "lead.judge_task_failed",
+                        workspace_id=str(workspace_id),
+                        error=str(exc)[:160],
+                    )
+                    continue
+                judged.append(task.result())
+    except BaseException as exc:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await runtime.close_run_safely(run_id, exc)
+        raise
+    return run_id, judged
 
 
 async def judge_events(
@@ -591,6 +759,9 @@ async def judge_events(
     limit: int,
 ) -> dict[UUID, LeadVerdict]:
     """判定前 ``limit`` 条事件；已判过的直接复用，不重复付费。"""
+    event_ids = [event.id for event in events]
+    if not event_ids:
+        return {}
     existing = {
         row.event_id: row
         for row in (
@@ -599,33 +770,49 @@ async def judge_events(
                     LeadVerdict.workspace_id == workspace_id,
                     LeadVerdict.brief_version == brief.version,
                     LeadVerdict.clue_index == 0,
+                    LeadVerdict.event_id.in_(event_ids),
                 )
             )
         ).scalars()
     }
 
-    pending = [event for event in events if event.id not in existing][:limit]
-    if not pending:
+    pending_events = [event for event in events if event.id not in existing][:limit]
+    if not pending_events:
         return existing
 
-    semaphore = asyncio.Semaphore(_JUDGE_CONCURRENCY)
-    judged = await asyncio.gather(*(_judge_one(brief, event, semaphore) for event in pending))
+    run_id, judged = await _judge_with_runtime(
+        workspace_id=workspace_id,
+        brief=brief,
+        events=pending_events,
+        timeout_seconds=settings.lead_judge_timeout_seconds,
+    )
 
     fresh = [verdict for group in judged for verdict in group]
-    if fresh:
-        session.add_all(fresh)
-        await session.commit()
-        for verdict in fresh:
-            if verdict.clue_index == 0:
-                existing[verdict.event_id] = verdict
+    try:
+        if fresh:
+            session.add_all(fresh)
+            await session.commit()
+            for verdict in fresh:
+                if verdict.clue_index == 0:
+                    existing[verdict.event_id] = verdict
+    except BaseException as exc:
+        await runtime.close_run_safely(run_id, exc)
+        raise
+    await runtime.finish_run(
+        run_id,
+        output={
+            "requested": len(pending_events),
+            "accepted_events": len({verdict.event_id for verdict in fresh}),
+        },
+    )
 
     log.info(
         "lead.judged",
         workspace_id=str(workspace_id),
-        requested=len(pending),
+        requested=len(pending_events),
         accepted=len(fresh),
         accepted_events=len({verdict.event_id for verdict in fresh}),
-        dropped=len(pending) - len({verdict.event_id for verdict in fresh}),
+        dropped=len(pending_events) - len({verdict.event_id for verdict in fresh}),
     )
     return existing
 
@@ -700,8 +887,8 @@ def _weighted_terms(brief: WorkspaceBrief) -> list[tuple[str, float]]:
     """
     terms: dict[str, float] = {}
     for pillar in brief.pillars:
-        share = float(pillar.get("share") or 0) or 0.05
-        for term in pillar.get("content_terms") or []:
+        share = json_float(pillar.get("share"), 0.0) or 0.05
+        for term in json_strings(pillar.get("content_terms")):
             text = str(term).strip()
             if len(text) >= 2:
                 terms[text] = max(terms.get(text, 0.0), share)
@@ -781,6 +968,31 @@ def match_pool_by_relevance(
     return scored[:cap]
 
 
+async def materialize_story_representatives(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    groups: list[StoryGroup],
+) -> list[ExternalEvent]:
+    """把故事组里的虚拟热榜代表替换为已落库的 ExternalEvent。
+
+    线索判定要写 lead_verdicts.event_id -> external_events.id 外键，
+    调研工作流也需要真实事件。只有进入需要判定的候选组才落库，避免把
+    全量公共热榜复制进每个 workspace。
+    """
+    replacements = await materialize_hotlist_events(
+        session,
+        workspace_id=workspace_id,
+        events=[group.representative for group in groups],
+    )
+    if replacements:
+        for group in groups:
+            replacement = replacements.get(group.representative.id)
+            if replacement is not None:
+                group.representative = replacement
+    return [cast("ExternalEvent", group.representative) for group in groups]
+
+
 async def list_leads(
     session: AsyncSession,
     *,
@@ -788,39 +1000,60 @@ async def list_leads(
     brief: WorkspaceBrief,
     kind: str,
     limit: int,
-    hours: int = 48,
-    judge: bool = True,
+    hours: int | None = None,
+    judge: bool = False,
 ) -> list[LeadItem]:
-    rows = await load_candidates(session, workspace_id, hours=hours)
+    window_hours = resolve_window_hours(kind, hours)
+    rows = await load_candidates(
+        session,
+        workspace_id,
+        hours=window_hours,
+        limit=candidate_event_limit(kind),
+    )
     groups = await build_groups_for(session, rows)
     ctx = await lead_relevance.load_context(
         session, workspace_id=workspace_id, corpus=lead_relevance.corpus_texts(rows)
     )
     await lead_relevance.prepare_semantic(
-        session, ctx, [group.representative for group in groups]
+        session,
+        ctx,
+        [group.representative for group in groups],
+        allow_remote=False,
     )
 
-    topic_ids = {
-        row.seed_event_id: row.id
-        for row in (
-            await session.execute(
-                select(Topic.id, Topic.seed_event_id).where(
-                    Topic.workspace_id == workspace_id, Topic.seed_event_id.isnot(None)
+    candidate_event_ids = [group.representative.id for group in groups]
+    topic_ids = (
+        {
+            row.seed_event_id: row.id
+            for row in (
+                await session.execute(
+                    select(Topic.id, Topic.seed_event_id).where(
+                        Topic.workspace_id == workspace_id,
+                        Topic.seed_event_id.in_(candidate_event_ids),
+                    )
                 )
-            )
-        ).all()
-    }
+            ).all()
+        }
+        if candidate_event_ids
+        else {}
+    )
 
     if kind == "match":
-        pairs = match_pool_by_relevance(groups, ctx, cap=120)
-        score_by_event = {group.representative.id: score for group, score in pairs}
+        pairs = match_pool_by_relevance(groups, ctx, cap=settings.lead_match_pool_cap)
         groups = [group for group, _score in pairs]
+        judged_events: list[ExternalEvent] = []
+        if judge:
+            # 热榜候选在预筛通过后才落库，避免每轮把全量公共热榜写进租户。
+            judged_events = await materialize_story_representatives(
+                session, workspace_id=workspace_id, groups=groups
+            )
+        score_by_event = {group.representative.id: score for group, score in pairs}
         if judge:
             verdicts = await judge_events(
                 session,
                 workspace_id=workspace_id,
                 brief=brief,
-                events=[group.representative for group in groups],
+                events=judged_events,
                 limit=min(max(limit * 4, 40), 80),
             )
         else:
@@ -853,7 +1086,9 @@ async def list_leads(
                     score_by_event.get(group.representative.id),
                 )
             )
-        shares = {str(p.get("id")): float(p.get("share") or 0) for p in brief.pillars}
+        shares = {
+            str(p.get("id")): json_float(p.get("share"), 0.0) for p in brief.pillars
+        }
         items.sort(
             key=lambda item: shares.get(str(item.verdict.pillar_id), 0.0)  # type: ignore[union-attr]
             * float(item.verdict.confidence)  # type: ignore[union-attr]
@@ -947,13 +1182,25 @@ async def judge_event_on_demand(
     if existing:
         return [verdict for verdict in existing if verdict.tier != TIER_NONE]
 
-    verdicts = await _judge_one(brief, event, asyncio.Semaphore(1))
-    if not verdicts:
-        return []
-    session.add_all(verdicts)
-    await session.commit()
-    for verdict in verdicts:
-        await session.refresh(verdict)
+    run_id, judged = await _judge_with_runtime(
+        workspace_id=workspace_id,
+        brief=brief,
+        events=[event],
+    )
+    verdicts = judged[0] if judged else []
+    try:
+        if verdicts:
+            session.add_all(verdicts)
+            await session.commit()
+            for verdict in verdicts:
+                await session.refresh(verdict)
+    except BaseException as exc:
+        await runtime.close_run_safely(run_id, exc)
+        raise
+    await runtime.finish_run(
+        run_id,
+        output={"requested": 1, "accepted_events": 1 if verdicts else 0},
+    )
     return [verdict for verdict in verdicts if verdict.tier != TIER_NONE]
 
 

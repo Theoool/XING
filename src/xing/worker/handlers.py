@@ -22,9 +22,11 @@ handler 拿到的是 :class:`~xing.worker.context.TaskContext`（纯值对象）
 """
 
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from xing.db.worker import bind_worker_tenant
 from xing.worker.context import TaskContext
 
 Handler = Callable[[TaskContext], Awaitable[dict[str, Any]]]
@@ -33,13 +35,22 @@ _REGISTRY: dict[str, Handler] = {}
 
 
 def handler(task_type: str) -> Callable[[Handler], Handler]:
-    """注册 handler。重复注册直接报错 —— 静默覆盖会让线上行为取决于 import 顺序。"""
+    """注册 handler，并把执行事务锁进任务所属租户。"""
 
     def register(fn: Handler) -> Handler:
         if task_type in _REGISTRY:
             raise RuntimeError(f"task_type 已注册: {task_type}")
-        _REGISTRY[task_type] = fn
-        return fn
+
+        @functools.wraps(fn)
+        async def scoped(task: TaskContext) -> dict[str, Any]:
+            with bind_worker_tenant(
+                workspace_id=task.workspace_id,
+                user_id=task.created_by,
+            ):
+                return await fn(task)
+
+        _REGISTRY[task_type] = scoped
+        return scoped
 
     return register
 
@@ -99,7 +110,7 @@ from xing.digest import handler as _digest_handler  # noqa: E402,F401
 # 批量导入：每个条目一个任务，按 URL / 文件 / RSS 源 / RSS 条目分派。
 from xing.imports import handler as _import_handler  # noqa: E402,F401
 
-# IP insights: profile evidence and opinion-map analysis. Both are Skills with
+# IP insights: profile evidence and opinion-map analysis. Both are Recipes with
 # deterministic quote validation around them.
 from xing.insights import handler as _insight_handler  # noqa: E402,F401
 
@@ -111,12 +122,12 @@ from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
 from xing.knowledge import handler as _knowledge_handler  # noqa: E402,F401
 from xing.knowledge import reindex as _knowledge_reindex  # noqa: E402,F401
 from xing.memory import handler as _memory_handler  # noqa: E402,F401
-from xing.rss import handler as _rss_handler  # noqa: E402,F401
-from xing.skills import brief_handler as _brief_handler  # noqa: E402,F401
-from xing.skills import draft_handler as _draft_handler  # noqa: E402,F401
-from xing.skills import humanize_handler as _humanize_handler  # noqa: E402,F401
+from xing.recipes import brief_handler as _brief_handler  # noqa: E402,F401
+from xing.recipes import draft_handler as _draft_handler  # noqa: E402,F401
+from xing.recipes import humanize_handler as _humanize_handler  # noqa: E402,F401
 
-# S3 capability runtime: one task type runs a versioned Skill. The task input
-# names the Skill; the registry supplies steps, schemas, allowlist and budget.
-from xing.skills import task_handler as _skill_task_handler  # noqa: E402,F401
-from xing.skills import variant_handler as _variant_handler  # noqa: E402,F401
+# S3 capability runtime: one task type runs a versioned Recipe. The task input
+# names the Recipe; the registry supplies steps, schemas, allowlist and budget.
+from xing.recipes import task_handler as _recipe_task_handler  # noqa: E402,F401
+from xing.recipes import variant_handler as _variant_handler  # noqa: E402,F401
+from xing.rss import handler as _rss_handler  # noqa: E402,F401

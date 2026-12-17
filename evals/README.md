@@ -1,6 +1,6 @@
 # evals
 
-金标数据集与评分规则。**不是 CI 测试**：跑一次会真的调模型、真的检索、真的花钱。
+金标数据集与评分规则。真实跑分不是 CI 测试：会调模型、检索并花钱；CI 默认只跑零费用的离线契约/评分器门禁。
 
 ## 结构
 
@@ -57,3 +57,40 @@ python scripts/eval/eval_recommendations.py --hours 72 --out evals/.runs/rec-lat
 
 推荐位曝光/点击埋点存在 `recommendation_events`（`GET /recommendations` 记曝光、`POST /recommendations/click` 记点击，按自然日去重），
 质量看板据此算 `recommendation_ctr`。历史事件可用 `python scripts/db/backfill_event_embeddings.py` 回填语义向量后再跑评测。
+
+## 匹配算法可行性评测
+
+`scripts/eval/eval_lead_matching.py` 不调用判决模型，复用当前工作区生效判据和已有
+`lead_verdicts` 作为代理标签，验证匹配预筛是否：
+
+- 在 7 天（168 小时）窗口、外部事件 + 公共热榜候选里控制住候选规模；
+- 保留缓存中判成 `topic` 的线索，拒绝 `none`，并报告 `material` 的保留率；
+- 在 4k 级候选上把预筛耗时控制在可接受范围；
+- 比较新旧候选池（`match_pool_by_relevance` vs 旧 `match_pool`）。
+
+```bash
+python scripts/eval/eval_lead_matching.py --workspace <uuid> --hours 168 --limit 12
+python scripts/eval/eval_lead_matching.py --hours 168 --skip-semantic
+# 固定种子的 4000 条合成压力样本，只验证选择性与复杂度
+python scripts/eval/eval_lead_matching.py --synthetic
+```
+
+结果写到 `evals/.runs/match-<ts>/report.json`。没有足够代理标签时，效果指标会保留为
+`null`，不会把“无标签”伪装成“效果好”。
+
+
+## 发布门禁
+
+```bash
+
+# 零费用，CI 必跑：校验金标结构、Rubric、阈值配置与指标纯函数
+python scripts/eval/eval_gate.py
+
+# 检查一次真实跑分报告是否达到 evals/gate.json 的阈值
+python scripts/eval/eval_gate.py --report evals/.runs/<ts>/index.json
+
+# 显式付费跑分并自动验收（必须明确同意花钱）
+XING_ALLOW_PAID_EVALS=1 python scripts/eval/eval_gate.py --run-live
+```
+
+离线门禁守“评测资产没有腐化”；报告门禁守“发布结果达到阈值”。两者都不通过，不算 AI 产品质量达标。

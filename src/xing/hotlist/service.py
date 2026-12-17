@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import cast
 from uuid import UUID
 
 import structlog
@@ -16,7 +17,7 @@ from xing.core.errors import ApiError
 from xing.hotlist.client import NewsnowClient, NewsnowError, NewsnowItem, parse_heat
 from xing.hotlist.momentum import Momentum, compute_momentum
 from xing.models.hotlist import HotlistItem, HotlistSnapshot, HotlistSource
-from xing.schemas.event import EventIngest
+from xing.schemas.event import EventIngest, SourceType
 from xing.schemas.hotlist import (
     HotlistBoardOut,
     HotlistItemOut,
@@ -384,7 +385,7 @@ async def research_item(
         session,
         workspace_id=workspace_id,
         payload=EventIngest(
-            source_type=source.source_type,
+            source_type=cast(SourceType, source.source_type),
             external_id=f"newsnow:{item.platform}:{item.item_key}",
             title=item.title,
             url=item.url,

@@ -454,7 +454,7 @@ async def update_brief(
     "/{asset_id}/variants/generate",
     response_model=TaskRef,
     status_code=202,
-    summary="用 Skill 生成变体",
+    summary="用配方生成变体",
 )
 async def generate_variant(
     workspace_id: UUID,

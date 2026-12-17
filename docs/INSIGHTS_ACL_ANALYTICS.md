@@ -9,7 +9,7 @@
 - 质量 / 成本看板：`desktop/src/views/operations/DashboardPanel.vue`
 - 变体通用参数：`desktop/src/views/LibraryView.vue` 的派生变体弹窗
 
-旧的同步 `POST /ip-profiles/derive` 已删除；画像只走带证据的异步 Skill。
+旧的同步 `POST /ip-profiles/derive` 已删除；画像只走带证据的异步 Recipe。
 
 ## 1. IP 画像字段证据
 
@@ -17,7 +17,7 @@
 - `ip_profile_versions.evidence` / `evidence_gaps`
 - `POST /workspaces/{workspace_id}/ip-profiles/derive-evidence` → 202 TaskRef（前端已接）
 - 任务：`derive_profile_evidence`
-- Skill：`ip.profile`
+- Recipe：`ip.profile`
 
 Handler 会：
 - 调用 `content.evidence_multi` 读取最近或指定资产（最多 20 篇）；
@@ -29,7 +29,7 @@ Handler 会：
 ## 2. 观点聚类与变化
 
 - 表：`ip_insight_snapshots`（`kind=OPINION_MAP`）
-- Skill：`ip.opinion_map`
+- Recipe：`ip.opinion_map`
 - `POST /workspaces/{workspace_id}/ip-profiles/opinion-analysis` → 202（前端已接）
 - `GET /workspaces/{workspace_id}/ip-profiles/opinion-analysis` → 最新快照
 
@@ -67,4 +67,4 @@ RLS 已覆盖 contents、content_versions、content_chunks、asset_events、know
 
 ## 6. 变体通用参数
 
-`VariantGenerate.params` 接收任意 Skill 输入字段，后端按该 Skill 当前 `input_schema` 校验；`source_asset_id` 始终由服务端覆盖。
+`VariantGenerate.params` 接收任意 Recipe 输入字段，后端按该 Recipe 当前 `input_schema` 校验；`source_asset_id` 始终由服务端覆盖。

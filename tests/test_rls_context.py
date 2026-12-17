@@ -19,6 +19,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.session import SessionLocal, bind_rls, db_identity
+from xing.db.worker import WorkerSession, bind_worker_tenant
 
 
 @pytest.fixture
@@ -120,6 +121,31 @@ async def test_context_survives_commit(dataset: dict[str, UUID]) -> None:
 
         second = (await session.execute(text("select id from contents"))).scalars().all()
         assert second == [dataset["content_a"]], "commit 之后的查询被 RLS 全部过滤"
+
+
+async def test_scoped_worker_task_is_tenant_isolated(dataset: dict[str, UUID]) -> None:
+    """人触发的 worker 任务切到 NOBYPASSRLS 角色后，也只看得到当前租户。"""
+    with bind_worker_tenant(workspace_id=dataset["ws_a"], user_id=dataset["alice"]):
+        async with WorkerSession() as session:
+            visible = (await session.execute(text("select id from contents"))).scalars().all()
+    assert visible == [dataset["content_a"]]
+
+
+async def test_scoped_worker_role_cannot_read_sensitive_tables() -> None:
+    """NOBYPASSRLS 的 scoped 角色不是把 xing_app 全部权限复制给后台。"""
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                text(
+                    "select "
+                    "has_table_privilege('xing_worker_scoped', 'users', 'select'), "
+                    "has_table_privilege('xing_worker_scoped', 'feedback', 'select'), "
+                    "has_table_privilege('xing_worker_scoped', 'creative_briefs', 'update'), "
+                    "has_table_privilege('xing_worker_scoped', 'rss_fetch_runs', 'insert')"
+                )
+            )
+        ).one()
+    assert tuple(row) == (False, False, True, True)
 
 
 async def test_cross_tenant_is_invisible(dataset: dict[str, UUID]) -> None:

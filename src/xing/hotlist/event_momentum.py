@@ -17,20 +17,20 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.hotlist.momentum import Momentum, compute_momentum
-from xing.models.event import ExternalEvent
 from xing.models.hotlist import HotlistSnapshot
 
 _NEWSNOW_EXTERNAL_ID = re.compile(r"^newsnow:([^:]+):(.+)$")
 _WINDOW = timedelta(hours=1)
 
 
-def parse_hotlist_origin(event: ExternalEvent) -> tuple[str, str] | None:
+def parse_hotlist_origin(event: Any) -> tuple[str, str] | None:
     """事件的 ``(platform, item_key)``；不是热榜来源返回 ``None``。"""
     external_id = getattr(event, "external_id", None) or ""
     match = _NEWSNOW_EXTERNAL_ID.match(external_id)
@@ -74,7 +74,7 @@ async def _snapshot_window(
 
 
 async def load_event_momentum(
-    session: AsyncSession, events: Sequence[ExternalEvent]
+    session: AsyncSession, events: Sequence[Any]
 ) -> dict[UUID, Momentum]:
     """按事件批量算热榜势头；只对能从 ``newsnow:`` 溯源的事件返回条目。"""
     wanted: dict[str, dict[str, UUID]] = {}

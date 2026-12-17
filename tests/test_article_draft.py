@@ -75,7 +75,7 @@ async def test_article_draft_creates_article_from_brief(client, monkeypatch):
 
     async def fake_call_model(*args, **kwargs):
         prompt = kwargs.get("prompt", "")
-        payload = brief_payload if "SKILL: article.brief" in prompt else draft_payload
+        payload = brief_payload if "RECIPE: article.brief" in prompt else draft_payload
         return LlmResponse(
             text=json.dumps(payload, ensure_ascii=False),
             input_tokens=10,
@@ -85,7 +85,7 @@ async def test_article_draft_creates_article_from_brief(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.skills.runtime.call_model", fake_call_model)
+    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
 
     queued_brief = await client.post(
         f"{base}/article-briefs",

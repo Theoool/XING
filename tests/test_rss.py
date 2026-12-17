@@ -5,19 +5,22 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
+from xing.db.session import engine
 from xing.models.event import ExternalEvent
 from xing.models.rss import RssFetchRun, RssSource
 from xing.models.task import Task
+from xing.rss import fetcher as rss_fetcher
 from xing.rss import handler as rss_handler
-from xing.rss.fetcher import FeedFetchError, FetchedFeed
+from xing.rss.fetcher import MAX_FEED_BYTES, FeedFetchError, FetchedFeed
 from xing.rss.parser import FeedParseError, parse_feed
 from xing.services import rss_service
 from xing.worker.context import TaskContext
@@ -312,6 +315,25 @@ async def test_rss_stats_reports_source_and_run_counts(client, monkeypatch):
     assert body["items_24h"] >= 3
     assert body["inserted_24h"] >= 1
 
+    # 监控摘要必须用聚合查询，不能每增长一个指标就多一次串行往返。
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        counted = await client.get(f"{base}/rss/stats")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture)
+    assert counted.status_code == 200, counted.text
+    stats_queries = [
+        sql
+        for sql in statements
+        if any(table in sql.lower() for table in ("rss_sources", "rss_fetch_runs", " tasks"))
+    ]
+    assert len(stats_queries) <= 3, stats_queries
+
     runs = await client.get(f"{base}/rss/runs")
     assert runs.status_code == 200, runs.text
     assert any(item["source_id"] == source_id for item in runs.json()["items"])
@@ -368,3 +390,72 @@ def test_parse_atom_resolves_relative_links_and_rejects_garbage():
     with pytest.raises(FeedParseError):
         parse_feed(b"<html>not a feed</html>", feed_url="https://example.com")
 
+
+
+
+async def test_fetcher_pins_vetted_ip_and_preserves_host(monkeypatch) -> None:
+    seen: list[httpx.Request] = []
+    real_client = httpx.AsyncClient
+
+    async def fake_resolve(host: str) -> str:
+        assert host == "feeds.example.com"
+        return "93.184.216.34"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"<rss/>")
+
+    monkeypatch.setattr(rss_fetcher, "_resolve_public_address", fake_resolve)
+    monkeypatch.setattr(rss_fetcher.settings, "rss_allow_private_hosts", False)
+    monkeypatch.setattr(
+        rss_fetcher.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_client(
+            *args, transport=httpx.MockTransport(handler), **kwargs
+        ),
+    )
+
+    result = await rss_fetcher.fetch_feed("https://feeds.example.com/rss.xml")
+
+    assert result.content == b"<rss/>"
+    assert seen[0].url == httpx.URL("https://93.184.216.34/rss.xml")
+    assert seen[0].headers["host"] == "feeds.example.com"
+    assert seen[0].extensions.get("sni_hostname") == "feeds.example.com"
+
+
+async def test_fetcher_rejects_oversized_stream(monkeypatch) -> None:
+    real_client = httpx.AsyncClient
+
+    async def fake_resolve(_host: str) -> str:
+        return "93.184.216.34"
+
+    monkeypatch.setattr(rss_fetcher, "_resolve_public_address", fake_resolve)
+    monkeypatch.setattr(rss_fetcher.settings, "rss_allow_private_hosts", False)
+    monkeypatch.setattr(
+        rss_fetcher.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_client(
+            *args,
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, content=b"x" * (MAX_FEED_BYTES + 1))
+            ),
+            **kwargs,
+        ),
+    )
+
+    with pytest.raises(FeedFetchError, match="超过"):
+        await rss_fetcher.fetch_feed("https://feeds.example.com/rss.xml")
+
+
+async def test_fetcher_rejects_dns_result_with_private_address(monkeypatch) -> None:
+    monkeypatch.setattr(
+        rss_fetcher.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (rss_fetcher.socket.AF_INET, rss_fetcher.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))
+        ],
+    )
+    monkeypatch.setattr(rss_fetcher.settings, "rss_allow_private_hosts", False)
+
+    with pytest.raises(NonRetryableError):
+        await rss_fetcher.ensure_public_url("http://rebind.example/feed")

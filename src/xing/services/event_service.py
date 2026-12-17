@@ -23,8 +23,8 @@ from sqlalchemy import func, literal_column, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.api.pagination import decode_cursor, encode_cursor
 from xing.core.errors import ApiError
+from xing.core.pagination import decode_cursor, encode_cursor
 from xing.models.event import ExternalEvent
 from xing.schemas.event import EventIngest, EventOut
 from xing.services import event_embedding

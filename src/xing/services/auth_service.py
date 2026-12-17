@@ -452,8 +452,21 @@ async def _consume_token(db: AsyncSession, *, raw_token: str, purpose: str) -> U
     if token.expires_at <= now:
         raise ApiError(400, "TOKEN_EXPIRED", "链接已过期，请重新申请")
 
-    token.used_at = now
-    await db.flush()
+    # 条件 UPDATE 才是真正的「一次性消费」。先 SELECT 再在 ORM 对象上赋值的
+    # 写法会让两个并发请求都通过 used_at IS NULL 的检查。
+    consumed = await db.scalar(
+        update(AuthToken)
+        .where(
+            AuthToken.id == token.id,
+            AuthToken.used_at.is_(None),
+            AuthToken.expires_at > now,
+        )
+        .values(used_at=now)
+        .returning(AuthToken.id)
+        .execution_options(synchronize_session=False)
+    )
+    if consumed is None:
+        raise ApiError(400, "TOKEN_USED", "链接已经被使用过了")
     return user
 
 

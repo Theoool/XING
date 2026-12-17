@@ -117,7 +117,7 @@ async def execute_tool(ctx: AgentToolContext, tool_name: str, args: dict[str, An
         call = ToolCall(
             workspace_id=ctx.workspace_id,
             run_id=ctx.run_id,
-            skill_run_id=None,
+            recipe_run_id=None,
             tool_id=None,
             tool_key=tool_name,
             tool_version=1,

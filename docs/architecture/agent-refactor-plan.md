@@ -9,9 +9,9 @@
 
 | 决策 | 内容 |
 |---|---|
-| **不引入 Agent 框架** | 复用 `agents/runtime.py`（step 循环 + 预算预留）+ `skills/tool_gateway.py`（schema / allowlist / 超时 / 审计），只做扩展 |
+| **不引入 Agent 框架** | 复用 `agents/runtime.py`（step 循环 + 预算预留）+ `recipes/tool_gateway.py`（schema / allowlist / 超时 / 审计），只做扩展 |
 | **不引入工作流引擎** | `tasks` 已具备 `SKIP LOCKED`、租约围栏、`depends_on` DAG、`dedup_key` 唯一、`retry_count/max_retries`、`task_retries` 审计 |
-| **数据模型只动 2 表 1 视图 2 约束** | 新建 `daily_digests`、`agent_actions`；活动账本用视图 `app.activity_feed`；放宽 `conversations.kind`、`tool_calls.skill_run_id`；`agent_runs` 加 `conversation_id` |
+| **数据模型只动 2 表 1 视图 2 约束** | 新建 `daily_digests`、`agent_actions`；活动账本用视图 `app.activity_feed`；放宽 `conversations.kind`、`tool_calls.recipe_run_id`；`agent_runs` 加 `conversation_id` |
 | **写工具 = 投任务** | 工具 handler 内部调 `task_service.create_task`，返回 `TaskRef`；不在 Agent 进程内直接写库 |
 | **读工具 = 调 service** | handler 签名已是 `(workspace_id, payload) -> dict` 且自开 `WorkerSession`，与现有工具完全同构 |
 | **开源只引入一个** | `promptfoo`（dev 依赖，用于意图路由与引用的金标评测）。其余 9 个候选的否决理由见 §9 |
@@ -43,22 +43,23 @@
 **① 工具层已经是 Agent 形状，缺的只是调用方**
 
 ```python
-# src/xing/skills/tool_handlers.py
+# src/xing/recipes/tool_handlers.py
 ToolHandler = Callable[[UUID, dict[str, Any]], Awaitable[dict[str, Any]]]
 ```
 
 handler 自己开 `WorkerSession`、自己按 `workspace_id` 过滤，`tool_gateway.call_tool` 负责 schema 校验、allowlist、超时、`tool_calls` 落库。**新增 Agent 工具 = 写一个 handler + 插一行 `tools`/`tool_versions`**，不需要新框架。
 
-**② `tool_calls.skill_run_id` 是 NOT NULL —— 唯一硬阻塞**
+**② `tool_calls.recipe_run_id` 是 NOT NULL —— 唯一硬阻塞**
 
-`tool_calls` 同时挂了 `run_id`（→ `agent_runs`）和 `skill_run_id`（→ `skill_runs`）。Agent 轮次没有 skill run，所以这一列必须放宽为 NULL。改完之后，「这次回答调了哪些工具、各花多久」的审计**免费继承**。
+`tool_calls` 同时挂了 `run_id`（→ `agent_runs`）和 `recipe_run_id`（→ `recipe_runs`）。Agent 轮次没有 recipe run，所以这一列必须放宽为 NULL。改完之后，「这次回答调了哪些工具、各花多久」的审计**免费继承**。
 
 **③ 应用侧与 worker 侧的身份不同，决定了写路径**
 
 | 角色 | RLS | 租户隔离来源 |
 |---|---|---|
 | `xing_app`（API） | NOBYPASSRLS | `deps.workspace_db` 里 `SET LOCAL app.workspace_id` |
-| `xing_worker` | BYPASSRLS | 每个查询显式带 `workspace_id` |
+| `xing_worker`（队列/无 actor 系统任务） | BYPASSRLS | 每个查询显式带 `workspace_id` |
+| `xing_worker_scoped`（带 actor 的业务 handler） | NOBYPASSRLS | 每事务 `SET LOCAL ROLE` + 注入租户 GUC |
 
 所以 Agent **不能**在 API 进程里直接写业务表（要么拿不到 RLS 上下文报错，要么被迫 BYPASSRLS 变成漏洞）。写操作一律走 `tasks`，由 worker 执行。
 
@@ -100,11 +101,11 @@ ALTER TABLE conversations
   CHECK (kind IN ('DRAFT', 'REVISE', 'ASK', 'AGENT'));
 ```
 
-**b) 工具审计解绑 skill run**
+**b) 工具审计解绑 recipe run**
 
 ```sql
-ALTER TABLE tool_calls ALTER COLUMN skill_run_id DROP NOT NULL;
--- FK 保留（ondelete CASCADE 对 NULL 无副作用），索引 idx_tool_calls_skill_run 仍有效
+ALTER TABLE tool_calls ALTER COLUMN recipe_run_id DROP NOT NULL;
+-- FK 保留（ondelete CASCADE 对 NULL 无副作用），索引 idx_tool_calls_recipe_run 仍有效
 ```
 
 **c) run 与会话挂钩（可追溯「这条回答是哪次 run 产生的」）**
@@ -300,7 +301,7 @@ CREATE INDEX idx_agent_actions_pending
 | `activity_events` | **砍**，改视图 | 六张源表已含全部要素；双写必然漂移 |
 | `system_state_snapshots` | **砍** | 快照是查询结果，不是事实。做成 `state_service.snapshot()` + Redis 60s。需要「昨天的状态」时再说，那时应该由 digest 承担 |
 | `agent_sessions` / `agent_messages` | **砍**，复用 `conversations(kind='AGENT')` + `conversation_messages` | 已有消息、指针、时间线；分两套等于以后要 union 查 |
-| `agent_tool_calls` | **砍**，复用 `tool_calls` | 只差 `skill_run_id` 一个 nullable |
+| `agent_tool_calls` | **砍**，复用 `tool_calls` | 只差 `recipe_run_id` 一个 nullable |
 
 每少一张表，就少一份 RLS 策略、两份角色授权、一个模型文件和一组测试。
 
@@ -485,7 +486,7 @@ async def run_turn(task: Task) -> None:
         for call in decision.tool_calls[:3]:        # 单步最多 3 个工具
             result = await call_tool(
                 workspace_id=task.workspace_id, run_id=run_id,
-                skill_run_id=None, tool_key=call.tool_key,
+                recipe_run_id=None, tool_key=call.tool_key,
                 payload=call.arguments, allowlist=route.tools,
             )
             observations.append(compact(result))   # 截断到 800 字符/条
@@ -551,7 +552,7 @@ class TurnContext:
 ### 6.2 权限
 
 - 所有工具显式传 `workspace_id`，handler 内每条查询都带 `workspace_id` 条件（现有工具已是这个写法，新工具照抄）。
-- 工具 handler 用 `WorkerSession`（BYPASSRLS），因此**不允许接受任意 id 参数后直接查**——必须先按 `workspace_id` 过滤，再按 id 查。这条要写进 `tool_handlers.py` 的模块 docstring。
+- 带 actor 的工具 handler 用 `WorkerSession` 时会切到 `xing_worker_scoped`（NOBYPASSRLS）；无 actor 的旧路径仍为 BYPASSRLS，因此**不允许接受任意 id 参数后直接查**——必须先按 `workspace_id` 过滤，再按 id 查。这条要保留在 `tool_handlers.py` 的模块 docstring。
 - 新工具进 `tools` 表时必须带 `side_effect` / `risk_level`，见 §7。
 
 ### 6.3 动作分级
@@ -577,7 +578,7 @@ class TurnContext:
 
 ### 7.1 注册方式（三步，无框架）
 
-1. `src/xing/skills/tool_handlers.py` 加 `@tool_handler("xing.tools.state:read")` 函数。
+1. `src/xing/recipes/tool_handlers.py` 加 `@tool_handler("xing.tools.state:read")` 函数。
 2. 迁移里 `INSERT INTO tools / tool_versions`（`input_schema` 必须 `additionalProperties: false`，`timeout_ms` 显式给）。
 3. `tests/test_agent_tools.py` 加一条 schema 校验 + 一条 happy path。
 
@@ -690,7 +691,7 @@ tests:
 
 | 项 | 内容 |
 |---|---|
-| 迁移 | `0051_agent_foundation`（kind 约束、`skill_run_id` 可空、`agent_runs.conversation_id`、`activity_feed` 视图） |
+| 迁移 | `0051_agent_foundation`（kind 约束、`recipe_run_id` 可空、`agent_runs.conversation_id`、`activity_feed` 视图） |
 | 代码 | `activity_service`、`system_state_service`、`api/v1/creation/agent.py`（state + activity 两个只读端点） |
 | 测试 | 视图排序/过滤/`security_invoker` 生效（用 `xing_app` 连接跑，断言跨租户查不到）；`snapshot` 计数与直接 SQL 一致 |
 | 验收 | `GET /agent/state` 返回的 `failed_tasks` 与 `GET /tasks?status=FAILED` 数量一致；`/activity/today` 能覆盖最近 24h 的导入、失败、审批 |
@@ -792,7 +793,7 @@ def upgrade() -> None:
         "ALTER TABLE conversations ADD CONSTRAINT conversations_kind_check "
         "CHECK (kind IN ('DRAFT','REVISE','ASK','AGENT'))"
     )
-    op.execute("ALTER TABLE tool_calls ALTER COLUMN skill_run_id DROP NOT NULL")
+    op.execute("ALTER TABLE tool_calls ALTER COLUMN recipe_run_id DROP NOT NULL")
     op.add_column("agent_runs", sa.Column("conversation_id", sa.Uuid(), nullable=True))
     op.create_foreign_key(
         "agent_runs_conversation_id_fkey", "agent_runs", "conversations",
@@ -808,8 +809,8 @@ def downgrade() -> None:
     op.drop_index("idx_agent_runs_conversation", table_name="agent_runs")
     op.drop_constraint("agent_runs_conversation_id_fkey", "agent_runs", type_="foreignkey")
     op.drop_column("agent_runs", "conversation_id")
-    op.execute("UPDATE tool_calls SET skill_run_id = NULL WHERE skill_run_id IS NULL")  # no-op 保护
-    op.execute("ALTER TABLE tool_calls ALTER COLUMN skill_run_id SET NOT NULL")
+    op.execute("UPDATE tool_calls SET recipe_run_id = NULL WHERE recipe_run_id IS NULL")  # no-op 保护
+    op.execute("ALTER TABLE tool_calls ALTER COLUMN recipe_run_id SET NOT NULL")
     op.execute("ALTER TABLE conversations DROP CONSTRAINT conversations_kind_check")
     op.execute("ALTER TABLE conversations ADD CONSTRAINT conversations_kind_check "
                "CHECK (kind IN ('DRAFT','REVISE','ASK'))")

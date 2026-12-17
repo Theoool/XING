@@ -14,6 +14,7 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Wifi,
   WifiOff,
   XCircle,
@@ -22,7 +23,9 @@ import { NButton, NInput, NModal } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { waitForTask } from '@/api'
 import { errorMessage } from '@/api/client'
+import { humanizeContent } from '@/api/operations'
 import type {
   WorkflowCandidate,
   WorkflowStep,
@@ -304,6 +307,170 @@ const wechatOpen = ref(false)
 const illustrationOpen = ref(false)
 const illustrationRefreshKey = ref(0)
 
+// ── 成稿后 · 去 AI 味 ─────────────────────────────────────────────
+type HumanizeStatus =
+  | 'PENDING'
+  | 'READY'
+  | 'RUNNING'
+  | 'WAITING'
+  | 'RETRYING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'CANCELLED'
+interface HumanizeRun {
+  status: HumanizeStatus
+  message: string
+  versionNumber: number | null
+  changed: boolean
+  conflict: boolean
+}
+const humanizeOpen = ref(false)
+const humanizeInstruction = ref('')
+const humanizeBusy = ref(false)
+const humanizeRun = ref<HumanizeRun | null>(null)
+const humanizeActive = computed(() => {
+  const s = humanizeRun.value?.status
+  return s === 'PENDING' || s === 'READY' || s === 'RUNNING' || s === 'WAITING' || s === 'RETRYING'
+})
+const humanizeTitle = computed(() => {
+  const run = humanizeRun.value
+  if (!run) return ''
+  if (run.status === 'RETRYING') return '模型暂时不可用，正在自动重试'
+  if (humanizeActive.value) return '正在去 AI 味'
+  if (run.status === 'SUCCEEDED') {
+    if (run.conflict) return '已生成新版，需复核事实'
+    return run.changed ? '已生成新版' : '扫描完成'
+  }
+  return '去 AI 味失败'
+})
+
+function openHumanize() {
+  if (!snapshot.value?.artifacts.content_id) return
+  humanizeInstruction.value = ''
+  humanizeOpen.value = true
+}
+
+// 从「创作」列表的待终审行点「去 AI 味」进来时带 ?humanize=1，快照就绪后自动弹窗。
+const humanizePromptShownFor = ref('')
+watch(
+  () => [snapshot.value?.workflow_id, snapshot.value?.gate?.type, route.query.humanize],
+  () => {
+    const snap = snapshot.value
+    if (!snap || snap.gate?.type !== 'HUMAN_REVIEW' || route.query.humanize !== '1') return
+    if (!snap.artifacts.content_id || humanizePromptShownFor.value === snap.workflow_id) return
+    humanizePromptShownFor.value = snap.workflow_id
+    openHumanize()
+  },
+  { immediate: true },
+)
+
+async function submitHumanize() {
+  const contentId = snapshot.value?.artifacts.content_id
+  if (!contentId || humanizeBusy.value) return
+  humanizeBusy.value = true
+  try {
+    const instruction = humanizeInstruction.value.trim()
+    const ref = await humanizeContent(wsId.value, contentId, {
+      instruction: instruction || undefined,
+    })
+    humanizeOpen.value = false
+    humanizeInstruction.value = ''
+    humanizeRun.value = {
+      status: 'PENDING',
+      message: '已进入队列，等待 Worker 领取…',
+      versionNumber: null,
+      changed: false,
+      conflict: false,
+    }
+
+    const finished = await waitForTask(
+      wsId.value,
+      ref.task_id,
+      (task) => {
+        const current = humanizeRun.value
+        if (task.status === 'SUCCEEDED' || task.status === 'FAILED' || task.status === 'CANCELLED') {
+          humanizeRun.value = {
+            status: current?.status ?? 'RUNNING',
+            message: task.status === 'SUCCEEDED' ? '处理完成，正在刷新新版…' : '任务结束，正在整理结果…',
+            versionNumber: current?.versionNumber ?? null,
+            changed: current?.changed ?? false,
+            conflict: current?.conflict ?? false,
+          }
+          return
+        }
+        const message =
+          task.status === 'RUNNING'
+            ? '正在逐段重写：拆掉模板骨架，保留事实、数字和引用…'
+            : task.status === 'RETRYING'
+              ? '模型服务暂时不可用，系统会自动重试；任务不会丢失。'
+              : task.status === 'READY'
+                ? '已准备执行，马上开始…'
+                : task.status === 'WAITING'
+                  ? '任务正在等待上游条件…'
+                  : '已进入队列，等待 Worker 领取…'
+        humanizeRun.value = {
+          status: task.status,
+          message,
+          versionNumber: current?.versionNumber ?? null,
+          changed: current?.changed ?? false,
+          conflict: current?.conflict ?? false,
+        }
+      },
+      1000,
+      240000,
+    )
+    if (finished.status !== 'SUCCEEDED') {
+      throw new Error(finished.error?.message ?? '去 AI 味任务失败')
+    }
+
+    const output = finished.output ?? {}
+    const changed = output.changed !== false
+    const versionNumber = typeof output.version_number === 'number' ? output.version_number : null
+    const factCheck = output.fact_check
+    const conflict =
+      !!factCheck &&
+      typeof factCheck === 'object' &&
+      (factCheck as { passed?: boolean }).passed === false
+    const slopBefore = typeof output.slop_before === 'number' ? output.slop_before : null
+    const slopAfter = typeof output.slop_after === 'number' ? output.slop_after : null
+    const scoreText =
+      slopBefore != null && slopAfter != null ? `（AI 腔扫描 ${slopBefore} → ${slopAfter}）` : ''
+    humanizeRun.value = {
+      status: 'SUCCEEDED',
+      message: changed
+        ? versionNumber
+          ? `已生成 v${versionNumber} 并切换为当前版本${scoreText}；旧版本仍保留。`
+          : `已生成新版并切换为当前版本${scoreText}；旧版本仍保留。`
+        : `扫描完成，当前版本没有需要改写的表达${scoreText}。`,
+      versionNumber,
+      changed,
+      conflict,
+    }
+    await refresh()
+    await loadHumanPreview()
+    if (selectedStepKey.value) void loadStep(selectedStepKey.value)
+    if (!changed) {
+      app.toast('扫描完成，当前版本不需要改写', 'plain')
+    } else if (conflict) {
+      app.toast('新版本已生成，但事实校验存在冲突，请人工复核', 'bad')
+    } else {
+      app.toast('已生成更自然的版本，旧版保留', 'ok')
+    }
+  } catch (cause) {
+    const message = errorMessage(cause)
+    humanizeRun.value = {
+      status: 'FAILED',
+      message,
+      versionNumber: null,
+      changed: false,
+      conflict: false,
+    }
+    app.toast(message, 'bad')
+  } finally {
+    humanizeBusy.value = false
+  }
+}
+
 async function ensureHumanBody(): Promise<boolean> {
   if (!snapshot.value?.artifacts.content_id) return false
   if (humanBody.value) return true
@@ -460,6 +627,26 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             </div>
           </section>
 
+          <section
+            v-if="humanizeRun"
+            class="card wf-humanize"
+            :class="{
+              'is-success': humanizeRun.status === 'SUCCEEDED' && !humanizeRun.conflict,
+              'is-warn': humanizeRun.status === 'RETRYING' || (humanizeRun.status === 'SUCCEEDED' && humanizeRun.conflict),
+              'is-error': humanizeRun.status === 'FAILED' || humanizeRun.status === 'CANCELLED',
+            }"
+          >
+            <Loader2 v-if="humanizeActive" :size="16" class="spin" />
+            <CheckCircle2 v-else-if="humanizeRun.status === 'SUCCEEDED' && !humanizeRun.conflict" :size="16" />
+            <XCircle v-else :size="16" />
+            <div class="grow">
+              <span class="eyebrow">终审前 · 去 AI 味</span>
+              <strong>{{ humanizeTitle }}</strong>
+              <p>{{ humanizeRun.message }}</p>
+            </div>
+            <NButton v-if="!humanizeActive" secondary size="small" @click="humanizeRun = null">关闭</NButton>
+          </section>
+
           <section v-if="snapshot.gate" class="card wf-gate">
             <div class="wf-gate__head">
               <div>
@@ -568,6 +755,15 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
                   >
                     <template #icon><XCircle :size="14" /></template>
                     驳回并修订
+                  </NButton>
+                  <NButton
+                    v-if="snapshot.artifacts.content_id"
+                    secondary
+                    :loading="humanizeBusy"
+                    @click="openHumanize"
+                  >
+                    <template #icon><Sparkles :size="14" /></template>
+                    去 AI 味
                   </NButton>
                   <NButton v-if="actionAvailable('cancel')" secondary @click="cancelOpen = true">中断工作流</NButton>
                 </div>
@@ -854,6 +1050,31 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
         </template>
       </NModal>
 
+      <NModal v-model:show="humanizeOpen" preset="card" style="width: 560px" title="终审前 · 去 AI 味">
+        <div class="col gap-4">
+          <p class="muted" style="line-height: 1.7; margin: 0">
+            签字通过终审前，先给这篇稿子做一道去 AI 味：拆掉模板骨架与机械句式，逐段重写，保留全部事实、数字、引用和你的立场。
+            结果另存为新版本，旧版保留；不会自动通过终审，看完新版再决定签字。
+          </p>
+          <label class="field">
+            <span class="eyebrow">补充要求（可选）</span>
+            <NInput
+              v-model:value="humanizeInstruction"
+              type="textarea"
+              :autosize="{ minRows: 3, maxRows: 5 }"
+              maxlength="1000"
+              placeholder="例如：更直接一些，保留所有数字和引用"
+            />
+          </label>
+        </div>
+        <template #footer>
+          <div class="row gap-2" style="justify-content: flex-end">
+            <NButton secondary @click="humanizeOpen = false">取消</NButton>
+            <NButton type="primary" :loading="humanizeBusy" @click="submitHumanize">开始改写</NButton>
+          </div>
+        </template>
+      </NModal>
+
       <NModal v-model:show="cancelOpen" preset="card" style="width: 500px" title="中断工作流">
         <div class="col gap-4">
           <p class="muted" style="line-height: 1.7">中断会取消当前阶段任务，已生成的稿件保留。之后可以在同一工作流里重新开始。</p>
@@ -998,6 +1219,12 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 .wf-call { padding: 8px 11px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
 .wf-call p { margin: 0; font-size: 10px; color: var(--muted); }
 .wf-call pre { border-top: 0; padding: 0 0 6px; max-height: 180px; }
+.wf-humanize { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+.wf-humanize strong { display: block; margin-top: 2px; font-size: var(--text-sm); }
+.wf-humanize p { margin: 4px 0 0; color: var(--ink-2); font-size: var(--text-xs); line-height: 1.65; }
+.wf-humanize.is-success { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.wf-humanize.is-warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+.wf-humanize.is-error { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
 .spin { animation: wf-spin 1s linear infinite; }
 @keyframes wf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

@@ -81,3 +81,20 @@ docker compose --profile worker up -d worker
 开发环境若订阅内网 RSS，临时设置 `RSS_ALLOW_PRIVATE_HOSTS=true`；生产保持
 `false`。
 
+## 跨工作区互通（同账号）
+
+同一账号在多个工作区之间共享 RSS 订阅配置：
+
+- 在一个工作区添加 RSS 源时，会为当前用户仍有写权限（OWNER / ADMIN / EDITOR）的
+  其他活跃工作区创建同一订阅组（`share_group_id`）下的副本。
+- 切到其他工作区并加载 RSS 源列表时，会幂等补齐该工作区缺失的同账号订阅，
+  因此老数据和新建工作区也能接入已有订阅。
+- 修改或删除订阅配置会同步到当前用户的其他可编辑工作区；只读（VIEWER）工作区
+  不会写入副本，也不会被修改。
+- **采集状态与内容仍按工作区隔离**：每个工作区有自己的源 ID、调度、运行记录、
+  `external_events`、导入状态和统计。这样不改变 worker 与导入链路，
+  也不会把一个工作区的素材权限带到另一个工作区。
+- 数据库 RLS 的跨工作区策略只允许用户访问 `created_by = 当前用户` 且自己仍是成员的
+  工作区行，写入仍受角色守卫约束；其他用户创建的源不会因此被同步。
+
+实现见 `0090_rss_workspace_sharing`、`rss_service.sync_user_sources_to_workspace`。

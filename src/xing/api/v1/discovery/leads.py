@@ -16,6 +16,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from xing.api.deps import TopicWrite, WorkspaceDb
+from xing.api.v1.discovery._lead_output import verdict_out
+from xing.core.config import settings
 from xing.models.lead import LeadVerdict
 from xing.schemas.lead import (
     BriefOut,
@@ -26,30 +28,13 @@ from xing.schemas.lead import (
     LeadVerdictOut,
     LeadVerdictStatusUpdate,
 )
-from xing.services import brief_service, lead_service
+from xing.services import brief_service, lead_cache, lead_relevance, lead_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/leads", tags=["leads"])
 
 
 def _verdict_out(verdict: LeadVerdict | None) -> LeadVerdictOut | None:
-    if verdict is None:
-        return None
-    return LeadVerdictOut(
-        id=verdict.id,
-        event_id=verdict.event_id,
-        tier=verdict.tier,
-        kind=verdict.kind,
-        status=verdict.status,
-        clue_index=verdict.clue_index,
-        pillar_id=verdict.pillar_id,
-        pillar_name=verdict.pillar_name,
-        headline=verdict.headline,
-        angle=verdict.angle,
-        evidence=verdict.evidence,
-        evidence_field=verdict.evidence_field,
-        confidence=float(verdict.confidence),
-        reason=verdict.reason,
-    )
+    return verdict_out(verdict) if verdict is not None else None
 
 
 @router.get("", response_model=list[LeadOut], summary="线索列表")
@@ -58,9 +43,25 @@ async def list_leads(
     session: WorkspaceDb,
     kind: LeadKind = "hot",
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
-    hours: Annotated[int, Query(ge=6, le=168)] = 48,
+    hours: Annotated[
+        int | None,
+        Query(ge=6, le=720, description="默认 hot=48、match=168 小时；显式传入可覆盖"),
+    ] = None,
 ) -> list[LeadOut]:
-    brief = await brief_service.get_brief(session, workspace_id)
+    window_hours = lead_service.resolve_window_hours(kind, hours)
+    cache_generation = await lead_cache.generation(workspace_id)
+    cache_key = lead_cache.key(
+        workspace_id,
+        generation=cache_generation,
+        kind=kind,
+        limit=limit,
+        window_hours=window_hours,
+    )
+    cached = await lead_cache.get(cache_key)
+    if cached is not None:
+        return [LeadOut.model_validate(item) for item in cached]
+
+    brief = await brief_service.get_brief(session, workspace_id, allow_compile=False)
     items = await lead_service.list_leads(
         session,
         workspace_id=workspace_id,
@@ -68,8 +69,9 @@ async def list_leads(
         kind=kind,
         limit=limit,
         hours=hours,
+        judge=False,
     )
-    return [
+    payload = [
         LeadOut(
             event_id=item.event_id,
             title=item.title,
@@ -92,25 +94,17 @@ async def list_leads(
         )
         for item in items
     ]
+    await lead_cache.set(cache_key, [item.model_dump(mode="json") for item in payload])
+    return payload
 
 
 @router.get("/brief", response_model=BriefOut, summary="当前判据")
 async def get_brief(workspace_id: UUID, session: WorkspaceDb) -> BriefOut:
-    brief = await brief_service.get_brief(session, workspace_id)
+    brief = await brief_service.get_brief(session, workspace_id, allow_compile=False)
     return BriefOut(
         version=brief.version,
         identity=brief.identity,
-        pillars=[
-            BriefPillarOut(
-                id=str(p.get("id")),
-                name=str(p.get("name") or ""),
-                share=float(p.get("share") or 0),
-                must_have=[str(x) for x in p.get("must_have") or []],
-                must_not=[str(x) for x in p.get("must_not") or []],
-                example_angles=[str(x) for x in p.get("example_angles") or []],
-            )
-            for p in brief.pillars
-        ],
+        pillars=[BriefPillarOut.from_json(p) for p in brief.pillars],
         guards=[str(g) for g in brief.guards],
         title_rules=dict(brief.title_rules or {}),
         compiled_by=brief.compiled_by,
@@ -133,7 +127,8 @@ async def update_verdict_status(
     verdict = await lead_service.update_verdict_status(
         session, workspace_id=workspace_id, verdict_id=verdict_id, status=payload.status
     )
-    return _verdict_out(verdict)
+    await lead_cache.invalidate(workspace_id)
+    return verdict_out(verdict)
 
 
 @router.post("/judge", response_model=JudgeResult, summary="重新判定")
@@ -143,25 +138,58 @@ async def judge(
     _: TopicWrite,
     kind: LeadKind = "hot",
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
-    hours: Annotated[int, Query(ge=6, le=168)] = 48,
+    hours: Annotated[
+        int | None,
+        Query(ge=6, le=720, description="默认 hot=48、match=168 小时；显式传入可覆盖"),
+    ] = None,
 ) -> JudgeResult:
     brief = await brief_service.get_brief(session, workspace_id)
-    rows = await lead_service.load_candidates(session, workspace_id, hours=hours)
+    window_hours = lead_service.resolve_window_hours(kind, hours)
+    rows = await lead_service.load_candidates(
+        session,
+        workspace_id,
+        hours=window_hours,
+        limit=lead_service.candidate_event_limit(kind),
+    )
     groups = await lead_service.build_groups_for(session, rows)
     if kind == "match":
-        groups = lead_service.match_pool(groups, brief, cap=160, fill=limit)
+        # 与 GET /leads?kind=match 使用同一套相关性预筛，不能在这里退回
+        # 「按热度补齐」的旧 match_pool，否则「再判一批」会混入无关热点。
+        ctx = await lead_relevance.load_context(
+            session,
+            workspace_id=workspace_id,
+            corpus=lead_relevance.corpus_texts(rows),
+        )
+        await lead_relevance.prepare_semantic(
+            session, ctx, [group.representative for group in groups]
+        )
+        groups = [
+            group
+            for group, _score in lead_service.match_pool_by_relevance(
+                groups, ctx, cap=settings.lead_match_pool_cap
+            )
+        ]
     else:
         groups.sort(key=lambda group: group.heat, reverse=True)
+    # 判定需要 lead_verdicts 的 event 外键；热榜虚拟候选在此落库，只处理可能
+    # 进入这一轮判定的前几组，避免一次请求把整池热榜复制到工作区。
+    candidate_groups = (
+        groups if kind == "match" else groups[: max(limit * 4, 40)]
+    )
+    events = await lead_service.materialize_story_representatives(
+        session, workspace_id=workspace_id, groups=candidate_groups
+    )
     verdicts = await lead_service.judge_events(
         session,
         workspace_id=workspace_id,
         brief=brief,
-        events=[group.representative for group in groups],
+        events=events,
         limit=limit,
     )
     counts = {"topic": 0, "material": 0, "none": 0}
     for verdict in verdicts.values():
         counts[verdict.tier] = counts.get(verdict.tier, 0) + 1
+    await lead_cache.invalidate(workspace_id)
     return JudgeResult(
         judged=len(verdicts),
         topic=counts["topic"],

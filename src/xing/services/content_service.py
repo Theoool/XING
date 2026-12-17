@@ -522,7 +522,7 @@ async def humanize_content(
     content_id: UUID,
     payload: ContentHumanize,
 ) -> TaskRef:
-    """Queue the registered style.humanize Skill for the current version."""
+    """Queue the registered style.humanize Recipe for the current version."""
     content = (
         await session.execute(
             select(Content).where(
@@ -621,6 +621,7 @@ async def add_version(
     title: str | None,
     change_summary: str | None,
     extra_metadata: dict[str, Any] | None = None,
+    source_task_id: UUID | None = None,
 ) -> ContentOut:
     """新增一版。**这是唯一写 ``content_versions`` 的入口。**
 
@@ -651,6 +652,19 @@ async def add_version(
     if content.status == ContentStatus.ARCHIVED:
         raise ApiError(409, "CONTENT_ARCHIVED", "已归档的内容不能新增版本")
 
+    # 同一任务最多产出一个版本。任务租约失代重跑时，第二个 worker 走到这里
+    # 会复用已经提交的版本，而不是继续制造 v+1。
+    if source_task_id is not None:
+        existing = await session.scalar(
+            select(ContentVersion.id).where(
+                ContentVersion.workspace_id == workspace_id,
+                ContentVersion.content_id == content_id,
+                ContentVersion.source_task_id == source_task_id,
+            )
+        )
+        if existing is not None:
+            return await get_content(session, workspace_id=workspace_id, content_id=content_id)
+
     next_version = content.current_version_number + 1
     next_title = title or content.title
 
@@ -658,6 +672,7 @@ async def add_version(
         ContentVersion(
             workspace_id=workspace_id,
             content_id=content_id,
+            source_task_id=source_task_id,
             version_number=next_version,
             title=next_title,
             body=body,

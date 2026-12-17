@@ -370,7 +370,7 @@ VESTED 2 (8%)** —— 和当时存下的 65% UNKNOWN 完全不是一回事。**
 `0009_topic_pipeline`：`topics.seed_task_id / seed_event_id / brief` +
 两个复合外键。两个细节：
 
-- **复合外键而不是单列**：worker 是 `BYPASSRLS`，RLS 挡不住写错租户的
+- **复合外键而不是单列**：无 actor 的 worker 系统路径是 `BYPASSRLS`，RLS 挡不住写错租户的
   `seed_task_id`，只有复合外键能挡（0007 踩过）。
 - **`ON DELETE SET NULL (列)`** 是 PG 15+ 的定向置空语法。不指定列的话，
   `SET NULL` 会连 `workspace_id` 一起置空，而它是 NOT NULL —— 删除时直接报错。

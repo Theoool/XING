@@ -127,7 +127,7 @@ DOMAINS = [
         "key": "agent",
         "title": "智能体与能力",
         "tags": ["agent", "capabilities"],
-        "intro": "智能体对话支持同步执行与 SSE 流式进度；run notes 保存工作记忆并接受人工插话；技能与工具接口暴露只读注册表和运行审计。",
+        "intro": "智能体对话支持同步执行与 SSE 流式进度；run notes 保存工作记忆并接受人工插话；配方与工具接口暴露只读注册表和运行审计。",
     },
     {
         "key": "ops",
@@ -439,8 +439,8 @@ def domain_error_rows(tags: list[str]) -> list[tuple[int, str, str]]:
         for path in routes_root.rglob("*.py")
         if path.name not in ("__init__.py", "router.py")
     }
-    if "skills" in module_index:
-        module_index["capabilities"] = module_index["skills"]
+    if "recipes" in module_index:
+        module_index["capabilities"] = module_index["recipes"]
     for tag in tags:
         if tag == "health":
             candidates = [ROOT / "src/xing/api/routes/health.py"]
@@ -521,7 +521,7 @@ def collect_state_constants() -> list[tuple[str, str, list[str]]]:
     specs = [
         ("xing.models.auth", "UserStatus", "用户"),
         ("xing.models.core", "WorkspaceStatus", "工作区"),
-        ("xing.models.capability", "SkillRunStatus", "技能运行"),
+        ("xing.models.capability", "RecipeRunStatus", "配方运行"),
         ("xing.models.capability", "ToolCallStatus", "工具调用"),
         ("xing.models.content", "ContentStatus", "内容"),
         ("xing.models.content", "ApprovalStatus", "审批"),

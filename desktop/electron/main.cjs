@@ -14,12 +14,19 @@
  */
 const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog, clipboard, nativeImage } = require('electron')
 const http = require('node:http')
+const https = require('node:https')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { URL } = require('node:url')
 
-const { rewriteSetCookieHeader } = require('./net.cjs')
+const {
+  isAllowedAppNavigation,
+  isHttpUrl,
+  rewriteSetCookieHeader,
+  sanitizeSettingsPatch,
+  transportForUrl,
+} = require('./net.cjs')
 const { createGithubDesktopLogin } = require('./oauth.cjs')
 
 const isDev = Boolean(process.env.XING_DEV_URL)
@@ -43,7 +50,8 @@ function writeSettings(patch) {
   return next
 }
 
-let apiBase = readSettings().apiBase || DEFAULT_API
+const savedApiBase = readSettings().apiBase
+let apiBase = isHttpUrl(savedApiBase) ? savedApiBase : DEFAULT_API
 
 /* ── 静态服务器 + API 代理 ─────────────────────────────────────── */
 
@@ -63,37 +71,50 @@ const MIME = {
   '.map': 'application/json',
 }
 
-function proxy(req, res, target) {
-  const url = new URL(req.url, target)
-  const headers = { ...req.headers, host: url.host }
-  const upstream = http.request(
-    {
-      protocol: url.protocol,
-      hostname: url.hostname,
-      port: url.port,
-      path: url.pathname + url.search,
-      method: req.method,
-      headers,
-    },
-    (up) => {
-      const out = { ...up.headers }
-      // 后端下发的是 localhost 域的 Cookie，代理后必须改写成当前 origin，
-      // 否则浏览器会把它丢掉 —— 表现为「登录成功但下一次请求 401」。
-      if (out['set-cookie']) out['set-cookie'] = rewriteSetCookieHeader(out['set-cookie'])
-      res.writeHead(up.statusCode || 502, out)
-      up.pipe(res)
-    },
+function writeUpstreamError(res, target, err) {
+  if (res.headersSent) {
+    res.destroy()
+    return
+  }
+  res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(
+    JSON.stringify({
+      code: 'UPSTREAM_UNAVAILABLE',
+      detail: `无法连接后端 ${target}：${err?.message || '未知错误'}`,
+      status: 502,
+    }),
   )
-  upstream.on('error', (err) => {
-    res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
-    res.end(
-      JSON.stringify({
-        code: 'UPSTREAM_UNAVAILABLE',
-        detail: `无法连接后端 ${target}：${err.message}`,
-        status: 502,
-      }),
+}
+
+function proxy(req, res, target) {
+  let url
+  let upstream
+  try {
+    url = new URL(req.url, target)
+    const transport = transportForUrl(url.toString(), { http, https })
+    const headers = { ...req.headers, host: url.host }
+    upstream = transport.request(
+      {
+        hostname: url.hostname,
+        port: url.port || undefined,
+        path: url.pathname + url.search,
+        method: req.method,
+        headers,
+      },
+      (up) => {
+        const out = { ...up.headers }
+        // 后端下发的是 localhost 域的 Cookie，代理后必须改写成当前 origin，
+        // 否则浏览器会把它丢掉 —— 表现为「登录成功但下一次请求 401」。
+        if (out['set-cookie']) out['set-cookie'] = rewriteSetCookieHeader(out['set-cookie'])
+        res.writeHead(up.statusCode || 502, out)
+        up.pipe(res)
+      },
     )
-  })
+  } catch (err) {
+    writeUpstreamError(res, target, err)
+    return
+  }
+  upstream.on('error', (err) => writeUpstreamError(res, target, err))
   req.pipe(upstream)
 }
 
@@ -156,7 +177,7 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       spellcheck: false,
     },
   })
@@ -185,9 +206,17 @@ async function createWindow() {
     writeSettings({ window: b })
   })
 
-  // 外链一律走系统浏览器：桌面端内置浏览器会让人以为「这个站点只有这些页面」。
+  // 应用只能留在自己的 origin。外链一律走系统浏览器，避免外部页面继承 preload。
+  const allowedOrigin = new URL(target).origin
+  const handleNavigation = (event, url) => {
+    if (isAllowedAppNavigation(url, allowedOrigin)) return
+    event.preventDefault()
+    if (isHttpUrl(url)) shell.openExternal(url)
+  }
+  win.webContents.on('will-navigate', handleNavigation)
+  win.webContents.on('will-redirect', handleNavigation)
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http')) shell.openExternal(url)
+    if (isHttpUrl(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -278,7 +307,8 @@ ipcMain.handle('window:close', () => win?.close())
 ipcMain.handle('window:is-maximized', () => Boolean(win?.isMaximized()))
 
 ipcMain.handle('shell:open-external', (_e, url) => {
-  if (typeof url === 'string' && /^https?:/.test(url)) shell.openExternal(url)
+  if (isHttpUrl(url)) return shell.openExternal(url)
+  return undefined
 })
 
 ipcMain.handle('settings:get', () => readSettings())
@@ -286,9 +316,8 @@ ipcMain.handle('settings:get', () => readSettings())
 ipcMain.handle('oauth:github', () => githubOauth.login())
 
 ipcMain.handle('settings:set', (_e, patch) => {
-  const next = writeSettings(patch || {})
-  if (typeof patch?.apiBase === 'string' && patch.apiBase) apiBase = patch.apiBase
-  return next
+  // 安全配置（例如 apiBase）只能在主进程启动环境中设置，渲染层只能保存主题。
+  return writeSettings(sanitizeSettingsPatch(patch))
 })
 
 ipcMain.handle('clipboard:write-html', (_e, payload) => {

@@ -2,9 +2,9 @@
 
 S3 separates three things that are easy to conflate:
 
-- A Skill says *how this kind of content is made*.
-- A Tool says *what deterministic capability the Skill may call*.
-- A SkillRun says *which Skill version ran, with what input, output and cost*.
+- A Recipe says *how this kind of content is made*.
+- A Tool says *what deterministic capability the Recipe may call*.
+- A RecipeRun says *which Recipe version ran, with what input, output and cost*.
 
 Versions are immutable by contract. A change means a new row, never an UPDATE
 of an existing definition. That is why there is no updated_at on version
@@ -35,23 +35,23 @@ from sqlalchemy.orm import Mapped, mapped_column
 from xing.db.base import Base
 
 
-class Skill(Base):
-    __tablename__ = "skills"
+class Recipe(Base):
+    __tablename__ = "recipes"
     __table_args__ = (
         Index(
-            "uq_skills_global_key",
+            "uq_recipes_global_key",
             "key",
             unique=True,
             postgresql_where=text("workspace_id IS NULL"),
         ),
         Index(
-            "uq_skills_workspace_key",
+            "uq_recipes_workspace_key",
             "workspace_id",
             "key",
             unique=True,
             postgresql_where=text("workspace_id IS NOT NULL"),
         ),
-        Index("idx_skills_status", "status", "key"),
+        Index("idx_recipes_status", "status", "key"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
@@ -60,7 +60,7 @@ class Skill(Base):
         ForeignKey(
             "workspaces.id",
             ondelete="CASCADE",
-            name="skills_workspace_id_fkey",
+            name="recipes_workspace_id_fkey",
         ),
     )
     key: Mapped[str] = mapped_column(Text, nullable=False)
@@ -76,20 +76,20 @@ class Skill(Base):
     )
 
 
-class SkillVersion(Base):
-    __tablename__ = "skill_versions"
+class RecipeVersion(Base):
+    __tablename__ = "recipe_versions"
     __table_args__ = (
         UniqueConstraint(
-            "skill_id",
+            "recipe_id",
             "version",
-            name="uq_skill_versions_skill_version",
+            name="uq_recipe_versions_recipe_version",
         ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
-    skill_id: Mapped[UUID] = mapped_column(
+    recipe_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey("skills.id", ondelete="CASCADE", name="skill_versions_skill_id_fkey"),
+        ForeignKey("recipes.id", ondelete="CASCADE", name="recipe_versions_recipe_id_fkey"),
         nullable=False,
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -110,7 +110,7 @@ class SkillVersion(Base):
     )
     created_by: Mapped[UUID | None] = mapped_column(
         Uuid,
-        ForeignKey("users.id", ondelete="SET NULL", name="skill_versions_created_by_fkey"),
+        ForeignKey("users.id", ondelete="SET NULL", name="recipe_versions_created_by_fkey"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
@@ -185,35 +185,35 @@ class ToolVersion(Base):
     )
 
 
-class SkillRun(Base):
-    __tablename__ = "skill_runs"
+class RecipeRun(Base):
+    __tablename__ = "recipe_runs"
     __table_args__ = (
-        Index("idx_skill_runs_workspace_created", "workspace_id", text("created_at DESC")),
-        Index("idx_skill_runs_skill", "skill_id", "skill_version", text("created_at DESC")),
-        Index("idx_skill_runs_status", "workspace_id", "status", text("created_at DESC")),
+        Index("idx_recipe_runs_workspace_created", "workspace_id", text("created_at DESC")),
+        Index("idx_recipe_runs_recipe", "recipe_id", "recipe_version", text("created_at DESC")),
+        Index("idx_recipe_runs_status", "workspace_id", "status", text("created_at DESC")),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
     workspace_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey("workspaces.id", ondelete="CASCADE", name="skill_runs_workspace_id_fkey"),
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="recipe_runs_workspace_id_fkey"),
         nullable=False,
     )
     run_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey("agent_runs.id", ondelete="RESTRICT", name="skill_runs_run_id_fkey"),
+        ForeignKey("agent_runs.id", ondelete="RESTRICT", name="recipe_runs_run_id_fkey"),
         nullable=False,
     )
     task_id: Mapped[UUID | None] = mapped_column(
         Uuid,
-        ForeignKey("tasks.id", ondelete="SET NULL", name="skill_runs_task_id_fkey"),
+        ForeignKey("tasks.id", ondelete="SET NULL", name="recipe_runs_task_id_fkey"),
     )
-    skill_id: Mapped[UUID] = mapped_column(
+    recipe_id: Mapped[UUID] = mapped_column(
         Uuid,
-        ForeignKey("skills.id", ondelete="RESTRICT", name="skill_runs_skill_id_fkey"),
+        ForeignKey("recipes.id", ondelete="RESTRICT", name="recipe_runs_recipe_id_fkey"),
         nullable=False,
     )
-    skill_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    recipe_version: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RUNNING'"))
     input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -234,7 +234,7 @@ class SkillRun(Base):
 class ToolCall(Base):
     __tablename__ = "tool_calls"
     __table_args__ = (
-        Index("idx_tool_calls_skill_run", "skill_run_id", text("created_at ASC")),
+        Index("idx_tool_calls_recipe_run", "recipe_run_id", text("created_at ASC")),
         Index("idx_tool_calls_run", "run_id", text("created_at ASC")),
         Index(
             "idx_tool_calls_key",
@@ -256,17 +256,17 @@ class ToolCall(Base):
         ForeignKey("agent_runs.id", ondelete="RESTRICT", name="tool_calls_run_id_fkey"),
         nullable=False,
     )
-    #: Agent 直接调用工具时没有 SkillRun；Skill 运行时仍会填。
-    skill_run_id: Mapped[UUID | None] = mapped_column(
+    #: Agent 直接调用工具时没有 RecipeRun；Recipe 运行时仍会填。
+    recipe_run_id: Mapped[UUID | None] = mapped_column(
         Uuid,
-        ForeignKey("skill_runs.id", ondelete="CASCADE", name="tool_calls_skill_run_id_fkey"),
+        ForeignKey("recipe_runs.id", ondelete="CASCADE", name="tool_calls_recipe_run_id_fkey"),
     )
-    #: Skill 工具填 tools.id；Agent 内部工具没有这一行，改填 tool_key。
+    #: Recipe 工具填 tools.id；Agent 内部工具没有这一行，改填 tool_key。
     tool_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("tools.id", ondelete="RESTRICT", name="tool_calls_tool_id_fkey"),
     )
-    #: Agent 内部工具名（activity.read 等）。Skill 工具保持 NULL。
+    #: Agent 内部工具名（activity.read 等）。Recipe 工具保持 NULL。
     tool_key: Mapped[str | None] = mapped_column(Text)
     tool_version: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'RUNNING'"))
@@ -282,7 +282,7 @@ class ToolCall(Base):
     )
 
 
-class SkillRunStatus:
+class RecipeRunStatus:
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
@@ -296,12 +296,12 @@ class ToolCallStatus:
 
 
 __all__ = [
-    "Skill",
-    "SkillVersion",
+    "Recipe",
+    "RecipeVersion",
     "Tool",
     "ToolVersion",
-    "SkillRun",
+    "RecipeRun",
     "ToolCall",
-    "SkillRunStatus",
+    "RecipeRunStatus",
     "ToolCallStatus",
 ]

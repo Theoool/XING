@@ -44,6 +44,10 @@ class RssSource(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE", name="rss_sources_workspace_id_fkey"),
         nullable=False,
     )
+    #: 同一用户跨工作区互通的订阅组。同一组在每个工作区最多一行。
+    share_group_id: Mapped[UUID] = mapped_column(
+        Uuid, nullable=False, server_default=text("uuidv7()")
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     #: Feed 地址（RSS/Atom XML），不是站点首页。
     url: Mapped[str] = mapped_column(Text, nullable=False)
@@ -109,6 +113,11 @@ class RssSource(Base):
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "url", name="rss_sources_workspace_url_key"),
+        UniqueConstraint(
+            "share_group_id",
+            "workspace_id",
+            name="rss_sources_share_group_workspace_key",
+        ),
         CheckConstraint("status IN ('ACTIVE', 'PAUSED')", name="rss_sources_status_check"),
         CheckConstraint(
             "feed_kind IN ('ARTICLE','HOT_LIST')",
@@ -121,6 +130,7 @@ class RssSource(Base):
         ),
         CheckConstraint("consecutive_failures >= 0", name="rss_sources_failures_check"),
         Index("idx_rss_sources_workspace", "workspace_id", text("created_at DESC")),
+        Index("idx_rss_sources_share_group", "share_group_id"),
         Index(
             "idx_rss_sources_due",
             "next_run_at",

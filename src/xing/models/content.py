@@ -245,6 +245,11 @@ class ContentVersion(Base):
         ForeignKey("contents.id", ondelete="CASCADE", name="content_versions_content_id_fkey"),
         nullable=False,
     )
+    #: 产生这一版的任务。重试/租约失代后重跑时，数据库唯一索引阻止重复版本。
+    source_task_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("tasks.id", ondelete="SET NULL", name="content_versions_source_task_id_fkey"),
+    )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
@@ -265,6 +270,12 @@ class ContentVersion(Base):
 
     __table_args__ = (
         UniqueConstraint("content_id", "version_number", name="content_versions_unique"),
+        Index(
+            "uq_content_versions_source_task",
+            "source_task_id",
+            unique=True,
+            postgresql_where=text("source_task_id IS NOT NULL"),
+        ),
         Index("idx_content_versions_content", "content_id", text("version_number DESC")),
         {"comment": "Immutable content snapshots; user edits become explicit versions."},
     )

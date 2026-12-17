@@ -112,7 +112,7 @@ def extract_facts(text: str) -> list[FactToken]:
 
 
 def iter_output_text(value: Any) -> str:
-    """Flatten all strings in a Skill output for scanning."""
+    """Flatten all strings in a Recipe output for scanning."""
     chunks: list[str] = []
     if isinstance(value, str):
         chunks.append(value)

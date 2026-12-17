@@ -142,10 +142,10 @@ class AssetVariantCreate(BaseModel):
 
 
 class VariantGenerate(BaseModel):
-    """Queue a Skill-driven variant generation, rather than copying the body."""
+    """Queue a Recipe-driven variant generation, rather than copying the body."""
 
     asset_type: AssetType = "POST"
-    skill_key: str = Field(default="variant.post", min_length=1, max_length=100)
+    recipe_key: str = Field(default="variant.post", min_length=1, max_length=100)
     instruction: str | None = Field(default=None, max_length=2000)
     audience: str | None = Field(default=None, max_length=200)
     params: dict[str, Any] = Field(default_factory=dict)

@@ -16,6 +16,7 @@ from xing.schemas.asset import AssetImportOut
 from xing.schemas.common import Page
 from xing.schemas.rss import (
     HotSourceHealthOut,
+    HotSourcePresetOut,
     HotSourceProvisionOut,
     RssCollectDueOut,
     RssItemOut,
@@ -36,12 +37,18 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/rss", tags=["rss"])
 async def list_sources(
     workspace_id: UUID,
     session: WorkspaceDb,
+    user_id: CurrentUserId,
     status: Annotated[str | None, Query(pattern="^(ACTIVE|PAUSED)$")] = None,
     q: str | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
 ) -> list[RssSourceOut]:
     return await rss_service.list_sources(
-        session, workspace_id=workspace_id, status=status, query=q, limit=limit
+        session,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        status=status,
+        query=q,
+        limit=limit,
     )
 
 
@@ -75,18 +82,29 @@ async def update_source(
     source_id: UUID,
     payload: RssSourceUpdate,
     session: WorkspaceDb,
+    user_id: CurrentUserId,
     _perm: EventWrite,
 ) -> RssSourceOut:
     return await rss_service.update_source(
-        session, workspace_id=workspace_id, source_id=source_id, payload=payload
+        session,
+        workspace_id=workspace_id,
+        source_id=source_id,
+        user_id=user_id,
+        payload=payload,
     )
 
 
 @router.delete("/sources/{source_id}", status_code=204, summary="删除 RSS 源")
 async def delete_source(
-    workspace_id: UUID, source_id: UUID, session: WorkspaceDb, _perm: EventWrite
+    workspace_id: UUID,
+    source_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: EventWrite,
 ) -> Response:
-    await rss_service.delete_source(session, workspace_id=workspace_id, source_id=source_id)
+    await rss_service.delete_source(
+        session, workspace_id=workspace_id, source_id=source_id, user_id=user_id
+    )
     return Response(status_code=204)
 
 
@@ -97,10 +115,18 @@ async def delete_source(
     summary="立即采集一个源（入队）",
 )
 async def collect_source(
-    workspace_id: UUID, source_id: UUID, session: WorkspaceDb, _perm: EventWrite
+    workspace_id: UUID,
+    source_id: UUID,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: EventWrite,
 ) -> TaskOut:
     return await rss_service.enqueue_source(
-        session, workspace_id=workspace_id, source_id=source_id, trigger="MANUAL"
+        session,
+        workspace_id=workspace_id,
+        source_id=source_id,
+        trigger="MANUAL",
+        created_by=user_id,
     )
 
 
@@ -220,7 +246,7 @@ async def hot_source_health(workspace_id: UUID) -> HotSourceHealthOut:
     return HotSourceHealthOut(
         configured=bool(base),
         base=base,
-        presets=presets,
+        presets=[HotSourcePresetOut.model_validate(item) for item in presets],
     )
 
 

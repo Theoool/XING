@@ -132,6 +132,13 @@ def test_read_state_rejects_missing_or_wrong_provider() -> None:
     assert state is not None
     assert state.verifier == "v"
     assert state.desktop_redirect_uri is None
+    assert state.binding_hash is None
+
+    invalid_binding = _read_state(
+        json.dumps({"provider": "github", "verifier": "v", "binding_hash": "not-hex"}),
+        "github",
+    )
+    assert invalid_binding is None
 
     desktop = _read_state(
         json.dumps(
@@ -202,6 +209,30 @@ async def test_start_stores_state_and_callback_consumes_it_once(
     replayed = await anon.get(f"{API}/auth/oauth/github/callback?code=c&state={state}")
     assert replayed.status_code == 302
     assert replayed.headers["location"].endswith("/login?error=oauth_state")
+
+
+async def test_oauth_state_is_bound_to_starting_browser(
+    anon: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_github(monkeypatch)
+    started = await anon.get(f"{API}/auth/oauth/github/start")
+    assert started.status_code == 302
+    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    assert auth_module.OAUTH_BINDING_COOKIE in started.cookies
+    binding_cookie = started.headers.get("set-cookie", "")
+    assert "HttpOnly" in binding_cookie
+    assert "SameSite=lax" in binding_cookie
+    assert f"Path={auth_module.OAUTH_BINDING_PATH}" in binding_cookie
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as victim:
+        response = await victim.get(
+            f"{API}/auth/oauth/github/callback?code=attacker-code&state={state}"
+        )
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=oauth_state")
+    assert settings.session_cookie_name not in response.cookies
 
 
 async def test_unknown_provider_is_404(anon: AsyncClient) -> None:

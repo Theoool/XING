@@ -10,6 +10,85 @@ if [ -f .env ]; then
   set +a
 fi
 
+# 容器出网代理：宿主机代理通常只监听 127.0.0.1，容器里必须改写成
+# host.docker.internal 才能连到。compose 里读的是 XING_* 而不是 HTTP_PROXY。
+#
+# 不能无条件相信继承来的 HTTP_PROXY：上层工具（IDE/Agent 沙箱等）注入的
+# 临时代理随进程退出就关了，原样写进容器会让 api / worker 的所有出网请求
+# 都变成 Connection error，接口跟着 500。所以这里先探测端口，失效就回退
+# 到宿主机上常见的本地代理端口（Clash Verge 7897 / Clash 7890 等）。
+_host_python_bin() {
+  if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/python.exe
+  elif [ -x .venv/bin/python ]; then echo .venv/bin/python
+  else echo python
+  fi
+}
+
+_to_container_proxy() {
+  local url="${1:-}"
+  [ -z "$url" ] && { printf ''; return; }
+  printf '%s' "$url" | sed -E 's#://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)#://host.docker.internal\2#'
+}
+
+# 在宿主机上探测代理端口是否真的在监听。host.docker.internal 在 Windows 宿主机
+# 上解析出来是局域网地址，而代理一般只绑回环，所以探测时换回 127.0.0.1。
+_proxy_listening() {
+  local url="${1:-}" rest host port
+  [ -z "$url" ] && return 1
+  rest="${url#*://}"; rest="${rest%%/*}"
+  host="${rest%%:*}"; port="${rest##*:}"
+  [ "$host" = "$port" ] && port=80
+  case "$host" in
+    host.docker.internal|gateway.docker.internal|localhost) host=127.0.0.1 ;;
+  esac
+  "$(_host_python_bin)" - "$host" "$port" <<'PY' >/dev/null 2>&1
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=0.5).close()
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
+# 在宿主机上探测常见本地代理端口，返回第一个可达的「容器内地址」。
+_detect_local_proxy() {
+  "$(_host_python_bin)" - <<'PY' 2>/dev/null || true
+import socket
+for port in (7897, 7890, 7891, 10809, 10808, 1080):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+    except OSError:
+        continue
+    print(f"http://host.docker.internal:{port}")
+    break
+PY
+}
+
+# 解析一个代理地址：显式配置（XING_*，来自 .env）始终尊重；继承来的
+# HTTP(S)_PROXY 必须先验证可达，否则忽略并自动探测本地代理；都没有则直连。
+_resolve_proxy() {
+  local explicit="${1:-}" inherited="${2:-}"
+  if [ -n "$explicit" ]; then
+    _proxy_listening "$explicit" || \
+      echo "  [warn] XING_*_PROXY=$explicit 在宿主机上探测不到端口，容器出网可能失败" >&2
+    _to_container_proxy "$explicit"
+    return
+  fi
+  if [ -n "$inherited" ]; then
+    if _proxy_listening "$inherited"; then
+      _to_container_proxy "$inherited"
+      return
+    fi
+    echo "  [warn] 继承的代理 $inherited 已不可达（临时工具退出？），改为自动探测本地代理" >&2
+  fi
+  _detect_local_proxy
+}
+
+XING_HTTP_PROXY="$(_resolve_proxy "${XING_HTTP_PROXY:-}" "${HTTP_PROXY:-${http_proxy:-}}")"
+XING_HTTPS_PROXY="$(_resolve_proxy "${XING_HTTPS_PROXY:-}" "${HTTPS_PROXY:-${https_proxy:-}}")"
+export XING_HTTP_PROXY XING_HTTPS_PROXY
+export XING_NO_PROXY="${XING_NO_PROXY:-localhost,127.0.0.1,::1,db,redis,minio,api,host.docker.internal}"
+
 COMPOSE=(docker compose)
 
 # 测试永远跑独立库，每次重建，绝不碰开发库 ${POSTGRES_DB:-xing}。

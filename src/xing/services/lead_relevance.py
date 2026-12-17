@@ -397,9 +397,9 @@ async def load_context(
             config.get("content_directions"),
             config.get("target_audience"),
         ]
-        for pillar in config.get("pillars") or []:
-            if isinstance(pillar, dict):
-                selected.append(pillar.get("name"))
+        for cfg_pillar in config.get("pillars") or []:
+            if isinstance(cfg_pillar, dict):
+                selected.append(cfg_pillar.get("name"))
         ctx.strategy_terms |= _terms_from_any(selected)
 
     brief = await session.scalar(
@@ -409,11 +409,18 @@ async def load_context(
         )
     )
     if brief is not None:
-        for pillar in brief.pillars or []:
-            if not isinstance(pillar, dict):
+        for brief_pillar in brief.pillars or []:
+            if not isinstance(brief_pillar, dict):
                 continue
-            share = float(pillar.get("share") or 0)
-            for term in pillar.get("content_terms") or []:
+            raw_share = brief_pillar.get("share")
+            try:
+                share = float(str(raw_share)) if raw_share is not None else 0.0
+            except ValueError:
+                share = 0.0
+            raw_terms = brief_pillar.get("content_terms")
+            if not isinstance(raw_terms, (list, tuple)):
+                continue
+            for term in raw_terms:
                 text = str(term).strip().lower()
                 if len(text) >= 2:
                     ctx.brief_terms[text] = max(ctx.brief_terms.get(text, 0.0), share)
@@ -456,7 +463,11 @@ async def load_context(
 
 
 async def prepare_semantic(
-    session: AsyncSession, ctx: LeadContext, events: Iterable[Any]
+    session: AsyncSession,
+    ctx: LeadContext,
+    events: Iterable[Any],
+    *,
+    allow_remote: bool = True,
 ) -> None:
     """候选里至少有一条带向量时，才去算工作区兴趣向量（带缓存）。
 
@@ -468,7 +479,10 @@ async def prepare_semantic(
     if not any(getattr(event, "embedding", None) is not None for event in events):
         return
     ctx.query_vector = await event_embedding.query_vector(
-        session, workspace_id=ctx.workspace_id, text=ctx.semantic_query
+        session,
+        workspace_id=ctx.workspace_id,
+        text=ctx.semantic_query,
+        allow_remote=allow_remote,
     )
 
 

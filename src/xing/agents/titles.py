@@ -70,7 +70,7 @@ async def generate_titles(task: TaskContext) -> dict[str, Any]:
             original_title,
             reason="stub_provider",
             body=body,
-            existing_summary=content.summary,
+            existing_summary=content.summary or "",
         )
 
     run_id = await runtime.start_run(
@@ -282,7 +282,7 @@ def _fallback(
     *,
     reason: str,
     body: str = "",
-    existing_summary: str = "",
+    existing_summary: str | None = "",
 ) -> dict[str, Any]:
     summary = " ".join((existing_summary or "").split())[:MAX_SUMMARY_CHARS]
     if not summary:

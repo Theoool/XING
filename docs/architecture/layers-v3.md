@@ -13,7 +13,7 @@
 
 **结论一：七层里五层已经在跑，缺的是名字和契约。**
 `editorial/`（阶段与门禁）、`tasks`（持久化执行）、`agent_runs`（有界推理）、
-`skill_runs` + `tool_gateway`（版本化能力）、`services/`（领域），这五层是
+`recipe_runs` + `tool_gateway`（版本化能力）、`services/`（领域），这五层是
 已经实现并被生产使用的。它们没有文档，所以每次讨论架构都要从头猜。
 
 **结论二：真正的缺口只有两处，都在知识子系统内部。**
@@ -46,7 +46,7 @@ K3 组织层（分区 / 标签 / 归属）与 K4 调用层（记账）— 原状
  L3 推理    agent_runs  （plan · max_steps · max_cost · reserved_cost）
              orchestrator（对话 ReAct） / agents/*（专职，被 task 调）
                               │  run_id
- L2 能力    skill_runs  （版本化步骤 + allowlist + 输出 schema）
+ L2 能力    recipe_runs  （版本化步骤 + allowlist + 输出 schema）
              tool_gateway（白名单工具 + 超时 + ToolCall 审计）
                               │
  L1 领域    services/*  （knowledge · topic · content · memory · retro …）
@@ -56,7 +56,7 @@ K3 组织层（分区 / 标签 / 归属）与 K4 调用层（记账）— 原状
 
 横切两条，穿透所有层：
 
-- **A 记账**：`tool_calls` / `llm_calls` / `skill_runs` / `agent_runs` / `tasks`
+- **A 记账**：`tool_calls` / `llm_calls` / `recipe_runs` / `agent_runs` / `tasks`
   — 每次外部调用与每次执行都有行。
 - **B 权限**：RLS（workspace 隔离）+ `AutonomyMode`（SUGGEST / SEMI_AUTO / AUTO）
   + `tool_permissions` 语义。
@@ -69,7 +69,7 @@ K3 组织层（分区 / 标签 / 归属）与 K4 调用层（记账）— 原状
 | L5 | 编排 | 决定"下一步做什么"，不执行 | `editorial.control.decide` | `editorial/` | ✅ |
 | L4 | 执行 | 持久化、租约、重试、并发 | `tasks` 表 + `worker/` | `worker/` | ✅ |
 | L3 | 推理 | 一次有界推理，产出结构化结果 | `agents.runtime.call_model` | `agents/` | ✅ |
-| L2 | 能力 | 版本化步骤 + 白名单工具 | `skills.runtime` / `tool_gateway` | `skills/` | ✅ |
+| L2 | 能力 | 版本化步骤 + 白名单工具 | `recipes.runtime` / `tool_gateway` | `recipes/` | ✅ |
 | L1 | 领域 | 业务规则与不变量 | `services/*_service.py` | `services/` | ⚠️ 见 §4 |
 | L0 | 存储 | 数据、索引、隔离 | `db/` | `models/` · `alembic/` | ✅ |
 | K | 知识子系统 | 见 §5 | — | `knowledge/` `retrieval/` | ✅ K3/K4 + 模板 |
@@ -152,7 +152,7 @@ research ──G3──▶ draft ──G6──▶ review ──G7──▶ huma
 （`@handler("...")` 注册）/ `reaper`（回收过期租约）/ `failures`（失败分级）/
 `context` / `db`。
 
-**允许**：调 L3 的 agent、调 L2 的 skill。
+**允许**：调 L3 的 agent、调 L2 的 recipe。
 **禁止**：写业务表（handler 只调 L1）、在 handler 里做决策（决策在 L5）。
 
 **一个必须保留的存量设计**：`READY` 只在索引写完后置位，parse 成功只回填
@@ -182,7 +182,7 @@ research ──G3──▶ draft ──G6──▶ review ──G7──▶ huma
 **已有 12 个专职 agent**：briefer / deepener / expander / fetcher / illustrator /
 managing_editor / opinion / researcher / reviewer / rewriter / router / planner。
 
-**允许**：调 L2 的 skill 与工具、读 L1 的只读查询。
+**允许**：调 L2 的 recipe 与工具、读 L1 的只读查询。
 **禁止**：直接写业务表；无界循环；自己改预算。
 
 **本期唯一要加的东西**：`task.wait`。没有它，想等一个 3 分钟的研究任务，只能
@@ -191,20 +191,20 @@ managing_editor / opinion / researcher / reviewer / rewriter / router / planner�
 
 ---
 
-## 6. L2 能力层（`skills/` + `tool_gateway`）
+## 6. L2 能力层（`recipes/` + `tool_gateway`）
 
 **职责**：把"怎么做"沉淀成版本化、可审计、不可越权的执行单元。
 
-`skills/runtime.py` 的契约写得很清楚：
+`recipes/runtime.py` 的契约写得很清楚：
 
-> A Skill has a fixed list of steps; the model may generate JSON, but it cannot
+> A Recipe has a fixed list of steps; the model may generate JSON, but it cannot
 > invent a new tool, change its allowlist, or bypass the output schema.
 
 | 实体 | 含义 |
 |---|---|
-| `skills` / `skill_versions` | Skill = 这类内容**怎么做**。版本不可变，改就是新行 |
-| `skill_runs` | 哪一版、什么输入输出、多少 cost |
-| `tools` / `tool_versions` | Tool = Skill **允许调用的确定性能力** |
+| `recipes` / `recipe_versions` | Recipe = 这类内容**怎么做**。版本不可变，改就是新行 |
+| `recipe_runs` | 哪一版、什么输入输出、多少 cost |
+| `tools` / `tool_versions` | Tool = Recipe **允许调用的确定性能力** |
 | `tool_calls` | 每次工具调用的审计 |
 
 **两层工具面（这是 §4 要收口的第一处）**：
@@ -212,7 +212,7 @@ managing_editor / opinion / researcher / reviewer / rewriter / router / planner�
 | | 注册方式 | 消费者 | 工具数 |
 |---|---|---|---|
 | 进程内工具 | `@agent_tool` 装饰器（`agents/tools/registry.py`） | 对话 orchestrator | 13 |
-| DB 工具 | `tools` / `tool_versions` + `@tool_handler(handler_key)` | 生产 skill | 按版本 |
+| DB 工具 | `tools` / `tool_versions` + `@tool_handler(handler_key)` | 生产 recipe | 按版本 |
 
 13 个进程内工具的名字已经是点分命名空间：`knowledge.search` / `content.search` /
 `profile.get` / `memory.recall` / `system.read_state` / `activity.read` /
@@ -275,7 +275,7 @@ Postgres + pgvector（1024 维，HNSW m=16 / ef_construction=64 / cosine）+
 |---|---|---|---|---|---|
 | 1 | 工具注册 | `@agent_tool`（进程内，13） | `tools`/`tool_versions` + `@tool_handler` | **不合并注册表**，合并"定义"：把 A 的 13 个工具的 name/description/schema 生成进 `tool_versions`（同一 handler 两处引用） | 一个同步脚本；不做就会出现同一能力两个名字两套 schema |
 | 2 | 上下文编译 | `context/builder.py`（写作） | `editorial/compiler.py`（research/review/chat pack）+ `services/context_service.py`（对话） | **按消费者分，不按年代分**：写作 → builder；阶段内 → packs；对话 → context_service。三者共用 `editorial/tokens.py` | 文档一次；代码不动 |
-| 3 | 执行体 | `agent_runs` | `tasks` / `editorial_runs` / `skill_runs` | **不改结构，写清父子关系**：`editorial_runs`(决策上下文) → `tasks`(执行) → `agent_runs`(推理) → `skill_runs`(步骤) → `tool_calls`(工具) | 无（已经是对的，只是没声明） |
+| 3 | 执行体 | `agent_runs` | `tasks` / `editorial_runs` / `recipe_runs` | **不改结构，写清父子关系**：`editorial_runs`(决策上下文) → `tasks`(执行) → `agent_runs`(推理) → `recipe_runs`(步骤) → `tool_calls`(工具) | 无（已经是对的，只是没声明） |
 | 4 | 阶段顺序 | `editorial/registry.STAGES` | 散落在 deepener / creative_service / article_draft_service 的历史判断 | 已收敛完成（注释记录），**把这条做法列为规范** | 无 |
 | 5 | token 估算 | `editorial/tokens.py` | 历史两份（chunker / context_service） | 已完成（`tokens.py` 为唯一实现，另一处改为再导出） | 无 |
 
@@ -285,7 +285,7 @@ Postgres + pgvector（1024 维，HNSW m=16 / ef_construction=64 / cosine）+
 editorial_runs   一次编辑流程（本篇作品走到哪）
   └ tasks        一次执行单元（可重试、可依赖）
       └ agent_runs   一次推理（有预算、有计划）
-          └ skill_runs   一次能力执行（版本化步骤）
+          └ recipe_runs   一次能力执行（版本化步骤）
               └ tool_calls   一次工具调用（确定性动作）
 ```
 
@@ -539,7 +539,7 @@ agent 拿不到"够了没"的信号，只能要么早停要么瞎查。
 | L5 | `editorial_runs` |
 | L4 | `tasks` · `task_retries` |
 | L3 | `agent_runs` · `llm_calls` · `agent_run_notes`（新） |
-| L2 | `skills` · `skill_versions` · `skill_runs` · `tools` · `tool_versions` · `tool_calls` |
+| L2 | `recipes` · `recipe_versions` · `recipe_runs` · `tools` · `tool_versions` · `tool_calls` |
 | L1 | 其余业务表（topics · topic_knowledge · contents · knowledge_* · memory_* · claims · publications …） |
 | — | **不存在"agent 私有表"**。agent 要数据，经 L2/L1 |
 

@@ -23,13 +23,15 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.agents import runtime
 from xing.core.config import settings
+from xing.db.worker import bind_worker_tenant
+from xing.models.core import WorkspaceMember
 from xing.models.task import Task, TaskStatus
 from xing.worker import handlers, queue, runner
 from xing.worker import main as worker_main
@@ -113,6 +115,38 @@ async def _add_task(
 async def _get(task_id: UUID) -> Task | None:
     async with WorkerSession() as session:
         return await session.get(Task, task_id)
+
+
+async def test_worker_transaction_drops_bypass_rls_inside_task_scope(workspace_id):
+    async with WorkerSession() as session:
+        outside = await session.scalar(text("select current_user"))
+    assert outside == "xing_worker"
+
+    async with WorkerSession() as session:
+        owner_id = await session.scalar(
+            select(WorkspaceMember.user_id)
+            .where(WorkspaceMember.workspace_id == workspace_id)
+            .limit(1)
+        )
+    assert owner_id is not None
+
+    with bind_worker_tenant(workspace_id=workspace_id, user_id=owner_id):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(
+                        text("current_user"),
+                        text("current_setting('app.workspace_id')"),
+                        text("current_setting('app.user_id')"),
+                    )
+                )
+            ).one()
+            other_workspaces = await session.scalar(
+                select(func.count()).select_from(Task).where(Task.workspace_id != workspace_id)
+            )
+    assert row[0] == "xing_worker_scoped"
+    assert UUID(str(row[1])) == workspace_id
+    assert other_workspaces == 0
 
 
 async def test_claim_marks_running_with_lease(workspace_id):

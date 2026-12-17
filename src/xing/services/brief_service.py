@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -241,7 +242,7 @@ async def _snapshot(
             )
         )
     ).scalar_one_or_none()
-    config = {}
+    config: dict[str, Any] = {}
     if strategy is not None and strategy.current_version is not None:
         config = strategy.current_version.strategy_config or {}
 
@@ -290,9 +291,17 @@ async def _snapshot(
 
 
 async def get_brief(
-    session: AsyncSession, workspace_id: UUID, *, refresh: bool = False
+    session: AsyncSession,
+    workspace_id: UUID,
+    *,
+    refresh: bool = False,
+    allow_compile: bool = True,
 ) -> WorkspaceBrief:
-    """取当前判据；配置没变就复用，变了就重编（旧版自动停用）。"""
+    """取当前判据；配置没变就复用，变了就重编（旧版自动停用）。
+
+    ``allow_compile=False`` 用于 GET：只读已有版本；没有缓存时用规则版临时判据，
+    不调用模型、不写数据库。需要落库的显式动作再走 ``allow_compile=True``。
+    """
     snapshot, config, profile, assets, picked = await _snapshot(session, workspace_id)
     version = _fingerprint(snapshot)
 
@@ -320,6 +329,8 @@ async def get_brief(
         profile=profile,
         assets=assets,
         topics=picked,
+        allow_model=allow_compile,
+        persist=allow_compile,
     )
 
 
@@ -351,6 +362,8 @@ async def _compile(
     profile: IpProfile | None,
     assets: list[str],
     topics: list[str],
+    allow_model: bool = True,
+    persist: bool = True,
 ) -> WorkspaceBrief:
     config_pillars = [p for p in (config.get("pillars") or []) if isinstance(p, dict)]
     compiled_by = "rule"
@@ -360,7 +373,7 @@ async def _compile(
     pillars = [_rule_pillar(p, i) for i, p in enumerate(config_pillars)]
 
     # 没有生效战略时不去问模型：它只会编一份没有依据的判据。
-    if config_pillars:
+    if config_pillars and allow_model:
         parsed = await _ask_model(config=config, profile=profile, assets=assets, topics=topics)
         if parsed is not None:
             model_name = settings.llm_model
@@ -393,7 +406,10 @@ async def _compile(
         is_active=True,
         compiled_by=compiled_by,
         model=model_name,
+        created_at=datetime.now(UTC),
     )
+    if not persist:
+        return brief
     await _deactivate_all(session, workspace_id)
     session.add(brief)
     try:

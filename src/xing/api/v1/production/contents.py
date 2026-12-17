@@ -192,7 +192,7 @@ async def revise_content(
     status_code=202,
     summary="去 AI 味改写",
     description=(
-        "排一个 ``humanize_content`` 任务：通过 style.humanize Skill 扫描 AI 腔并生成新版正文。"
+        "排一个 ``humanize_content`` 任务：通过 style.humanize 配方扫描 AI 腔并生成新版正文。"
         "旧版本保留，结果以 DRAFT 版本落库，不会自动发布。"
     ),
 )

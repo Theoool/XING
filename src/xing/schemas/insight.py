@@ -1,4 +1,4 @@
-"""Processed opinion-map API and raw Skill output models."""
+"""Processed opinion-map API and raw Recipe output models."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class OpinionAnalysisOut(BaseModel):
     changes: list[OpinionChangeOut]
     points: list[OpinionPointRef]
     warnings: list[str] = Field(default_factory=list)
-    skill_run_id: UUID | None = None
+    recipe_run_id: UUID | None = None
     created_at: datetime
 
 

@@ -67,6 +67,10 @@ async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
             "rewrite_segment 需要 input.instruction", code="MISSING_INSTRUCTION"
         )
 
+    reused = await _existing_rewrite(task, content_id=content_id, segment_index=index)
+    if reused is not None:
+        return reused
+
     snapshot = await _load_snapshot(task, content_id=content_id, version_number=base_version)
     version, content_type = snapshot
     brief = _brief_of(version)
@@ -178,6 +182,10 @@ async def rewrite_content(task: TaskContext) -> dict[str, Any]:
         raise NonRetryableError(
             "rewrite_content 需要 input.instruction", code="MISSING_INSTRUCTION"
         )
+
+    reused = await _existing_rewrite(task, content_id=content_id, segment_index=None)
+    if reused is not None:
+        return reused
 
     version, content_type = await _load_snapshot(
         task, content_id=content_id, version_number=base_version
@@ -370,6 +378,38 @@ def _merge(*, body: str, index: int, text: str, expect_hash: str) -> str:
         raise NonRetryableError(str(exc), code="SEGMENT_MERGE_REJECTED") from exc
 
 
+async def _existing_rewrite(
+    task: TaskContext, *, content_id: UUID, segment_index: int | None
+) -> dict[str, Any] | None:
+    """租约失代重跑时复用同一任务已提交的版本，不重复调模型/发消息。"""
+    async with WorkerSession() as session:
+        row = (
+            await session.execute(
+                select(
+                    ContentVersion.version_number,
+                    ContentVersion.extra_metadata,
+                ).where(
+                    ContentVersion.workspace_id == task.workspace_id,
+                    ContentVersion.content_id == content_id,
+                    ContentVersion.source_task_id == task.id,
+                )
+            )
+        ).first()
+    if row is None:
+        return None
+    meta = row.extra_metadata or {}
+    output: dict[str, Any] = {
+        "content_id": str(content_id),
+        "version_number": int(row.version_number),
+        "reused": True,
+    }
+    if segment_index is not None:
+        output["segment_index"] = segment_index
+    if meta.get("run_id"):
+        output["run_id"] = str(meta["run_id"])
+    return output
+
+
 async def _load_snapshot(
     task: TaskContext, *, content_id: UUID, version_number: int
 ) -> tuple[Any, str]:
@@ -461,6 +501,7 @@ async def _save_version(
             body=body,
             title=None,
             change_summary=f"改写第 {index + 1} 段：{instruction}"[:200],
+            source_task_id=task.id,
             extra_metadata={
                 "task_id": str(task.id),
                 "run_id": str(run_id),
@@ -507,6 +548,7 @@ async def _save_revised(
             body=body,
             title=None,
             change_summary=f"整篇改写：{instruction}"[:200],
+            source_task_id=task.id,
             extra_metadata={
                 "task_id": str(task.id),
                 "run_id": str(run_id),

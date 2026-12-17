@@ -1,7 +1,7 @@
 # XING 现状架构（as-built）
 
 > 基线：2026-12-05，`main@e8efb99`
-> 方法：表数、端点数、任务类型、Skill/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准
+> 方法：表数、端点数、任务类型、Recipe/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准
 > 与旧文档的关系：`spec-1.0.md` 是 2026-11-28 的**建设计划**（基线 23 表），`gap-audit.md` 是当时的**差距审计**。本文只描述**已经跑在代码里的东西**。
 
 ---
@@ -12,8 +12,8 @@
 |---|---|---|
 | 数据表 | **53**（52 业务 + `alembic_version`） | 全部带 `workspace_id`，全表 RLS（116 条策略） |
 | API | **126 路径 / 156 操作** | 105 个路径挂在 `/api/v1/workspaces/{workspace_id}` 下；租户在路径里 |
-| 任务类型 | **19** | 8 个选题/写作 Agent + 解析/向量/原子/信号/创意/变体 + `run_skill` |
-| Skill | **6** 个 key | `variant.post` 已到 v3；旧版本行不可变，历史 `skill_runs` 仍指旧版 |
+| 任务类型 | **19** | 8 个选题/写作 Agent + 解析/向量/原子/信号/创意/变体 + `run_recipe` |
+| Recipe | **6** 个 key | `variant.post` 已到 v3；旧版本行不可变，历史 `recipe_runs` 仍指旧版 |
 | Tool | **5** 个 key | `content.read`、`content.evidence`、`retrieval.search`、`style.measure`、`format.markdown` |
 | 迁移 | **38 个**，head `0036b_variant_evidence` | 每个都验证过 upgrade/downgrade 双向 |
 | 测试 | **399** 个用例收集 | 覆盖 API 全链路、任务租约、RLS、引文机检 |
@@ -33,16 +33,16 @@
                             │  只做参数校验与编排，不写业务规则
 ┌───────────────────────────▼────────────────────────────────┐
 │ 应用层  services/ (28 个模块)                                │
-│   content / knowledge / creative / variant / skill / task … │
+│   content / knowledge / creative / variant / recipe / task … │
 └──────┬──────────────────────────────────────┬──────────────┘
        │ 同步读                             │ 投递任务（202）
 ┌──────▼──────────────┐          ┌──────────▼───────────────┐
 │ 领域逻辑（纯函数）    │          │ 异步执行                  │
 │ retrieval/fusion     │          │ worker/handlers (19 类)   │
 │ creative/signals     │          │   ├─ agents/*  ← runtime  │
-│ creative/ideas       │          │   └─ skills/*  ← runtime  │
+│ creative/ideas       │          │   └─ recipes/*  ← runtime  │
 │ knowledge/extractor  │          │      + tool_gateway       │
-│ skills/schema        │          └──────────┬───────────────┘
+│ recipes/schema        │          └──────────┬───────────────┘
 └──────┬──────────────┘                     │
 ┌──────▼─────────────────────────────────────▼───────────────┐
 │ 持久化  models/ (21 模块) → PostgreSQL 16 + pgvector          │
@@ -53,7 +53,7 @@
 三条硬边界：
 
 1. **API 不直接调模型、不直接写 `knowledge_items`。** 需要重活一律投任务，接口返回 202 + `TaskRef`。
-2. **Agent 与 Skill 共用一套 Runtime 记账。** 两者都落 `agent_runs` / `llm_calls`，成本可合账。
+2. **Agent 与 Recipe 共用一套 Runtime 记账。** 两者都落 `agent_runs` / `llm_calls`，成本可合账。
 3. **纯函数与 IO 分离。** 融合、信号门槛、引文机检、Schema 校验都能脱离数据库单测 —— 这是 399 个用例能跑在 60 秒内的原因。
 
 ---
@@ -66,7 +66,7 @@
 | **知识** | `knowledge/`、`retrieval/`、`storage/`、`context/`、`search/` | `knowledge_assets`、`knowledge_chunks`、`knowledge_items`、`retrieval_traces`、`query_records` | `/knowledge/*`、`/ask/*`、`/assets/*` |
 | **内容生产** | `agents/{planner,expander,scorer,deepener,researcher,writer,reviewer,rewriter}.py`、`content/` | `contents`、`content_versions`、`content_chunks`、`topics`、`external_events` | `/topics/*`、`/contents/*` |
 | **创意（信任链）** | `creative/{signals,ideas}.py`、`agents/briefer.py` | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback` | `/creative/*`、`/conversations/*` |
-| **能力层** | `skills/{runtime,tool_gateway,tool_handlers,schema,variant_handler}.py` | `skills`、`skill_versions`、`tools`、`tool_versions`、`skill_runs`、`tool_calls` | `/skills/*`、`/assets/{id}/variants/*` |
+| **能力层** | `recipes/{runtime,tool_gateway,tool_handlers,schema,variant_handler}.py` | `recipes`、`recipe_versions`、`tools`、`tool_versions`、`recipe_runs`、`tool_calls` | `/recipes/*`、`/assets/{id}/variants/*` |
 
 ---
 
@@ -144,16 +144,16 @@ creative_ideas（rank 落库，不现算）→ feedback（采纳/拒绝/编辑�
 - 原子（`knowledge_items` 里 `source_asset_id` 非空的行）**没有进向量索引**：只写条目，不投 `embed_knowledge`。创意链直接读库不受影响，但检索与写作上下文里搜不到原子。
 - 同一段文字出现在两份资产里（或重叠区间）会各占一个召回席位，没有内容级去重。
 
-### 3.6 能力层：Skill / Tool
+### 3.6 能力层：Recipe / Tool
 
 ```
-POST /skills/{key}/runs → run_skill 任务
-   → resolve_skill（按 key + 版本，旧版本不可变）
+POST /recipes/{key}/runs → run_recipe 任务
+   → resolve_recipe（按 key + 版本，旧版本不可变）
    → 逐步执行 steps：
         type=tool → call_tool（allowlist 硬拦截 → 输入 schema 校验 → 落 tool_calls）
         type=model → 预算预留 → 调模型 → 结算 → 落 llm_calls
-   → 输出 validate；不合规**修一次**，仍不合规才 SkillOutputInvalid
-   → skill_runs(status, 耗时, 成本)
+   → 输出 validate；不合规**修一次**，仍不合规才 RecipeOutputInvalid
+   → recipe_runs(status, 耗时, 成本)
 ```
 
 变体是能力层的第一个真实消费者：`variant.post` v3 用 `content.evidence` 取「母文当前版本 + 原子账本」，原子覆盖不足时**确定性回退**到截断正文并标 `body_truncated`，不让模型自己选。写入仍走 `write_variant`：`facts_used` 的每条 quote 必须回指母文正文，输出里任何嵌套 `quote` 还必须先属于 `facts_used`。
@@ -172,13 +172,13 @@ POST /skills/{key}/runs → run_skill 任务
 | 任务与运行时 | `tasks`、`agent_runs`、`llm_calls`、`retrieval_traces`、`query_records` | 5 |
 | 知识 | `knowledge_assets`、`knowledge_chunks`、`knowledge_items` | 3 |
 | 创意与对话 | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback`、`conversations`、`conversation_messages` | 7 |
-| 能力层 | `skills`、`skill_versions`、`tools`、`tool_versions`、`skill_runs`、`tool_calls` | 6 |
+| 能力层 | `recipes`、`recipe_versions`、`tools`、`tool_versions`、`recipe_runs`、`tool_calls` | 6 |
 | 占位（只有 ORM，1.0 未启用） | `productions`、`publications`、`performance_snapshots` | 3 |
 
 设计模式在三处重复出现，是有意的：
 
-- **不可变版本 + 指针**：`strategy_versions`、`ip_profile_versions`、`content_versions`、`skill_versions`、`tool_versions`。改内容永远插新行，指针递增。
-- **JSONB 账本而非关系表**：`creative_signals.evidences`、`creative_ideas.basis`、`skill_runs.output`。这些东西只整块读写、不按字段查询，拆表只会增加 join。
+- **不可变版本 + 指针**：`strategy_versions`、`ip_profile_versions`、`content_versions`、`recipe_versions`、`tool_versions`。改内容永远插新行，指针递增。
+- **JSONB 账本而非关系表**：`creative_signals.evidences`、`creative_ideas.basis`、`recipe_runs.output`。这些东西只整块读写、不按字段查询，拆表只会增加 join。
 - **XOR 二选一**：`knowledge_items` 的 `asset_id` / `source_asset_id` 恰好一个非空，用 CHECK 表达而不是「至少一个」。
 
 ---
@@ -202,7 +202,7 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 
 ## 6. LLM 记账（横切）
 
-- `agent_runs`：一次逻辑执行（Agent 或 Skill），带 `max_steps` / `max_tokens` / `/ max_cost` 预算。
+- `agent_runs`：一次逻辑执行（Agent 或 Recipe），带 `max_steps` / `max_tokens` / `/ max_cost` 预算。
 - `llm_calls`：每次模型调用（含失败与回放命中），带 token、单价、金额。
 - **先占后花**：调用前条件 UPDATE 预留 `reserved_cost`（真实花费的上界），调用后结算。不会出现「明细回滚、账实脱节」。
 - **调用在事务外**：预留 / 结算 / 失败收尾三个独立事务，30 秒的模型调用不占连接、不阻塞租约回收。
@@ -250,7 +250,7 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 
 1. `src/xing/models/` —— 先看表，业务边界基本都在字段上（XOR、状态机、版本号）。
 2. `src/xing/services/creative_service.py` + `src/xing/creative/signals.py` —— 最完整的一条业务链，含范围冻结、门槛、幂等替换。
-3. `src/xing/skills/runtime.py` —— 能力层的执行语义（step、预算、修复、记账）。
+3. `src/xing/recipes/runtime.py` —— 能力层的执行语义（step、预算、修复、记账）。
 4. `src/xing/worker/main.py` —— 异步侧的全部机制（多协程、运维、心跳）。
 5. `src/xing/retrieval/service.py` + `fusion.py` —— 一条 SQL 同时算两臂与 RRF，注释解释了每个参数的取值理由。
 

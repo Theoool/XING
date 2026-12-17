@@ -34,6 +34,7 @@ from xing.media.generate import generate_image
 from xing.media.pexels import PexelsClient
 from xing.media.tavily import TavilyImageClient
 from xing.media.vision import VisionResult, inspect_image
+from xing.media.vision import match_score as _vision_score
 from xing.models.content import Content, ContentVersion
 from xing.models.media import IllustrationCandidate, IllustrationSlot, MediaAsset
 from xing.models.runtime import LlmPurpose
@@ -243,19 +244,19 @@ async def _illustrate_slot(task: TaskContext) -> dict[str, Any]:
     attribution = decision.attribution_text
 
     if decision.action == "USE_LIBRARY":
-        picked = _pick_inspected_library(inspected_library, decision.asset_id)
-        if picked is None:
+        picked_library = _pick_inspected_library(inspected_library, decision.asset_id)
+        if picked_library is None:
             decision = SlotDecision(action="SKIP", score=0, reason="LLM 指定的素材不存在")
         else:
-            asset, vision = picked.hit.asset, picked.vision
+            asset, vision = picked_library.hit.asset, picked_library.vision
             source_type = "LIBRARY"
     elif decision.action == "USE_WEB":
-        picked = _pick_inspected_web(inspected_web, decision.web_index)
-        if picked is None:
+        picked_web = _pick_inspected_web(inspected_web, decision.web_index)
+        if picked_web is None:
             decision = SlotDecision(action="SKIP", score=0, reason="LLM 指定的网络结果不存在")
         else:
             asset, source_type, reason, vision = await _save_web_result(
-                task, picked, reason
+                task, picked_web, reason
             )
     elif decision.action == "GENERATE":
         if settings.llm_provider == "stub":
@@ -274,15 +275,17 @@ async def _illustrate_slot(task: TaskContext) -> dict[str, Any]:
                 fallback = _best_existing_fallback(slot, inspected_library, inspected_web)
                 decision = fallback
                 if fallback.action == "USE_WEB":
-                    picked = _pick_inspected_web(inspected_web, fallback.web_index)
-                    if picked is not None:
+                    fallback_web = _pick_inspected_web(inspected_web, fallback.web_index)
+                    if fallback_web is not None:
                         asset, source_type, reason, vision = await _save_web_result(
-                            task, picked, fallback.reason
+                            task, fallback_web, fallback.reason
                         )
                 elif fallback.action == "USE_LIBRARY":
-                    picked = _pick_inspected_library(inspected_library, fallback.asset_id)
-                    if picked is not None:
-                        asset, vision = picked.hit.asset, picked.vision
+                    fallback_library = _pick_inspected_library(
+                        inspected_library, fallback.asset_id
+                    )
+                    if fallback_library is not None:
+                        asset, vision = fallback_library.hit.asset, fallback_library.vision
                         source_type = "LIBRARY"
                         reason = fallback.reason
 
@@ -504,32 +507,35 @@ def _best_existing_fallback(
     web_results: list[InspectedWeb],
 ) -> SlotDecision:
     if slot.source_preference != "WEB_ONLY" and library:
-        best = max(
+        best_library_candidate = max(
             library,
-            key=lambda item: item.vision.matches_brief if item.vision else 0.0,
+            key=lambda library_item: _vision_score(library_item.vision),
             default=None,
         )
-        if best is not None and _license_allowed(best.hit.asset) and _vision_allows(best.vision):
-            score = best.vision.matches_brief if best.vision else best.hit.score
+        if (
+            best_library_candidate is not None
+            and _license_allowed(best_library_candidate.hit.asset)
+            and _vision_allows(best_library_candidate.vision)
+        ):
+            score = (
+                _vision_score(best_library_candidate.vision)
+                or best_library_candidate.hit.score
+            )
             return SlotDecision(
                 action="USE_LIBRARY",
-                asset_id=str(best.hit.asset.id),
+                asset_id=str(best_library_candidate.hit.asset.id),
                 score=max(0.35, score),
                 reason="AI 配额已用完，改用素材库候选",
             )
     if slot.source_preference != "LIBRARY_ONLY" and web_results:
         best_index = max(
             range(len(web_results)),
-            key=lambda index: (
-                web_results[index].vision.matches_brief
-                if web_results[index].vision
-                else 0.0
-            ),
+            key=lambda index: _vision_score(web_results[index].vision),
             default=0,
         )
-        best = web_results[best_index]
-        if _vision_allows(best.vision):
-            score = best.vision.matches_brief if best.vision else 0.4
+        best_web_candidate = web_results[best_index]
+        if _vision_allows(best_web_candidate.vision):
+            score = _vision_score(best_web_candidate.vision) or 0.4
             return SlotDecision(
                 action="USE_WEB",
                 web_index=best_index,
@@ -553,15 +559,17 @@ def _enforce_source_policy(
     if slot.source_preference == "AI_ONLY":
         return decision
 
-    best_library = None
+    best_library: InspectedLibrary | None = None
     best_library_score = 0.0
     if slot.source_preference != "WEB_ONLY":
-        for item in library:
-            if not _license_allowed(item.hit.asset) or not _vision_allows(item.vision):
+        for library_item in library:
+            if not _license_allowed(library_item.hit.asset) or not _vision_allows(
+                library_item.vision
+            ):
                 continue
-            score = item.vision.matches_brief if item.vision else 0.0
-            if score > best_library_score:
-                best_library, best_library_score = item, score
+            library_score = _vision_score(library_item.vision)
+            if library_score > best_library_score:
+                best_library, best_library_score = library_item, library_score
     if best_library is not None and best_library_score >= 0.45:
         if decision.action != "USE_LIBRARY":
             return SlotDecision(
@@ -572,16 +580,16 @@ def _enforce_source_policy(
             )
         return decision
 
-    best_web = None
+    best_web: InspectedWeb | None = None
     best_web_index = 0
     best_web_score = 0.0
     if slot.source_preference != "LIBRARY_ONLY":
-        for index, item in enumerate(web_results):
-            if not _vision_allows(item.vision):
+        for index, web_item in enumerate(web_results):
+            if not _vision_allows(web_item.vision):
                 continue
-            score = item.vision.matches_brief if item.vision else 0.0
-            if score > best_web_score:
-                best_web, best_web_index, best_web_score = item, index, score
+            web_score = _vision_score(web_item.vision)
+            if web_score > best_web_score:
+                best_web, best_web_index, best_web_score = web_item, index, web_score
     if best_web is not None and best_web_score >= 0.45 and decision.action in {"GENERATE", "SKIP"}:
         return SlotDecision(
             action="USE_WEB",
@@ -706,7 +714,7 @@ async def _search_web(slot: IllustrationSlot) -> list[ImageSearchResult]:
     gathered = await asyncio.gather(pexels(), tavily(), return_exceptions=True)
     buckets: dict[str, list[ImageSearchResult]] = {}
     for provider, result in zip(("pexels", "tavily"), gathered, strict=False):
-        if isinstance(result, Exception):
+        if isinstance(result, BaseException):
             log.warning(
                 "illustrator.web_provider_failed",
                 provider=provider,
@@ -1130,37 +1138,38 @@ def _decision_prompt(
         "素材库候选：",
     ]
     if library:
-        for item in library:
-            hit = item.hit
-            vision = item.vision
+        for library_item in library:
+            hit = library_item.hit
+            library_vision = library_item.vision
             lines.append(
                 f"- asset_id={hit.asset.id} | base={hit.score:.2f} | "
-                f"vision={vision.matches_brief:.2f} | "
-                f"caption={vision.caption if vision else (hit.asset.caption or '')} | "
-                f"scene={vision.scene if vision else ''} | "
-                f"safety={vision.safety if vision else 'UNCHECKED'} | "
-                f"text={vision.text_in_image if vision else '?'} | "
-                f"watermark={vision.watermark if vision else '?'} | "
+                f"vision={_vision_score(library_vision):.2f} | "
+                "caption="
+                f"{library_vision.caption if library_vision else (hit.asset.caption or '')} | "
+                f"scene={library_vision.scene if library_vision else ''} | "
+                f"safety={library_vision.safety if library_vision else 'UNCHECKED'} | "
+                f"text={library_vision.text_in_image if library_vision else '?'} | "
+                f"watermark={library_vision.watermark if library_vision else '?'} | "
                 f"license={hit.asset.license_type} | "
-                f"vision_reason={vision.reason if vision else hit.reason}"
+                f"vision_reason={library_vision.reason if library_vision else hit.reason}"
             )
     else:
         lines.append("- 无")
     lines.append("网络候选（Pexels）：")
     if web_results:
-        for index, item in enumerate(web_results):
-            result = item.result
-            vision = item.vision
+        for index, web_item in enumerate(web_results):
+            result = web_item.result
+            web_vision = web_item.vision
             lines.append(
                 f"- web_index={index} | provider={result.provider} | title={result.title or ''} | "
                 f"author={result.author or ''} | license={result.license_type} | "
                 f"size={result.width}x{result.height} | "
-                f"vision={vision.matches_brief:.2f} | "
-                f"scene={vision.scene if vision else ''} | "
-                f"safety={vision.safety if vision else 'UNCHECKED'} | "
-                f"text={vision.text_in_image if vision else '?'} | "
-                f"watermark={vision.watermark if vision else '?'} | "
-                f"vision_reason={vision.reason if vision else '未做视觉复核'}"
+                f"vision={_vision_score(web_vision):.2f} | "
+                f"scene={web_vision.scene if web_vision else ''} | "
+                f"safety={web_vision.safety if web_vision else 'UNCHECKED'} | "
+                f"text={web_vision.text_in_image if web_vision else '?'} | "
+                f"watermark={web_vision.watermark if web_vision else '?'} | "
+                f"vision_reason={web_vision.reason if web_vision else '未做视觉复核'}"
             )
     else:
         lines.append("- 无")

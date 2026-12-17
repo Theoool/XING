@@ -15,19 +15,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import func, literal_column, select, text, tuple_, update
+from sqlalchemy import delete, func, literal_column, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.api.pagination import decode_cursor, encode_cursor
+from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
 from xing.core.errors import ApiError
+from xing.core.pagination import decode_cursor, encode_cursor
 from xing.models.asset import ContentChunk
 from xing.models.content import Content
+from xing.models.core import Workspace, WorkspaceMember
 from xing.models.event import ExternalEvent
 from xing.models.rss import RssFetchRun, RssSource
 from xing.models.task import Task, TaskStatus
@@ -60,6 +62,115 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+async def _active_memberships(
+    session: AsyncSession, *, user_id: UUID
+) -> list[tuple[UUID, str]]:
+    """当前用户仍在参与中的工作区及角色。
+
+    workspaces / workspace_members 没有 RLS，所以查询显式带 user_id，
+    与 workspace_service 的规则一致。
+    """
+    rows = (
+        await session.execute(
+            select(Workspace.id, WorkspaceMember.role)
+            .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+            .where(
+                WorkspaceMember.user_id == user_id,
+                Workspace.status == "ACTIVE",
+            )
+        )
+    ).all()
+    return [(workspace_id, role) for workspace_id, role in rows]
+
+
+async def _active_member_workspace_ids(session: AsyncSession, *, user_id: UUID) -> list[UUID]:
+    return [workspace_id for workspace_id, _ in await _active_memberships(session, user_id=user_id)]
+
+
+async def _editable_workspace_ids(session: AsyncSession, *, user_id: UUID) -> set[UUID]:
+    return {
+        workspace_id
+        for workspace_id, role in await _active_memberships(session, user_id=user_id)
+        if has_permission(role, Perm.EVENT_WRITE)
+    }
+
+
+def _clone_values(
+    source: RssSource,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    now: datetime,
+) -> dict[str, Any]:
+    """生成同一订阅组在新工作区的副本。
+
+    只复制订阅配置，不复制 ETag / Last-Modified / 失败计数等采集状态：
+    副本第一次抓取必须拿到完整 feed，否则复用原工作区的 ETag 可能直接 304，
+    新工作区就永远没有内容。
+    """
+    return {
+        "workspace_id": workspace_id,
+        "share_group_id": source.share_group_id,
+        "name": source.name,
+        "url": source.url,
+        "site_url": source.site_url,
+        "feed_title": source.feed_title,
+        "category": source.category,
+        "source_platform": source.source_platform,
+        "feed_kind": source.feed_kind,
+        "status": source.status,
+        "fetch_interval_minutes": source.fetch_interval_minutes,
+        "include_keywords": list(source.include_keywords or []),
+        "exclude_keywords": list(source.exclude_keywords or []),
+        "next_run_at": now
+        if source.status == "ACTIVE"
+        else now + timedelta(minutes=source.fetch_interval_minutes),
+        "created_by": user_id,
+    }
+
+
+def _copy_shared_fields(
+    target: RssSource,
+    source: RssSource,
+    *,
+    fields: set[str],
+    now: datetime,
+    url_changed: bool,
+) -> None:
+    """把订阅配置同步到同组副本，保留副本自己的采集状态。"""
+    target.name = source.name
+    target.url = source.url
+    target.site_url = source.site_url
+    target.category = source.category
+    target.source_platform = source.source_platform
+    target.feed_kind = source.feed_kind
+    target.fetch_interval_minutes = source.fetch_interval_minutes
+    target.include_keywords = list(source.include_keywords or [])
+    target.exclude_keywords = list(source.exclude_keywords or [])
+
+    if url_changed:
+        target.feed_title = None
+        target.etag = None
+        target.last_modified = None
+        target.consecutive_failures = 0
+        target.auto_paused = False
+        target.last_error = None
+        if target.status == "ACTIVE":
+            target.next_run_at = now
+
+    # status 不跟着自动暂停的运行时状态走，只同步用户显式提交的状态切换。
+    if "status" in fields:
+        target.status = source.status
+        if source.status == "ACTIVE":
+            target.auto_paused = False
+            target.consecutive_failures = 0
+            target.last_error = None
+            target.next_run_at = now
+        else:
+            target.auto_paused = False
+            target.next_run_at = now + timedelta(minutes=target.fetch_interval_minutes)
+
+
 async def get_source(session: AsyncSession, *, workspace_id: UUID, source_id: UUID) -> RssSource:
     source = (
         await session.execute(
@@ -77,10 +188,16 @@ async def list_sources(
     session: AsyncSession,
     *,
     workspace_id: UUID,
+    user_id: UUID | None = None,
     status: str | None = None,
     query: str | None = None,
     limit: int = 100,
 ) -> list[RssSourceOut]:
+    # 老数据没有副本，新建的工作区也还没有副本；进入列表时幂等补齐。
+    if user_id is not None:
+        await sync_user_sources_to_workspace(
+            session, workspace_id=workspace_id, user_id=user_id
+        )
     stmt = select(RssSource).where(RssSource.workspace_id == workspace_id)
     if status:
         stmt = stmt.where(RssSource.status == status)
@@ -104,8 +221,12 @@ async def create_source(
     payload: RssSourceCreate,
 ) -> RssSourceOut:
     now = _now()
+    source_id = uuid4()
     source = RssSource(
+        id=source_id,
         workspace_id=workspace_id,
+        # 第一行和后续副本共用一个组 ID；显式赋值，避免依赖数据库默认。
+        share_group_id=source_id,
         name=payload.name.strip(),
         url=payload.url,
         site_url=payload.site_url,
@@ -123,6 +244,27 @@ async def create_source(
     )
     session.add(source)
     try:
+        await session.flush()
+        target_ids = sorted(
+            await _editable_workspace_ids(session, user_id=user_id) - {workspace_id},
+            key=str,
+        )
+        if target_ids:
+            await session.execute(
+                pg_insert(RssSource)
+                .values(
+                    [
+                        _clone_values(
+                            source,
+                            workspace_id=target_id,
+                            user_id=user_id,
+                            now=now,
+                        )
+                        for target_id in target_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -131,12 +273,88 @@ async def create_source(
     return RssSourceOut.model_validate(source, from_attributes=True)
 
 
+async def sync_user_sources_to_workspace(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+) -> int:
+    """把当前用户在其他工作区创建的订阅补齐到指定工作区。
+
+    为什么需要这一步：
+
+    - 功能上线前已有的源没有副本；
+    - 新建工作区时不会主动知道用户过去的订阅；
+    - 用户只在某些工作区有写权限时，创建时的批量同步会跳过那些只读工作区。
+
+    这里只补缺失的副本，不覆盖已有行，不复制采集状态。返回本次补入的行数。
+    """
+    editable_ids = await _editable_workspace_ids(session, user_id=user_id)
+    if workspace_id not in editable_ids:
+        return 0
+
+    member_ids = await _active_member_workspace_ids(session, user_id=user_id)
+    if not member_ids:
+        return 0
+
+    templates = (
+        await session.execute(
+            select(RssSource)
+            .where(
+                RssSource.created_by == user_id,
+                RssSource.workspace_id.in_(member_ids),
+            )
+            .order_by(RssSource.updated_at.desc(), RssSource.id.desc())
+        )
+    ).scalars().all()
+    if not templates:
+        return 0
+
+    existing_rows = (
+        await session.execute(
+            select(RssSource.share_group_id, RssSource.url).where(
+                RssSource.workspace_id == workspace_id
+            )
+        )
+    ).all()
+    existing_groups = {group_id for group_id, _ in existing_rows}
+    existing_urls = {url for _, url in existing_rows}
+
+    # 同一 URL 只选最新的一份配置，避免老数据在多个工作区各自成组后重复补入。
+    by_url: dict[str, RssSource] = {}
+    for template in templates:
+        by_url.setdefault(template.url, template)
+
+    now = _now()
+    values: list[dict[str, Any]] = []
+    for template in by_url.values():
+        if template.share_group_id in existing_groups or template.url in existing_urls:
+            continue
+        values.append(
+            _clone_values(
+                template,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                now=now,
+            )
+        )
+        existing_groups.add(template.share_group_id)
+        existing_urls.add(template.url)
+
+    if not values:
+        return 0
+    await session.execute(pg_insert(RssSource).values(values).on_conflict_do_nothing())
+    await session.commit()
+    return len(values)
+
+
 async def update_source(
     session: AsyncSession,
     *,
     workspace_id: UUID,
     source_id: UUID,
     payload: RssSourceUpdate,
+    user_id: UUID | None = None,
 ) -> RssSourceOut:
     source = (
         await session.execute(
@@ -210,6 +428,34 @@ async def update_source(
     if (interval_changed or url_changed) and source.status == "ACTIVE":
         source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
 
+    # 只有源创建者本人在自己的其他可编辑工作区里的副本才跟随修改。
+    # 别的成员在共享工作区改源，不会越权改到创建者的其他租户。
+    if user_id is not None and source.created_by == user_id:
+        editable_ids = await _editable_workspace_ids(session, user_id=user_id)
+        if editable_ids:
+            siblings = (
+                await session.execute(
+                    select(RssSource)
+                    .where(
+                        RssSource.share_group_id == source.share_group_id,
+                        RssSource.created_by == user_id,
+                        RssSource.workspace_id.in_(editable_ids),
+                        RssSource.id != source.id,
+                    )
+                    .with_for_update()
+                )
+            ).scalars().all()
+            for sibling in siblings:
+                _copy_shared_fields(
+                    sibling,
+                    source,
+                    fields=fields,
+                    now=now,
+                    url_changed=url_changed,
+                )
+                if (interval_changed or url_changed) and sibling.status == "ACTIVE":
+                    sibling.next_run_at = now + timedelta(minutes=sibling.fetch_interval_minutes)
+
     try:
         await session.commit()
     except IntegrityError as exc:
@@ -219,8 +465,26 @@ async def update_source(
     return RssSourceOut.model_validate(source, from_attributes=True)
 
 
-async def delete_source(session: AsyncSession, *, workspace_id: UUID, source_id: UUID) -> None:
+async def delete_source(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    source_id: UUID,
+    user_id: UUID | None = None,
+) -> None:
     source = await get_source(session, workspace_id=workspace_id, source_id=source_id)
+    if user_id is not None and source.created_by == user_id:
+        editable_ids = await _editable_workspace_ids(session, user_id=user_id)
+        if editable_ids:
+            await session.execute(
+                delete(RssSource).where(
+                    RssSource.share_group_id == source.share_group_id,
+                    RssSource.created_by == user_id,
+                    RssSource.workspace_id.in_(editable_ids),
+                )
+            )
+            await session.commit()
+            return
     await session.delete(source)
     await session.commit()
 
@@ -231,6 +495,7 @@ async def enqueue_source(
     workspace_id: UUID,
     source_id: UUID,
     trigger: str = "MANUAL",
+    created_by: UUID | None = None,
 ) -> TaskOut:
     source = await get_source(session, workspace_id=workspace_id, source_id=source_id)
     now = _now()
@@ -251,7 +516,12 @@ async def enqueue_source(
         # 同一分钟内重复点击只产生一条手动任务；定时任务另有自己的键。
         dedup_key=f"rss:manual:{source.id}:{int(now.timestamp() // 60)}",
     )
-    return await task_service.create_task(session, workspace_id=workspace_id, payload=payload)
+    return await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        payload=payload,
+        created_by=created_by,
+    )
 
 
 async def list_runs(
@@ -313,41 +583,27 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
     now = _now()
     since = now - timedelta(hours=24)
 
-    status_rows = (
+    source_row = (
         await session.execute(
-            select(RssSource.status, func.count())
-            .where(RssSource.workspace_id == workspace_id)
-            .group_by(RssSource.status)
+            select(
+                func.count(),
+                func.count().filter(RssSource.status == "ACTIVE"),
+                func.count().filter(RssSource.status == "PAUSED"),
+                func.count().filter(
+                    RssSource.status == "ACTIVE",
+                    RssSource.next_run_at <= now,
+                ),
+                func.count().filter(RssSource.consecutive_failures > 0),
+                func.max(RssSource.last_run_at),
+                func.max(RssSource.last_success_at),
+            ).where(RssSource.workspace_id == workspace_id)
         )
-    ).all()
-    by_status = {status: int(count) for status, count in status_rows}
-    total = sum(by_status.values())
-    active = by_status.get("ACTIVE", 0)
-    paused = by_status.get("PAUSED", 0)
-
-    due = int(
-        await session.scalar(
-            select(func.count())
-            .select_from(RssSource)
-            .where(
-                RssSource.workspace_id == workspace_id,
-                RssSource.status == "ACTIVE",
-                RssSource.next_run_at <= now,
-            )
-        )
-        or 0
-    )
-    failing = int(
-        await session.scalar(
-            select(func.count())
-            .select_from(RssSource)
-            .where(
-                RssSource.workspace_id == workspace_id,
-                RssSource.consecutive_failures > 0,
-            )
-        )
-        or 0
-    )
+    ).one()
+    total = int(source_row[0] or 0)
+    active = int(source_row[1] or 0)
+    paused = int(source_row[2] or 0)
+    due = int(source_row[3] or 0)
+    failing = int(source_row[4] or 0)
 
     task_rows = (
         await session.execute(
@@ -368,6 +624,16 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
         TaskStatus.RETRYING, 0
     )
 
+    # 最近一次运行的错误作为标量子查询随 24h 汇总一起返回，避免为了一个
+    # 标量再串行往返一次。取最近一次运行而不是最近一次失败：恢复后面板
+    # 不应继续展示旧错误。
+    latest_error = (
+        select(RssFetchRun.error_message)
+        .where(RssFetchRun.workspace_id == workspace_id)
+        .order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     run_row = (
         await session.execute(
             select(
@@ -376,6 +642,7 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
                 func.count().filter(RssFetchRun.status == "FAILED"),
                 func.coalesce(func.sum(RssFetchRun.item_count), 0),
                 func.coalesce(func.sum(RssFetchRun.inserted_count), 0),
+                latest_error,
             ).where(
                 RssFetchRun.workspace_id == workspace_id,
                 RssFetchRun.started_at >= since,
@@ -383,23 +650,7 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
         )
     ).one()
 
-    last_row = (
-        await session.execute(
-            select(
-                func.max(RssSource.last_run_at),
-                func.max(RssSource.last_success_at),
-            ).where(RssSource.workspace_id == workspace_id)
-        )
-    ).one()
-
-    # 取最近一次运行，而不是最近一次失败：最新一次成功后，面板不该继续
-    # 展示一条早已恢复的旧错误。
-    last_error = await session.scalar(
-        select(RssFetchRun.error_message)
-        .where(RssFetchRun.workspace_id == workspace_id)
-        .order_by(RssFetchRun.started_at.desc(), RssFetchRun.id.desc())
-        .limit(1)
-    )
+    last_error = run_row[5]
 
     return RssStatsOut(
         sources_total=total,
@@ -414,8 +665,8 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
         runs_failed_24h=int(run_row[2] or 0),
         items_24h=int(run_row[3] or 0),
         inserted_24h=int(run_row[4] or 0),
-        last_run_at=last_row[0],
-        last_success_at=last_row[1],
+        last_run_at=source_row[5],
+        last_success_at=source_row[6],
         last_error=last_error,
     )
 
@@ -738,6 +989,7 @@ async def enqueue_due(
                     "force": False,
                 },
                 dedup_key=f"rss:schedule:{source.id}:{int(scheduled_for.timestamp())}",
+                created_by=source.created_by,
             )
             .on_conflict_do_nothing(
                 index_elements=["workspace_id", "dedup_key"],
@@ -1034,7 +1286,7 @@ async def provision_hot_sources(
     now = _now()
     created = 0
     failed = 0
-    sources: list[RssSourceOut] = []
+    source_rows: list[RssSource] = []
     for item in await hot_source_health():
         url = item["url"]
         existing = (
@@ -1105,10 +1357,10 @@ async def provision_hot_sources(
                 source.last_error = item["error"]
         if not reachable:
             failed += 1
-        sources.append(source)
+        source_rows.append(source)
     await session.commit()
     out: list[RssSourceOut] = []
-    for source in sources:
-        await session.refresh(source)
-        out.append(RssSourceOut.model_validate(source, from_attributes=True))
+    for row in source_rows:
+        await session.refresh(row)
+        out.append(RssSourceOut.model_validate(row, from_attributes=True))
     return {"created": created, "failed": failed, "sources": out}

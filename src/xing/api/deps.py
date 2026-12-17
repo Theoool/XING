@@ -29,6 +29,7 @@ from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
+from xing.db.worker import reset_worker_tenant, set_worker_tenant
 from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceStatus
 from xing.services import auth_service
 
@@ -192,13 +193,22 @@ async def workspace_db(
     注意上下文绑在会话上、注入在事务开始时发生：路由里 commit 多少次都不会丢。
     非成员访问时 RLS 会让读返回空、写抛 42501（映射成 403），不需要额外判权。
     """
-    async with SessionLocal() as session:
-        await bind_rls(session, user_id=ctx.user_id, workspace_id=ctx.workspace_id)
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+    # 模型调用与运行时使用 WorkerSession 连接池；同时把它限制在当前租户，
+    # 避免 API 进程因为拥有 worker 连接而静默绕过 RLS。
+    tenant_token = set_worker_tenant(
+        workspace_id=ctx.workspace_id,
+        user_id=ctx.user_id,
+    )
+    try:
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=ctx.user_id, workspace_id=ctx.workspace_id)
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+    finally:
+        reset_worker_tenant(tenant_token)
 
 
 WorkspaceDb = Annotated[AsyncSession, Depends(workspace_db)]

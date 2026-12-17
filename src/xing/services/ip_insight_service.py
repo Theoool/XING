@@ -10,11 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.core.errors import ApiError
 from xing.models.content import Content
 from xing.models.knowledge import KnowledgeItem
+from xing.recipes.tool_handlers import measure_style
 from xing.schemas.profile import (
     OpinionPointOut,
     StyleProfileOut,
 )
-from xing.skills.tool_handlers import measure_style
 
 
 async def _latest_asset_ids(

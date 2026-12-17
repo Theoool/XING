@@ -150,8 +150,9 @@ async function load() {
   if (!wsId) { loading.value = false; return }
   loading.value = true
   try {
-    const [list, page, s] = await Promise.all([
-      listRssSources(wsId).catch(() => []),
+    // listRssSources 会先幂等补齐同账号其他工作区的订阅，再拉统计，避免首屏数字落后一拍。
+    const list = await listRssSources(wsId).catch(() => [])
+    const [page, s] = await Promise.all([
       listRssRuns(wsId).catch(() => ({ items: [], next_cursor: null })),
       getRssStats(wsId).catch(() => null),
     ])
@@ -182,7 +183,7 @@ async function save() {
     else await createRssSource(app.currentWorkspaceId, payload)
     modalOpen.value = false
     await load()
-    app.toast(editing.value ? 'RSS 源已更新' : 'RSS 源已添加', 'ok')
+    app.toast(editing.value ? 'RSS 源已更新并同步' : 'RSS 源已添加并同步', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '保存失败', 'bad') }
   finally { busy.value = '' }
 }
@@ -261,6 +262,7 @@ onMounted(() => {
     <div class="row gap-2">
       <span class="section__title">新闻源</span>
       <span class="mono muted">{{ visibleSources.length }} / {{ sources.length }}</span>
+      <span class="muted" style="font-size: var(--text-2xs)">同一账号的订阅会在你的可编辑工作区之间自动互通</span>
       <input v-model="search" class="input" style="width: 220px; height: 30px" placeholder="搜索名称或 URL" />
       <BaseSelect v-model="categoryFilter" :options="categoryOptions" width="120px" size="sm" />
       <span class="spacer" />
@@ -384,14 +386,14 @@ onMounted(() => {
     <ConfirmDialog
       :open="sourceToDelete !== null"
       title="删除订阅源"
-      :body="`删除「${sourceToDelete?.name ?? ''}」后不再采集新内容。已经采集到的内容与已导入的资产都会保留。`"
+      :body="`删除「${sourceToDelete?.name ?? ''}」后会同时从你的其他可编辑工作区移除这份共享订阅，不再采集新内容。已经采集到的内容与已导入的资产都会保留。`"
       confirm-text="删除源"
       danger
       :on-confirm="confirmRemove"
       @close="sourceToDelete = null"
     />
 
-    <BaseModal :open="modalOpen" :title="editing ? '编辑 RSS 源' : '添加 RSS 源'" subtitle="只支持公开 Feed，不支持 URL 内嵌账号密码。" :width="620" @close="modalOpen = false">
+    <BaseModal :open="modalOpen" :title="editing ? '编辑 RSS 源' : '添加 RSS 源'" subtitle="同一账号的多个可编辑工作区会互通这份订阅配置。只支持公开 Feed，不支持 URL 内嵌账号密码。" :width="620" @close="modalOpen = false">
       <div class="col gap-4">
         <div class="grid-2"><div class="field"><label class="field__label">名称</label><input v-model="form.name" class="input" /></div><div class="field"><label class="field__label">分类</label><input v-model="form.category" class="input" placeholder="AI / 产品 / 行业" /></div></div>
         <div class="field"><label class="field__label">Feed URL</label><input v-model="form.url" class="input mono" placeholder="https://example.com/feed.xml" /></div>

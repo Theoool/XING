@@ -39,6 +39,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.config import settings
 from xing.schemas.creative import RecommendationOut
 from xing.services import brief_service, creative_service, feedback_prior, lead_service
 
@@ -204,7 +205,7 @@ async def build_recommendations(
     # 候选池要比结果大一截：去重与 MMR 都需要「被淘汰后还有替补」。
     fetch_limit = max(limit * 3, 12)
 
-    brief = await brief_service.get_brief(session, workspace_id)
+    brief = await brief_service.get_brief(session, workspace_id, allow_compile=False)
     # 历史反馈先验：按栏目采纳率给 fit 一个 0.85~1.15 的有界修正；无历史时恒为 1.0。
     prior = await feedback_prior.load(
         session, workspace_id=workspace_id, brief_version=brief.version
@@ -219,7 +220,7 @@ async def build_recommendations(
         brief=brief,
         kind="match",
         limit=fetch_limit,
-        hours=48,
+        hours=settings.lead_match_window_hours,
         judge=False,
     )
     hot = await lead_service.list_leads(
@@ -228,7 +229,7 @@ async def build_recommendations(
         brief=brief,
         kind="hot",
         limit=fetch_limit,
-        hours=48,
+        hours=settings.lead_hot_window_hours,
         judge=False,
     )
 

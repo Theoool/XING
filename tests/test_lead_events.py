@@ -249,6 +249,17 @@ class _FakeProvider:
         return LlmResponse(text=self.payload, input_tokens=1, output_tokens=1, model="fake")
 
 
+def _patch_runtime_model(monkeypatch: pytest.MonkeyPatch, payload: str) -> None:
+    async def fake_begin_step(_run_id: Any) -> int:
+        return 1
+
+    async def fake_call_model(_run_id: Any, **_: Any) -> LlmResponse:
+        return LlmResponse(text=payload, input_tokens=1, output_tokens=1, model="fake")
+
+    monkeypatch.setattr(lead_service.runtime, "begin_step", fake_begin_step)
+    monkeypatch.setattr(lead_service.runtime, "call_model", fake_call_model)
+
+
 @pytest.fixture
 def brief() -> Any:
     return brief_service.WorkspaceBrief(
@@ -278,10 +289,10 @@ async def test_judge_one_drops_unverifiable_evidence(
         '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
         '"evidence":"原文里没有这句话","evidence_field":"summary","confidence":0.9}'
     )
-    monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
+    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
     assert verdicts == []
 
 
@@ -293,10 +304,10 @@ async def test_judge_one_keeps_verifiable_verdict(
         '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
         '"evidence":"我把交接确认单投到大屏幕","evidence_field":"summary","confidence":0.8}'
     )
-    monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
+    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
     assert len(verdicts) == 1
     verdict = verdicts[0]
     assert verdict.tier == "topic"
@@ -313,10 +324,10 @@ async def test_judge_one_rejects_unknown_pillar(
         '{"tier":"topic","pillar_id":"p9","headline":"投屏自证","angle":"写边界",'
         '"evidence":"我把交接确认单投到大屏幕","evidence_field":"summary","confidence":0.8}'
     )
-    monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
+    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
     assert verdicts == []
 
 
@@ -332,10 +343,10 @@ async def test_judge_one_returns_multiple_clues_with_indexes(
         '"evidence":"离职四个月","evidence_field":"title","confidence":0.6}'
         ']}'
     )
-    monkeypatch.setattr(lead_service, "get_provider", lambda: _FakeProvider(payload))
+    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1))
+    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
     assert [verdict.clue_index for verdict in verdicts] == [0, 1]
     assert [verdict.tier for verdict in verdicts] == ["topic", "material"]
 

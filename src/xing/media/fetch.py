@@ -130,7 +130,7 @@ def _normalize(data: bytes, content_type: str | None) -> FetchedImage:
     try:
         with Image.open(io.BytesIO(data)) as probe:
             probe.verify()
-        image = Image.open(io.BytesIO(data))
+        image: Image.Image = Image.open(io.BytesIO(data))
         image.load()
     except Exception as exc:  # noqa: BLE001 - Pillow 的异常类型不稳定
         raise MediaError("无法解码图片") from exc

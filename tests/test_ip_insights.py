@@ -44,7 +44,7 @@ async def test_ip_profile_style_and_opinion_map(client):
     assert style.json()["sample_count"] == 2
     assert style.json()["metrics"]["sentence_count"] >= 1
 
-    # 旧的同步「反推草稿」入口已删除；画像只能走带证据的异步 Skill。
+    # 旧的同步「反推草稿」入口已删除；画像只能走带证据的异步 Recipe。
     removed = await client.post(
         f"{base}/ip-profiles/derive", json={"asset_ids": asset_ids}
     )

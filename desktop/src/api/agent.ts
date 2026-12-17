@@ -1,5 +1,5 @@
-import { ApiError, http } from './client'
-import { dataMode, isDemo, withDemo, ws } from './index'
+import { http } from './client'
+import { isDemo, withDemo, ws } from './index'
 import { API_BASE, streamDemoText, streamPostSSE } from './stream'
 
 export interface AgentConversation {
@@ -142,19 +142,10 @@ export async function streamAgentMessage(
     await streamDemoAgentMessage(conversationId, content, onEvent, signal)
     return
   }
-  try {
-    await streamPostSSE(
-      `${API_BASE}${ws(workspaceId)}/agent/conversations/${conversationId}/messages/stream`,
-      { content, mode },
-      onEvent,
-      signal,
-    )
-  } catch (error) {
-    if (error instanceof ApiError && error.offline && !signal?.aborted) {
-      dataMode.value = 'demo'
-      await streamDemoAgentMessage(conversationId, content, onEvent, signal)
-      return
-    }
-    throw error
-  }
+  await streamPostSSE(
+    `${API_BASE}${ws(workspaceId)}/agent/conversations/${conversationId}/messages/stream`,
+    { content, mode },
+    onEvent,
+    signal,
+  )
 }

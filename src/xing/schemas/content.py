@@ -101,7 +101,7 @@ class ContentRevise(BaseModel):
 
 
 class ContentHumanize(BaseModel):
-    """按 style.humanize Skill 生成一版更自然的正文。"""
+    """按 style.humanize 配方生成一版更自然的正文。"""
 
     instruction: str | None = Field(default=None, max_length=1000)
 

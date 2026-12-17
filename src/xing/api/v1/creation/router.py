@@ -8,7 +8,7 @@ from xing.api.v1.creation import (
     conversations,
     creative,
     decisions,
-    skills,
+    recipes,
     topics,
     voice,
 )
@@ -21,5 +21,5 @@ router.include_router(decisions.router)
 router.include_router(ask.router)
 router.include_router(conversations.router)
 router.include_router(creative.router)
-router.include_router(skills.router)
+router.include_router(recipes.router)
 router.include_router(voice.router)

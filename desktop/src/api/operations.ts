@@ -287,6 +287,7 @@ export async function listApprovals(workspaceId: string, contentId: string): Pro
 
 export interface RssSource {
   id: string
+  share_group_id: string
   name: string
   url: string
   site_url: string | null
@@ -427,6 +428,7 @@ export interface Page<T> {
 
 const demoRss: RssSource = {
   id: 'rss-demo-1',
+  share_group_id: 'rss-group-demo-1',
   name: 'AI 产品观察',
   url: 'https://example.com/feed.xml',
   site_url: 'https://example.com',

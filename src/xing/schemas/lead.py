@@ -21,14 +21,17 @@ from pydantic import BaseModel
 
 LeadKind = Literal["hot", "match"]
 LeadTier = Literal["topic", "material", "none"]
+LeadVerdictKind = Literal["scene", "phrase"]
+LeadVerdictStatus = Literal["NEW", "SAVED", "RESEARCHING", "TOPIC", "IGNORED"]
+LeadEvidenceField = Literal["title", "summary", "full_text"]
 
 
 class LeadVerdictOut(BaseModel):
     id: UUID
     event_id: UUID
     tier: LeadTier
-    kind: Literal["scene", "phrase"] | None = None
-    status: Literal["NEW", "SAVED", "RESEARCHING", "TOPIC", "IGNORED"] = "NEW"
+    kind: LeadVerdictKind | None = None
+    status: LeadVerdictStatus = "NEW"
     #: 同一事件可有多条线索，0 是最推荐的一条；仅用于展示与排序。
     clue_index: int = 0
     pillar_id: str | None
@@ -37,13 +40,13 @@ class LeadVerdictOut(BaseModel):
     headline: str | None
     angle: str | None
     evidence: str | None
-    evidence_field: Literal["title", "summary", "full_text"] | None
+    evidence_field: LeadEvidenceField | None
     confidence: float
     reason: str | None
 
 
 class LeadVerdictStatusUpdate(BaseModel):
-    status: Literal["NEW", "SAVED", "RESEARCHING", "TOPIC", "IGNORED"]
+    status: LeadVerdictStatus
 
 
 class LeadOut(BaseModel):
@@ -72,6 +75,21 @@ class LeadOut(BaseModel):
     researching_topic_id: UUID | None = None
 
 
+def _json_string_list(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value]
+
+
+def _json_share(value: object) -> float:
+    if value is None:
+        return 0.0
+    try:
+        return float(str(value))
+    except ValueError:
+        return 0.0
+
+
 class BriefPillarOut(BaseModel):
     id: str
     name: str
@@ -79,6 +97,17 @@ class BriefPillarOut(BaseModel):
     must_have: list[str]
     must_not: list[str]
     example_angles: list[str]
+
+    @classmethod
+    def from_json(cls, value: dict[str, object]) -> BriefPillarOut:
+        return cls(
+            id=str(value.get("id") or ""),
+            name=str(value.get("name") or ""),
+            share=_json_share(value.get("share")),
+            must_have=_json_string_list(value.get("must_have")),
+            must_not=_json_string_list(value.get("must_not")),
+            example_angles=_json_string_list(value.get("example_angles")),
+        )
 
 
 class BriefOut(BaseModel):

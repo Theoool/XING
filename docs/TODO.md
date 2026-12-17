@@ -90,17 +90,17 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 3.0 ✅ | `0030_capability_registry`：`skills` / `skill_versions` / `tools` / `tool_versions` + 内置种子；`tests/test_skills.py` 覆盖注册表读取与执行 | 新增形态只插数据，不改执行器 |
-| 3.0b ✅ | `0031_skill_execution`：`skill_runs` / `tool_calls` + Skill Runtime / Tool Gateway；支持 `run_skill` task 与 202 接口 | 一次执行可查到 skill 版本、tool 输入输出、耗时、成本 |
-| 3.0c ✅ | `0032_voice_profile_skill`：`style.measure` Tool + `voice.profile` Skill（确定性、无 LLM） | 2 篇资产可产出可复现的声音画像；少样本标低置信度 |
+| 3.0 ✅ | `0030_capability_registry`：`recipes` / `recipe_versions` / `tools` / `tool_versions` + 内置种子；`tests/test_recipes.py` 覆盖注册表读取与执行 | 新增形态只插数据，不改执行器 |
+| 3.0b ✅ | `0031_recipe_execution`：`recipe_runs` / `tool_calls` + Recipe Runtime / Tool Gateway；支持 `run_recipe` task 与 202 接口 | 一次执行可查到 recipe 版本、tool 输入输出、耗时、成本 |
+| 3.0c ✅ | `0032_voice_profile_recipe`：`style.measure` Tool + `voice.profile` Recipe（确定性、无 LLM） | 2 篇资产可产出可复现的声音画像；少样本标低置信度 |
 | 3.1 ✅ | `0033_variant_group`：`contents.variant_group_id` / `detached_at`；旧复制接口补组号；新增脱钩与组详情 | 同源多版能归组，脱钩后母文不变 |
-| 3.2 ✅ | `0034_variant_post_skill`：`variant.post` + `write_variant` worker；`content.read` 工具；变体引文必须回指母文 | 生成链路走 Skill 注册表；不能凭模型自评放过伪造引文 |
-| 3.3 ✅ | `0036_variant_formats`：`variant.note` / `variant.script` / `variant.summary` 三条 Skill；`variant.post` v2 增加 body 硬上限 320 | 新增形态只插 Skill 数据；各形态有独立 output_schema |
+| 3.2 ✅ | `0034_variant_post_recipe`：`variant.post` + `write_variant` worker；`content.read` 工具；变体引文必须回指母文 | 生成链路走 Recipe 注册表；不能凭模型自评放过伪造引文 |
+| 3.3 ✅ | `0036_variant_formats`：`variant.note` / `variant.script` / `variant.summary` 三条 Recipe；`variant.post` v2 增加 body 硬上限 320 | 新增形态只插 Recipe 数据；各形态有独立 output_schema |
 | 3.3b ✅ | 递归扫描输出中所有 `quote` 字段，要求先属于 `facts_used`，再回指母文正文 | 伪造的清单条目/脚本引用不能落库 |
-| 3.3c ✅ | `0036b_variant_evidence`：`content.evidence` Tool；`variant.post` v3 在原子覆盖足够时只给账本，否则回退正文 | 旧 `skill_runs` 仍指向 v1/v2；v3 才能使用 evidence |
+| 3.3c ✅ | `0036b_variant_evidence`：`content.evidence` Tool；`variant.post` v3 在原子覆盖足够时只给账本，否则回退正文 | 旧 `recipe_runs` 仍指向 v1/v2；v3 才能使用 evidence |
 | 3.2b ✅ | `0035_retrieval_tool`：`retrieval.search` 工具，复用现有混合检索 | Brief / 事实核查可直接调用，不新写检索 |
 | 3.4 ✅ | `0037_fact_check`：`fact.check` Tool + `write_variant` 系统 guard；数字/日期/专名冲突、new_facts、unchecked 写入 `content_versions.metadata.fact_check` | 技术失败不阻断落库但标未校验；语义等价和来源真实性显式列为 unchecked |
-| 3.4b ✅ | `0038_article_brief`：`content.evidence_multi` + `article.brief`；多资产 evidence → BriefDoc → `BRIEF` 资产；`POST /article-briefs` | 简报是内容资产，不是一次性 skill_run；来源资产和简报 metadata 可追溯 |
+| 3.4b ✅ | `0038_article_brief`：`content.evidence_multi` + `article.brief`；多资产 evidence → BriefDoc → `BRIEF` 资产；`POST /article-briefs` | 简报是内容资产，不是一次性 recipe_run；来源资产和简报 metadata 可追溯 |
 | 3.4c ✅ | `0039_article_draft`：`brief.evidence` + `article.draft`；BRIEF 资产 → 多来源 evidence → ARTICLE 初稿资产；`POST /article-drafts` | 初稿引文必须回指简报来源；核心创作链路资产→Brief→Draft 闭环 |
 | 3.5 | F7 短路 L1/L2（默认关，按工作区灰度；可后置） | 30 个人工用例全部不复用过期结果，才允许开 |
 
@@ -117,7 +117,7 @@
 
 | # | 事项 | 验收 |
 |---|---|---|
-| 5.1 ✅ | `POST /ip-profiles/derive-evidence`：异步 Skill 从最近 1–20 篇资产生成带字段证据的 Profile 草稿 | 每个字段附 ≥2 条可回指原文的引文；缺口写入 evidence_gaps |
+| 5.1 ✅ | `POST /ip-profiles/derive-evidence`：异步 Recipe 从最近 1–20 篇资产生成带字段证据的 Profile 草稿 | 每个字段附 ≥2 条可回指原文的引文；缺口写入 evidence_gaps |
 | 5.2 ✅ | `GET /ip-profiles/opinion-map`：按内容时间返回 OPINION 原子与原文引文 | 可看出立场随时间的迁移 |
 | 5.3 ✅ | `POST /ip-profiles/style-profile`；`voice` 写入 Profile 当前版本 | 生成引擎可引用同一份风格档案 |
 

@@ -1,6 +1,6 @@
 """Internal agent tools.
 
-These are not Skill tools: they run in-process, need the request's RLS-bound
+These are not Recipe tools: they run in-process, need the request's RLS-bound
 session, and write their audit trail to ``tool_calls`` with ``tool_key``.
 """
 

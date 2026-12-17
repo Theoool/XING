@@ -233,7 +233,7 @@ export interface OpinionAnalysis {
   changes: OpinionChange[]
   points: OpinionPoint[]
   warnings: string[]
-  skill_run_id: string | null
+  recipe_run_id: string | null
   created_at: string
 }
 
@@ -549,7 +549,7 @@ export interface CreatedInvite {
   link: string
 }
 
-export interface SkillVersion {
+export interface RecipeVersion {
   version: number
   definition: Record<string, unknown>
   input_schema: Record<string, unknown>
@@ -561,14 +561,14 @@ export interface SkillVersion {
   created_at: string
 }
 
-export interface Skill {
+export interface Recipe {
   key: string
   name: string
   description: string
   status: string
   current_version: number
   workspace_id: string | null
-  version: SkillVersion
+  version: RecipeVersion
 }
 
 export interface ToolVersion {

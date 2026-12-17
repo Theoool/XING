@@ -13,10 +13,11 @@ SSE 当前用服务端轮询数据库实现，不引入新的消息中间件；�
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 
 from xing.api.deps import ContentWrite, WorkspaceCtx, WorkspaceDb
+from xing.core import realtime
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
 from xing.models.content import Content
@@ -118,18 +120,18 @@ async def list_works(workspace_id: UUID, session: WorkspaceDb) -> list[dict]:
             await session.execute(select(Content).where(Content.id.in_(content_ids)))
         ).scalars()
     } if content_ids else {}
-    return [
-        {
-            **_run_payload(run),
-            "topic_title": topics.get(run.topic_id).title
-            if run.topic_id in topics
-            else None,
-            "content_title": contents.get(run.content_id).title
-            if run.content_id in contents
-            else None,
-        }
-        for run in runs
-    ]
+    rows: list[dict[str, Any]] = []
+    for run in runs:
+        topic = topics.get(run.topic_id) if run.topic_id is not None else None
+        content = contents.get(run.content_id) if run.content_id is not None else None
+        rows.append(
+            {
+                **_run_payload(run),
+                "topic_title": topic.title if topic is not None else None,
+                "content_title": content.title if content is not None else None,
+            }
+        )
+    return rows
 
 
 @router.get("/{work_id}", summary="作品详情（聚合）")
@@ -241,6 +243,7 @@ async def cancel_work(
     run.updated_at = func.now()
     await session.commit()
     await session.refresh(run)
+    await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return _run_payload(run)
 
 
@@ -271,51 +274,53 @@ async def restart_work(
 async def stream_work(workspace_id: UUID, work_id: UUID, ctx: WorkspaceCtx) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         last_signature = None
-        last_heartbeat = 0.0
-        for _ in range(900):  # 最长 30 分钟，页面关闭即停止读取
-            try:
-                async with SessionLocal() as session:
-                    await bind_rls(session, user_id=ctx.user_id, workspace_id=workspace_id)
-                    run = await editorial_service.get_run(
-                        session, workspace_id=workspace_id, run_id=work_id
-                    )
-                    state, decision, cost = await editorial_service.describe(session, run)
-                    gate = None
-                    if state.gate.name and state.gate.name != "无门禁":
-                        gate = {
-                            "name": state.gate.name,
-                            "passed": state.gate.passed,
-                            "blocking": state.gate.blocking,
-                            "repairable": state.gate.repairable,
-                            "summary": state.gate.summary,
-                            "findings": [finding.as_dict() for finding in state.gate.findings],
+        async with contextlib.aclosing(
+            realtime.watch(workspace_id, work_id=str(work_id))
+        ) as signals:
+            async for signal in signals:
+                if signal == "heartbeat":
+                    yield "event: heartbeat\ndata: {}\n\n"
+                    continue
+                try:
+                    async with SessionLocal() as session:
+                        await bind_rls(session, user_id=ctx.user_id, workspace_id=workspace_id)
+                        run = await editorial_service.get_run(
+                            session, workspace_id=workspace_id, run_id=work_id
+                        )
+                        state, decision, cost = await editorial_service.describe(session, run)
+                        gate = None
+                        if state.gate.name and state.gate.name != "无门禁":
+                            gate = {
+                                "name": state.gate.name,
+                                "passed": state.gate.passed,
+                                "blocking": state.gate.blocking,
+                                "repairable": state.gate.repairable,
+                                "summary": state.gate.summary,
+                                "findings": [
+                                    finding.as_dict() for finding in state.gate.findings
+                                ],
+                            }
+                        payload = {
+                            **_run_payload(run),
+                            "reason": decision.reason,
+                            "next_action": decision.action,
+                            "next_action_label": decision.label,
+                            "cost_total": cost,
+                            "gate": gate,
                         }
-                    payload = {
-                        **_run_payload(run),
-                        "reason": decision.reason,
-                        "next_action": decision.action,
-                        "next_action_label": decision.label,
-                        "cost_total": cost,
-                        "gate": gate,
-                    }
-            except Exception as exc:  # noqa: BLE001 - 流里的错误也是事件
-                yield _sse("error", {"message": str(exc)[:500]})
-                return
+                except Exception as exc:  # noqa: BLE001 - 流里的错误也是事件
+                    yield _sse("error", {"message": str(exc)[:500]})
+                    return
 
-            signature = (run.stage, run.status, decision.action, run.updated_at)
-            if last_signature is None:
-                yield _sse("snapshot", payload)
-            elif signature != last_signature:
-                yield _sse("stage", payload)
-            last_signature = signature
-            last_heartbeat += 2
-            if last_heartbeat >= 15:
-                last_heartbeat = 0
-                yield "event: heartbeat\ndata: {}\n\n"
-            if run.status == "PASSED":
-                yield _sse("done", payload)
-                return
-            await asyncio.sleep(2)
+                signature = (run.stage, run.status, decision.action, run.updated_at)
+                if last_signature is None:
+                    yield _sse("snapshot", payload)
+                elif signature != last_signature:
+                    yield _sse("stage", payload)
+                last_signature = signature
+                if run.status == "PASSED":
+                    yield _sse("done", payload)
+                    return
 
     return StreamingResponse(
         events(),

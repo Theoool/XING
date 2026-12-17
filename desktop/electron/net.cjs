@@ -24,4 +24,53 @@ function rewriteSetCookieHeader(value) {
   return Array.isArray(value) ? value.map(rewriteSetCookie) : rewriteSetCookie(value)
 }
 
-module.exports = { rewriteSetCookie, rewriteSetCookieHeader }
+/** 只允许 http/https 进入系统浏览器，避免把任意协议交给 shell。 */
+function isHttpUrl(value) {
+  if (typeof value !== 'string' || !value) return false
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** 按目标 URL 协议选择 Node 传输模块；HTTPS API 不能交给 http.request。 */
+function transportForUrl(value, { http, https }) {
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new Error(`无效的后端地址：${value}`)
+  }
+  if (parsed.protocol === 'https:') return https
+  if (parsed.protocol === 'http:') return http
+  throw new Error(`不支持的后端协议：${parsed.protocol}`)
+}
+
+/** 渲染窗口只允许留在应用自己的 origin；其它外链交给系统浏览器。 */
+function isAllowedAppNavigation(value, allowedOrigin) {
+  try {
+    return new URL(value).origin === allowedOrigin
+  } catch {
+    return false
+  }
+}
+
+/** 渲染层只能改主题；apiBase 等安全配置不接受 IPC 修改。 */
+function sanitizeSettingsPatch(patch) {
+  const out = {}
+  if (patch && (patch.theme === 'light' || patch.theme === 'dark')) {
+    out.theme = patch.theme
+  }
+  return out
+}
+
+module.exports = {
+  isAllowedAppNavigation,
+  isHttpUrl,
+  rewriteSetCookie,
+  rewriteSetCookieHeader,
+  sanitizeSettingsPatch,
+  transportForUrl,
+}

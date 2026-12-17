@@ -44,7 +44,8 @@ async def list_items(
     summary="把热榜条目推进调研",
     description=(
         "幂等：同一条目重复点击会复用同一条外部事件与同一个调研任务。"
-        "热榜默认不进线索池，只有这个动作才会写入 external_events。"
+        "热榜条目会作为公共候选参与发现页线索计算；这个动作会把它写入当前 "
+        "workspace 的 external_events。"
     ),
 )
 async def research_item(

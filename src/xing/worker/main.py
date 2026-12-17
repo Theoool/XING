@@ -42,6 +42,7 @@ from xing.core.logging import setup_logging
 from xing.hotlist import service as hotlist_service
 from xing.services import (
     digest_service,
+    editorial_service,
     import_service,
     knowledge_service,
     rss_service,
@@ -57,6 +58,7 @@ POLL_INTERVAL = 1.0
 PROMOTE_INTERVAL = 5.0
 RECLAIM_INTERVAL = 30.0
 REAP_INTERVAL = 120.0
+ADVANCE_RECOVERY_INTERVAL = 30.0
 TRASH_PURGE_INTERVAL = 3600.0
 RSS_STALE_RUN_INTERVAL = 600.0
 MAINTENANCE_TICK = 1.0
@@ -82,6 +84,7 @@ async def _maintenance(stop: asyncio.Event) -> None:
     last_promote = 0.0
     last_reclaim = 0.0
     last_reap = 0.0
+    last_advance_recovery = 0.0
     last_trash_purge = 0.0
     last_rss_tick = 0.0
     last_rss_stale = 0.0
@@ -111,6 +114,15 @@ async def _maintenance(stop: asyncio.Event) -> None:
             if reaped:
                 # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
                 log.warning("worker.reaped_orphan_runs", count=reaped)
+
+        if now - last_advance_recovery >= ADVANCE_RECOVERY_INTERVAL:
+            last_advance_recovery = now
+            try:
+                recovered = await editorial_service.recover_completed_stages()
+                if recovered:
+                    log.info("worker.editorial_stages_recovered", count=recovered)
+            except Exception as exc:  # noqa: BLE001 - 补偿失败不能带崩 worker
+                log.warning("worker.editorial_recovery_failed", error=str(exc)[:300])
 
         if (
             settings.digest_scheduler_enabled

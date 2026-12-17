@@ -121,3 +121,76 @@ async def test_runner_swallows_auto_advance_failure(monkeypatch):
     await runner._maybe_auto_advance(task)
     assert [item["event_type"] for item in events] == ["editorial.auto_advance_failed"]
     assert "db down" in events[0]["payload"]["error"]
+
+
+class _ScalarRows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def all(self):
+        return self.rows
+
+
+class _RecoveryCM:
+    def __init__(self, replies):
+        self.replies = iter(replies)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def execute(self, _query):
+        return next(self.replies)
+
+
+async def test_recover_completed_stages_advances_stuck_running_run(monkeypatch):
+    run_id = uuid4()
+    task_id = uuid4()
+    calls: list = []
+
+    async def fake_auto(candidate_id):
+        calls.append(candidate_id)
+        return True
+
+    replies = [
+        _Rows([(run_id, {"last_task_id": str(task_id)})]),
+        _ScalarRows([task_id]),
+    ]
+    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _RecoveryCM(replies))
+    monkeypatch.setattr(editorial_service, "auto_advance", fake_auto)
+
+    assert await editorial_service.recover_completed_stages() == 1
+    assert calls == [run_id]
+
+
+async def test_recover_completed_stages_skips_non_succeeded_task(monkeypatch):
+    run_id = uuid4()
+    task_id = uuid4()
+    calls: list = []
+
+    async def fake_auto(candidate_id):
+        calls.append(candidate_id)
+        return True
+
+    replies = [
+        _Rows([(run_id, {"last_task_id": str(task_id)})]),
+        _ScalarRows([]),
+    ]
+    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _RecoveryCM(replies))
+    monkeypatch.setattr(editorial_service, "auto_advance", fake_auto)
+
+    assert await editorial_service.recover_completed_stages() == 0
+    assert calls == []

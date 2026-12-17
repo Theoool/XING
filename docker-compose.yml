@@ -10,7 +10,7 @@ x-app-env: &app-env
   DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://xing_app:${APP_DB_PASSWORD:-xing_app_dev_pwd}@db:5432/${POSTGRES_DB:-xing}}
   # 后台 worker 连接：唯一 BYPASSRLS 角色，用于跨租户领取任务（见 scripts/worker_role.sql）
   WORKER_DATABASE_URL: ${WORKER_DATABASE_URL:-postgresql+asyncpg://xing_worker:${WORKER_DB_PASSWORD:-xing_worker_dev_pwd}@db:5432/${POSTGRES_DB:-xing}}
-  # 迁移专用：建表需要表 owner 权限，由 entrypoint 里的 alembic 使用
+  # 迁移专用：建表需要表 owner 权限，只由独立的 migrate 一次性 Job 使用
   DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql+asyncpg://${POSTGRES_USER:-xing}:${POSTGRES_PASSWORD:-xing_dev_pwd}@db:5432/${POSTGRES_DB:-xing}}
   REDIS_URL: redis://redis:6379/0
   SQL_ECHO: ${SQL_ECHO:-false}
@@ -22,6 +22,11 @@ x-app-env: &app-env
   SESSION_TTL_SHORT_HOURS: ${SESSION_TTL_SHORT_HOURS:-12}
   SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
   APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:5173}
+  # 仅当直连对端属于这些 CIDR 时才信任 X-Forwarded-For；直连部署保持空。
+  TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+  REALTIME_HEARTBEAT_SECONDS: ${REALTIME_HEARTBEAT_SECONDS:-15}
+  REALTIME_RESYNC_SECONDS: ${REALTIME_RESYNC_SECONDS:-60}
+  REALTIME_REDIS_MAX_CONNECTIONS: ${REALTIME_REDIS_MAX_CONNECTIONS:-1000}
   MAIL_PROVIDER: ${MAIL_PROVIDER:-console}
   MAIL_FROM: "${MAIL_FROM:-XING <no-reply@xing.local>}"
   SMTP_HOST: ${SMTP_HOST:-localhost}
@@ -34,6 +39,16 @@ x-app-env: &app-env
   GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+  LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-60}
+  LLM_CONNECT_TIMEOUT_SECONDS: ${LLM_CONNECT_TIMEOUT_SECONDS:-10}
+  LLM_QUEUE_TIMEOUT_SECONDS: ${LLM_QUEUE_TIMEOUT_SECONDS:-10}
+  LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-0}
+  LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-8}
+  LLM_MAX_INPUT_CHARS: ${LLM_MAX_INPUT_CHARS:-200000}
+  LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-16384}
+  LEAD_JUDGE_TIMEOUT_SECONDS: ${LEAD_JUDGE_TIMEOUT_SECONDS:-30}
+  LEAD_HOT_WINDOW_HOURS: ${LEAD_HOT_WINDOW_HOURS:-48}
+  LEAD_MATCH_WINDOW_HOURS: ${LEAD_MATCH_WINDOW_HOURS:-168}
   # stub = 确定性、不联网（默认，测试与 CI 依赖它）；openai = 真实调用。
   # 刻意不默认走 openai：一旦默认联网，pytest 会真的花钱，而且结果不再可复现。
   LLM_PROVIDER: ${LLM_PROVIDER:-stub}
@@ -195,6 +210,26 @@ services:
       - miniodata:/data
     command: server /data --console-address ":9001"
 
+  # 一次性迁移 Job：多副本 API/worker 都等它成功退出后再启动，避免并发迁移。
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+      target: dev
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *app-env
+      PROCESS_ROLE: migrate
+    volumes:
+      - ./src:/app/src
+      - ./alembic:/app/alembic
+      - ./scripts:/app/scripts
+      - ./pyproject.toml:/app/pyproject.toml:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -204,7 +239,6 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-env
-      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
       PROCESS_ROLE: api
     ports:
       - "${API_PORT:-8000}:8000"
@@ -222,6 +256,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     healthcheck:
@@ -234,8 +270,7 @@ services:
   # 后台执行进程。默认不启动：`docker compose --profile worker up -d`
   #
   # 与 api 共用镜像，但连接身份相反（BYPASSRLS），所以 entrypoint 会走
-  # worker 分支的角色检查。RUN_MIGRATIONS=0：迁移只由 api 容器做，
-  # 两个进程同时跑 alembic 会互相等锁。
+  # worker 分支的角色检查。迁移只由 migrate Job 负责，worker 等它完成后才启动。
   worker:
     build:
       context: .
@@ -247,7 +282,6 @@ services:
     command: python -m xing.worker.main
     environment:
       <<: *app-env
-      RUN_MIGRATIONS: "0"
       PROCESS_ROLE: worker
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -257,6 +291,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 

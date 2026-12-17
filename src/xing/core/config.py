@@ -1,8 +1,9 @@
 """应用配置。全部通过环境变量注入，容器内由 docker-compose 提供。"""
 
+import ipaddress
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +18,8 @@ class Settings(BaseSettings):
     app_name: str = "XING"
     app_env: str = "development"
     app_debug: bool = True
+    #: 应用级签名/派生密钥。生产环境必须显式设置足够长的随机值。
+    app_secret_key: SecretStr = Field(default=SecretStr("dev-only-change-me"), repr=False)
     log_level: str = "INFO"
 
     # ---------------- 写作质量 ----------------
@@ -32,6 +35,12 @@ class Settings(BaseSettings):
     #: 阶段任务成功后自动推进流程。关掉后只能从 /advance 手动推。
     editorial_auto_advance: bool = True
 
+    # ---------------- 实时事件 ----------------
+    realtime_heartbeat_seconds: float = Field(default=15.0, gt=0)
+    #: 通知丢失时的兜底重算周期；正常情况下完全由 Redis 通知驱动。
+    realtime_resync_seconds: float = Field(default=60.0, gt=0)
+    realtime_redis_max_connections: int = Field(default=1000, ge=1)
+
     # ---------------- 认证 ----------------
     #
     # 会话 cookie 的名字。改名等于把所有在线用户踢下线（旧 cookie 不再被读），
@@ -45,6 +54,8 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     #: 邮件里的链接前缀（前端地址，不是 API 地址）。
     app_public_base_url: str = "http://localhost:5173"
+    #: 逗号分隔的可信反向代理 CIDR。只有直连对端落在这些网段时才读取 XFF。
+    trusted_proxy_cidrs: str = ""
 
     # 邮件：console = 只打日志并进 /dev/mailbox；smtp = 真实投递。
     mail_provider: str = "console"
@@ -119,7 +130,7 @@ class Settings(BaseSettings):
     # ---------------- 用户模型连接（BYOK） ----------------
     #: 开启后，运行时优先使用用户/工作区配置的模型连接；关闭则完全回退平台配置。
     model_connections_enabled: bool = True
-    #: 加密模型 API Key 的主密钥，base64 编码的 32 字节。开发环境可留空。
+    #: 模型 Key 加密主密钥（base64 32 字节）。留空时从 APP_SECRET_KEY 做域分离派生。
     model_credential_key: str = ""
     #: 测试连接的超时时间。
     model_connection_test_timeout: float = 20.0
@@ -134,6 +145,20 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     openai_base_url: str = ""
+    #: 所有 OpenAI 兼容调用共享的硬约束（SDK 超时、并发闸门、输入/输出预算）。
+    llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
+    llm_connect_timeout_seconds: float = Field(default=10.0, gt=0)
+    llm_queue_timeout_seconds: float = Field(default=10.0, gt=0)
+    #: 重试交给任务队列/用户显式重跑，SDK 内重试会把一次超时放大数倍。
+    llm_max_retries: int = Field(default=0, ge=0)
+    llm_max_concurrency: int = Field(default=8, ge=1)
+    llm_max_input_chars: int = Field(default=200_000, ge=1)
+    llm_max_output_tokens: int = Field(default=16384, ge=1)
+    #: 在线线索判定是面向 HTTP 的批处理，额外限制整批总耗时。
+    lead_judge_timeout_seconds: float = Field(default=30.0, gt=0)
+    #: 线索默认时间窗口只在后端定义，前端省略参数时由此决定。
+    lead_hot_window_hours: int = Field(default=48, ge=1)
+    lead_match_window_hours: int = Field(default=168, ge=1)
 
     # stub = 确定性、不联网（默认）。openai = 真实调用，需要 key。
     # 默认 stub 的理由：没有 key 也要能把「预算 → 调用 → 记账 → 回放」跑通，
@@ -296,6 +321,38 @@ class Settings(BaseSettings):
     #: 每个槽位最多复核几张候选（库 + 网合计）。
     vision_max_candidates: int = 4
 
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def _validate_trusted_proxies(cls, value: str) -> str:
+        for item in value.split(","):
+            raw = item.strip()
+            if not raw:
+                continue
+            try:
+                ipaddress.ip_network(raw, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"TRUSTED_PROXY_CIDRS 包含无效 CIDR: {raw}") from exc
+        return value
+
+    @model_validator(mode="after")
+    def _validate_production_safety(self) -> "Settings":
+        if not self.is_production:
+            return self
+        problems: list[str] = []
+        secret = self.app_secret_key.get_secret_value().strip()
+        if secret in {"", "dev-only-change-me", "change-me", "changeme"} or len(secret) < 32:
+            problems.append("APP_SECRET_KEY 必须替换为至少 32 字符的随机值")
+        if self.app_debug:
+            problems.append("APP_DEBUG 在生产环境必须为 false")
+        if not self.session_cookie_secure:
+            problems.append("SESSION_COOKIE_SECURE 在生产环境必须为 true")
+        cors = self.cors_origin_list
+        if not cors or "*" in cors:
+            problems.append("CORS_ORIGINS 在生产环境必须是显式白名单，不能包含 *")
+        if problems:
+            raise ValueError("生产环境安全配置未通过: " + "；".join(problems))
+        return self
+
     @field_validator("llm_enable_thinking", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
@@ -308,7 +365,20 @@ class Settings(BaseSettings):
 
     @property
     def is_dev(self) -> bool:
-        return self.app_env in {"development", "dev", "local"}
+        return self.app_env.strip().lower() in {"development", "dev", "local"}
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() in {"production", "prod"}
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for item in self.trusted_proxy_cidrs.split(","):
+            raw = item.strip()
+            if raw:
+                networks.append(ipaddress.ip_network(raw, strict=False))
+        return tuple(networks)
 
     @property
     def migration_database_url(self) -> str:

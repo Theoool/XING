@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core import realtime
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.editorial import control
@@ -128,6 +129,7 @@ async def create_run(
     )
     await session.commit()
     await session.refresh(run)
+    await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return run, decision, task_id
 
 
@@ -219,6 +221,7 @@ async def advance(
     )
     await session.commit()
     await session.refresh(run)
+    await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return run, decision, task_id
 
 

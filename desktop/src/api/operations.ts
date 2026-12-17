@@ -308,6 +308,19 @@ export interface RssSource {
   updated_at: string
 }
 
+export interface RssSourceUpdate {
+  name?: string
+  url?: string
+  site_url?: string | null
+  category?: string | null
+  source_platform?: string
+  feed_kind?: 'ARTICLE' | 'HOT_LIST'
+  status?: 'ACTIVE' | 'PAUSED'
+  fetch_interval_minutes?: number
+  include_keywords?: string[]
+  exclude_keywords?: string[]
+}
+
 export interface RssRun {
   id: string
   source_id: string
@@ -472,7 +485,7 @@ export async function createRssSource(
 export async function updateRssSource(
   workspaceId: string,
   sourceId: string,
-  payload: Partial<RssSource>,
+  payload: RssSourceUpdate,
 ): Promise<RssSource> {
   return withDemo(
     () => http.patch<RssSource>(`${ws(workspaceId)}/rss/sources/${sourceId}`, payload),
@@ -491,10 +504,10 @@ export async function collectRssSource(workspaceId: string, sourceId: string): P
   )
 }
 
-export async function collectDueRss(workspaceId: string): Promise<{ queued: number }> {
+export async function collectDueRss(workspaceId: string): Promise<{ enqueued: number; due: number }> {
   return withDemo(
-    () => http.post<{ queued: number }>(`${ws(workspaceId)}/rss/collect-due`, {}),
-    () => ({ queued: 1 }),
+    () => http.post<{ enqueued: number; due: number }>(`${ws(workspaceId)}/rss/collect-due`, {}),
+    () => ({ enqueued: 1, due: 1 }),
   )
 }
 

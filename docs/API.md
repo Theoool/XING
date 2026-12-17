@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-17 14:28 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-18 00:31 中国标准时间
 > **覆盖范围** 264 条路径 · 324 个操作 · 294 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -7870,7 +7870,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer | 否 | `48` | 取值：6–168 |
+| `hours` | query | integer \| null | 否 | — | 省略时使用服务端按 kind 配置的默认窗口；省略时使用服务端按 kind 配置的默认窗口 |
 
 **响应**
 
@@ -7940,7 +7940,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | `workspace_id` | path | string | 是 | — | 格式：uuid |
 | `kind` | query | string | 否 | `"hot"` | 枚举：`hot` / `match` |
 | `limit` | query | integer | 否 | `20` | 取值：1–60 |
-| `hours` | query | integer | 否 | `48` | 取值：6–168 |
+| `hours` | query | integer \| null | 否 | — | 省略时使用服务端按 kind 配置的默认窗口；省略时使用服务端按 kind 配置的默认窗口 |
 
 **响应**
 

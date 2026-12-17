@@ -77,25 +77,15 @@ const demoMemberRows: WorkspaceMember[] = [
   { user_id: 'u-3', email: 'chenmo@example.com', display_name: '陈默', avatar_url: null, role: 'VIEWER', joined_at: '2026-01-18T00:00:00Z' },
 ]
 
-/** 网络失败 → 降级到样例；业务错误 → 原样抛出。
+/** 显式演示模式才使用样例；真实模式下的网络错误必须原样抛出。
  *
- * 这条分界很重要：后端返回 422 说明「你的输入不对」，此时给一份漂亮的
- * 假数据会让人以为保存成功了。只有「后端不在」才允许降级。
+ * 不能因为一次请求断网就把全局切到 demo：那会让后续写接口直接返回本地
+ * 假对象，界面看起来「保存成功」，实际既没写库也没有把失败告诉用户。
+ * 是否进入演示模式只能由用户选择或启动时探活决定，不能由单次请求触发。
  */
 export async function withDemo<T>(run: () => Promise<T>, fallback: () => T): Promise<T> {
-  // 已经确认后端不在，就别再让每个页面各等一次超时。
   if (dataMode.value === 'demo') return fallback()
-  try {
-    const value = await run()
-    dataMode.value = 'live'
-    return value
-  } catch (error) {
-    if (error instanceof ApiError && error.offline) {
-      dataMode.value = 'demo'
-      return fallback()
-    }
-    throw error
-  }
+  return run()
 }
 
 /** 探测后端是否可用。
@@ -115,11 +105,8 @@ export async function probeBackend(): Promise<boolean> {
     })
     // 静态服务器可能对任意路径回 200 + HTML（SPA 回退），所以还要看类型。
     const json = (res.headers.get('content-type') ?? '').includes('json')
-    const alive = json && res.status === 200
-    dataMode.value = alive ? 'live' : 'demo'
-    return alive
+    return json && res.status === 200
   } catch {
-    dataMode.value = 'demo'
     return false
   } finally {
     clearTimeout(timer)
@@ -393,10 +380,13 @@ export async function fetchLeads(
   workspaceId: string,
   kind: 'hot' | 'match' = 'hot',
   limit = 30,
-  hours = 48,
+  hours?: number,
 ): Promise<Lead[]> {
+  const params = new URLSearchParams({ kind, limit: String(limit) })
+  // 默认窗口属于后端业务规则；未显式覆盖时不把 48/168 再写一遍。
+  if (hours !== undefined) params.set('hours', String(hours))
   return withDemo(
-    () => http.get<Lead[]>(`${ws(workspaceId)}/leads?kind=${kind}&limit=${limit}&hours=${hours}`),
+    () => http.get<Lead[]>(`${ws(workspaceId)}/leads?${params.toString()}`),
     () => demo.demoLeads.slice(0, limit),
   )
 }
@@ -413,12 +403,14 @@ export async function judgeLeads(
   workspaceId: string,
   kind: 'hot' | 'match' = 'match',
   limit = 20,
-  hours = 48,
+  hours?: number,
 ): Promise<{ judged: number; topic: number; material: number; none: number }> {
+  const params = new URLSearchParams({ kind, limit: String(limit) })
+  if (hours !== undefined) params.set('hours', String(hours))
   return withDemo(
     () =>
       http.post<{ judged: number; topic: number; material: number; none: number }>(
-        `${ws(workspaceId)}/leads/judge?kind=${kind}&limit=${limit}&hours=${hours}`,
+        `${ws(workspaceId)}/leads/judge?${params.toString()}`,
       ),
     () => ({ judged: 0, topic: 0, material: 0, none: 0 }),
   )
@@ -1120,10 +1112,10 @@ export async function enqueueDraft(
   workspaceId: string,
   conversationId: string,
   payload: { brief_message_id: string; content_type?: string; title?: string },
-): Promise<{ task_id: string; dedup_key?: string }> {
+): Promise<{ task_id: string; dedup_key?: string | null }> {
   return withDemo(
     () =>
-      http.post<{ task_id: string; dedup_key?: string }>(
+      http.post<{ task_id: string; dedup_key?: string | null }>(
         `${ws(workspaceId)}/conversations/${conversationId}/drafts`,
         payload,
       ),

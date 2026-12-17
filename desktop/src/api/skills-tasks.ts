@@ -119,7 +119,7 @@ export interface TaskTrace {
 
 export interface ToolCall {
   id: string
-  tool_id: string
+  tool_id: string | null
   tool_key: string
   tool_version: number
   status: string
@@ -127,7 +127,7 @@ export interface ToolCall {
   output: Record<string, unknown> | null
   error: Record<string, unknown> | null
   latency_ms: number
-  cost: number
+  cost: string
   created_at: string
 }
 
@@ -145,7 +145,7 @@ export interface SkillRun {
   output: Record<string, unknown> | null
   error: Record<string, unknown> | null
   step_count: number
-  cost: number
+  cost: string
   started_at: string
   completed_at: string | null
   created_at: string
@@ -241,7 +241,7 @@ export async function getSkillRun(workspaceId: string, runId: string): Promise<S
       output: {},
       error: null,
       step_count: 1,
-      cost: 0,
+      cost: '0',
       started_at: new Date().toISOString(),
       completed_at: new Date().toISOString(),
       created_at: new Date().toISOString(),

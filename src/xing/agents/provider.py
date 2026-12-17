@@ -17,11 +17,12 @@
 它们既是回放的燃料，也是事后唯一能解释「模型当时看到了什么」的证据。
 """
 
+import asyncio
 import hashlib
 import inspect
 import json
 import math
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Protocol, cast
@@ -169,6 +170,67 @@ def fill(shape: Any) -> Any:
     return {key: fill(value) for key, value in shape.items()}
 
 
+class LlmCallBudgetError(ValueError):
+    """请求超过了统一配置的输入/输出预算。"""
+
+
+class LlmCapacityError(TimeoutError):
+    """所有模型槽位都被占用，请求未能在排队超时内获得并发额度。"""
+
+
+def validate_call_budget(
+    *,
+    input_chars: int,
+    max_output_tokens: int | None,
+) -> None:
+    """统一校验单次调用预算，任何 provider 都不能绕过。"""
+    if input_chars > settings.llm_max_input_chars:
+        raise LlmCallBudgetError(
+            f"模型输入 {input_chars} 字符，超过上限 {settings.llm_max_input_chars}"
+        )
+    if max_output_tokens is not None:
+        if max_output_tokens < 1:
+            raise LlmCallBudgetError("max_output_tokens 必须大于 0")
+        if max_output_tokens > settings.llm_max_output_tokens:
+            raise LlmCallBudgetError(
+                f"max_output_tokens={max_output_tokens} 超过统一上限 "
+                f"{settings.llm_max_output_tokens}"
+            )
+
+
+class LlmCallLimiter:
+    """进程内共享的模型并发闸门。
+
+    Semaphore 绑定事件循环；测试会在不同 loop 间复用单例 provider，所以这里
+    惰性创建并在 loop 变化时重建。生产环境只有一个 loop，行为等同普通 Semaphore。
+    """
+
+    def __init__(self) -> None:
+        self._semaphore: asyncio.Semaphore | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _get(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._semaphore is None or self._loop is not loop:
+            self._semaphore = asyncio.Semaphore(max(1, settings.llm_max_concurrency))
+            self._loop = loop
+        return self._semaphore
+
+    async def acquire(self) -> None:
+        semaphore = self._get()
+        try:
+            async with asyncio.timeout(max(0.001, settings.llm_queue_timeout_seconds)):
+                await semaphore.acquire()
+        except TimeoutError as exc:
+            raise LlmCapacityError(
+                f"模型并发槽位已满，等待超过 {settings.llm_queue_timeout_seconds:g}s"
+            ) from exc
+
+    def release(self) -> None:
+        if self._semaphore is not None:
+            self._semaphore.release()
+
+
 class StubProvider:
     """确定性 provider。
 
@@ -192,6 +254,10 @@ class StubProvider:
         temperature: float | None = None,
         json_object: bool = False,
     ) -> LlmResponse:
+        validate_call_budget(
+            input_chars=len(system) + len(prompt),
+            max_output_tokens=max_output_tokens,
+        )
         if shape is not None:
             body = json.dumps(fill(shape), ensure_ascii=False)
         else:
@@ -241,6 +307,7 @@ class StubProvider:
     async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
         """确定性伪向量。token 数按字符数算 —— 与 chat 的 stub 同一口径：
         字符数是 token 数的上界，所以预留额仍然是上界。"""
+        validate_call_budget(input_chars=sum(len(text) for text in texts), max_output_tokens=None)
         return EmbedResponse(
             vectors=[_pseudo_vector(text, dimensions) for text in texts],
             input_tokens=sum(len(text) for text in texts),
@@ -324,11 +391,31 @@ class OpenAIProvider:
         self, *, api_key: str, base_url: str = "", enable_thinking: bool | None = None
     ) -> None:
         # 延迟导入：不选 openai 的环境里不该因为缺包而起不来。
+        import httpx
         from openai import AsyncOpenAI
 
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url or None)
+        timeout = httpx.Timeout(
+            settings.llm_request_timeout_seconds,
+            connect=settings.llm_connect_timeout_seconds,
+        )
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url or None,
+            # openai 3.x 的类型声明指向兼容 httpx 变体；运行时接受标准 httpx.Timeout。
+            timeout=cast(Any, timeout),
+            max_retries=settings.llm_max_retries,
+        )
+        self._limiter = LlmCallLimiter()
         # None 表示完全不发这个字段：它是 qwen 系私有参数，发给 OpenAI 会 400。
         self._extra_body = {} if enable_thinking is None else {"enable_thinking": enable_thinking}
+
+    def _call_limiter(self) -> LlmCallLimiter:
+        """兼容测试里 object.__new__ 构造的轻量假 provider。"""
+        limiter = getattr(self, "_limiter", None)
+        if limiter is None:
+            limiter = LlmCallLimiter()
+            self._limiter = limiter
+        return limiter
 
     def _chat_payload(
         self,
@@ -377,6 +464,10 @@ class OpenAIProvider:
         temperature: float | None = None,
         json_object: bool = False,
     ) -> LlmResponse:
+        validate_call_budget(
+            input_chars=len(system) + len(prompt),
+            max_output_tokens=max_output_tokens,
+        )
         payload = self._chat_payload(
             model=model,
             system=system,
@@ -387,36 +478,43 @@ class OpenAIProvider:
             json_object=json_object,
         )
 
+        limiter = self._call_limiter()
+        await limiter.acquire()
         try:
-            resp = await self._client.chat.completions.create(**payload)
-        except Exception as exc:
-            # 兼容网关未必认 response_format，有的直接 400。退了这一步还能靠
-            # prompt 与 ``runtime._quote_bare_values`` 兜住；不退就是整条链挂掉。
-            if not json_object or "response_format" not in str(exc).lower():
-                raise
-            payload.pop("response_format", None)
-            resp = await self._client.chat.completions.create(**payload)
-        choice = resp.choices[0]
-        text = choice.message.content or ""
-        usage = resp.usage
-        if usage is None:
-            raise RuntimeError("provider 未返回 usage，无法记账 —— 拒绝在无成本信息的调用上继续")
+            try:
+                resp = await self._client.chat.completions.create(**payload)
+            except Exception as exc:
+                # 兼容网关未必认 response_format，有的直接 400。退了这一步还能靠
+                # prompt 与 ``runtime._quote_bare_values`` 兜住；不退就是整条链挂掉。
+                if not json_object or "response_format" not in str(exc).lower():
+                    raise
+                payload.pop("response_format", None)
+                resp = await self._client.chat.completions.create(**payload)
+            choice = resp.choices[0]
+            text = choice.message.content or ""
+            usage = resp.usage
+            if usage is None:
+                raise RuntimeError(
+                    "provider 未返回 usage，无法记账 —— 拒绝在无成本信息的调用上继续"
+                )
 
-        return LlmResponse(
-            text=text,
-            input_tokens=usage.prompt_tokens,
-            output_tokens=usage.completion_tokens,
-            model=model,
-            request={
-                "system": system,
-                "prompt": prompt,
-                "max_output_tokens": max_output_tokens,
-                "web_search": web_search,
-                "temperature": payload["temperature"],
-                "json_object": json_object,
-            },
-            response={"text": text, "finish_reason": choice.finish_reason},
-        )
+            return LlmResponse(
+                text=text,
+                input_tokens=usage.prompt_tokens,
+                output_tokens=usage.completion_tokens,
+                model=model,
+                request={
+                    "system": system,
+                    "prompt": prompt,
+                    "max_output_tokens": max_output_tokens,
+                    "web_search": web_search,
+                    "temperature": payload["temperature"],
+                    "json_object": json_object,
+                },
+                response={"text": text, "finish_reason": choice.finish_reason},
+            )
+        finally:
+            limiter.release()
 
     async def stream(
         self,
@@ -437,6 +535,10 @@ class OpenAIProvider:
         时会 400 —— 退一步去掉它重试，usage 缺失时用字符数上界估算（与 stub 同口径，
         预算预留本来就是按字符上界算的，不会结算撞顶）。
         """
+        validate_call_budget(
+            input_chars=len(system) + len(prompt),
+            max_output_tokens=max_output_tokens,
+        )
         payload = self._chat_payload(
             model=model,
             system=system,
@@ -448,33 +550,48 @@ class OpenAIProvider:
         )
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
-        try:
-            raw = await self._client.chat.completions.create(**payload)
-        except Exception as exc:
-            message = str(exc).lower()
-            if "stream_options" in message:
-                payload.pop("stream_options", None)
-                raw = await self._client.chat.completions.create(**payload)
-            elif json_object and "response_format" in message:
-                payload.pop("response_format", None)
-                raw = await self._client.chat.completions.create(**payload)
-            else:
-                raise
+        limiter = self._call_limiter()
+        await limiter.acquire()
+        released = False
 
-        return _OpenAIStream(
-            raw,
-            model=model,
-            request={
-                "system": system,
-                "prompt": prompt,
-                "max_output_tokens": max_output_tokens,
-                "web_search": web_search,
-                "temperature": payload["temperature"],
-                "json_object": json_object,
-                "stream": True,
-            },
-            fallback_input_tokens=len(system) + len(prompt),
-        )
+        def release_once() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                limiter.release()
+
+        try:
+            try:
+                raw = await self._client.chat.completions.create(**payload)
+            except Exception as exc:
+                message = str(exc).lower()
+                if "stream_options" in message:
+                    payload.pop("stream_options", None)
+                    raw = await self._client.chat.completions.create(**payload)
+                elif json_object and "response_format" in message:
+                    payload.pop("response_format", None)
+                    raw = await self._client.chat.completions.create(**payload)
+                else:
+                    raise
+
+            return _OpenAIStream(
+                raw,
+                model=model,
+                request={
+                    "system": system,
+                    "prompt": prompt,
+                    "max_output_tokens": max_output_tokens,
+                    "web_search": web_search,
+                    "temperature": payload["temperature"],
+                    "json_object": json_object,
+                    "stream": True,
+                },
+                fallback_input_tokens=len(system) + len(prompt),
+                release=release_once,
+            )
+        except BaseException:
+            release_once()
+            raise
 
     async def embed(self, *, model: str, texts: list[str], dimensions: int) -> EmbedResponse:
         """批量向量化。直连 SDK 而不是 ``langchain_openai.OpenAIEmbeddings``。
@@ -488,38 +605,49 @@ class OpenAIProvider:
         不传时默认值恰好也是 1024，但那是供应商的默认，不是我们的契约。
         兼容网关未必认这个字段，400 时退一步重发，长度仍由调用方校验。
         """
+        validate_call_budget(
+            input_chars=sum(len(text) for text in texts),
+            max_output_tokens=None,
+        )
         payload: dict[str, Any] = {
             "model": model,
             "input": texts,
             "encoding_format": "float",
             "dimensions": dimensions,
         }
+        limiter = self._call_limiter()
+        await limiter.acquire()
         try:
-            resp = await self._client.embeddings.create(**payload)
-        except Exception as exc:
-            message = str(exc).lower()
-            if "dimensions" not in message and "encoding_format" not in message:
-                raise
-            payload.pop("dimensions", None)
-            payload.pop("encoding_format", None)
-            resp = await self._client.embeddings.create(**payload)
+            try:
+                resp = await self._client.embeddings.create(**payload)
+            except Exception as exc:
+                message = str(exc).lower()
+                if "dimensions" not in message and "encoding_format" not in message:
+                    raise
+                payload.pop("dimensions", None)
+                payload.pop("encoding_format", None)
+                resp = await self._client.embeddings.create(**payload)
 
-        usage = resp.usage
-        if usage is None:
-            raise RuntimeError("provider 未返回 usage，无法记账 —— 拒绝在无成本信息的调用上继续")
-        # 顺序是唯一能把向量与文本对上的信息。API 保证按 index 返回，
-        # 但兼容实现不一定；显式排序比相信「它应该有序」便宜。
-        ordered = sorted(resp.data, key=lambda item: item.index)
-        return EmbedResponse(
-            vectors=[list(item.embedding) for item in ordered],
-            input_tokens=usage.prompt_tokens,
-            model=model,
-            request={"count": len(texts), "dimensions": dimensions, "model": model},
-            response={
-                "count": len(ordered),
-                "dimensions": len(ordered[0].embedding) if ordered else 0,
-            },
-        )
+            usage = resp.usage
+            if usage is None:
+                raise RuntimeError(
+                    "provider 未返回 usage，无法记账 —— 拒绝在无成本信息的调用上继续"
+                )
+            # 顺序是唯一能把向量与文本对上的信息。API 保证按 index 返回，
+            # 但兼容实现不一定；显式排序比相信「它应该有序」便宜。
+            ordered = sorted(resp.data, key=lambda item: item.index)
+            return EmbedResponse(
+                vectors=[list(item.embedding) for item in ordered],
+                input_tokens=usage.prompt_tokens,
+                model=model,
+                request={"count": len(texts), "dimensions": dimensions, "model": model},
+                response={
+                    "count": len(ordered),
+                    "dimensions": len(ordered[0].embedding) if ordered else 0,
+                },
+            )
+        finally:
+            limiter.release()
 
 
 class _OpenAIStream:
@@ -532,16 +660,25 @@ class _OpenAIStream:
         model: str,
         request: dict[str, Any],
         fallback_input_tokens: int,
+        release: Callable[[], None] | None = None,
     ) -> None:
         self._raw = raw
         self._model = model
         self._request = request
         self._fallback_input_tokens = fallback_input_tokens
+        self._release_callback = release
+        self._released = False
         self._parts: list[str] = []
         self._usage: Any = None
         self._finish_reason: str | None = None
         self._done = False
         self._response: LlmResponse | None = None
+
+    def _release(self) -> None:
+        if not self._released:
+            self._released = True
+            if self._release_callback is not None:
+                self._release_callback()
 
     def __aiter__(self) -> "_OpenAIStream":
         return self
@@ -570,6 +707,10 @@ class _OpenAIStream:
             self._done = True
             self._finalize()
             raise
+        except BaseException:
+            self._done = True
+            self._release()
+            raise
 
     def _finalize(self) -> None:
         text = "".join(self._parts)
@@ -594,6 +735,7 @@ class _OpenAIStream:
                 "usage_estimated": usage is None,
             },
         )
+        self._release()
 
     async def result(self) -> LlmResponse:
         if not self._done or self._response is None:
@@ -602,15 +744,18 @@ class _OpenAIStream:
 
     async def aclose(self) -> None:
         self._done = True
-        close = getattr(self._raw, "close", None) or getattr(self._raw, "aclose", None)
-        if close is None:
-            return
         try:
-            outcome = close()
-            if inspect.isawaitable(outcome):
-                await outcome
-        except Exception:  # noqa: BLE001 - 关闭失败不该盖掉主流程的异常/取消
-            pass
+            close = getattr(self._raw, "close", None) or getattr(self._raw, "aclose", None)
+            if close is None:
+                return
+            try:
+                outcome = close()
+                if inspect.isawaitable(outcome):
+                    await outcome
+            except Exception:  # noqa: BLE001 - 关闭失败不该盖掉主流程的异常/取消
+                pass
+        finally:
+            self._release()
 
 
 @lru_cache(maxsize=1)

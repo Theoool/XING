@@ -17,20 +17,19 @@ export interface ProfileVersion {
 
 export interface Pillar {
   id: string
-  profile_id: string
   name: string
   description: string | null
-  weight: number
+  /** 后端 Decimal 在 JSON 中序列化为字符串。 */
+  weight: string
   status: 'ACTIVE' | 'ARCHIVED'
   created_at: string
-  updated_at: string
 }
 
 const now = () => new Date().toISOString()
 const demoProfile = demo.demoProfile
 const demoPillars: Pillar[] = [
-  { id: 'pillar-1', profile_id: demoProfile.id, name: 'AI 采用率', description: '准确率之外的信任成本', weight: 0.4, status: 'ACTIVE', created_at: now(), updated_at: now() },
-  { id: 'pillar-2', profile_id: demoProfile.id, name: '内容系统', description: '先检索后生成', weight: 0.35, status: 'ACTIVE', created_at: now(), updated_at: now() },
+  { id: 'pillar-1', name: 'AI 采用率', description: '准确率之外的信任成本', weight: '0.4', status: 'ACTIVE', created_at: now() },
+  { id: 'pillar-2', name: '内容系统', description: '先检索后生成', weight: '0.35', status: 'ACTIVE', created_at: now() },
 ]
 
 export async function createProfile(
@@ -75,7 +74,7 @@ export async function createPillar(
 ): Promise<Pillar> {
   return withDemo(
     () => http.post<Pillar>(`${ws(workspaceId)}/ip-profiles/${profileId}/pillars`, payload),
-    () => ({ id: `pillar-${Date.now()}`, profile_id: profileId, name: payload.name, description: payload.description ?? null, weight: payload.weight ?? 0.25, status: 'ACTIVE', created_at: now(), updated_at: now() }),
+    () => ({ id: `pillar-${Date.now()}`, name: payload.name, description: payload.description ?? null, weight: String(payload.weight ?? 0.25), status: 'ACTIVE', created_at: now() }),
   )
 }
 

@@ -29,7 +29,7 @@ export interface KnowledgeItemBrief {
   created_at: string
 }
 
-export interface KnowledgeItem extends KnowledgeItemBrief {
+export interface KnowledgeItem extends Omit<KnowledgeItemBrief, 'excerpt' | 'char_count'> {
   source_version_number: number | null
   body: string
   evidence_quote: string | null
@@ -119,10 +119,8 @@ const demoItem: KnowledgeItem = {
   granularity: 'ATOM',
   origin: 'CONTENT',
   title: '可撤销性比准确率更重要',
-  excerpt: '用户不是不信任模型，是不信任自己无法挽回。',
   body: '用户不是不信任模型，是不信任自己无法挽回。',
   evidence_quote: '用户不是不信任模型，是不信任自己无法挽回。',
-  char_count: 24,
   confidence: 0.9,
   source_grade: 'AUTHORITY',
   source_rank: 2,
@@ -131,6 +129,12 @@ const demoItem: KnowledgeItem = {
   visibility: 'PRIVATE',
   created_at: now(),
   updated_at: now(),
+}
+
+const demoBrief: KnowledgeItemBrief = {
+  ...demoItem,
+  excerpt: '用户不是不信任模型，是不信任自己无法挽回。',
+  char_count: 24,
 }
 
 const demoPillars: PillarOption[] = [
@@ -177,7 +181,7 @@ export async function listKnowledgeItems(
   if (params.limit) qs.set('limit', String(params.limit))
   return withDemo(
     () => http.get<KnowledgeItemBrief[]>(`${ws(workspaceId)}/knowledge/items${qs.toString() ? `?${qs}` : ''}`),
-    () => [demoItem],
+    () => [demoBrief],
   )
 }
 

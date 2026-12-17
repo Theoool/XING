@@ -50,6 +50,9 @@ export interface ModelConnectionPayload {
   output_price_per_1k?: string
   max_output_tokens?: number
   is_default?: boolean
+}
+
+export interface ModelConnectionUpdatePayload extends ModelConnectionPayload {
   status?: 'ACTIVE' | 'DISABLED'
 }
 
@@ -99,7 +102,7 @@ export async function createModelConnection(payload: ModelConnectionPayload): Pr
 
 export async function updateModelConnection(
   id: string,
-  payload: Partial<ModelConnectionPayload>,
+  payload: Partial<ModelConnectionUpdatePayload>,
 ): Promise<ModelConnection> {
   return http.patch<ModelConnection>(`/me/model-connections/${id}`, payload)
 }
@@ -136,7 +139,7 @@ export async function createWorkspaceModelConnection(
 export async function updateWorkspaceModelConnection(
   workspaceId: string,
   id: string,
-  payload: Partial<ModelConnectionPayload>,
+  payload: Partial<ModelConnectionUpdatePayload>,
 ): Promise<ModelConnection> {
   return http.patch<ModelConnection>(`/workspaces/${workspaceId}/model-connections/${id}`, payload)
 }

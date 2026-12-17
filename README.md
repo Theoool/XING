@@ -12,7 +12,7 @@ XING 创作平台：以个人内容资产为燃料的创作系统。Python 后�
 | 数据 | PostgreSQL 18 + pgvector 0.8 | 原生 `uuidv7()`，无需 uuid-ossp |
 | 缓存 | Redis 7.4 | AOF 持久化 + LRU 淘汰，可兼做队列 |
 | ORM | SQLAlchemy 2.x (async) + asyncpg | 全异步链路 |
-| 迁移 | Alembic | 异步 env，启动时自动 upgrade |
+| 迁移 | Alembic | 独立 migrate Job，advisory lock 串行 upgrade |
 | 日志 | structlog | 开发彩色，生产 JSON |
 
 ## 快速开始
@@ -31,7 +31,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 - 就绪检查 <http://localhost:8000/readyz>
 - 数据库客户端：`./dev.sh tools` → <http://localhost:8080>（服务器填 `db`，用户名 `xing`，密码 `xing_dev_pwd`，库 `xing`）
 
-首次启动会自动执行 `alembic upgrade head`，建好 `set_updated_at()` 触发器函数。
+首次启动时独立的 `migrate` 一次性 Job 会执行 `alembic upgrade head`，建好 `set_updated_at()` 触发器函数；API/worker 等它成功退出后再启动。
 
 ## 服务与端口
 
@@ -53,7 +53,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 ├── pyproject.toml / uv.lock      # 依赖与工具配置
 ├── docker/
 │   ├── api/Dockerfile            # dev / prod 两个 target
-│   ├── api/entrypoint.sh         # 迁移 + 启动
+│   ├── api/entrypoint.sh         # RLS 启动守卫 + exec
 │   └── postgres/init/            # 首次建库执行的 SQL
 ├── src/xing/                     # 后端唯一源码根（src-layout）
 │   ├── main.py                   # 应用工厂与 lifespan
@@ -364,7 +364,7 @@ compose 已经注入了 `db:5432` 的版本。
 
 **1. 连接身份。** `DATABASE_URL` 指向 `xing_app`（NOSUPERUSER / NOBYPASSRLS / 非表 owner），`DATABASE_ADMIN_URL` 只在迁移时使用。新建数据卷时 `docker/postgres/init/02-app-role.sql` 自动建角色；已有数据卷执行 `./dev.sh approle`。
 
-**2. 启动守卫。** entrypoint 在迁移后实际连一次库，读 `current_user / rolsuper / rolbypassrls`，任一为真直接拒绝启动。带着假隔离跑，比起不来更危险。确需跳过设 `RLS_GUARD=0`。
+**2. 启动守卫。** entrypoint 在启动应用前实际连一次库，读 `current_user / rolsuper / rolbypassrls`，任一为真直接拒绝启动。带着假隔离跑，比起不来更危险。确需跳过设 `RLS_GUARD=0`。
 
 **3. 事务级注入。** 上下文不能在路由里 `SET LOCAL` 一次就完事：它的生命周期是当前事务，service 里 `commit` 之后，同一请求的下一条查询落在新事务，GUC 为空，RLS 把结果全部过滤掉。现象是「创建返回 201，紧接着列表返回空」，而且只在 commit 之后复现。正确做法是挂在 `SessionEvents.after_begin`（`src/xing/db/session.py`），每个事务自动重设；`is_local=true` 保证连接归还池子时不串租户。
 
@@ -432,4 +432,12 @@ create index on document_chunks using hnsw (embedding vector_cosine_ops);
 docker build -f docker/api/Dockerfile --target prod -t xing-api:0.1.0 .
 ```
 
-prod target 使用非 root 用户、不装开发依赖、不带热重载。别忘了把 `APP_ENV=production`、`APP_DEBUG=false`、`APP_SECRET_KEY` 换成真实值，并且数据库密码不要沿用默认值。
+prod target 使用非 root 用户、不装开发依赖、不带热重载。别忘了把 `APP_ENV=production`、`APP_DEBUG=false`、`APP_SECRET_KEY`（至少 32 字符随机值）、`SESSION_COOKIE_SECURE=true`、`CORS_ORIGINS` 白名单换成真实值，并且数据库密码不要沿用默认值；不满足时应用会在加载配置阶段拒绝启动。
+
+发布时先运行且只运行一个迁移 Job，再启动/滚动更新 API 副本：
+
+```bash
+docker run --rm --env-file .env -e PROCESS_ROLE=migrate xing-api:0.1.0 alembic upgrade head
+```
+
+Alembic 会用 PostgreSQL advisory lock 串行化并发迁移。需要滚动升级的迁移必须按 expand → migrate → contract 拆分；`make migration-check` 会拦截重命名/删表删列、改列类型等破坏性操作，确需维护窗口执行时需在迁移文件顶部显式标记 `# migration-safety: contract`。

@@ -13,11 +13,11 @@ export interface TopicKnowledge {
   note: string | null
   created_at: string
   item_title: string | null
-  item_kind: string
-  item_library: string
-  quote: string | null
+  item_kind: string | null
+  item_library: string | null
+  quote: string
   source_grade: string | null
-  source: string | null
+  source: string
 }
 
 const demoRows = new Map<string, TopicKnowledge[]>()

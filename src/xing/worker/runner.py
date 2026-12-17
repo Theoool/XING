@@ -28,6 +28,7 @@ from uuid import UUID
 import structlog
 
 from xing.agents.actor import set_model_actor
+from xing.core import realtime
 from xing.core.config import settings
 from xing.models.task import Task, TaskStatus
 from xing.services import activity_service
@@ -157,6 +158,7 @@ async def run_task(
                         "message": f"没有注册 task_type={task_type!r} 的 handler",
                     },
                 )
+                await realtime.notify_task_changed(task)
                 return Outcome("FAILED", "NO_HANDLER")
 
             try:
@@ -191,6 +193,7 @@ async def run_task(
                 )
                 return Outcome("LEASE_LOST")
 
+            await realtime.notify_task_changed(task)
             try:
                 await activity_service.record(
                     session,
@@ -346,6 +349,7 @@ async def _record_failure(
             )
             if not ok:
                 return Outcome("LEASE_LOST")
+            await realtime.notify_task_changed(task)
             log.warning(
                 "worker.task_grace_retry",
                 task_id=str(task_id),
@@ -370,6 +374,7 @@ async def _record_failure(
             )
             if not ok:
                 return Outcome("LEASE_LOST")
+            await realtime.notify_task_changed(task)
             log.warning(
                 "worker.task_retrying",
                 task_id=str(task_id),
@@ -412,8 +417,10 @@ async def _fail(
     if not ok:
         return Outcome("LEASE_LOST")
 
+    task = await session.get(Task, task_id)
+    if task is not None:
+        await realtime.notify_task_changed(task)
     try:
-        task = await session.get(Task, task_id)
         if task is not None:
             await activity_service.record(
                 session,

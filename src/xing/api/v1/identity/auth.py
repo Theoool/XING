@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 from dataclasses import dataclass
@@ -73,17 +74,61 @@ class OAuthState:
 # ---------------------------------------------------------------- 辅助
 
 
-def client_ip(request: Request) -> str | None:
-    """取客户端 IP。
+def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """解析直连地址或 XFF 单跳；兼容 ``[v6]:port`` 与 ``v4:port``。"""
+    value = raw.strip().strip('"')
+    if not value:
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end == -1:
+            return None
+        value = value[1:end]
+    try:
+        parsed = ipaddress.ip_address(value)
+    except ValueError:
+        # XFF 中少数代理会附端口；只有「一个冒号」时才按 v4:port 尝试，避免误拆 v6。
+        if value.count(":") != 1:
+            return None
+        host, port = value.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+        try:
+            parsed = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return parsed.ipv4_mapped
+    return parsed
 
-    信任 ``X-Forwarded-For`` 的第一段。这在直连时是可伪造的 —— 但伪造只影响
-    限流维度（让攻击者换个 IP 继续试），不影响认证本身。生产必须由反向代理
-    覆盖这个头，否则限流会退化成「按伪造值计数」。
+
+def client_ip(request: Request) -> str | None:
+    """返回用于限流的客户端 IP。
+
+    ``X-Forwarded-For`` 只有在 TCP 直连对端属于 ``TRUSTED_PROXY_CIDRS`` 时才
+    可信。解析时从右向左跳过可信代理，取最右侧的不可信跳；绝不直接采用
+    客户端可控制的左起第一段。直连部署默认没有可信代理，因此任何伪造的
+    XFF 都会被忽略。
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()[:64] or None
-    return request.client.host if request.client else None
+    peer_raw = request.client.host if request.client else ""
+    peer = _parse_ip(peer_raw)
+    if peer is None:
+        return peer_raw[:64] or None
+
+    networks = settings.trusted_proxy_networks
+    if not networks or not any(peer in network for network in networks):
+        return str(peer)
+
+    hops: list[str] = []
+    for header in request.headers.getlist("x-forwarded-for"):
+        hops.extend(header.split(","))
+    for raw in reversed(hops):
+        hop = _parse_ip(raw)
+        if hop is None:
+            continue
+        if not any(hop in network for network in networks):
+            return str(hop)
+    return str(peer)
 
 
 def _set_session_cookie(response: Response, issued: auth_service.IssuedSession) -> None:

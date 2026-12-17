@@ -67,7 +67,7 @@ export const useAppStore = defineStore('app', () => {
   const toasts = ref<Toast[]>([])
   const workspaces = ref<Workspace[]>([])
   const currentWorkspaceId = ref<string>(localStorage.getItem(LS_WS) || '')
-  const user = ref<{ id: string; display_name: string | null; email: string } | null>(null)
+  const user = ref<{ id: string; display_name: string; email: string } | null>(null)
   const booted = ref(false)
   const authed = ref(false)
   const authReady = ref(false)
@@ -148,7 +148,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function applyIdentity(
-    nextUser: { id: string; display_name: string | null; email: string },
+    nextUser: { id: string; display_name: string; email: string },
     memberships: (Workspace & { role: string })[],
   ) {
     user.value = nextUser

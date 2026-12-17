@@ -33,7 +33,7 @@ export interface Workspace {
 export type Membership = Workspace & { role: string; permissions?: string[] }
 
 export interface Me {
-  user: { id: string; email: string; display_name: string | null }
+  user: { id: string; email: string; display_name: string }
   workspaces: Membership[]
 }
 

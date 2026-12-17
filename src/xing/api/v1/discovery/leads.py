@@ -58,7 +58,10 @@ async def list_leads(
     session: WorkspaceDb,
     kind: LeadKind = "hot",
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
-    hours: Annotated[int, Query(ge=6, le=168)] = 48,
+    hours: Annotated[
+        int | None,
+        Query(ge=6, le=720, description="省略时使用服务端按 kind 配置的默认窗口"),
+    ] = None,
 ) -> list[LeadOut]:
     brief = await brief_service.get_brief(session, workspace_id)
     items = await lead_service.list_leads(
@@ -143,10 +146,15 @@ async def judge(
     _: TopicWrite,
     kind: LeadKind = "hot",
     limit: Annotated[int, Query(ge=1, le=60)] = 20,
-    hours: Annotated[int, Query(ge=6, le=168)] = 48,
+    hours: Annotated[
+        int | None,
+        Query(ge=6, le=720, description="省略时使用服务端按 kind 配置的默认窗口"),
+    ] = None,
 ) -> JudgeResult:
     brief = await brief_service.get_brief(session, workspace_id)
-    rows = await lead_service.load_candidates(session, workspace_id, hours=hours)
+    rows = await lead_service.load_candidates(
+        session, workspace_id, hours=lead_service.resolve_window_hours(kind, hours)
+    )
     groups = await lead_service.build_groups_for(session, rows)
     if kind == "match":
         groups = lead_service.match_pool(groups, brief, cap=160, fill=limit)

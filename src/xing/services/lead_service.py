@@ -67,9 +67,6 @@ TIER_TOPIC = "topic"
 TIER_MATERIAL = "material"
 TIER_NONE = "none"
 
-#: 判定并发。模型单次 3~10 秒，串行判 40 条会让接口超时。
-_JUDGE_CONCURRENCY = 8
-
 #: 归一化标题时抹掉的字符：标点、空白、以及媒体爱加的前缀括号。
 _NOISE = re.compile(r"[\s\u3000，。！？、；：·…—\-–—|丨/\\（）()【】\[\]「」“”\"'‘’]+")
 #: 「【突发】」「[图]」这类前缀对同故事判定没有贡献。
@@ -84,6 +81,15 @@ _MERGE_THRESHOLD = 0.62
 #: 这种标题的二元组交集会被前缀稀释，Jaccard 永远过不了阈值。
 _CONTAIN_RATIO = 0.45
 _CONTAIN_MIN_LEN = 6
+
+
+def resolve_window_hours(kind: str, hours: int | None = None) -> int:
+    """线索默认时间窗口的唯一定义：热点 48h，匹配 168h，显式传参优先。"""
+    if hours is not None:
+        return hours
+    if kind == "match":
+        return settings.lead_match_window_hours
+    return settings.lead_hot_window_hours
 
 
 def normalize_title(title: str) -> str:
@@ -604,12 +610,42 @@ async def judge_events(
         ).scalars()
     }
 
-    pending = [event for event in events if event.id not in existing][:limit]
-    if not pending:
+    pending_events = [event for event in events if event.id not in existing][:limit]
+    if not pending_events:
         return existing
 
-    semaphore = asyncio.Semaphore(_JUDGE_CONCURRENCY)
-    judged = await asyncio.gather(*(_judge_one(brief, event, semaphore) for event in pending))
+    # 在线判定只在 HTTP 请求内跑一段有限时间：并发上限与 Provider 共用同一配置，
+    # 到截止时间后取消尚未完成的任务，已完成的判定仍照常落库。
+    semaphore = asyncio.Semaphore(max(1, settings.llm_max_concurrency))
+    tasks = [asyncio.create_task(_judge_one(brief, event, semaphore)) for event in pending_events]
+    done, still_running = await asyncio.wait(
+        tasks, timeout=max(0.1, settings.lead_judge_timeout_seconds)
+    )
+    if still_running:
+        for task in still_running:
+            task.cancel()
+        await asyncio.gather(*still_running, return_exceptions=True)
+        log.warning(
+            "lead.judge_deadline",
+            workspace_id=str(workspace_id),
+            requested=len(pending_events),
+            completed=len(done),
+            timeout_seconds=settings.lead_judge_timeout_seconds,
+        )
+
+    judged: list[list[LeadVerdict]] = []
+    for task in done:
+        if task.cancelled():
+            continue
+        exc = task.exception()
+        if exc is not None:
+            log.warning(
+                "lead.judge_task_failed",
+                workspace_id=str(workspace_id),
+                error=str(exc)[:160],
+            )
+            continue
+        judged.append(task.result())
 
     fresh = [verdict for group in judged for verdict in group]
     if fresh:
@@ -622,10 +658,10 @@ async def judge_events(
     log.info(
         "lead.judged",
         workspace_id=str(workspace_id),
-        requested=len(pending),
+        requested=len(pending_events),
         accepted=len(fresh),
         accepted_events=len({verdict.event_id for verdict in fresh}),
-        dropped=len(pending) - len({verdict.event_id for verdict in fresh}),
+        dropped=len(pending_events) - len({verdict.event_id for verdict in fresh}),
     )
     return existing
 
@@ -788,10 +824,12 @@ async def list_leads(
     brief: WorkspaceBrief,
     kind: str,
     limit: int,
-    hours: int = 48,
+    hours: int | None = None,
     judge: bool = True,
 ) -> list[LeadItem]:
-    rows = await load_candidates(session, workspace_id, hours=hours)
+    rows = await load_candidates(
+        session, workspace_id, hours=resolve_window_hours(kind, hours)
+    )
     groups = await build_groups_for(session, rows)
     ctx = await lead_relevance.load_context(
         session, workspace_id=workspace_id, corpus=lead_relevance.corpus_texts(rows)

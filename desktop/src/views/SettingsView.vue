@@ -40,7 +40,6 @@ import {
   removeMember,
   resendInvite,
   revokeInvite,
-  setDataMode,
   transferOwnership,
   updateMemberRole,
   waitForTask,
@@ -545,7 +544,6 @@ async function testConnection() {
   testResult.value = alive
     ? { ok: true, text: '已连接后端' }
     : { ok: false, text: '无法连接；检查后端是否在 8000 端口运行' }
-  if (!alive) setDataMode('demo')
   testing.value = false
 }
 

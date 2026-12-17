@@ -117,6 +117,19 @@ _SQLSTATE_MAP: dict[str, tuple[int, str, str]] = {
 async def _dbapi_handler(_request: Request, exc: DBAPIError) -> JSONResponse:
     state = _sqlstate(exc)
     constraint = _constraint(exc)
+    raw_message = str(exc.orig).lower()
+
+    # PostgreSQL 的 RLS 拒绝和「角色缺 table/function/sequence 权限」共用
+    # SQLSTATE 42501，但两者不是一回事：前者是用户越权（403），后者是部署
+    # 漏授角色权限（500）。不拆开就会把基础设施故障伪装成“无权访问工作区”。
+    if state == "42501" and "permission denied for " in raw_message:
+        log.error("db.role_privilege_missing", error=str(exc.orig), exc_info=exc)
+        return problem_response(
+            status_code=500,
+            code="DATABASE_PERMISSION_DENIED",
+            message="数据库角色权限配置不完整",
+            details={"sqlstate": state},
+        )
 
     if state in _SQLSTATE_MAP:
         status_code, code, message = _SQLSTATE_MAP[state]

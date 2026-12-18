@@ -58,6 +58,8 @@ jobs:
       S3_SECURE: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install PostgreSQL client
         run: |
@@ -108,13 +110,57 @@ jobs:
       - name: Offline AI quality gate
         run: uv run python scripts/eval/eval_gate.py
 
-      - name: API documentation and frontend contract gate
-        run: |
-          uv run python scripts/dev/generate_api_doc.py --check
-          uv run python scripts/dev/check_frontend_api.py
+      - name: Set up Node for frontend contract check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies for contract check
+        working-directory: desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci
+
+      - name: API, frontend and migration contract gates
+        env:
+          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: make contract-check MIGRATION_BASE="${MIGRATION_BASE}"
 
       - name: Backend tests
         run: uv run pytest -q
+
+      - name: Database invariants
+        run: |
+          uv run alembic check
+
+          export PGPASSWORD=xing_dev_pwd
+          psql -h localhost -U xing -d xing_test -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+              v_user uuid;
+              v_ws   uuid;
+          BEGIN
+              INSERT INTO users (email, display_name)
+              VALUES ('ci-db-check-' || gen_random_uuid() || '@x.test', 'CI DB check')
+              RETURNING id INTO v_user;
+              INSERT INTO workspaces (name, created_by)
+              VALUES ('CI DB check', v_user)
+              RETURNING id INTO v_ws;
+              INSERT INTO workspace_members (workspace_id, user_id, role)
+              VALUES (v_ws, v_user, 'OWNER');
+          END
+          $$;
+          SQL
+
+          for f in tests/sql/smoke_v01.sql tests/sql/p0_check.sql tests/sql/agent_check.sql; do
+            echo "== $f =="
+            psql -h localhost -U xing -d xing_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+          PGPASSWORD=xing_app_dev_pwd psql -h localhost -U xing_app -d xing_test \
+            -v ON_ERROR_STOP=1 -f tests/sql/rls_check.sql
 
   frontend:
     name: Frontend quality gates

@@ -1,3 +1,4 @@
+# migration-safety: contract — 全局改名无法兼容旧表名，按维护窗口一次性执行。
 """把 skills 这一层改名为 recipes（配方）。
 
 ## 为什么改

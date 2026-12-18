@@ -1,7 +1,7 @@
 -- Agent 层数据库契约验证（0005 + 0006 + 0008）
 --
 -- 验证六件"靠文档说不清、只能靠穷举证明"的事：
---   1. guard_task_status_transition 只放行 15 条迁移边（+ 8 条同态 no-op）
+--   1. guard_task_status_transition 只放行 19 条迁移边（+ 8 条同态 no-op）
 --   2. promote_dependent_tasks / promote_task_if_ready 在依赖满足时推进状态
 --   3. rollup_llm_call_cost 累加正确，且超预算时被 CHECK 拦下
 --   4. lease_generation 让旧代次的写入落空（fencing）
@@ -29,7 +29,10 @@ DECLARE
         'RUNNING>SUCCEEDED', 'RUNNING>FAILED', 'RUNNING>WAITING',
         'RUNNING>RETRYING',  'RUNNING>CANCELLED',
         'WAITING>RUNNING',   'WAITING>FAILED', 'WAITING>CANCELLED',
-        'RETRYING>READY',    'RETRYING>FAILED', 'RETRYING>CANCELLED'
+        'RETRYING>READY',    'RETRYING>FAILED', 'RETRYING>CANCELLED',
+        -- 0045 人工重试：终态重新进入人工处理（不是 SUCCEEDED -> READY）
+        'FAILED>READY',      'FAILED>PENDING',
+        'CANCELLED>READY',   'CANCELLED>PENDING'
     ];
     v_from     text;
     v_to       text;

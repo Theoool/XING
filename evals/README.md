@@ -71,10 +71,26 @@ python scripts/eval/eval_ai_tone.py --workspace <uuid> --limit 200
 
 # 读一个文本目录（*.md / *.txt），对比候选稿
 python scripts/eval/eval_ai_tone.py --dir outputs/texts --json
+
+# 与上一份基线对比（verdict: IMPROVED / REGRESSED / MIXED / UNCHANGED）
+python scripts/eval/eval_ai_tone.py --compare evals/.runs/ai-tone-<before>/report.json
 ```
 
-输出写到 `evals/.runs/ai-tone-<ts>/report.json`。纯函数实现（`xing.style.quality.corpus_report`）
-有单测 `tests/test_quality_report.py`。
+只统计**未归档**的当前正文（ARCHIVED 不算「现在的产出」）。输出写到
+`evals/.runs/ai-tone-<ts>/report.json`。纯函数实现（`xing.style.quality.corpus_report`
+/ `compare_reports`）有单测 `tests/test_quality_report.py`。
+
+## 什么时候打开 DSPy / GEPA 优化回路
+
+优化回路（候选 prompt → 生成 → 打分 → 反思 → 变异）会调真实模型、花钱，并且需要
+**人工标注集**才有校准意义。打开前先满足：
+
+1. `evals/rubrics/scores.csv` 有 ≥ 30 条人工评分（目前只有表头）；
+2. 有一份 `ai-tone` 基线报告可作对照；
+3. 显式设置 `XING_ALLOW_PAID_EVALS=1`。
+
+在此之前已离线就位：`xing.style.gepa`（反馈挖掘 + Pareto）、
+`xing.style.quality.compare_reports`（优化前后对比）、`scripts/eval/eval_ai_tone.py`（基线）。
 
 ## 匹配算法可行性评测
 

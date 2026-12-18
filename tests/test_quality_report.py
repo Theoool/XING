@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from xing.style.quality import corpus_report
+from xing.style.quality import compare_reports, corpus_report
 
 AI_ISH = (
     "首先，我们需要认识到内容行业的深刻变革。其次，这不仅仅是一次技术升级，"
@@ -41,3 +41,45 @@ def test_single_doc_has_no_pairwise_shape() -> None:
     assert report["count"] == 1
     assert report["shape"]["pairs"] == 0
     assert report["shape"]["mean_similarity"] == 0.0
+
+
+def test_compare_reports_verdict_improved() -> None:
+    before = {
+        "count": 10,
+        "slop": {"mean": 20.0, "medium_or_high_share": 0.6},
+        "shape": {"mean_similarity": 0.5},
+    }
+    after = {
+        "count": 10,
+        "slop": {"mean": 12.0, "medium_or_high_share": 0.3},
+        "shape": {"mean_similarity": 0.4},
+    }
+    result = compare_reports(before, after)
+    assert result["verdict"] == "IMPROVED"
+    assert set(result["improved"]) == {
+        "slop_mean",
+        "slop_medium_or_high_share",
+        "shape_mean_similarity",
+    }
+    assert result["regressed"] == []
+    assert result["deltas"]["slop_mean"]["delta"] == -8.0
+
+
+def test_compare_reports_mixed_and_unchanged() -> None:
+    base = {
+        "count": 5,
+        "slop": {"mean": 10.0, "medium_or_high_share": 0.4},
+        "shape": {"mean_similarity": 0.4},
+    }
+    mixed = compare_reports(
+        base,
+        {
+            "count": 5,
+            "slop": {"mean": 8.0, "medium_or_high_share": 0.5},
+            "shape": {"mean_similarity": 0.4},
+        },
+    )
+    assert mixed["verdict"] == "MIXED"
+    assert mixed["improved"] == ["slop_mean"]
+    assert mixed["regressed"] == ["slop_medium_or_high_share"]
+    assert compare_reports(base, base)["verdict"] == "UNCHANGED"

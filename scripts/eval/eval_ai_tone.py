@@ -1,6 +1,6 @@
 """离线 AI 腔体检：给一个工作区（或一个文本目录）算语料级基线。
 
-零费用 —— 只读库里的当前正文 / 目录里的文本，不调模型。换提示词、换模型
+零费用 —— 只读库里未归档的当前正文 / 目录里的文本，不调模型。换提示词、换模型
 前后各跑一次，比较「AI 腔」和「篇与篇的同质化」有没有真的降下来：
 
     python scripts/eval/eval_ai_tone.py --workspace <uuid> --limit 200
@@ -37,7 +37,11 @@ async def _pick_workspace() -> UUID | None:
     async with WorkerSession() as session:
         return await session.scalar(
             select(Content.workspace_id)
-            .where(Content.deleted_at.is_(None), Content.asset_type.in_(_ASSET_TYPES))
+            .where(
+                Content.deleted_at.is_(None),
+                Content.status != "ARCHIVED",
+                Content.asset_type.in_(_ASSET_TYPES),
+            )
             .group_by(Content.workspace_id)
             .order_by(func.count().desc())
             .limit(1)
@@ -52,6 +56,7 @@ async def _load_workspace_texts(workspace_id: UUID, limit: int) -> list[str]:
             .where(
                 Content.workspace_id == workspace_id,
                 Content.deleted_at.is_(None),
+                Content.status != "ARCHIVED",
                 Content.asset_type.in_(_ASSET_TYPES),
                 ContentVersion.version_number == Content.current_version_number,
             )
@@ -125,12 +130,44 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dir", default="", help="改读一个文本目录（*.md / *.txt）")
     parser.add_argument("--limit", type=int, default=200)
     parser.add_argument("--out", default="", help="报告路径（默认 evals/.runs/ai-tone-<ts>/）")
+    parser.add_argument(
+        "--compare",
+        nargs="*",
+        default=None,
+        help="前后对比：<before.json> [<after.json>]（缺省 after 为本次结果）",
+    )
     parser.add_argument("--json", action="store_true")
     return parser
 
 
+
+def _load_report(path: str) -> dict[str, Any]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _compare(paths: list[str], current: dict[str, Any]) -> dict[str, Any]:
+    before = _load_report(paths[0])
+    after = _load_report(paths[1]) if len(paths) > 1 else current
+    return quality.compare_reports(before, after)
+
+
+def _print_compare(compare: dict[str, Any]) -> None:
+    counts = compare.get("counts") or {}
+    print(
+        f"compare: {compare['verdict']}  (docs {counts.get('before')} -> {counts.get('after')}; "
+        f"improved={compare['improved'] or '-'} regressed={compare['regressed'] or '-'})"
+    )
+    for name, item in compare["deltas"].items():
+        print(f"  {name}: {item['before']} -> {item['after']} ({item['delta']:+.4f})")
+
+
 async def _amain(args: argparse.Namespace) -> int:
     report = await _run(args)
+    if args.compare:
+        compare = _compare(list(args.compare), report)
+        report["compare"] = compare
+        if not args.json:
+            _print_compare(compare)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:

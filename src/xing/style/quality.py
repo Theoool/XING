@@ -114,4 +114,60 @@ def corpus_report(texts: Sequence[str]) -> dict[str, Any]:
     }
 
 
-__all__ = ["MAX_SHAPE_SAMPLES", "SLOP_HIGH", "SLOP_MEDIUM", "corpus_report"]
+
+#: 越低越好的三项指标（用于前后对比的 verdict）。
+_LOWER_IS_BETTER = (
+    ("slop_mean", ("slop", "mean")),
+    ("slop_medium_or_high_share", ("slop", "medium_or_high_share")),
+    ("shape_mean_similarity", ("shape", "mean_similarity")),
+)
+
+
+def _pick(report: dict[str, Any], path: tuple[str, ...]) -> float:
+    value: Any = report
+    for key in path:
+        value = (value or {}).get(key) if isinstance(value, dict) else None
+    return float(value or 0.0)
+
+
+def compare_reports(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """两份 ``corpus_report`` 的前后对比。
+
+    verdict 只看三项「越低越好」的指标（slop 均值、中/高占比、结构相似度均值），
+    其余指标（段长、句长等）只给 delta 不下结论 —— 它们没有好坏方向。
+    """
+    deltas: dict[str, Any] = {}
+    improved: list[str] = []
+    regressed: list[str] = []
+    for name, path in _LOWER_IS_BETTER:
+        left = _pick(before, path)
+        right = _pick(after, path)
+        delta = round(right - left, 4)
+        deltas[name] = {"before": left, "after": right, "delta": delta}
+        if delta < -0.005:
+            improved.append(name)
+        elif delta > 0.005:
+            regressed.append(name)
+    if improved and not regressed:
+        verdict = "IMPROVED"
+    elif regressed and not improved:
+        verdict = "REGRESSED"
+    elif improved and regressed:
+        verdict = "MIXED"
+    else:
+        verdict = "UNCHANGED"
+    return {
+        "verdict": verdict,
+        "improved": improved,
+        "regressed": regressed,
+        "deltas": deltas,
+        "counts": {"before": int(before.get("count") or 0), "after": int(after.get("count") or 0)},
+    }
+
+__all__ = [
+    "MAX_SHAPE_SAMPLES",
+    "SLOP_HIGH",
+    "SLOP_MEDIUM",
+    "compare_reports",
+    "corpus_report",
+]

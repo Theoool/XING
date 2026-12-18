@@ -1353,3 +1353,95 @@ async def test_style_humanize_receives_author_voice(client, monkeypatch):
     await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
     assert result["changed"] is True
     assert "收尾常回到一个具体动作" in captured["prompt"]
+
+async def test_variant_rejects_homogeneous_sibling_structure(client, monkeypatch):
+    """同组同类型变体结构太像 → 拒收；第一条变体的 metadata 记下 sibling_shape。"""
+    workspace_id = await _new_workspace(client)
+    base = f"/api/v1/workspaces/{workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={
+            "title": "签字",
+            "body": (
+                "签字不是技术判断，是责任转嫁。团队把责任分散到流程里，"
+                "谁都可以说这不是我的决定。"
+            ),
+        },
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+
+    bodies = [
+        (
+            "先说结论：流程越长，负责的人越少。\n\n"
+            "中间这一段讲一个具体细节，把签字和拍板的关系说清楚。\n\n"
+            "后来才明白，问题从来不在流程本身，而在没人愿意签字。"
+        ),
+        (
+            "先说结论：审批越多，拍板的人越少。\n\n"
+            "中间这一段讲另一个细节，把责任和权力的关系说清楚。\n\n"
+            "后来才明白，问题从来不在审批本身，而在没人愿意负责。"
+        ),
+    ]
+    titles = ["变体一", "变体二"]
+    calls = {"n": 0}
+
+    async def fake_call_model(*args, **kwargs):
+        index = calls["n"]
+        calls["n"] += 1
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": titles[index],
+                    "body": bodies[index],
+                    "facts_used": [
+                        {"claim": "签字是责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    fn = get_handler("write_variant")
+    assert fn is not None
+
+    first_q = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate", json={"recipe_key": "variant.post"}
+    )
+    assert first_q.status_code == 202, first_q.text
+    first_tid = first_q.json()["task_id"]
+    async with WorkerSession() as session:
+        first_task = await session.get(Task, first_tid)
+    first = await fn(TaskContext.from_task(first_task))
+    await client.post(f"{base}/tasks/{first_tid}/cancel", params={"reason": "test cleanup"})
+
+    async with WorkerSession() as session:
+        first_version = await session.scalar(
+            select(ContentVersion).where(ContentVersion.content_id == UUID(first["content_id"]))
+        )
+    assert first_version is not None
+    sibling = first_version.extra_metadata["sibling_shape"]
+    assert sibling["level"] == "OK"
+    assert sibling["compared"] == 0
+
+    second_q = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate", json={"recipe_key": "variant.post"}
+    )
+    assert second_q.status_code == 202, second_q.text
+    second_tid = second_q.json()["task_id"]
+    async with WorkerSession() as session:
+        second_task = await session.get(Task, second_tid)
+    with pytest.raises(ValueError, match="同组变体结构过于相似"):
+        await fn(TaskContext.from_task(second_task))
+    await client.post(f"{base}/tasks/{second_tid}/cancel", params={"reason": "test cleanup"})
+
+    children = await client.get(f"{base}/assets/{parent_id}/variants")
+    assert len(children.json()) == 1

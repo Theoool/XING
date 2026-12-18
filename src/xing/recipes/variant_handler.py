@@ -9,6 +9,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 
+from xing.creative import diversity
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
@@ -16,6 +17,7 @@ from xing.models.taxonomy import ContentAssetTag
 from xing.recipes.runtime import run_recipe
 from xing.recipes.tool_gateway import call_tool
 from xing.services import voice_service
+from xing.style import shape
 from xing.style.reuse import reuse_report
 from xing.style.slop import scan as scan_slop
 from xing.worker.context import TaskContext
@@ -25,6 +27,16 @@ log = structlog.get_logger(__name__)
 
 #: 传给配方 input.voice 的长度上限（与 recipe input_schema 的 maxLength 一致）。
 VOICE_MAX_CHARS = 6000
+
+#: 同组同类型变体的结构相似度 ≥ 此值 → 视为同质化（拒收）。
+SIBLING_SHAPE_LIMIT = 0.85
+#: 进入 metadata 的 WARN 阈值。
+SIBLING_SHAPE_WARN = 0.70
+#: 结构签名最少要有这么多信息量（段落数 + 2×小标题数）；再短就不可靠。
+SIBLING_SHAPE_MIN_SIGNAL = 3
+#: 短文本兜底：8-gram 包含率阈值。
+SIBLING_TEXT_COPY = 0.60
+SIBLING_TEXT_WARN = 0.35
 
 
 async def _voice_section(task: TaskContext, asset_type: str) -> str:
@@ -38,6 +50,100 @@ async def _voice_section(task: TaskContext, asset_type: str) -> str:
     except Exception as exc:  # noqa: BLE001 - 风格取不到不能挡住变体生成
         log.warning("variant.voice_unavailable", error=str(exc)[:200])
         return ""
+
+
+
+def _shape_signal(signature: dict[str, Any]) -> int:
+    """结构签名的信息量：段落数 + 2×小标题数。"""
+    kinds = signature.get("paragraph_kinds") or []
+    heads = signature.get("headings") or []
+    return len(kinds) + 2 * len(heads)
+
+
+async def _sibling_shape_report(
+    session: Any,
+    *,
+    workspace_id: UUID,
+    group_id: UUID,
+    asset_type: str,
+    body: str,
+) -> dict[str, Any]:
+    """新变体与同组同类型兄弟变体的结构相似度。
+
+    只比同一 ``asset_type``：POST 与 NOTE 本来就是两种文体，互比段落节律
+    只会误报。签名太短（两条 300 字短帖都是「一段」）时形状相似度不可靠，
+    退回到 8-gram 包含率兜底。``level == COPY`` 时调用方拒收。
+    """
+    rows = (
+        await session.execute(
+            select(Content.id, Content.title, ContentVersion.body)
+            .join(
+                ContentVersion,
+                (ContentVersion.content_id == Content.id)
+                & (ContentVersion.version_number == Content.current_version_number),
+            )
+            .where(
+                Content.workspace_id == workspace_id,
+                Content.deleted_at.is_(None),
+                Content.variant_group_id == group_id,
+                Content.asset_type == asset_type,
+            )
+        )
+    ).all()
+    current = shape.signature(body)
+    worst: dict[str, Any] | None = None
+    for sibling_id, title, sibling_body in rows:
+        text = str(sibling_body or "")
+        candidate = shape.signature(text)
+        score = shape.similarity(current, candidate)
+        overlap = diversity.similarity(body, text)
+        signal = min(_shape_signal(current), _shape_signal(candidate))
+        rank = max(score if signal >= SIBLING_SHAPE_MIN_SIGNAL else 0.0, overlap)
+        if worst is None or rank > worst["rank"]:
+            worst = {
+                "rank": rank,
+                "score": score,
+                "text_overlap": overlap,
+                "signal": signal,
+                "sibling_id": str(sibling_id),
+                "sibling_title": str(title or ""),
+            }
+    if worst is None:
+        return {
+            "level": "OK",
+            "compared": 0,
+            "score": 0.0,
+            "text_overlap": 0.0,
+            "signal": 0,
+            "sibling_id": "",
+            "sibling_title": "",
+            "threshold": SIBLING_SHAPE_LIMIT,
+        }
+    enough = worst["signal"] >= SIBLING_SHAPE_MIN_SIGNAL
+    copy = (enough and worst["score"] >= SIBLING_SHAPE_LIMIT) or (
+        worst["text_overlap"] >= SIBLING_TEXT_COPY
+    )
+    warn = (enough and worst["score"] >= SIBLING_SHAPE_WARN) or (
+        worst["text_overlap"] >= SIBLING_TEXT_WARN
+    )
+    if copy:
+        level = "COPY"
+    elif warn:
+        level = "WARN"
+    elif not enough:
+        level = "LOW_SIGNAL"
+    else:
+        level = "OK"
+    return {
+        "level": level,
+        "compared": len(rows),
+        "score": worst["score"],
+        "text_overlap": worst["text_overlap"],
+        "signal": worst["signal"],
+        "sibling_id": worst["sibling_id"],
+        "sibling_title": worst["sibling_title"],
+        "threshold": SIBLING_SHAPE_LIMIT,
+    }
 
 
 def _content_type_for(asset_type: str) -> str:
@@ -187,6 +293,21 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
             )
         slop = scan_slop(body)
 
+        # 跨变体同质化：同一 variant_group 里已有同类变体时，结构不能是同一个模子。
+        group_id = parent.variant_group_id or parent.id
+        sibling_shape = await _sibling_shape_report(
+            session,
+            workspace_id=task.workspace_id,
+            group_id=group_id,
+            asset_type=asset_type,
+            body=body,
+        )
+        if sibling_shape["level"] == "COPY":
+            raise ValueError(
+                f"同组变体结构过于相似（{sibling_shape['score']:.2f}）: "
+                f"{sibling_shape['sibling_title']}"
+            )
+
         # Fact check is a system-owned guard. It is recorded as a Tool call, but
         # it is not left to the model to choose; a technical failure is marked
         # unchecked and never blocks saving the variant.
@@ -205,7 +326,6 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
                 "error": {"code": type(exc).__name__, "message": str(exc)[:1000]},
             }
 
-        group_id = parent.variant_group_id or parent.id
         child = Content(
             workspace_id=task.workspace_id,
             source_task_id=task.id,
@@ -250,6 +370,7 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
                     "platform_fields": output.get("platform_fields", {}),
                     "fact_check": fact_check,
                     "reuse": reuse,
+                    "sibling_shape": sibling_shape,
                     "slop": {
                         "score": int(slop["score"]),
                         "risk": str(slop["risk"]),

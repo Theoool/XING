@@ -1,0 +1,117 @@
+"""语料级 AI 腔体检：slop 分、段落节律、结构同质化。
+
+零费用、纯函数（只用 ``slop.scan`` / ``measure.analyze`` / ``shape``）。
+用途：换提示词、换模型前后各跑一份，比较「AI 腔」有没有真的降下来 ——
+而不是只看某一篇读起来顺不顺眼。
+
+    report = corpus_report(texts)
+    report["slop"]["medium_or_high_share"]   # 中/高 AI 腔占比（越低越好）
+    report["shape"]["mean_similarity"]       # 篇与篇有多像同一个模子（越低越好）
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from itertools import combinations
+from typing import Any
+
+from xing.style import measure, shape, slop
+
+#: 结构两两比较的样本上限：O(n^2)，太多篇时等距抽样。
+MAX_SHAPE_SAMPLES = 30
+
+#: 与 slop.scan 的 MEDIUM / HIGH 分界一致。
+SLOP_MEDIUM = 12
+SLOP_HIGH = 30
+
+
+def _quantile(values: Sequence[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(float(value) for value in values)
+    index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * q)))
+    return round(ordered[index], 3)
+
+
+def _median(values: Sequence[float]) -> float:
+    return _quantile(values, 0.5)
+
+
+def corpus_report(texts: Sequence[str]) -> dict[str, Any]:
+    """一份可 JSON 序列化的语料报告。"""
+    bodies = [str(item).strip() for item in texts if str(item or "").strip()]
+    if not bodies:
+        return {
+            "count": 0,
+            "slop": {"mean": 0.0, "median": 0.0, "p90": 0.0, "medium_or_high_share": 0.0},
+            "rhythm": {},
+            "shape": {"mean_similarity": 0.0, "p90_similarity": 0.0, "pairs": 0},
+            "top_hits": [],
+        }
+
+    scans = [slop.scan(body) for body in bodies]
+    scores = [float(item["score"]) for item in scans]
+    fingerprints = [measure.analyze(body) for body in bodies]
+
+    hit_counts: Counter[str] = Counter()
+    for item in scans:
+        for hit in item.get("hits") or []:
+            pattern = str(hit.get("pattern") or "")
+            if pattern:
+                hit_counts[pattern] += int(hit.get("count") or 0)
+
+    shape_scores: list[float] = []
+    worst_pair: dict[str, Any] = {}
+    sample = list(range(len(bodies)))
+    if len(sample) > MAX_SHAPE_SAMPLES:
+        step = (len(sample) - 1) / (MAX_SHAPE_SAMPLES - 1)
+        sample = [round(index * step) for index in range(MAX_SHAPE_SAMPLES)]
+    signatures = {index: shape.signature(bodies[index]) for index in sample}
+    for left, right in combinations(sample, 2):
+        value = shape.similarity(signatures[left], signatures[right])
+        shape_scores.append(value)
+        if not worst_pair or value > float(worst_pair.get("score") or 0.0):
+            worst_pair = {"left": left, "right": right, "score": value}
+
+    medium_or_high = sum(1 for score in scores if score >= SLOP_MEDIUM)
+    high = sum(1 for score in scores if score >= SLOP_HIGH)
+    return {
+        "count": len(bodies),
+        "slop": {
+            "mean": round(sum(scores) / len(scores), 3),
+            "median": _median(scores),
+            "p90": _quantile(scores, 0.9),
+            "medium_or_high_share": round(medium_or_high / len(scores), 3),
+            "high_share": round(high / len(scores), 3),
+        },
+        "rhythm": {
+            "sentence_mean": _median(
+                [float((fp.get("sentence") or {}).get("mean") or 0) for fp in fingerprints]
+            ),
+            "paragraph_mean": _median(
+                [float((fp.get("paragraph") or {}).get("mean_chars") or 0) for fp in fingerprints]
+            ),
+            "short_sentence_share": _median(
+                [float((fp.get("sentence") or {}).get("short_share") or 0) for fp in fingerprints]
+            ),
+            "contrast_rate": _median(
+                [float((fp.get("rhetoric") or {}).get("contrast") or 0) for fp in fingerprints]
+            ),
+        },
+        "shape": {
+            "mean_similarity": (
+                round(sum(shape_scores) / len(shape_scores), 4) if shape_scores else 0.0
+            ),
+            "p90_similarity": _quantile(shape_scores, 0.9),
+            "pairs": len(shape_scores),
+            "worst_pair": worst_pair,
+        },
+        "top_hits": [
+            {"pattern": pattern, "count": count}
+            for pattern, count in hit_counts.most_common(12)
+        ],
+    }
+
+
+__all__ = ["MAX_SHAPE_SAMPLES", "SLOP_HIGH", "SLOP_MEDIUM", "corpus_report"]

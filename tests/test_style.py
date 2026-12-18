@@ -31,7 +31,24 @@ def test_analyze_is_deterministic_and_reports_rhythm() -> None:
     assert first["schema"] == measure.SCHEMA
     assert first["sentence"]["count"] >= 3
     assert first["person"]["first"] > 0
-    assert first["_meta"]["normalizer"] == "v1"
+    assert first["_meta"]["normalizer"] == measure.NORMALIZER == "v2"
+
+
+def test_unsegmented_import_gets_pseudo_paragraphs() -> None:
+    """粘贴进来的整块文本没有换行：不能算出「一段 1300 字」这种假指标。"""
+    sentences = [
+        f"这是第{i}句本来就带着标点的句子，写得长一点好让累积更快到阈值。"
+        for i in range(1, 31)
+    ]
+    fp = measure.analyze("".join(sentences))
+    assert fp["schema"] == "fp.v2"
+    assert fp["paragraph"]["count"] >= 5
+    assert fp["paragraph"]["mean_chars"] < 200
+
+
+def test_explicit_paragraphs_are_not_rewritten() -> None:
+    body = "第一段只有一句话。\n\n第二段也只有一句。\n\n第三段收尾。"
+    assert measure.analyze(body)["paragraph"]["count"] == 3
 
 
 def test_idiom_density_uses_dictionary_not_any_four_chars() -> None:

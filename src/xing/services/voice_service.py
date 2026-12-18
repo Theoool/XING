@@ -4,11 +4,12 @@
 
 这条规则决定了整个系统的成败，所以写死在这里并解释：
 
-- **已定稿（READY）的**：不管谁起草，人签过字就算他的。
-- **导入的存量文章**（``source_type`` 属于 UPLOAD/URL/PASTE/IMPORT）：这是他
-  在外面写过的东西，正是要学的对象。
-- **不算**：``GENERATED`` / ``CHAT`` 来源且还没定稿的稿子。那是**上一版模型
-  的声音**，拿它训练等于让系统自我强化 —— 越学越像 AI，而不是越学越像作者。
+- **导入的存量文章**（``source_type`` ∈ UPLOAD/URL/PASTE/IMPORT）：他在外面写过、
+  正是要学的对象。
+- **人亲手改过的稿子**：``GENERATED``/``CHAT`` 来源，但当前版本没有 ``agent``
+  标记 —— 至少被人重写过一遍。
+- **不算**：当前版本带 ``agent`` 的稿子（writer / rewriter / 配方）。哪怕被署名成
+  READY，那仍是上一版模型的声音 —— 拿它训练等于自我强化，越学越像 AI。
 
 ## 为什么样例上限是 20 篇
 
@@ -26,11 +27,11 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
-from xing.models.content import Content, ContentStatus, ContentVersion
+from xing.models.content import Content, ContentVersion
 from xing.models.profile import IpProfile
 from xing.models.voice import (
     CreatorVoice,
@@ -40,6 +41,10 @@ from xing.models.voice import (
 )
 from xing.schemas.task import TaskCreate
 from xing.services import task_service
+from xing.services.voice_samples import MAX_SAMPLES
+from xing.services.voice_samples import exemplars_of as _exemplars_of
+from xing.services.voice_samples import sample_bodies as _samples
+from xing.services.voice_samples import title_samples as _title_samples
 from xing.style import context as style_context
 from xing.style import evaluate as style_evaluate
 from xing.style import measure
@@ -47,12 +52,6 @@ from xing.style import title as style_title
 from xing.style.diff import EditSignal
 
 log = structlog.get_logger(__name__)
-
-#: 参与指纹的正文上限。
-MAX_SAMPLES = 20
-
-#: 单篇正文上限（字）。超过就截断：一本十万字的书会把所有均值拖平。
-MAX_SAMPLE_CHARS = 12000
 
 #: 范文候选长度区间。下限取 DB 约束的 40（再短学不到节奏），上限取 400；
 #: 装配时 ``style.context`` 会再截到 260 字，长段不会挤掉整段预算。
@@ -75,18 +74,11 @@ DERIVE_TASK = "derive_voice"
 #: 导入/定稿共享一个任务，窗口结束后再来一次，把这一批一起学进去。
 AUTO_REBUILD_BUCKET_SECONDS = 600
 
-#: 学习型来源：只要进来过就算他的存量作品。
-_IMPORTED = ("UPLOAD", "URL", "PASTE", "IMPORT")
-
 #: 只有人给出的修改才直接进规则归纳。
 #:
 #: ``SELECTION`` 是「用户要求模型改、并且保留了结果」的弱信号：它先入库，
 #: 但不在自动重算时消费。把它和亲手改稿混在一起，模型会逐步学成自己的口吻。
 LEARNABLE_ORIGINS = ("USER_REVISION", "EXPLICIT")
-
-#: 这些来源在未定稿前不算作者的作品。
-_ASSISTED = ("GENERATED", "CHAT")
-
 
 async def get_voice(
     session: AsyncSession,
@@ -766,79 +758,6 @@ async def evaluate_text(
     }
 
 
-async def _samples(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    content_type: str,
-    imported_only: bool = False,
-) -> list[tuple[UUID, str]]:
-    """取样本正文。
-
-    ``imported_only=True`` 只取人工导入/粘贴的存量文章，用来生成**范文**。
-    范文不能从生成稿里学：那会把上一版的模型腔调回灌给下一版。
-    """
-    query = (
-        select(Content.id, ContentVersion.body)
-        .join(Content, Content.id == ContentVersion.content_id)
-        .where(
-            Content.workspace_id == workspace_id,
-            Content.deleted_at.is_(None),
-            ContentVersion.version_number == Content.current_version_number,
-            Content.asset_type.in_(("ARTICLE", "POST", "NOTE")),
-        )
-        .order_by(Content.updated_at.desc(), Content.id)
-        .limit(MAX_SAMPLES)
-    )
-    if imported_only:
-        query = query.where(Content.source_type.in_(_IMPORTED))
-    else:
-        # 定稿的（谁起草都行）或导入的存量文章。AI 的未定稿不进样本。
-        query = query.where(
-            or_(Content.status == ContentStatus.READY, Content.source_type.in_(_IMPORTED))
-        )
-    if content_type != GENERAL:
-        query = query.where(Content.content_type == content_type)
-
-    rows = await session.execute(query)
-    samples: list[tuple[UUID, str]] = []
-    for content_id, body in rows.all():
-        text = (body or "").strip()
-        if len(text) < 200:
-            continue
-        samples.append((content_id, text[:MAX_SAMPLE_CHARS]))
-    return samples
-
-
-async def _title_samples(
-    session: AsyncSession, *, workspace_id: UUID, content_type: str
-) -> list[tuple[UUID, str]]:
-    """取历史标题。定稿或导入的 ARTICLE/POST/NOTE 都算作者写过的标题。"""
-    query = (
-        select(Content.id, Content.title)
-        .where(
-            Content.workspace_id == workspace_id,
-            Content.deleted_at.is_(None),
-            Content.asset_type.in_(("ARTICLE", "POST", "NOTE")),
-            Content.title.is_not(None),
-            Content.title != "",
-            or_(Content.status == ContentStatus.READY, Content.source_type.in_(_IMPORTED)),
-        )
-        .order_by(Content.updated_at.desc(), Content.id)
-        .limit(MAX_SAMPLES * 10)
-    )
-    if content_type != GENERAL:
-        query = query.where(Content.content_type == content_type)
-
-    rows = await session.execute(query)
-    samples: list[tuple[UUID, str]] = []
-    for content_id, title in rows.all():
-        text = (title or "").strip()
-        if text:
-            samples.append((content_id, text))
-    return samples
-
-
 async def sample_texts(
     session: AsyncSession,
     *,
@@ -865,20 +784,6 @@ async def _sample_bodies(
 
 def _candidates(content_type: str) -> tuple[str, ...]:
     return (content_type,) if content_type == GENERAL else (content_type, GENERAL)
-
-
-async def _exemplars_of(session: AsyncSession, version_id: UUID) -> list[tuple[str, str]]:
-    # 读的时候再过滤一次：旧版本里可能已经存了生成稿的范文，不必等下一次重建。
-    rows = await session.execute(
-        select(StyleExemplar.role, StyleExemplar.text)
-        .join(Content, Content.id == StyleExemplar.content_id)
-        .where(
-            StyleExemplar.version_id == version_id,
-            Content.source_type.in_(_IMPORTED),
-        )
-        .order_by(StyleExemplar.role, StyleExemplar.created_at)
-    )
-    return [(role, text) for role, text in rows.all()]
 
 
 async def _legacy_voice(session: AsyncSession, *, workspace_id: UUID) -> dict[str, Any]:

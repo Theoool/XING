@@ -25,12 +25,13 @@ _NGRAM = 8
 
 @dataclass(frozen=True, slots=True)
 class RecentWork:
-    """最近一篇文章的负样例。"""
+    """最近一篇文章的负样例。``shape`` 是 ``xing.style.shape.signature`` 的结果。"""
 
     title: str
     opening: str
     middle: str
     closing: str
+    shape: dict[str, Any] | None = None
 
 
 def _paragraphs(body: str) -> list[str]:
@@ -99,18 +100,47 @@ def render_recent_works_block(works: Sequence[RecentWork]) -> str:
 
     if not works:
         return ""
-    lines = ["【最近写过的文章：本篇不要复用这些进入方式和收尾】"]
+    lines = ["【最近写过的文章：本篇不要复用这些进入方式、结构和收尾】"]
     for index, work in enumerate(works[:3], 1):
         lines.append(f"{index}.《{work.title}》")
         if work.opening:
             lines.append(f"   开头：{work.opening[:100]}")
         if work.closing:
             lines.append(f"   结尾：{work.closing[:100]}")
+        if work.shape:
+            heads = [str(item) for item in work.shape.get("headings") or []][:5]
+            kinds = "".join(str(item) for item in work.shape.get("paragraph_kinds") or [])
+            if heads:
+                lines.append("   小标题：" + " / ".join(heads))
+            if kinds:
+                lines.append("   段落节律：" + kinds[:24])
     lines.append(
         "要求：不要复用其中的具体场景、物件、人物、动作、句式或连续 8 个字以上的表达；"
+        "不要沿用同样的小标题和段落节律（开头-展开-收尾的节奏要换）；"
         "如果选题必须使用相似素材，换一个进入角度。"
     )
     return "\n".join(lines)
+
+
+def shape_similarity(text: str, works: Sequence[RecentWork]) -> tuple[float, str]:
+    """正文与最近文章的**结构**相似度（小标题 / 段落节律 / 首尾功能）。
+
+    与 ``most_similar`` 的字符相似度互补：句子全换了但结构是同一个模子时，
+    只有这里能看出来。返回 (最高分, 最像的标题)。
+    """
+    from xing.style import shape as shape_tools
+
+    current = shape_tools.signature(text)
+    best_score = 0.0
+    best_label = ""
+    for work in works:
+        if not work.shape:
+            continue
+        score = shape_tools.similarity(current, work.shape)
+        if score > best_score:
+            best_score = score
+            best_label = str(work.title or "")
+    return round(best_score, 4), best_label
 
 
 def normalize_voice_rules(voice: dict[str, Any]) -> tuple[list[str], str]:
@@ -170,5 +200,6 @@ __all__ = [
     "render_recent_works_block",
     "replace_first_paragraph",
     "replace_last_paragraph",
+    "shape_similarity",
     "similarity",
 ]

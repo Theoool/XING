@@ -12,7 +12,7 @@ from xing.db.worker import WorkerSession
 from xing.models.content import Content, ContentVersion
 from xing.recipes.runtime import run_recipe
 from xing.recipes.tool_gateway import call_tool
-from xing.services import content_service
+from xing.services import content_service, voice_service
 from xing.style.slop import scan as scan_slop
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
@@ -28,6 +28,8 @@ RETRY_SCORE_THRESHOLD = 12
 MAX_ATTEMPTS = 2
 #: Recipe input_schema 对 instruction 的长度上限（见 0083_style_humanize）。
 INSTRUCTION_MAX_CHARS = 1000
+#: Recipe input_schema 对 voice 的长度上限（见 0102_recipe_prompt_v2）。
+VOICE_MAX_CHARS = 6000
 
 
 def _retry_instruction(instruction: str, scan_result: dict[str, Any]) -> str:
@@ -87,11 +89,15 @@ async def _snapshot(task: TaskContext, content_id: UUID) -> dict[str, Any]:
         )
         if version is None:
             raise ValueError("内容还没有正文版本")
+        voice = await voice_service.style_section(
+            session, workspace_id=task.workspace_id, content_type=content.content_type
+        )
         return {
             "title": content.title,
             "body": version.body,
             "version_number": int(version.version_number),
             "created_by": content.created_by,
+            "voice": (voice or "")[:VOICE_MAX_CHARS],
         }
 
 
@@ -131,6 +137,10 @@ async def humanize_content(task: TaskContext) -> dict[str, Any]:
     recipe_input: dict[str, Any] = {"source_asset_id": str(content_id)}
     if instruction:
         recipe_input["instruction"] = instruction
+    voice = str(before.get("voice") or "").strip()
+    if voice:
+        # 作者声音：与正文写作读同一份档案；模型按它重写，而不是按扫描分去躲词。
+        recipe_input["voice"] = voice
 
     before_score = int(scan_slop(str(before["body"]))["score"])
     result = await run_recipe(
@@ -159,13 +169,16 @@ async def humanize_content(task: TaskContext) -> dict[str, Any]:
         attempts = 2
         try:
             retry_instruction = _retry_instruction(instruction, after_scan)
+            retry_input: dict[str, Any] = {
+                "source_asset_id": str(content_id),
+                "instruction": retry_instruction,
+            }
+            if voice:
+                retry_input["voice"] = voice
             retry = await run_recipe(
                 workspace_id=task.workspace_id,
                 recipe_key="style.humanize",
-                input_data={
-                    "source_asset_id": str(content_id),
-                    "instruction": retry_instruction,
-                },
+                input_data=retry_input,
                 task_id=task.id,
                 goal=f"去 AI 味复查重写: {content_id}",
                 # agent_runs (task_id, attempt) 唯一：复查是同一次任务执行里的第二次 run，

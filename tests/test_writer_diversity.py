@@ -83,3 +83,4 @@ async def test_reduce_repetition_keeps_body_when_not_similar(monkeypatch) -> Non
     )
     assert new_body == body
     assert info["rewritten"] is False
+    assert info["structure_score"] == 0.0

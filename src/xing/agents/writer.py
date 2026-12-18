@@ -707,11 +707,9 @@ async def _reduce_repetition(
     close_score, close_match = diversity.most_similar(
         closing, [(work.title, work.closing) for work in context.recent_works]
     )
-    info: dict[str, Any] = {
-        "opening_score": open_score,
-        "closing_score": close_score,
-        "rewritten": False,
-    }
+    shape_score, shape_match = diversity.shape_similarity(body, context.recent_works)
+    info: dict[str, Any] = {"opening_score": open_score, "closing_score": close_score}
+    info.update(structure_score=shape_score, structure_match=shape_match, rewritten=False)
     threshold = diversity.SIMILARITY_THRESHOLD
     if max(open_score, close_score) < threshold:
         return body, info

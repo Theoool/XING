@@ -72,21 +72,27 @@ def test_empty_parts_are_skipped_not_left_as_empty_headings():
         assert "\n\n\n" not in system, "连续空行说明某个块是空串却被拼进去了"
 
 
-def test_system_prompt_keeps_every_section_of_the_original():
-    """拆块之后原文的十一章不能丢 —— 这是「模块化」的验收线。
+def test_article_system_is_a_short_contract_not_a_chapter_list():
+    """成稿 prompt v3：保留优先级、事实纪律、作者声音与输出边界。
 
-    只查小节标记而不是全文比对：措辞可以改，章节结构不能少。
+    旧版十一章长清单（六种结构 / 传播价值 / 情感共鸣）被删掉 —— 它们把模型
+    推成「每段都深刻、结尾都升华」的平均数。这里钉住新契约，防止有人把清单
+    又加回来。
     """
     system = compose.article_system()
-    for marker in (
-        "一、核心写作原则",
-        "五、微信公众号平台适配",
-        "六、事实与证据管理",
-        "八、不同内容类型",
-        "九、结尾设计",
-        "十一、最终输出规范",
-    ):
+    for marker in ("【优先级】", "【事实纪律", "【把它写成人写的】", "【作者的声音】", "【输出】"):
         assert marker in system
+    for dropped in ("六种文章结构", "传播价值", "情感共鸣", "六、事实与证据管理"):
+        assert dropped not in system
+    assert len(system) < 2500, "成稿 system 又变长了：约束要短才有人看"
+
+
+def test_revise_system_shares_fact_and_voice_rules():
+    revise = compose.revise_system()
+    assert "【事实纪律" in revise
+    assert "【作者的声音】" in revise
+    assert "只输出改写后的完整正文" in revise
+    assert "【怎么改】" in revise
 
 
 def test_segment_system_drops_article_only_rules():

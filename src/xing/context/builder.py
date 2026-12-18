@@ -46,6 +46,7 @@ from xing.models.topic import TopicEvent
 from xing.retrieval import service as retrieval
 from xing.schemas.knowledge import SearchHit
 from xing.services import voice_service
+from xing.style import shape as shape_tools
 
 log = structlog.get_logger(__name__)
 
@@ -397,6 +398,7 @@ async def _diversity_section(
                     opening=opening[:160],
                     middle=middle[:160],
                     closing=closing[:160],
+                    shape=shape_tools.signature(text),
                 )
             )
         text_block = diversity.render_recent_works_block(works)

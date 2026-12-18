@@ -31,7 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from xing.context.builder import WritingContext
-from xing.prompts import blocks, render
+from xing.prompts import articles, blocks, render
 from xing.prompts.render import CitableEvidence
 from xing.schemas.brief import BriefDoc
 
@@ -51,31 +51,14 @@ class PromptParts:
 
 
 def article_system() -> str:
-    """写整篇文章的 system。
+    """写整篇文章的 system（article v3，见 ``xing.prompts.articles``）。
 
-    顺序对应原 ``writer.SYSTEM_PROMPT`` 的一~十一章：姿态 → 清单 → 结构与
-    标题 → 语气 → 结尾 → 平台 → 事实 → 原创 → 类型 → 流程 → 输出格式。
-
-    ``OUTPUT_ARTICLE`` 始终在最后：模型对长提示的中段注意力最弱，
-    真正「不许违反」的约束靠近输出端才最有效 —— 这也是原提示词把
-    「最终输出规范」放在末尾的原因。
+    旧版把十一章长清单（六种结构、传播价值、情感共鸣、六步自检……）全部塞进
+    system，模型被推着「每段都深刻、结尾都升华」。v3 只留四件事：优先级、
+    事实纪律、怎么写成人写的、输出边界。读者问题 / 角度 / 结构已经在简报
+    （``BriefDoc``）和作者声音档案里，这里不再重复。
     """
-    return PromptParts(
-        parts=(
-            blocks.ROLE,
-            blocks.INPUT_CHECKLIST,
-            blocks.TITLE_AND_HOOK,
-            blocks.STRUCTURE_RULES,
-            blocks.VOICE_RULES,
-            blocks.ENDING_RULES,
-            blocks.PLATFORM_RULES,
-            blocks.FACT_DISCIPLINE,
-            blocks.ORIGINALITY,
-            blocks.TOPIC_STYLE,
-            blocks.WRITING_PROCESS,
-            blocks.OUTPUT_ARTICLE,
-        )
-    ).system()
+    return articles.ARTICLE_SYSTEM
 
 
 def brief_system() -> str:
@@ -188,23 +171,8 @@ def compose_segment(
 
 
 def revise_system() -> str:
-    """整篇改写的 system。
-
-    与「改一段」相反，这里必须留着结构规则与输出格式：整篇改完仍然是一篇
-    能直接发的文章，而不是若干段的拼接。不保留 ``INPUT_CHECKLIST`` 与
-    ``TITLE_AND_HOOK`` 的完整版，是因为「改成什么样」已经由现有正文定了。
-    """
-    return PromptParts(
-        parts=(
-            blocks.ROLE,
-            blocks.STRUCTURE_RULES,
-            blocks.VOICE_RULES,
-            blocks.ENDING_RULES,
-            blocks.FACT_DISCIPLINE,
-            blocks.ORIGINALITY,
-            blocks.OUTPUT_ARTICLE,
-        )
-    ).system()
+    """整篇改写的 system（v3）：与成稿共享事实纪律与作者声音，另加「怎么改」。"""
+    return articles.REVISE_SYSTEM
 
 
 def compose_revise(

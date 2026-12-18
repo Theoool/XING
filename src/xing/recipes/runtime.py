@@ -97,13 +97,22 @@ async def resolve_recipe(
         if recipe_version is None:
             raise RecipeNotFound(f"配方版本不存在: {key} v{version or recipe.current_version}")
 
+        fragments = dict(recipe_version.prompt_fragments or {})
+        builder = fragments.get("builder")
+        if builder:
+            # 提示词正文在 xing.prompts.recipes 里随代码评审；版本行只存指针
+            # {"builder": "variant.post"}。按版本号取正文，老版本仍然可复现。
+            from xing.prompts.recipes import render_prompt
+
+            fragments["generate"] = render_prompt(str(builder), version=recipe_version.version)
+
         return ResolvedRecipe(
             id=recipe.id,
             key=recipe.key,
             version=recipe_version.version,
             input_schema=recipe_version.input_schema,
             output_schema=recipe_version.output_schema,
-            prompt_fragments=recipe_version.prompt_fragments or {},
+            prompt_fragments=fragments,
             tool_allowlist=list(recipe_version.tool_allowlist or []),
             model_policy=recipe_version.model_policy or {},
             budget=recipe_version.budget or {},

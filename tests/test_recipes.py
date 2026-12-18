@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from uuid import uuid4
+from decimal import Decimal
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from xing.models.content import ContentVersion
 from xing.models.knowledge import KnowledgeItem
 from xing.models.runtime import AgentRun
 from xing.models.task import Task
+from xing.models.voice import CreatorVoice, CreatorVoiceVersion
 from xing.recipes.runtime import (
     RecipeInputInvalid,
     RecipeOutputInvalid,
@@ -408,10 +410,10 @@ async def test_variant_formats_have_machine_contracts(client):
     base = f"/api/v1/workspaces/{identity.workspace_id}"
 
     expected = {
-        "variant.post": ("POST", 3),
-        "variant.note": ("NOTE", 1),
-        "variant.script": ("SCRIPT", 1),
-        "variant.summary": ("SUMMARY", 1),
+        "variant.post": ("POST", 4),
+        "variant.note": ("NOTE", 2),
+        "variant.script": ("SCRIPT", 2),
+        "variant.summary": ("SUMMARY", 2),
     }
     for key, (_, version) in expected.items():
         response = await client.get(f"{base}/recipes/{key}")
@@ -423,6 +425,9 @@ async def test_variant_formats_have_machine_contracts(client):
             contract["output_schema"]["properties"]
         )
         assert "facts_used" in contract["output_schema"]["required"]
+        # 提示词正文在代码里（xing.prompts.recipes），版本行只存指针。
+        assert contract["prompt_fragments"] == {"builder": key}
+        assert "voice" in contract["input_schema"]["properties"]
 
     post = (await client.get(f"{base}/recipes/variant.post")).json()
     assert post["version"]["output_schema"]["properties"]["body"]["maxLength"] == 320
@@ -839,8 +844,9 @@ async def test_style_humanize_recipe_and_scan_tool_are_registered(client):
     response = await client.get(f"{base}/recipes/style.humanize")
     assert response.status_code == 200, response.text
     recipe = response.json()
-    assert recipe["current_version"] == 2
+    assert recipe["current_version"] == 3
     assert recipe["version"]["tool_allowlist"] == ["content.read", "style.slop_scan"]
+    assert recipe["version"]["prompt_fragments"] == {"builder": "style.humanize"}
 
     tools = await client.get(f"{base}/tools")
     assert tools.status_code == 200, tools.text
@@ -1141,3 +1147,209 @@ def test_retry_instruction_keeps_within_schema_limit():
     plain = _retry_instruction("", {"score": 19, "hits": []})
     assert len(plain) <= 1000
     assert "复查重写" in plain
+
+async def _new_workspace(client) -> str:
+    response = await client.post("/api/v1/workspaces", json={"name": f"recipe-voice-{uuid4()}"})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _seed_voice(workspace_id: str, habit: str) -> None:
+    """造一份最小可用的作者声音档案：一条习惯就够渲染出【你的表达习惯】。"""
+    async with WorkerSession() as session:
+        voice = CreatorVoice(
+            workspace_id=UUID(workspace_id),
+            kind="BODY",
+            content_type="GENERAL",
+            sample_count=10,
+            current_version_number=1,
+        )
+        session.add(voice)
+        await session.flush()
+        session.add(
+            CreatorVoiceVersion(
+                workspace_id=UUID(workspace_id),
+                voice_id=voice.id,
+                version_number=1,
+                fingerprint={"schema": "fp.v2", "sentence": {"mean": 22.0}},
+                rules={"habits": [habit]},
+                confidence=Decimal("0.80"),
+                sample_count=10,
+                derived_from={"samples": 10},
+            )
+        )
+        await session.commit()
+
+
+async def test_variant_handler_passes_author_voice_to_recipe(client, monkeypatch):
+    """variant.* 现在读作者声音：INPUT.voice 进了提示词，模型按档案写而不是按模板写。"""
+    workspace_id = await _new_workspace(client)
+    base = f"/api/v1/workspaces/{workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={
+            "title": "签字",
+            "body": (
+                "签字不是技术判断，是责任转嫁。团队把责任分散到流程里，"
+                "谁都可以说这不是我的决定。"
+            ),
+        },
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+    await _seed_voice(workspace_id, "收尾常回到一个具体动作。")
+    captured: dict[str, str] = {}
+
+    async def fake_call_model(*args, **kwargs):
+        captured["prompt"] = kwargs["prompt"]
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "五个签名，没人认账",
+                    "body": "一张审批单上五个签名，出事时却没有一个人认账。",
+                    "facts_used": [
+                        {"claim": "签字是责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"recipe_key": "variant.post"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_variant")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    assert result["content_id"]
+    assert "【作者的声音】" in captured["prompt"]
+    assert "收尾常回到一个具体动作" in captured["prompt"]
+
+
+async def test_variant_handler_rejects_copy_of_source(client, monkeypatch):
+    """整块照搬母文的短帖被拒收：引用能回指不等于不是缩写。"""
+    workspace_id = await _new_workspace(client)
+    base = f"/api/v1/workspaces/{workspace_id}"
+    source = (
+        "签字不是技术判断，是责任转嫁。团队把责任分散到流程里，"
+        "谁都可以说这不是我的决定。真正要改的是决策权。"
+    )
+    created = await client.post(
+        f"{base}/contents", json={"title": "签字", "body": source}
+    )
+    assert created.status_code == 201, created.text
+    parent_id = created.json()["id"]
+    queued = await client.post(
+        f"{base}/assets/{parent_id}/variants/generate",
+        json={"recipe_key": "variant.post"},
+    )
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+
+    async def fake_call_model(*args, **kwargs):
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "责任被稀释",
+                    "body": (
+                        "团队把责任分散到流程里，谁都可以说这不是我的决定。"
+                        "真正要改的是决策权。"
+                    ),
+                    "facts_used": [
+                        {"claim": "签字是责任转嫁", "quote": "签字不是技术判断，是责任转嫁。"}
+                    ],
+                    "self_check": {"within_length": True, "no_new_facts": True},
+                    "platform_fields": {"cta": ""},
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("write_variant")
+    assert fn is not None
+    with pytest.raises(ValueError, match="大面积复用母文"):
+        await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+
+    children = await client.get(f"{base}/assets/{parent_id}/variants")
+    assert children.json() == []
+
+
+async def test_style_humanize_receives_author_voice(client, monkeypatch):
+    """style.humanize v3 把作者声音档案当主约束传进配方。"""
+    workspace_id = await _new_workspace(client)
+    base = f"/api/v1/workspaces/{workspace_id}"
+    created = await client.post(
+        f"{base}/contents",
+        json={
+            "title": "模板稿",
+            "content_type": "ARTICLE",
+            "body": "值得注意的是，这套方案能够赋能团队并形成闭环。未来可期。",
+        },
+    )
+    assert created.status_code == 201, created.text
+    content_id = created.json()["id"]
+    await _seed_voice(workspace_id, "收尾常回到一个具体动作。")
+    captured: dict[str, str] = {}
+
+    async def fake_call_model(*args, **kwargs):
+        captured["prompt"] = kwargs["prompt"]
+        return LlmResponse(
+            text=json.dumps(
+                {
+                    "title": "模板稿",
+                    "body": "这套方案让团队能追踪每一步，也能看出问题卡在哪里。",
+                    "plan": ["逐段提纲"],
+                    "changed": True,
+                    "changes": ["删除套话"],
+                    "self_check": {
+                        "facts_preserved": True,
+                        "no_new_facts": True,
+                        "naturalized": True,
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            input_tokens=10,
+            output_tokens=20,
+            model="stub-1",
+            request={},
+            response={},
+        )
+
+    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    # 走 handler（而不是 run_recipe）：读作者声音是 handler 的活儿。
+    queued = await client.post(f"{base}/contents/{content_id}/humanize", json={})
+    assert queued.status_code == 202, queued.text
+    task_id = queued.json()["task_id"]
+    async with WorkerSession() as session:
+        task = await session.get(Task, task_id)
+    fn = get_handler("humanize_content")
+    assert fn is not None
+    result = await fn(TaskContext.from_task(task))
+    await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
+    assert result["changed"] is True
+    assert "收尾常回到一个具体动作" in captured["prompt"]

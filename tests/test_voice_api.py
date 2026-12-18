@@ -21,6 +21,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
+from xing.db.worker import WorkerSession
+from xing.models.content import Content, ContentVersion
+from xing.services.voice_samples import sample_origin
 from xing.worker import runner
 
 API = "/api/v1"
@@ -300,3 +303,93 @@ async def test_voice_feedback_and_evaluate(client: AsyncClient, workspace: dict)
         f"{API}/workspaces/{workspace_id}/voice/evaluate", json={}
     )
     assert empty.status_code == 422
+
+def test_sample_origin_buckets() -> None:
+    """四档来源标签：只有人写的那两档能进声音档案。"""
+    assert sample_origin("PASTE", machine_authored=False, status="READY") == "HUMAN_IMPORTED"
+    assert (
+        sample_origin("GENERATED", machine_authored=False, status="READY") == "HUMAN_REWRITTEN"
+    )
+    assert (
+        sample_origin("GENERATED", machine_authored=True, status="READY")
+        == "MACHINE_APPROVED_UNCHANGED"
+    )
+    assert sample_origin("GENERATED", machine_authored=True, status="DRAFT") == "MACHINE_DRAFT"
+
+
+async def test_machine_written_ready_draft_never_becomes_a_voice_sample(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """AI 稿被署名 READY，不会回流成作者样本；人重写过的版本才会。
+
+    这正是「越用越像 AI」的回灌入口：writer / rewriter 的当前版本带着
+    ``metadata.agent``，以前只看 ``status == READY`` 就把它当成了作者手笔。
+    """
+    workspace_id = workspace["id"]
+    for index in range(2):
+        imported = await client.post(
+            f"{API}/workspaces/{workspace_id}/assets/import",
+            json={
+                "title": f"存量文章 {index}",
+                "text": _article(index),
+                "asset_type": "ARTICLE",
+                "asset_kind": "SOURCE",
+                "source_type": "PASTE",
+            },
+        )
+        assert imported.status_code == 201, imported.text
+
+    # 机器写、人只点了 READY 的稿子：当前版本带着 agent=writer。
+    machine = await client.post(
+        f"{API}/workspaces/{workspace_id}/contents",
+        json={"title": "AI 稿", "content_type": "ARTICLE", "body": _article(7)},
+    )
+    assert machine.status_code == 201, machine.text
+    machine_id = machine.json()["id"]
+    async with WorkerSession() as session:
+        content = await session.get(Content, UUID(machine_id))
+        assert content is not None
+        session.add(
+            ContentVersion(
+                workspace_id=content.workspace_id,
+                content_id=content.id,
+                version_number=2,
+                title=content.title,
+                body=_article(7) + "模型补上的结尾。",
+                extra_metadata={"agent": "writer"},
+                change_summary="writer 生成",
+            )
+        )
+        content.current_version_number = 2
+        await session.commit()
+    ready = await client.post(f"{API}/workspaces/{workspace_id}/assets/{machine_id}/ready", json={})
+    assert ready.status_code == 200, ready.text
+
+    # 机器起草、人重写一版后才定稿的稿子：该被学。
+    rewritten = await client.post(
+        f"{API}/workspaces/{workspace_id}/contents",
+        json={"title": "人改过的稿", "content_type": "ARTICLE", "body": _article(8)},
+    )
+    assert rewritten.status_code == 201, rewritten.text
+    rewritten_id = rewritten.json()["id"]
+    edited = await client.post(
+        f"{API}/workspaces/{workspace_id}/contents/{rewritten_id}/versions",
+        json={"body": _article(9), "change_summary": "自己重写"},
+    )
+    assert edited.status_code == 201, edited.text
+    ready2 = await client.post(
+        f"{API}/workspaces/{workspace_id}/assets/{rewritten_id}/ready", json={}
+    )
+    assert ready2.status_code == 200, ready2.text
+
+    rebuilt = await client.post(f"{API}/workspaces/{workspace_id}/voice/rebuild", json={})
+    assert rebuilt.status_code == 202, rebuilt.text
+    statuses = await _drain(workspace_id)
+    assert all(status == "SUCCEEDED" for status in statuses), statuses
+
+    detail = (await client.get(f"{API}/workspaces/{workspace_id}/voice")).json()
+    assert detail["exists"] is True
+    # 2 篇导入 + 1 篇人重写；机器署名的那篇不算。
+    assert detail["sample_count"] == 3
+    preview = await client.get(f"{API}/workspaces/{workspace_id}/voice/preview")
+    assert "模型补上的结尾" not in (preview.json()["text"] or "")

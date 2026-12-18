@@ -12,7 +12,7 @@
 测试直接钉住，而不必起一个 worker。
 """
 
-from xing.style import context, diff, evaluate, gepa, measure, title
+from xing.style import context, diff, evaluate, gepa, measure, reuse, shape, title
 
 __all__ = [
     "context",
@@ -20,5 +20,7 @@ __all__ = [
     "evaluate",
     "gepa",
     "measure",
+    "reuse",
+    "shape",
     "title",
 ]

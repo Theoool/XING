@@ -61,3 +61,41 @@ def test_normalize_voice_rules_softens_fixed_template() -> None:
     assert "开头必须具体，但形式要轮换" in do[0]
     assert "第一人称或近距离观察" in do[1]
     assert "不要每篇都用同一种" in ending
+
+
+def test_render_recent_works_includes_structure_negative_examples() -> None:
+    works = [
+        diversity.RecentWork(
+            "A",
+            "开头 A",
+            "",
+            "结尾 A",
+            shape={
+                "headings": ["一、为什么会这样"],
+                "paragraph_kinds": ["M", "S"],
+                "opening": "QUESTION",
+                "closing": "CLOSURE",
+            },
+        )
+    ]
+    text = diversity.render_recent_works_block(works)
+    assert "小标题：一、为什么会这样" in text
+    assert "段落节律：MS" in text
+    assert "不要沿用同样的小标题" in text
+
+
+def test_shape_similarity_flags_the_same_structure() -> None:
+    from xing.style import shape as shape_tools
+
+    body = (
+        "## 一、为什么会这样\n\n"
+        "第一段正文，细节多一些，写成中等长度的段落，刚好超过四十个字的分档线。\n\n"
+        "## 二、怎么办\n\n第二段讲做法。"
+    )
+    work = diversity.RecentWork("旧文", "开头", "", "结尾", shape=shape_tools.signature(body))
+    assert diversity.shape_similarity(body, [work]) == (1.0, "旧文")
+    other = "上周去医院，父亲把水杯放回了床头。\n\n护工来了以后，他不再伸手。"
+    score, label = diversity.shape_similarity(other, [work])
+    assert 0.0 <= score < 1.0
+    assert label == "旧文"
+    assert diversity.shape_similarity(other, []) == (0.0, "")

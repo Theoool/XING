@@ -54,18 +54,32 @@
 |---|---:|---|
 | `article.brief` | 1 | 选题 → 创作简报 |
 | `article.draft` | 1 | 简报 → 初稿 |
-| `style.humanize` | 2 | **去 AI 味流水线**：先 plan 再逐段重写，`slop_scan.hits` 必须清零 |
-| `variant.post` / `variant.note` / `variant.script` / `variant.summary` | 3 / 1 / 1 / 1 | 平台变体 |
+| `style.humanize` | 3 | 按作者声音重写（v3）：`INPUT.voice` 是主约束，`slop_scan` 只做质检 |
+| `variant.post` / `variant.note` / `variant.script` / `variant.summary` | 4 / 2 / 2 / 2 | 平台变体：差异契约 + 作者声音（v4/v2） |
 | `voice.profile` | 1 | 作者风格档案 |
 | `ip.profile` / `ip.opinion_map` | 1 | IP 画像 / 观点地图 |
 | `recipe.echo` | 1 | 测试用回显（原 `skill.echo`） |
 
+## 提示词写在代码里（0102 起）
+
+`variant.*` 与 `style.humanize` 的提示词正文在 `src/xing/prompts/recipes/*.py`；
+`recipe_versions.prompt_fragments` 只存一个指针：`{"builder": "variant.post"}`。
+`resolve_recipe` 按版本号调 `xing.prompts.recipes.render_prompt(builder, version=...)`
+取正文 —— 提示词和 schema / 代码在同一个 PR 里评审，`git diff` 看得到改了什么。
+
+数据库里仍抄着英文提示词的是更早的配方（`article.brief` / `article.draft` /
+`ip.*` / `voice.profile` 等），它们没动；新版本按上面的指针方式走。
+
 ## 新增 / 修改一版配方
 
-1. 写 Alembic 迁移（参考 `0083_style_humanize.py`、`0091_style_humanize_v2.py`）：
+1. **提示词**：在 `src/xing/prompts/recipes/<builder>.py` 里加一个版本
+   （`_PROMPTS[N] = "..."` 与 `build(version)`），共享块放 `_shared.py`。
+2. **版本行**：写 Alembic 迁移（参考 `0102_recipe_prompt_v2.py`）：
    - 新配方：`INSERT INTO recipes` + `INSERT INTO recipe_versions`；
-   - 改已有：`INSERT INTO recipe_versions(version = N+1)` + `UPDATE recipes SET current_version = N+1`。
-2. 历史版本不可变（历史 `recipe_runs` 仍引用旧版本）。
-3. 重启 `xing-api`（启动时 `RUN_MIGRATIONS=1` 自动 `alembic upgrade head`）与
+   - 改已有：`INSERT INTO recipe_versions(version = N+1)` + `UPDATE recipes SET current_version = N+1`；
+     `prompt_fragments` 写 `{"builder": "<key>"}`，`input_schema` / `output_schema` /
+     `definition.stub_shape` 三边的字段要一致。
+3. 历史版本不可变（历史 `recipe_runs` 仍引用旧版本）；旧版本的提示词也留在代码里。
+4. 重启 `xing-api`（启动时 `RUN_MIGRATIONS=1` 自动 `alembic upgrade head`）与
    `xing-worker`（worker 不热重载）。
-4. 文档：`python scripts/dev/generate_api_doc.py` 重新生成 `docs/API.md`。
+5. 文档：`python scripts/dev/generate_api_doc.py` 重新生成 `docs/API.md`。

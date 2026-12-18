@@ -15,10 +15,29 @@ from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentAssetTag
 from xing.recipes.runtime import run_recipe
 from xing.recipes.tool_gateway import call_tool
+from xing.services import voice_service
+from xing.style.reuse import reuse_report
+from xing.style.slop import scan as scan_slop
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
+
+#: 传给配方 input.voice 的长度上限（与 recipe input_schema 的 maxLength 一致）。
+VOICE_MAX_CHARS = 6000
+
+
+async def _voice_section(task: TaskContext, asset_type: str) -> str:
+    """作者声音档案；取不到就空串，不挡变体生成。"""
+    try:
+        async with WorkerSession() as session:
+            text = await voice_service.style_section(
+                session, workspace_id=task.workspace_id, content_type=asset_type
+            )
+        return (text or "")[:VOICE_MAX_CHARS]
+    except Exception as exc:  # noqa: BLE001 - 风格取不到不能挡住变体生成
+        log.warning("variant.voice_unavailable", error=str(exc)[:200])
+        return ""
 
 
 def _content_type_for(asset_type: str) -> str:
@@ -93,10 +112,14 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
     params = dict(raw_params) if isinstance(raw_params, dict) else {}
     params.pop("source_asset_id", None)
     params.setdefault("target_format", asset_type)
+    recipe_input: dict[str, Any] = {"source_asset_id": str(parent_id), **params}
+    voice = await _voice_section(task, asset_type)
+    if voice:
+        recipe_input["voice"] = voice
     result = await run_recipe(
         workspace_id=task.workspace_id,
         recipe_key=recipe_key,
-        input_data={"source_asset_id": str(parent_id), **params},
+        input_data=recipe_input,
         task_id=task.id,
         goal=f"生成 {asset_type} 变体: {parent_id}",
         attempt=task.attempt,
@@ -153,6 +176,16 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         ]
         if unknown_quotes:
             raise ValueError(f"变体引文不在 facts_used 中: {unknown_quotes[:3]}")
+
+        # 引用能回指只证明「没编」，不证明「不是缩写」。整块照搬母文（连续
+        # 24 字以上同文，引号里的直接引语除外）的变体直接拒收，让模型重来。
+        reuse = reuse_report(source=parent_version.body, variant=body)
+        if reuse["level"] == "COPY":
+            raise ValueError(
+                f"变体大面积复用母文（连续 {reuse['longest_common_run']} 字相同）: "
+                f"{reuse['longest_common_text'][:30]}"
+            )
+        slop = scan_slop(body)
 
         # Fact check is a system-owned guard. It is recorded as a Tool call, but
         # it is not left to the model to choose; a technical failure is marked
@@ -216,6 +249,12 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
                     "self_check": output.get("self_check", {}),
                     "platform_fields": output.get("platform_fields", {}),
                     "fact_check": fact_check,
+                    "reuse": reuse,
+                    "slop": {
+                        "score": int(slop["score"]),
+                        "risk": str(slop["risk"]),
+                        "hits": len(slop["hits"]),
+                    },
                     "form_payload": {
                         key: value
                         for key, value in output.items()

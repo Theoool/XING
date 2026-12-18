@@ -58,6 +58,24 @@ python scripts/eval/eval_recommendations.py --hours 72 --out evals/.runs/rec-lat
 推荐位曝光/点击埋点存在 `recommendation_events`（`GET /recommendations` 记曝光、`POST /recommendations/click` 记点击，按自然日去重），
 质量看板据此算 `recommendation_ctr`。历史事件可用 `python scripts/db/backfill_event_embeddings.py` 回填语义向量后再跑评测。
 
+## AI 腔体检（零费用）
+
+`scripts/eval/eval_ai_tone.py` 读一个工作区当前版本的 ARTICLE / POST / NOTE（或一个文本
+目录），算语料级基线：`slop.scan` 的分数分布与高频模式、句子 / 段落节律、篇与篇的结构
+相似度（`xing.style.shape`：小标题 / 段落节律 / 首尾功能）。不调模型 —— 换提示词、换模型
+前后各跑一次，比较基线。
+
+```bash
+# 工作区当前正文（不指定 --workspace 时选正文最多的那个）
+python scripts/eval/eval_ai_tone.py --workspace <uuid> --limit 200
+
+# 读一个文本目录（*.md / *.txt），对比候选稿
+python scripts/eval/eval_ai_tone.py --dir outputs/texts --json
+```
+
+输出写到 `evals/.runs/ai-tone-<ts>/report.json`。纯函数实现（`xing.style.quality.corpus_report`）
+有单测 `tests/test_quality_report.py`。
+
 ## 匹配算法可行性评测
 
 `scripts/eval/eval_lead_matching.py` 不调用判决模型，复用当前工作区生效判据和已有

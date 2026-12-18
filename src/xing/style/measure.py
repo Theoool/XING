@@ -34,7 +34,10 @@ from typing import Any
 from xing.knowledge.tokenize import idiom_dict_version, idioms_of, tokens_of
 
 #: 指纹格式版本。改任何指标口径都要 +1；旧版本指纹不参与比较。
-SCHEMA = "fp.v1"
+SCHEMA = "fp.v2"
+
+#: 归一化口径版本：fp.v2 起，没有分段信息的导入稿按句子聚合成伪段落。
+NORMALIZER = "v2"
 
 #: 句子切分：以句末标点为界，连带把紧跟的收尾引号/括号吞进上一句。
 _SENTENCE = re.compile(r"[^。！？!?…\n]*[。！？!?…]+[」』”’）)]*|[^。！？!?…\n]+")
@@ -45,6 +48,12 @@ _SENTENCE = re.compile(r"[^。！？!?…\n]*[。！？!?…]+[」』”’）)]
 #: 把「每段一行」的整篇算成一段，段长与每段句数全部失真 —— 而这是导入稿里
 #: 最常见的一种。多行折行会被多算一段，代价远小于整篇塌成一段。
 _PARAGRAPH = re.compile(r"\n+")
+
+#: 没有换行的长文按句子聚合的伪段落上限；超过它说明分段信息不可信。
+_PARA_BLOCK_LIMIT = 400
+
+#: 伪段落的目标长度（字）。
+_PSEUDO_PARA_CHARS = 110
 
 #: 单独成行的小标题（markdown 或「一、」这类人工编号）。
 _HEADING = re.compile(r"^\s*(#{1,6}\s+|\d+[、.．]\s*|[-*]\s+|>\s*)")
@@ -277,7 +286,7 @@ def aggregate(fingerprints: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _meta() -> dict[str, str]:
     return {
-        "normalizer": "v1",
+        "normalizer": NORMALIZER,
         "segmenter": "jieba",
         "idiom_dict": idiom_dict_version(),
         "schema": SCHEMA,
@@ -294,7 +303,32 @@ def _paragraphs(text: str) -> list[str]:
         lines = [ln for ln in part.splitlines() if ln.strip() and not _HEADING.match(ln)]
         if lines:
             kept.append("\n".join(lines))
+    sentences = _sentences(text)
+    # 导入的纯文本常常整篇没有一个换行（粘进来的一整块）。照字面算会得到
+    # 「平均段长 1300 字」这种假指标，反过来要求模型写超长段落。此时按句子
+    # 聚成 ~110 字的伪段落再量 —— 量的是节奏，不冒充作者的真实分段。
+    if len(sentences) >= 4 and (
+        len(kept) <= 1 or _mean([_chars(part) for part in kept]) > _PARA_BLOCK_LIMIT
+    ):
+        return _pseudo_paragraphs(sentences)
     return kept
+
+
+def _pseudo_paragraphs(sentences: list[str]) -> list[str]:
+    """没有分段信息时的兜底：句子累积到 ~110 字切一段。"""
+    out: list[str] = []
+    buf: list[str] = []
+    used = 0
+    for sentence in sentences:
+        buf.append(sentence)
+        used += _chars(sentence)
+        if used >= _PSEUDO_PARA_CHARS:
+            out.append("".join(buf))
+            buf = []
+            used = 0
+    if buf:
+        out.append("".join(buf))
+    return out
 
 
 def _sentences(text: str) -> list[str]:
@@ -399,4 +433,4 @@ def _round(value: float) -> float:
     return round(float(value), 3)
 
 
-__all__ = ["SCHEMA", "aggregate", "analyze", "distance", "vector"]
+__all__ = ["NORMALIZER", "SCHEMA", "aggregate", "analyze", "distance", "vector"]

@@ -627,7 +627,6 @@ def test_provider_400_is_permanent() -> None:
     assert disposition.transient is False
 
 
-
 async def test_purge_terminal_rss_tasks_keeps_short_window(workspace_id):
     now = datetime.now(UTC)
     old_ok = await _add_task(
@@ -663,3 +662,119 @@ async def test_purge_terminal_rss_tasks_keeps_short_window(workspace_id):
     assert await _get(old_failed) is None
     assert await _get(recent_ok) is not None
     assert await _get(recent_failed) is not None
+
+
+async def test_maintenance_loop_isolates_failed_job_and_retries(monkeypatch):
+    """一次瞬时 DB 异常不能让维护协程退出，且失败任务要快速重试。"""
+    monkeypatch.setattr(settings, "digest_scheduler_enabled", False)
+    monkeypatch.setattr(settings, "rss_scheduler_enabled", False)
+    monkeypatch.setattr(worker_main, "MAINTENANCE_TICK", 0.005)
+    monkeypatch.setattr(worker_main, "MAINTENANCE_RETRY_INTERVAL", 0.02)
+
+    calls: Counter[str] = Counter()
+    promoted_again = asyncio.Event()
+
+    async def flaky_promote() -> None:
+        calls["promote"] += 1
+        if calls["promote"] == 1:
+            raise RuntimeError("transient db outage")
+        promoted_again.set()
+
+    def counted_job(name: str):
+        async def job() -> None:
+            calls[name] += 1
+
+        return job
+
+    monkeypatch.setattr(worker_main, "_promote_retrying", flaky_promote)
+    monkeypatch.setattr(worker_main, "_reclaim_expired_tasks", counted_job("reclaim"))
+    monkeypatch.setattr(worker_main, "_reap_orphan_runs", counted_job("reap"))
+    monkeypatch.setattr(worker_main, "_recover_editorial_stages", counted_job("recover"))
+    monkeypatch.setattr(worker_main, "_fail_stale_rss_runs", counted_job("rss_stale"))
+    monkeypatch.setattr(
+        worker_main,
+        "_PURGE_JOBS",
+        (("purge", counted_job("purge")),),
+    )
+
+    stop = asyncio.Event()
+    maintenance = asyncio.create_task(worker_main._maintenance(stop))
+    try:
+        await asyncio.wait_for(promoted_again.wait(), timeout=2.0)
+    finally:
+        stop.set()
+        await asyncio.wait_for(maintenance, timeout=2.0)
+
+    assert calls["promote"] == 2, "失败后没有在同一维护协程内重试"
+    assert calls["reclaim"] >= 1, "promote 失败后，同一轮的其他维护任务被跳过"
+    assert calls["purge"] >= 1
+
+
+async def test_serve_fails_fast_when_maintenance_task_exits(monkeypatch):
+    """维护协程意外退出时，worker 必须交给编排层重启，而不是带病继续跑。"""
+    stop = asyncio.Event()
+    monkeypatch.setattr(settings, "worker_shutdown_grace", 0.01)
+
+    async def crashing_maintenance(_stop: asyncio.Event) -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("maintenance loop crashed")
+
+    async def idle_heartbeat(
+        _worker_id: str, _agent: str | None, stop_event: asyncio.Event
+    ) -> None:
+        await stop_event.wait()
+
+    async def idle_hotlist(stop_event: asyncio.Event) -> None:
+        await stop_event.wait()
+
+    async def fake_claim(**_kwargs: Any) -> None:
+        await asyncio.sleep(60)
+
+    async def noop_retire(_worker_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_main, "_maintenance", crashing_maintenance)
+    monkeypatch.setattr(worker_main, "_heartbeat", idle_heartbeat)
+    monkeypatch.setattr(worker_main, "_hotlist", idle_hotlist)
+    monkeypatch.setattr(runner, "claim_and_run", fake_claim)
+    monkeypatch.setattr(worker_main.heartbeat, "retire", noop_retire)
+
+    with pytest.raises(RuntimeError, match="worker.maintenance"):
+        await asyncio.wait_for(
+            worker_main.serve(agent=None, stop=stop, poll_interval=0.01, concurrency=1),
+            timeout=2.0,
+        )
+
+
+async def test_serve_does_not_treat_disabled_hotlist_as_crash(monkeypatch):
+    """热榜调度关闭时 _hotlist 会正常返回，不能触发 fail-fast。"""
+    stop = asyncio.Event()
+    monkeypatch.setattr(settings, "hotlist_scheduler_enabled", False)
+    monkeypatch.setattr(settings, "worker_shutdown_grace", 0.01)
+
+    async def idle_heartbeat(
+        _worker_id: str, _agent: str | None, stop_event: asyncio.Event
+    ) -> None:
+        await stop_event.wait()
+
+    async def idle_maintenance(stop_event: asyncio.Event) -> None:
+        await stop_event.wait()
+
+    async def fake_claim(**_kwargs: Any) -> None:
+        return None
+
+    async def noop_retire(_worker_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_main, "_heartbeat", idle_heartbeat)
+    monkeypatch.setattr(worker_main, "_maintenance", idle_maintenance)
+    monkeypatch.setattr(runner, "claim_and_run", fake_claim)
+    monkeypatch.setattr(worker_main.heartbeat, "retire", noop_retire)
+
+    serving = asyncio.create_task(
+        worker_main.serve(agent=None, stop=stop, poll_interval=0.01, concurrency=1)
+    )
+    await asyncio.sleep(0.05)
+    assert not serving.done(), "关闭热榜调度的正常返回被误判成后台任务崩溃"
+    stop.set()
+    await asyncio.wait_for(serving, timeout=2.0)

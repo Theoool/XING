@@ -32,6 +32,7 @@ import asyncio
 import contextlib
 import signal
 import time
+from collections.abc import Awaitable, Callable
 
 import structlog
 
@@ -80,122 +81,197 @@ async def _heartbeat(worker_id: str, agent: str | None, stop: asyncio.Event) -> 
         await asyncio.sleep(heartbeat.INTERVAL)
 
 
+MAINTENANCE_RETRY_INTERVAL = 10.0
+
+
+async def _run_maintenance_job(name: str, job: Callable[[], Awaitable[None]]) -> bool:
+    """执行一个维护单元；任何异常只记日志，不能终止维护协程。"""
+    try:
+        await job()
+    except Exception as exc:  # noqa: BLE001 - 单个维护任务失败不能带崩 worker
+        log.exception(
+            "worker.maintenance_failed",
+            job=name,
+            error=str(exc)[:300],
+            retry_in_s=MAINTENANCE_RETRY_INTERVAL,
+        )
+        return False
+    return True
+
+
+async def _promote_retrying() -> None:
+    async with WorkerSession() as session:
+        promoted = await queue.promote_retrying(session)
+    if promoted:
+        log.info("worker.promoted", count=promoted)
+
+
+async def _reclaim_expired_tasks() -> None:
+    async with WorkerSession() as session:
+        retrying, failed = await queue.reclaim_expired(session)
+    if retrying or failed:
+        log.warning("worker.reclaimed", to_retry=retrying, to_failed=failed)
+
+
+async def _reap_orphan_runs() -> None:
+    async with WorkerSession() as session:
+        reaped = await reaper.reap_stale_runs(session)
+    if reaped:
+        # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
+        log.warning("worker.reaped_orphan_runs", count=reaped)
+
+
+async def _recover_editorial_stages() -> None:
+    recovered = await editorial_service.recover_completed_stages()
+    if recovered:
+        log.info("worker.editorial_stages_recovered", count=recovered)
+
+
+async def _schedule_digests() -> None:
+    async with WorkerSession() as session:
+        queued = await digest_service.enqueue_due(session)
+    if queued:
+        log.info("worker.digest_scheduled", enqueued=queued)
+
+
+async def _schedule_rss() -> None:
+    async with WorkerSession() as session:
+        due = await rss_service.enqueue_due(session, limit=settings.rss_scheduler_batch)
+    if due.enqueued:
+        log.info(
+            "worker.rss_scheduled",
+            enqueued=due.enqueued,
+            due=due.due,
+        )
+
+
+async def _fail_stale_rss_runs() -> None:
+    async with WorkerSession() as session:
+        stale = await rss_service.fail_stale_runs(session)
+    if stale:
+        log.warning("worker.rss_stale_runs", count=stale)
+
+
+async def _purge_trash() -> None:
+    async with WorkerSession() as session:
+        purged = await trash_service.purge_expired(session)
+    if purged:
+        log.info("worker.trash_purged", count=purged)
+
+
+async def _purge_stale_knowledge() -> None:
+    async with WorkerSession() as session:
+        stale_pending = await knowledge_service.purge_stale_pending(session)
+    if stale_pending:
+        log.info("worker.knowledge_pending_purged", count=stale_pending)
+
+
+async def _cleanup_orphan_imports() -> None:
+    async with WorkerSession() as session:
+        orphan_objects = await import_service.cleanup_orphan_storage(session)
+    if orphan_objects:
+        log.info("worker.import_orphans_purged", count=orphan_objects)
+
+
+async def _purge_rss_tasks() -> None:
+    async with WorkerSession() as session:
+        purged_rss_tasks = await maintenance.purge_terminal_tasks(session)
+    if purged_rss_tasks:
+        log.info("worker.rss_tasks_purged", count=purged_rss_tasks)
+
+
+async def _purge_rss_runs() -> None:
+    async with WorkerSession() as session:
+        purged_rss_runs = await maintenance.purge_fetch_runs(
+            session, retention_days=settings.rss_run_retention_days
+        )
+    if purged_rss_runs:
+        log.info("worker.rss_runs_purged", count=purged_rss_runs)
+
+
+async def _purge_rss_feed_cache() -> None:
+    async with WorkerSession() as session:
+        items, feeds = await maintenance.purge_feed_cache(
+            session, retention_days=settings.rss_feed_item_retention_days
+        )
+    if items or feeds:
+        log.info(
+            "worker.rss_feed_cache_purged",
+            items=items,
+            feeds=feeds,
+        )
+
+
+_PURGE_JOBS: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
+    ("trash_purge", _purge_trash),
+    ("knowledge_stale_pending_purge", _purge_stale_knowledge),
+    ("import_orphans_purge", _cleanup_orphan_imports),
+    ("rss_tasks_purge", _purge_rss_tasks),
+    ("rss_runs_purge", _purge_rss_runs),
+    ("rss_feed_cache_purge", _purge_rss_feed_cache),
+)
+
+
 async def _maintenance(stop: asyncio.Event) -> None:
-    """全局维护：推进重试、回收租约、对账僵尸 run。只有一个实例在跑。"""
-    last_promote = 0.0
-    last_reclaim = 0.0
-    last_reap = 0.0
-    last_advance_recovery = 0.0
-    last_trash_purge = 0.0
-    last_rss_tick = 0.0
-    last_rss_stale = 0.0
-    last_digest_tick = 0.0
+    """全局维护：推进重试、回收租约、对账僵尸 run。只有一个实例在跑。
+
+    每个维护单元各自隔离失败并短退避重试；serve() 还会监管本协程，
+    不能让一次瞬时数据库异常永久停掉自愈机制。
+    """
+    next_promote = 0.0
+    next_reclaim = 0.0
+    next_reap = 0.0
+    next_editorial_recovery = 0.0
+    next_digest = 0.0
+    next_rss = 0.0
+    next_rss_stale = 0.0
+    next_purge = 0.0
 
     while not stop.is_set():
         now = time.monotonic()
 
-        if now - last_promote >= PROMOTE_INTERVAL:
-            last_promote = now
-            async with WorkerSession() as session:
-                promoted = await queue.promote_retrying(session)
-            if promoted:
-                log.info("worker.promoted", count=promoted)
+        if now >= next_promote:
+            ok = await _run_maintenance_job("promote_retrying", _promote_retrying)
+            delay = PROMOTE_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_promote = now + delay
 
-        if now - last_reclaim >= RECLAIM_INTERVAL:
-            last_reclaim = now
-            async with WorkerSession() as session:
-                retrying, failed = await queue.reclaim_expired(session)
-            if retrying or failed:
-                log.warning("worker.reclaimed", to_retry=retrying, to_failed=failed)
+        if now >= next_reclaim:
+            ok = await _run_maintenance_job("reclaim_expired", _reclaim_expired_tasks)
+            delay = RECLAIM_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_reclaim = now + delay
 
-        if now - last_reap >= REAP_INTERVAL:
-            last_reap = now
-            async with WorkerSession() as session:
-                reaped = await reaper.reap_stale_runs(session)
-            if reaped:
-                # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
-                log.warning("worker.reaped_orphan_runs", count=reaped)
+        if now >= next_reap:
+            ok = await _run_maintenance_job("reap_stale_runs", _reap_orphan_runs)
+            delay = REAP_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_reap = now + delay
 
-        if now - last_advance_recovery >= ADVANCE_RECOVERY_INTERVAL:
-            last_advance_recovery = now
-            try:
-                recovered = await editorial_service.recover_completed_stages()
-                if recovered:
-                    log.info("worker.editorial_stages_recovered", count=recovered)
-            except Exception as exc:  # noqa: BLE001 - 补偿失败不能带崩 worker
-                log.warning("worker.editorial_recovery_failed", error=str(exc)[:300])
+        if now >= next_editorial_recovery:
+            ok = await _run_maintenance_job("editorial_recovery", _recover_editorial_stages)
+            delay = ADVANCE_RECOVERY_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_editorial_recovery = now + delay
 
-        if (
-            settings.digest_scheduler_enabled
-            and now - last_digest_tick >= settings.digest_scheduler_interval_seconds
-        ):
-            last_digest_tick = now
-            try:
-                async with WorkerSession() as session:
-                    queued = await digest_service.enqueue_due(session)
-                if queued:
-                    log.info("worker.digest_scheduled", enqueued=queued)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("worker.digest_schedule_failed", error=str(exc))
+        if settings.digest_scheduler_enabled and now >= next_digest:
+            ok = await _run_maintenance_job("digest_schedule", _schedule_digests)
+            delay = settings.digest_scheduler_interval_seconds if ok else MAINTENANCE_RETRY_INTERVAL
+            next_digest = now + delay
 
-        if (
-            settings.rss_scheduler_enabled
-            and now - last_rss_tick >= settings.rss_scheduler_interval_seconds
-        ):
-            last_rss_tick = now
-            try:
-                async with WorkerSession() as session:
-                    due = await rss_service.enqueue_due(session, limit=settings.rss_scheduler_batch)
-                if due.enqueued:
-                    log.info(
-                        "worker.rss_scheduled",
-                        enqueued=due.enqueued,
-                        due=due.due,
-                    )
-            except Exception:  # noqa: BLE001 - 调度失败不能带崩整个 worker
-                log.exception("worker.rss_schedule_failed")
+        if settings.rss_scheduler_enabled and now >= next_rss:
+            ok = await _run_maintenance_job("rss_schedule", _schedule_rss)
+            delay = settings.rss_scheduler_interval_seconds if ok else MAINTENANCE_RETRY_INTERVAL
+            next_rss = now + delay
 
-        if now - last_rss_stale >= RSS_STALE_RUN_INTERVAL:
-            last_rss_stale = now
-            async with WorkerSession() as session:
-                stale = await rss_service.fail_stale_runs(session)
-            if stale:
-                log.warning("worker.rss_stale_runs", count=stale)
+        if now >= next_rss_stale:
+            ok = await _run_maintenance_job("rss_fail_stale_runs", _fail_stale_rss_runs)
+            delay = RSS_STALE_RUN_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_rss_stale = now + delay
 
-        if now - last_trash_purge >= TRASH_PURGE_INTERVAL:
-            last_trash_purge = now
-            async with WorkerSession() as session:
-                purged = await trash_service.purge_expired(session)
-            if purged:
-                log.info("worker.trash_purged", count=purged)
-            async with WorkerSession() as session:
-                stale_pending = await knowledge_service.purge_stale_pending(session)
-            if stale_pending:
-                log.info("worker.knowledge_pending_purged", count=stale_pending)
-            async with WorkerSession() as session:
-                orphan_objects = await import_service.cleanup_orphan_storage(session)
-            if orphan_objects:
-                log.info("worker.import_orphans_purged", count=orphan_objects)
-            async with WorkerSession() as session:
-                purged_rss_tasks = await maintenance.purge_terminal_tasks(session)
-            if purged_rss_tasks:
-                log.info("worker.rss_tasks_purged", count=purged_rss_tasks)
-            async with WorkerSession() as session:
-                purged_rss_runs = await maintenance.purge_fetch_runs(
-                    session, retention_days=settings.rss_run_retention_days
-                )
-            if purged_rss_runs:
-                log.info("worker.rss_runs_purged", count=purged_rss_runs)
-            async with WorkerSession() as session:
-                purged_feed_items, purged_feeds = await maintenance.purge_feed_cache(
-                    session, retention_days=settings.rss_feed_item_retention_days
-                )
-            if purged_feed_items or purged_feeds:
-                log.info(
-                    "worker.rss_feed_cache_purged",
-                    items=purged_feed_items,
-                    feeds=purged_feeds,
-                )
+        if now >= next_purge:
+            all_ok = True
+            for name, job in _PURGE_JOBS:
+                if not await _run_maintenance_job(name, job):
+                    all_ok = False
+            delay = TRASH_PURGE_INTERVAL if all_ok else MAINTENANCE_RETRY_INTERVAL
+            next_purge = now + delay
 
         await asyncio.sleep(MAINTENANCE_TICK)
 
@@ -212,9 +288,7 @@ async def _hotlist(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             async with WorkerSession() as session:
-                count = await hotlist_service.collect_due(
-                    session, limit=settings.hotlist_batch
-                )
+                count = await hotlist_service.collect_due(session, limit=settings.hotlist_batch)
             if count:
                 log.info("worker.hotlist_collected", platforms=count)
         except Exception:  # noqa: BLE001 - 采集失败不能带崩 worker
@@ -248,6 +322,48 @@ async def _consume(
             idle = 0
 
 
+async def _wait_for_stop_or_task_failure(
+    stop: asyncio.Event, watched: list[asyncio.Task[None]]
+) -> None:
+    """等待停止信号；若任一关键后台任务提前退出，则 fail-fast。"""
+    stop_wait = asyncio.create_task(stop.wait(), name="worker.stop-wait")
+    try:
+        done, _ = await asyncio.wait({stop_wait, *watched}, return_when=asyncio.FIRST_COMPLETED)
+        if stop_wait in done:
+            return
+
+        reasons: list[str] = []
+        cause: BaseException | None = None
+        for task in watched:
+            if task not in done:
+                continue
+            if task.cancelled():
+                reason = "cancelled"
+            else:
+                exc = task.exception()
+                if exc is None:
+                    reason = "returned unexpectedly"
+                else:
+                    reason = f"{type(exc).__name__}: {exc}"
+                    if cause is None:
+                        cause = exc
+            log.error(
+                "worker.background_task_exited",
+                task=task.get_name(),
+                error=reason,
+            )
+            reasons.append(f"{task.get_name()}: {reason}")
+
+        message = "worker 后台任务意外退出: " + "; ".join(reasons)
+        if cause is not None:
+            raise RuntimeError(message) from cause
+        raise RuntimeError(message)
+    finally:
+        stop_wait.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await stop_wait
+
+
 async def serve(
     *,
     agent: str | None,
@@ -267,9 +383,9 @@ async def serve(
         env=settings.app_env,
     )
 
-    hb = asyncio.create_task(_heartbeat(worker_id, agent, stop))
-    maintenance = asyncio.create_task(_maintenance(stop))
-    hotlist = asyncio.create_task(_hotlist(stop))
+    hb = asyncio.create_task(_heartbeat(worker_id, agent, stop), name="worker.heartbeat")
+    maintenance = asyncio.create_task(_maintenance(stop), name="worker.maintenance")
+    hotlist = asyncio.create_task(_hotlist(stop), name="worker.hotlist")
     consumers = [
         asyncio.create_task(
             _consume(
@@ -278,13 +394,18 @@ async def serve(
                 agent=agent,
                 stop=stop,
                 poll_interval=poll_interval,
-            )
+            ),
+            name=f"worker.consume.{index}",
         )
         for index in range(lanes)
     ]
+    watched = [hb, maintenance, *consumers]
+    # 关闭热榜调度时 _hotlist 会立即正常返回，不能把它当成后台崩溃。
+    if settings.hotlist_scheduler_enabled:
+        watched.append(hotlist)
 
     try:
-        await stop.wait()
+        await _wait_for_stop_or_task_failure(stop, watched)
     finally:
         # 停止信号之后：先给在跑的任务 ``worker_shutdown_grace`` 秒收尾，
         # 再取消。直接 cancel 会把任务留在 RUNNING，要等租约过期才被回收 ——

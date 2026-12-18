@@ -94,7 +94,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <div class="row" style="justify-content: space-between; align-items: flex-start; gap: 12px">
       <div>
         <span class="eyebrow">链路</span>
-        <h3>{{ chain?.phase ?? '七环状态' }}</h3>
+        <h3>{{ chain?.phase ?? '选题进度' }}</h3>
       </div>
       <button class="btn btn--sm" @click="open = true">
         <Route :size="13" />查看链路
@@ -107,7 +107,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <InspectorDrawer
       :open="open"
       title="选题链路"
-      subtitle="七环状态与失败恢复"
+      subtitle="进度与恢复"
       :width="430"
       @close="open = false"
     >
@@ -116,9 +116,9 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <div class="chain-meta">
             <span class="chip chip--info">{{ chain.phase }}</span>
             <span v-if="chain.workers_online != null" class="chip chip--plain">
-              worker {{ chain.workers_online }} 在线
+              服务在线 {{ chain.workers_online }}
             </span>
-            <span v-if="chain.failed_step" class="chip chip--bad">失败 {{ chain.failed_step }}</span>
+            <span v-if="chain.failed_step" class="chip chip--bad">有步骤失败</span>
           </div>
           <article v-for="step in chain.steps" :key="step.key" class="chain-step">
             <div class="row gap-2">

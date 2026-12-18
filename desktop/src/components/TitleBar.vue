@@ -44,7 +44,7 @@ async function close() {
         <span>搜索与命令</span>
         <kbd class="kbd">⌘K</kbd>
       </button>
-      <span v-if="app.demoMode" class="chip chip--warn" title="后端不可达，正在使用内置样例">
+      <span v-if="app.demoMode" class="chip chip--warn" title="当前使用演示数据">
         <i class="dot" />演示数据
       </span>
       <button class="icon-btn" :aria-label="app.theme === 'light' ? '切换到深色' : '切换到浅色'" @click="app.toggleTheme()">

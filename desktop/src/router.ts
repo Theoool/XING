@@ -9,6 +9,12 @@
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { title: '今天' } },
   {
+    path: '/publishing',
+    name: 'publishing',
+    component: () => import('@/views/PublishingView.vue'),
+    meta: { title: '发布中心' },
+  },
+  {
     path: '/library',
     name: 'library',
     component: () => import('@/views/LibraryView.vue'),

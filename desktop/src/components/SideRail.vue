@@ -14,6 +14,7 @@ import {
   MessageSquare,
   PenLine,
   Radar,
+  Send,
   Settings,
   Sun,
 } from 'lucide-vue-next'
@@ -35,6 +36,7 @@ const primaryItems = [
   { to: '/topics', icon: Lightbulb, label: '选题', hint: '判断写不写' },
   { to: '/work', icon: PenLine, label: '创作', hint: '研究、写作、终审' },
   { to: '/library', icon: LibraryBig, label: '资产', hint: '素材、成稿、知识' },
+  { to: '/publishing', icon: Send, label: '发布', hint: '设备、审批与分发' },
 ]
 
 const toolItems = [
@@ -44,6 +46,7 @@ const toolItems = [
   { to: '/operations', icon: Activity, label: '运营', hint: '战略、审核、RSS、决策' },
 ]
 
+const ROLE_LABEL: Record<string, string> = { OWNER: '所有者', ADMIN: '管理员', EDITOR: '编辑', VIEWER: '只读' }
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 
 const wsOpen = ref(false)
@@ -110,21 +113,23 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
         <span class="truncate grow" style="text-align: left">{{ app.currentWorkspace?.name ?? '选择工作区' }}</span>
         <ChevronDown :size="13" :stroke-width="1.7" class="text-rail-muted" />
       </button>
-      <div v-if="wsOpen" class="ws-menu">
-        <div class="ws-menu__label">工作区</div>
-        <button
-          v-for="w in app.workspaces"
-          :key="w.id"
-          class="ws-menu__item"
-          :class="{ 'is-on': w.id === app.currentWorkspaceId }"
-          @click="switchWorkspace(w.id)"
-        >
-          <i class="ws-switch__dot" />
-          <span class="truncate">{{ w.name }}</span>
-          <span class="mono" style="margin-left: auto; color: var(--muted)">{{ w.role }}</span>
-        </button>
-        <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
-      </div>
+      <Transition name="pop">
+        <div v-if="wsOpen" class="ws-menu">
+          <div class="ws-menu__label">工作区</div>
+          <button
+            v-for="w in app.workspaces"
+            :key="w.id"
+            class="ws-menu__item"
+            :class="{ 'is-on': w.id === app.currentWorkspaceId }"
+            @click="switchWorkspace(w.id)"
+          >
+            <i class="ws-switch__dot" />
+            <span class="truncate">{{ w.name }}</span>
+            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ ROLE_LABEL[w.role ?? ''] ?? w.role ?? '—' }}</span>
+          </button>
+          <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
+        </div>
+      </Transition>
     </div>
 
     <nav class="nav">
@@ -186,13 +191,14 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
           <span v-if="!app.railCollapsed" class="col" style="min-width: 0; gap: 0; text-align: left">
             <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
             <span class="truncate text-rail-role">
-              {{ app.currentWorkspace?.role ?? '—' }}
+              {{ ROLE_LABEL[app.currentWorkspace?.role ?? ''] ?? '—' }}
             </span>
           </span>
         </button>
 
-        <div v-if="userOpen" class="user-menu">
-          <div class="user-menu__head">
+        <Transition name="pop">
+          <div v-if="userOpen" class="user-menu">
+            <div class="user-menu__head">
             <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
             <span class="truncate user-menu__mail">{{ app.user?.email ?? '—' }}</span>
           </div>
@@ -207,7 +213,7 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
           >
             <i class="ws-switch__dot" />
             <span class="truncate">{{ w.name }}</span>
-            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ w.role }}</span>
+            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ ROLE_LABEL[w.role ?? ''] ?? w.role ?? '—' }}</span>
           </button>
           <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
 
@@ -216,11 +222,12 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
             <Settings :size="14" :stroke-width="1.7" />
             <span>账号设置</span>
           </button>
-          <button v-if="!app.demoMode" class="user-menu__item is-danger" :disabled="signingOut" @click="signOut">
-            <LogOut :size="14" :stroke-width="1.7" />
-            <span>{{ signingOut ? '正在退出…' : '退出登录' }}</span>
-          </button>
-        </div>
+            <button v-if="!app.demoMode" class="user-menu__item is-danger" :disabled="signingOut" @click="signOut">
+              <LogOut :size="14" :stroke-width="1.7" />
+              <span>{{ signingOut ? '正在退出…' : '退出登录' }}</span>
+            </button>
+          </div>
+        </Transition>
       </div>
 
       <button class="rail-collapse" :title="app.railCollapsed ? '展开侧栏' : '收起侧栏'" :aria-label="app.railCollapsed ? '展开侧栏' : '收起侧栏'" @click="app.toggleRail()">
@@ -247,7 +254,22 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   border-radius: var(--r-md);
   box-shadow: var(--shadow-2);
   padding: 4px;
-  animation: rise 120ms both;
+}
+
+.pop-enter-active,
+.pop-leave-active {
+  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
+}
+
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.user-wrap .pop-enter-from,
+.user-wrap .pop-leave-to {
+  transform: translateY(4px);
 }
 
 .ws-menu__label {
@@ -306,7 +328,6 @@ const userLabel = computed(() => app.user?.display_name ?? '未登录')
   border-radius: var(--r-md);
   box-shadow: var(--shadow-2);
   padding: 4px;
-  animation: rise 120ms both;
 }
 
 .user-menu__head {

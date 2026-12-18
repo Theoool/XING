@@ -49,7 +49,7 @@ onMounted(load)
             <span class="mono muted">{{ m.numerator != null ? `${m.numerator}/${m.denominator}` : '—' }}<template v-if="m.target != null"> · 目标 {{ pct(m.target) }}</template></span>
           </div>
         </div>
-        <EmptyState v-else title="没有质量看板权限" body="需要 analytics:read 权限。" />
+        <EmptyState v-else title="没有质量看板权限" body="请联系管理员开放权限。" />
       </div>
 
       <div class="section">
@@ -79,7 +79,7 @@ onMounted(load)
             </div>
           </div>
         </template>
-        <EmptyState v-else title="没有成本看板权限" body="需要 analytics:cost 权限。" />
+        <EmptyState v-else title="没有成本看板权限" body="请联系管理员开放权限。" />
       </div>
     </template>
   </div>

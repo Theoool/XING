@@ -182,7 +182,7 @@ watch(
       <div v-if="!hasBrief" class="brief-empty">
         <FileText :size="26" />
         <h3>这条创意还没有简报</h3>
-        <p>生成简报会固定结构、证据与缺口，并自动排一个写初稿的任务。</p>
+        <p>生成简报会整理证据和缺口，并开始写初稿。</p>
         <button class="btn btn--primary" :disabled="busy === 'brief'" @click="generateBrief">
           {{ busy === 'brief' ? '生成中…' : '生成简报并写初稿' }}
         </button>
@@ -232,7 +232,7 @@ watch(
             </div>
             <span v-if="draft" class="mono muted">{{ draft.chars }} 字</span>
           </div>
-          <p v-if="!draft" class="muted">初稿生成后会落成一篇资产，可继续在资产库编辑和配图。</p>
+          <p v-if="!draft" class="muted">初稿完成后会保存到资产库，可以继续编辑。</p>
           <template v-else>
             <p class="draft-preview">{{ draft.body.slice(0, 900) }}{{ draft.body.length > 900 ? '…' : '' }}</p>
             <button class="btn btn--sm" @click="router.push(`/library/${draft.asset_id}`)">打开资产继续编辑</button>

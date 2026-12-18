@@ -1,0 +1,140 @@
+"""本地 Browser Worker 协议：配对、心跳、领取与完成。"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter
+
+from xing.api.deps import BrowserAgentCtx, BrowserAgentDb
+from xing.schemas.browser_publishing import (
+    BrowserAgentHeartbeatIn,
+    BrowserAgentHeartbeatOut,
+    BrowserAgentPairIn,
+    BrowserAgentPairOut,
+    ClaimedCollectionJobOut,
+    ClaimedPublishJobOut,
+    CollectionCompleteIn,
+    CollectionCompleteOut,
+    CollectionHeartbeatIn,
+    CollectionHeartbeatOut,
+    PublishJobCompleteIn,
+    PublishJobCompleteOut,
+    PublishJobHeartbeatIn,
+    PublishJobHeartbeatOut,
+)
+from xing.services import browser_device_service, publish_collection_service, publish_job_service
+
+router = APIRouter(prefix="/browser-agent", tags=["browser-agent"])
+
+
+@router.post("/pair", response_model=BrowserAgentPairOut, summary="兑换一次性配对码")
+async def pair(payload: BrowserAgentPairIn) -> BrowserAgentPairOut:
+    return await browser_device_service.exchange_pairing_code(payload)
+
+
+@router.post("/heartbeat", response_model=BrowserAgentHeartbeatOut, summary="设备心跳")
+async def heartbeat(
+    payload: BrowserAgentHeartbeatIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> BrowserAgentHeartbeatOut:
+    now = await browser_device_service.heartbeat_device(session, device, payload)
+    return BrowserAgentHeartbeatOut(device_id=device.device_id, server_time=now)
+
+
+@router.post(
+    "/jobs/claim",
+    response_model=ClaimedPublishJobOut | None,
+    summary="领取一个发布准备任务",
+)
+async def claim_job(
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> ClaimedPublishJobOut | None:
+    return await publish_job_service.claim_next_publish_job(session, device)
+
+
+@router.post(
+    "/collections/claim",
+    response_model=ClaimedCollectionJobOut | None,
+    summary="领取到期的发布后采样任务",
+)
+async def claim_collection(
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> ClaimedCollectionJobOut | None:
+    return await publish_collection_service.claim_next_collection(session, device)
+
+
+@router.post(
+    "/collections/{collection_id}/heartbeat",
+    response_model=CollectionHeartbeatOut,
+    summary="续租采样任务",
+)
+async def heartbeat_collection(
+    collection_id: UUID,
+    payload: CollectionHeartbeatIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> CollectionHeartbeatOut:
+    expires_at = await publish_collection_service.heartbeat_collection(
+        session, device, collection_id=collection_id, payload=payload
+    )
+    return CollectionHeartbeatOut(lease_expires_at=expires_at)
+
+
+@router.post(
+    "/collections/{collection_id}/complete",
+    response_model=CollectionCompleteOut,
+    summary="提交采样结果或失败",
+)
+async def complete_collection(
+    collection_id: UUID,
+    payload: CollectionCompleteIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> CollectionCompleteOut:
+    row, state = await publish_collection_service.complete_collection(
+        session, device, collection_id=collection_id, payload=payload
+    )
+    return CollectionCompleteOut(
+        collection_job_id=row.id, state=state, attempt_count=row.attempt_count
+    )
+
+
+@router.post(
+    "/jobs/{job_id}/heartbeat",
+    response_model=PublishJobHeartbeatOut,
+    summary="续租发布任务",
+)
+async def heartbeat_job(
+    job_id: UUID,
+    payload: PublishJobHeartbeatIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> PublishJobHeartbeatOut:
+    expires_at = await publish_job_service.heartbeat_publish_job(
+        session, device, job_id=job_id, payload=payload
+    )
+    return PublishJobHeartbeatOut(lease_expires_at=expires_at)
+
+
+@router.post(
+    "/jobs/{job_id}/complete",
+    response_model=PublishJobCompleteOut,
+    summary="提交发布准备结果",
+)
+async def complete_job(
+    job_id: UUID,
+    payload: PublishJobCompleteIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> PublishJobCompleteOut:
+    job, outcome = await publish_job_service.complete_publish_job(
+        session, device, job_id=job_id, payload=payload
+    )
+    return PublishJobCompleteOut(job_id=job.id, state=job.state, outcome=outcome)
+
+
+__all__ = ["router"]

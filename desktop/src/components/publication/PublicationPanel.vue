@@ -4,6 +4,7 @@ import { ExternalLink, Plus, RefreshCw } from 'lucide-vue-next'
 
 import BaseModal from '@/components/BaseModal.vue'
 import AsyncStatePanel from '@/components/AsyncStatePanel.vue'
+import BrowserPublishPanel from '@/components/publication/BrowserPublishPanel.vue'
 import {
   listPublicationMetrics,
   listPublications,
@@ -58,7 +59,7 @@ const platformLabel: Record<string, string> = {
   WEBSITE: '网站',
   OTHER: '其他',
 }
-const bucketLabel: AgeBucket[] = ['1H', '6H', '24H', '7D', '30D']
+const bucketLabel: AgeBucket[] = ['1H', '6H', '24H', '72H', '7D', '30D']
 
 const fmt = (value: string | null) => (value ? new Date(value).toLocaleString('zh-CN') : '—')
 const pct = (value: number | null) => (value == null ? '—' : `${(value * 100).toFixed(1)}%`)
@@ -148,9 +149,10 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
 
 <template>
   <section class="pub-panel">
+    <BrowserPublishPanel :workspace-id="workspaceId" :content-id="contentId" @changed="load" />
     <header class="pub-head">
       <div>
-        <span class="eyebrow">发布闭环</span>
+        <span class="eyebrow">发布记录</span>
         <h3>发布记录与表现</h3>
       </div>
       <div class="row gap-2">
@@ -196,7 +198,7 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
     <BaseModal
       :open="publishOpen"
       title="登记发布"
-      subtitle="发布记录只做人工登记；不做平台自动发布与排期。"
+      subtitle="手动登记发布记录。"
       :width="540"
       @close="publishOpen = false"
     >
@@ -239,7 +241,7 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
     <BaseModal
       :open="metricsOpen"
       :title="activePublication ? `表现数据 · ${platformLabel[activePublication.platform] ?? activePublication.platform}` : '表现数据'"
-      subtitle="按发布后时间桶 UPSERT；同一时间桶重复录入是覆盖，不是追加。"
+      subtitle="同一时间段的重复记录会覆盖原数据。"
       :width="680"
       @close="metricsOpen = false"
     >

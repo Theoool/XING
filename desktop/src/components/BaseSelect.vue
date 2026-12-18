@@ -149,13 +149,14 @@ defineExpose({ close })
     </button>
 
     <Teleport to="body">
-      <div
-        v-if="open"
-        ref="menu"
-        class="bsel__menu"
-        role="listbox"
-        :style="{ top: `${pos.top}px`, left: `${pos.left}px`, width: `${pos.width}px` }"
-      >
+      <Transition name="bsel">
+        <div
+          v-if="open"
+          ref="menu"
+          class="bsel__menu"
+          role="listbox"
+          :style="{ top: `${pos.top}px`, left: `${pos.left}px`, width: `${pos.width}px` }"
+        >
         <button
           v-for="(o, i) in items"
           :key="o.value"
@@ -167,9 +168,10 @@ defineExpose({ close })
           @mouseenter="active = i"
           @click="pick(o)"
         >
-          {{ o.label }}
-        </button>
-      </div>
+            {{ o.label }}
+          </button>
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -253,18 +255,17 @@ defineExpose({ close })
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   box-shadow: var(--shadow-3);
-  animation: bsel-in 110ms ease-out both;
 }
 
-@keyframes bsel-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.bsel-enter-active,
+.bsel-leave-active {
+  transition: opacity 110ms ease-out, transform 110ms ease-out;
+}
+
+.bsel-enter-from,
+.bsel-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
 }
 
 .bsel__opt {

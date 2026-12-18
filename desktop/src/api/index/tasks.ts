@@ -7,7 +7,7 @@ import { dataMode, withDemo, ws } from './shared'
 
 export async function fetchTasks(workspaceId: string): Promise<Task[]> {
   return withDemo(
-    () => http.get<Task[]>(`${ws(workspaceId)}/tasks`),
+    () => http.get<Task[]>(`${ws(workspaceId)}/tasks?limit=100`),
     () => demo.demoTasks,
   )
 }
@@ -16,6 +16,32 @@ export async function getTask(workspaceId: string, taskId: string): Promise<Task
   return withDemo(
     () => http.get<Task>(`${ws(workspaceId)}/tasks/${taskId}`),
     () => demo.demoTasks[0],
+  )
+}
+
+export interface TaskUpdateInput {
+  priority?: number
+  input?: Record<string, unknown>
+  available_at?: string
+  max_retries?: number
+  assigned_agent?: string | null
+}
+
+export async function updateTask(
+  workspaceId: string,
+  taskId: string,
+  payload: TaskUpdateInput,
+): Promise<Task> {
+  return withDemo(
+    () => http.patch<Task>(`${ws(workspaceId)}/tasks/${taskId}`, payload),
+    () => ({ ...demo.demoTasks[0], ...payload }),
+  )
+}
+
+export async function deleteTask(workspaceId: string, taskId: string): Promise<void> {
+  return withDemo(
+    () => http.delete(`${ws(workspaceId)}/tasks/${taskId}`),
+    () => undefined,
   )
 }
 

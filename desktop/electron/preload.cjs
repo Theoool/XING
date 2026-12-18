@@ -30,6 +30,15 @@ contextBridge.exposeInMainWorld('xing', {
     github: () => ipcRenderer.invoke('oauth:github'),
   },
 
+  browserWorker: {
+    status: () => ipcRenderer.invoke('browser-worker:status'),
+    identity: () => ipcRenderer.invoke('browser-worker:identity'),
+    pair: (payload) => ipcRenderer.invoke('browser-worker:pair', payload),
+    start: () => ipcRenderer.invoke('browser-worker:start'),
+    stop: () => ipcRenderer.invoke('browser-worker:stop'),
+    onEvent: on('browser-worker:event'),
+  },
+
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   saveFile: (name, data) => ipcRenderer.invoke('file:save', { name, data }),
   pickFiles: () => ipcRenderer.invoke('dialog:open-files'),

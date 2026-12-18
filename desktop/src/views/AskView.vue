@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, BookOpen, Loader2, MessageSquare, Plus, Quote, Save, Send, Sparkles, Square } from 'lucide-vue-next'
+import { ArrowRight, Loader2, MessageSquare, Plus, Quote, Save, Send, Sparkles, Square } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -262,7 +262,7 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead eyebrow="ASK 问答" title="先问清楚，再决定写什么" sub="回答只基于你的资产与知识条目；每一条引用都能点回原文。">
+      <PageHead title="问答">
         <template #actions>
           <button class="btn btn--primary" @click="newOpen = true"><Plus :size="14" />新建问答</button>
         </template>
@@ -288,7 +288,7 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
                 <h2 class="display" style="font-size: var(--text-lg)">{{ activeConversation.title || '未命名问答' }}</h2>
                 <span class="mono muted">{{ scopeLabel }}</span>
               </div>
-              <span class="chip chip--plain">{{ activeConversation.status }}</span>
+              <span class="chip chip--plain">{{ activeConversation.status === 'OPEN' ? '进行中' : '已关闭' }}</span>
             </div>
             <div ref="messagesEl" class="messages" @scroll="onScroll">
               <div v-if="!messages.length" class="empty" style="padding: var(--s8)">
@@ -342,7 +342,7 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
             <button v-for="c in latestCitations" :key="c.chunk_id" class="cite-card" @click="openCitation(c)">
               <div class="row gap-2"><span class="mono">[{{ c.n }}]</span><span class="truncate">{{ c.title }}</span></div>
               <p>{{ c.snippet }}</p>
-              <span class="mono muted">{{ c.source_type }} · {{ c.score.toFixed(3) }}</span>
+              <span class="mono muted">{{ c.source_type === 'CONTENT' ? '内容' : '知识' }}</span>
             </button>
           </div>
           <div v-else-if="citationsLive && !citationsReady" class="col gap-2" style="padding: 14px">
@@ -351,11 +351,10 @@ watch(() => route.params.id, (id) => { if (typeof id === 'string' && id && id !=
           <EmptyState
             v-else
             :title="citationsLive ? '这次没有可引用的资料' : '还没有引用'"
-            :body="citationsLive ? '回答会基于已有上下文给出，但不会带来源标号。' : '发一个问题，回答用到的材料会出现在这里。'"
+            :body="citationsLive ? '这次回答没有引用来源。' : '发一个问题，这里会列出回答用到的材料。'"
           >
             <template #icon><Quote :size="18" /></template>
           </EmptyState>
-          <div class="pane__foot-note"><BookOpen :size="12" /><span>引用来自检索命中，不是模型自述。</span></div>
         </aside>
       </div>
     </div>

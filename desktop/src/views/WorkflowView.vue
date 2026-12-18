@@ -74,12 +74,24 @@ const selectedStep = computed(
 )
 
 const connectionLabel = computed(() => ({
-  idle: '静态快照',
+  idle: '已同步',
   live: '实时',
   reconnecting: '重连中',
-  polling: '轮询中',
+  polling: '刷新中',
   offline: '离线',
 }[connectionState.value]))
+
+const phaseLabel = computed(() => {
+  const labels: Record<string, string> = {
+    intake: '准备中', select: '选定选题', research: '研究取证', draft: '写作', writing: '写作',
+    review: '评审', human: '待人工终审', done: '已完成', failed: '已中断',
+  }
+  return labels[snapshot.value?.phase ?? ''] ?? '进行中'
+})
+
+function approvalLabel(status: string) {
+  return ({ APPROVED: '已通过', REJECTED: '已驳回', REQUEST_REVISION: '已退回' } as Record<string, string>)[status] ?? '已记录'
+}
 
 const connectionTone = computed(() =>
   connectionState.value === 'live'
@@ -377,7 +389,7 @@ async function submitHumanize() {
     humanizeInstruction.value = ''
     humanizeRun.value = {
       status: 'PENDING',
-      message: '已进入队列，等待 Worker 领取…',
+      message: '正在准备处理…',
       versionNumber: null,
       changed: false,
       conflict: false,
@@ -400,14 +412,14 @@ async function submitHumanize() {
         }
         const message =
           task.status === 'RUNNING'
-            ? '正在逐段重写：拆掉模板骨架，保留事实、数字和引用…'
+            ? '正在改写正文并保留事实和引用…'
             : task.status === 'RETRYING'
-              ? '模型服务暂时不可用，系统会自动重试；任务不会丢失。'
+              ? '服务暂时不可用，正在自动重试。'
               : task.status === 'READY'
                 ? '已准备执行，马上开始…'
                 : task.status === 'WAITING'
-                  ? '任务正在等待上游条件…'
-                  : '已进入队列，等待 Worker 领取…'
+                  ? '正在等待必要信息…'
+                  : '正在准备处理…'
         humanizeRun.value = {
           status: task.status,
           message,
@@ -555,7 +567,7 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 <template>
   <div class="page">
     <div class="page-inner page-inner--wide">
-      <PageHead eyebrow="工作流回放" :title="pageTitle" :sub="pageSub">
+      <PageHead :title="pageTitle" :sub="pageSub">
         <template #actions>
           <NButton secondary @click="router.push('/work')">
             <template #icon><ArrowLeft :size="14" /></template>
@@ -573,17 +585,16 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
         :error="!snapshot ? error : null"
         :empty="!snapshot && !loading"
         empty-title="没有找到这条工作流"
-        empty-body="链接里的 workflowRef 可能已经失效，或者不属于当前工作区。"
+        empty-body="这条工作流可能已失效，或不属于当前工作区。"
         @retry="refresh"
       >
         <div v-if="snapshot" class="wf-shell">
           <section class="card wf-overview">
             <div class="wf-overview__top">
               <div class="col gap-1">
-                <span class="eyebrow">当前状态</span>
                 <div class="row gap-2 wrap">
                   <span class="chip" :class="stepTone(snapshot.status)">{{ statusLabel(snapshot.status) }}</span>
-                  <span class="chip chip--plain mono">{{ snapshot.phase }}</span>
+                  <span class="chip chip--plain">{{ phaseLabel }}</span>
                   <span class="chip" :class="connectionTone">
                     <Wifi v-if="connectionState === 'live'" :size="11" />
                     <WifiOff v-else :size="11" />
@@ -789,10 +800,8 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             <section class="card wf-timeline">
               <div class="wf-section-head">
                 <div>
-                  <span class="eyebrow">步骤时间线</span>
-                  <h2>每一步做了什么</h2>
+                  <h2>工作流步骤</h2>
                 </div>
-                <span class="mono muted">{{ snapshot.workflow_id }}</span>
               </div>
               <div class="wf-steps">
                 <button
@@ -837,20 +846,6 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
               </div>
             </section>
 
-            <aside class="wf-side">
-              <section class="card wf-side-card">
-                <span class="eyebrow">本次工作流</span>
-                <dl class="wf-facts">
-                  <div><dt>标识</dt><dd class="mono">{{ snapshot.workflow_id }}</dd></div>
-                  <div><dt>类型</dt><dd>{{ snapshot.kind }}</dd></div>
-                  <div><dt>阶段</dt><dd class="mono">{{ snapshot.phase }}</dd></div>
-                  <div><dt>成本</dt><dd>{{ costText(snapshot.cost_total) || '¥0.00' }}</dd></div>
-                </dl>
-                <p class="muted wf-side-note">
-                  快照和动作都由后端统一生成；状态更新时页面自动刷新，不需要手动刷新或等待整个任务结束。
-                </p>
-              </section>
-            </aside>
           </div>
         </div>
       </AsyncStatePanel>
@@ -858,7 +853,6 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
       <InspectorDrawer
         :open="!!selectedStepKey"
         :title="selectedStep?.label ?? '步骤详情'"
-        :subtitle="selectedStepKey"
         :width="600"
         @close="closeStep"
       >
@@ -873,24 +867,24 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             </section>
 
             <section v-if="detailBody" class="wf-detail-block">
-              <span class="eyebrow">正文快照</span>
+              <span class="eyebrow">正文</span>
               <pre class="wf-detail-body">{{ detailBody }}</pre>
             </section>
 
             <section v-if="detailGrounding.anchors != null || detailGrounding.evidence_count != null" class="wf-detail-block">
-              <span class="eyebrow">机检与接地</span>
+              <span class="eyebrow">事实检查</span>
               <div class="wf-stat-grid">
                 <div v-if="detailGrounding.evidence_count != null"><strong>{{ detailGrounding.evidence_count }}</strong><span>证据数</span></div>
-                <div v-if="detailGrounding.anchors != null"><strong>{{ detailGrounding.anchors }}</strong><span>正文锚点</span></div>
-                <div v-if="detailGrounding.bandwidth != null"><strong>{{ Number(detailGrounding.bandwidth).toFixed(1) }}%</strong><span>证据带宽</span></div>
-                <div v-if="detailGrounding.citation_range_ok != null"><strong>{{ detailGrounding.citation_range_ok ? '通过' : '越界' }}</strong><span>编号检查</span></div>
+                <div v-if="detailGrounding.anchors != null"><strong>{{ detailGrounding.anchors }}</strong><span>引用位置</span></div>
+                <div v-if="detailGrounding.bandwidth != null"><strong>{{ Number(detailGrounding.bandwidth).toFixed(1) }}%</strong><span>证据覆盖</span></div>
+                <div v-if="detailGrounding.citation_range_ok != null"><strong>{{ detailGrounding.citation_range_ok ? '通过' : '越界' }}</strong><span>引用检查</span></div>
               </div>
             </section>
 
             <section v-if="detailGate.name || gateFindings.length" class="wf-detail-block">
-              <span class="eyebrow">门禁</span>
+              <span class="eyebrow">检查结果</span>
               <p class="wf-gate-line">
-                <strong>{{ detailGate.name || '门禁' }}</strong>
+                <strong>{{ detailGate.name || '检查' }}</strong>
                 <span class="chip" :class="detailGate.passed ? 'chip--ok' : 'chip--warn'">
                   {{ detailGate.passed ? '通过' : '未通过' }}
                 </span>
@@ -904,11 +898,11 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             </section>
 
             <section v-if="Object.keys(detailContext).length" class="wf-detail-block">
-              <span class="eyebrow">上下文账本</span>
+              <span class="eyebrow">上下文用量</span>
               <div class="wf-stat-grid">
-                <div v-if="detailContext.used_tokens != null"><strong>{{ detailContext.used_tokens }}</strong><span>已用 tokens</span></div>
-                <div v-if="detailContext.budget != null"><strong>{{ detailContext.budget }}</strong><span>预算 tokens</span></div>
-                <div v-if="Array.isArray(detailContext.knowledge)"><strong>{{ detailContext.knowledge.length }}</strong><span>知识切片</span></div>
+                <div v-if="detailContext.used_tokens != null"><strong>{{ detailContext.used_tokens }}</strong><span>已用额度</span></div>
+                <div v-if="detailContext.budget != null"><strong>{{ detailContext.budget }}</strong><span>额度上限</span></div>
+                <div v-if="Array.isArray(detailContext.knowledge)"><strong>{{ detailContext.knowledge.length }}</strong><span>参考条目</span></div>
                 <div v-if="detailContext.background != null"><strong>{{ detailContext.background }}</strong><span>背景材料</span></div>
               </div>
               <details v-if="detailContext.dropped" class="wf-raw-details">
@@ -919,19 +913,19 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 
             <section v-if="stepDetail.decision" class="wf-detail-block">
               <span class="eyebrow">选定记录</span>
-              <p><strong>{{ stepDetail.decision.selected_option || '已选定' }}</strong> · {{ stepDetail.decision.status }}</p>
+              <p><strong>{{ stepDetail.decision.selected_option || '已选定' }}</strong></p>
               <p v-if="stepDetail.decision.rationale" class="muted">{{ stepDetail.decision.rationale }}</p>
             </section>
 
             <section v-if="stepDetail.approval" class="wf-detail-block">
               <span class="eyebrow">人工终审记录</span>
-              <p><strong>{{ stepDetail.approval.status }}</strong><span v-if="stepDetail.approval.comment">：{{ stepDetail.approval.comment }}</span></p>
+              <p><strong>{{ approvalLabel(String(stepDetail.approval.status ?? '')) }}</strong><span v-if="stepDetail.approval.comment">：{{ stepDetail.approval.comment }}</span></p>
             </section>
 
             <section v-if="traceSummary.query_count != null || traceSummary.doc_count != null || traceSummary.stance_count != null" class="wf-detail-block">
               <span class="eyebrow">取证摘要</span>
               <div class="wf-stat-grid">
-                <div v-if="traceSummary.query_count != null"><strong>{{ traceSummary.query_count }}</strong><span>检索 query</span></div>
+                <div v-if="traceSummary.query_count != null"><strong>{{ traceSummary.query_count }}</strong><span>检索次数</span></div>
                 <div v-if="traceSummary.doc_count != null"><strong>{{ traceSummary.doc_count }}</strong><span>返回文档</span></div>
                 <div v-if="traceSummary.kept_count != null"><strong>{{ traceSummary.kept_count }}</strong><span>留下材料</span></div>
                 <div v-if="traceSummary.stance_count != null"><strong>{{ traceSummary.stance_count }}</strong><span>抽取立场</span></div>
@@ -966,25 +960,25 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             </section>
 
             <section v-if="traceSteps.length" class="wf-detail-block">
-              <span class="eyebrow">模型调用</span>
+              <span class="eyebrow">生成记录</span>
               <details v-for="call in traceSteps" :key="String(call.call_seq)" class="wf-raw-details">
                 <summary>
                   #{{ call.call_seq }} {{ call.purpose }} · {{ call.status }} · {{ call.model }}
-                  <span class="mono muted">{{ call.input_tokens }}/{{ call.output_tokens }} tokens · {{ costText(Number(call.cost || 0)) }}</span>
+                  <span class="mono muted">用量 {{ call.input_tokens }}/{{ call.output_tokens }} · {{ costText(Number(call.cost || 0)) }}</span>
                 </summary>
                 <div class="wf-call">
-                  <p class="mono">system</p>
+                  <p class="mono">系统说明</p>
                   <pre>{{ call.system || '（空）' }}</pre>
-                  <p class="mono">prompt</p>
+                  <p class="mono">输入</p>
                   <pre>{{ call.prompt || '（空）' }}</pre>
-                  <p class="mono">response</p>
+                  <p class="mono">输出</p>
                   <pre>{{ call.response || call.error || '（空）' }}</pre>
                 </div>
               </details>
             </section>
 
             <details class="wf-raw-details">
-              <summary>原始详情 JSON</summary>
+              <summary>技术详情</summary>
               <pre>{{ JSON.stringify(stepDetail, null, 2) }}</pre>
             </details>
           </div>
@@ -999,11 +993,11 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             <p class="muted" style="line-height: 1.7">{{ selectTarget.thesis }}</p>
           </div>
           <label class="field">
-            <span class="eyebrow">为什么选它（可选）</span>
+            <span class="field__label">为什么选它（可选）</span>
             <NInput v-model:value="selectRationale" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="记录你的判断依据，之后能在决策里回看。" />
           </label>
           <label class="field">
-            <span class="eyebrow">目标字数（可选）</span>
+            <span class="field__label">目标字数（可选）</span>
             <NInput v-model:value="selectMaxChars" placeholder="留空使用默认篇幅，例如 1800" />
           </label>
         </div>
@@ -1053,11 +1047,10 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
       <NModal v-model:show="humanizeOpen" preset="card" style="width: 560px" title="终审前 · 去 AI 味">
         <div class="col gap-4">
           <p class="muted" style="line-height: 1.7; margin: 0">
-            签字通过终审前，先给这篇稿子做一道去 AI 味：拆掉模板骨架与机械句式，逐段重写，保留全部事实、数字、引用和你的立场。
-            结果另存为新版本，旧版保留；不会自动通过终审，看完新版再决定签字。
+            改写正文，保留事实、数字和引用。结果另存为新版本，不会自动通过终审。
           </p>
           <label class="field">
-            <span class="eyebrow">补充要求（可选）</span>
+            <span class="field__label">补充要求（可选）</span>
             <NInput
               v-model:value="humanizeInstruction"
               type="textarea"
@@ -1077,7 +1070,7 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 
       <NModal v-model:show="cancelOpen" preset="card" style="width: 500px" title="中断工作流">
         <div class="col gap-4">
-          <p class="muted" style="line-height: 1.7">中断会取消当前阶段任务，已生成的稿件保留。之后可以在同一工作流里重新开始。</p>
+          <p class="muted" style="line-height: 1.7">已生成的稿件会保留，之后可以重新开始。</p>
           <NInput v-model:value="cancelReason" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="可选：为什么停下？" />
         </div>
         <template #footer>
@@ -1168,7 +1161,7 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 .wf-preview-loading { display: flex; align-items: center; gap: 8px; padding: 20px 0; color: var(--muted); font-size: var(--text-xs); }
 .wf-attention { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--bad-soft); border-radius: var(--r-md); background: var(--surface); color: var(--bad); }
 .wf-attention p { margin: 0; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.7; }
-.wf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s4); align-items: start; }
+.wf-layout { display: block; }
 .wf-timeline { padding: 18px 20px; }
 .wf-section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
 .wf-section-head h2 { margin: 4px 0 0; font-family: var(--font-display); font-size: var(--text-md); }

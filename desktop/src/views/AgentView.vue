@@ -235,15 +235,11 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead
-        eyebrow="AGENT"
-        title="系统助手"
-        sub="它先读今天、任务、审批和记忆，再决定查什么；act 模式下可以把动作投成任务。"
-      >
+      <PageHead title="助手">
         <template #actions>
           <div class="mode-switch">
             <button :class="{ 'is-on': mode === 'read' }" @click="mode = 'read'">只读</button>
-            <button :class="{ 'is-on': mode === 'act' }" @click="mode = 'act'">可行动</button>
+            <button :class="{ 'is-on': mode === 'act' }" @click="mode = 'act'">可执行</button>
           </div>
           <button class="btn btn--primary" @click="createNew"><Plus :size="14" />新对话</button>
         </template>
@@ -270,8 +266,7 @@ onMounted(load)
 
         <section class="agent-main card">
           <div class="agent-head">
-            <span class="chip chip--plain">{{ mode === 'act' ? '可行动' : '只读' }}</span>
-            <span v-if="intent" class="chip chip--info">意图 {{ intent }}</span>
+            <span class="chip chip--plain">{{ mode === 'act' ? '可执行' : '只读' }}</span>
             <span class="grow" />
             <span class="mono muted">{{ messages.length }} 条消息</span>
           </div>
@@ -279,7 +274,7 @@ onMounted(load)
           <div ref="messagesEl" class="messages" @scroll="onScroll">
             <div v-if="!messages.length" class="empty" style="padding: var(--s8)">
               <Sparkles :size="24" />
-              <span class="empty__body">问我：今天做了什么？有哪些失败任务？我的写作偏好是什么？</span>
+              <span class="empty__body">可以问今天的工作、任务或写作偏好。</span>
             </div>
 
             <article
@@ -299,7 +294,7 @@ onMounted(load)
                 >
                   <Loader2 v-if="item.status === 'running'" :size="11" class="spin" />
                   <Wrench v-else :size="11" />
-                  {{ item.tool }}
+                  {{ item.status === 'running' ? '处理中' : item.ok === false ? '未完成' : '已完成' }}
                 </span>
               </div>
 
@@ -334,7 +329,7 @@ onMounted(load)
               v-model="draft"
               class="textarea grow"
               rows="2"
-              placeholder="问系统状态、任务、记忆，或让它排一个任务… ⌘Enter 发送"
+              placeholder="问我今天的工作、任务或写作偏好… ⌘Enter 发送"
               @keydown.meta.enter.prevent="send"
               @keydown.ctrl.enter.prevent="send"
             />

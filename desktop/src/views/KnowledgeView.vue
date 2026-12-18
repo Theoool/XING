@@ -288,20 +288,18 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead eyebrow="资产库 / 知识" title="知识条目" sub="从文件解析出的原子、人工校订后的判断，以及原始文件归档。">
+      <PageHead title="知识条目">
         <template #actions>
           <button class="btn btn--sm" @click="router.push('/library')"><ArrowLeft :size="13" />回资产库</button>
           <button class="btn btn--sm" @click="originalsOpen = true"><FileText :size="13" />原件 {{ originals.length }}</button>
         </template>
       </PageHead>
 
-      <div class="card usage-strip">
-        <div class="stat"><span class="mono">{{ usage?.total_items ?? 0 }}</span><span class="muted">条原子</span></div>
+      <div class="usage-strip">
+        <div class="stat"><span class="mono">{{ usage?.total_items ?? 0 }}</span><span class="muted">条知识</span></div>
         <div class="stat"><span class="mono">{{ archivedTotal }}</span><span class="muted">已归栏目</span></div>
         <div class="stat"><span class="mono">{{ usage?.eligible ?? 0 }}</span><span class="muted">{{ eligibleHint }}</span></div>
         <div class="stat"><span class="mono">{{ usageLabel }}</span><span class="muted">调用率</span></div>
-        <span class="spacer" />
-        <span class="mono muted">分子只算进过 prompt 或成稿的，召回不算</span>
       </div>
 
       <div class="knowledge-layout">
@@ -317,23 +315,28 @@ onMounted(load)
               {{ tab.label }}<span v-if="tab.count" class="mono">{{ tab.count }}</span>
             </button>
           </div>
-          <div class="library-chips">
-            <button
-              v-for="chip in libraryChips"
-              :key="chip.value || 'all'"
-              class="chip chip--plain"
-              :class="{ 'is-on': libraryFilter === chip.value }"
-              @click="switchLibrary(chip.value)"
-            >
-              {{ chip.label }}
-            </button>
-          </div>
           <div class="filters">
-            <div class="search"><Search :size="13" /><input v-model="q" placeholder="检索知识库…" @keyup.enter="runSearch" /></div>
-            <div class="row gap-2" style="margin-top: 8px">
-              <BaseSelect v-model="kindFilter" :options="kindFilterOptions" style="flex: 1" @update:model-value="loadItems()" />
-              <label class="checkline" style="padding: 4px 7px"><input v-model="onlyConfirmed" type="checkbox" @change="loadItems()" />已确认</label>
-            </div>
+            <div class="search"><Search :size="13" /><input v-model="q" placeholder="搜索知识…" @keyup.enter="runSearch" /></div>
+            <details class="more-filters">
+              <summary>筛选</summary>
+              <div class="more-filters__body">
+                <div class="library-chips">
+                  <button
+                    v-for="chip in libraryChips"
+                    :key="chip.value || 'all'"
+                    class="chip chip--plain"
+                    :class="{ 'is-on': libraryFilter === chip.value }"
+                    @click="switchLibrary(chip.value)"
+                  >
+                    {{ chip.label }}
+                  </button>
+                </div>
+                <div class="row gap-2">
+                  <BaseSelect v-model="kindFilter" :options="kindFilterOptions" style="flex: 1" @update:model-value="loadItems()" />
+                  <label class="checkline" style="padding: 4px 7px"><input v-model="onlyConfirmed" type="checkbox" @change="loadItems()" />已确认</label>
+                </div>
+              </div>
+            </details>
           </div>
           <div v-if="hits.length" class="search-hits">
             <div class="section__head"><span class="section__title">检索结果</span><button class="link" @click="hits = []">清除</button></div>
@@ -347,7 +350,7 @@ onMounted(load)
           <EmptyState
             v-else-if="!visibleItems.length"
             :title="view === 'UNUSED' ? '没有零调用的素材' : view === 'UNARCHIVED' ? '全部已归栏目' : '还没有知识条目'"
-            :body="view === 'UNUSED' ? '已归档且满期的素材都进过 prompt —— 要么用得好，要么分母还太小。' : view === 'UNARCHIVED' ? '每一条都已经有栏目归属。' : '导入文件并完成解析后，条目会出现在这里。'"
+            :body="view === 'UNUSED' ? '到期后仍未被使用的素材会显示在这里。' : view === 'UNARCHIVED' ? '每一条都已经有栏目归属。' : '导入文件并完成解析后，条目会出现在这里。'"
           >
             <template #icon><FileText :size="18" /></template>
           </EmptyState>
@@ -410,7 +413,7 @@ onMounted(load)
       </div>
     </div>
 
-    <BaseModal :open="originalsOpen" title="知识库原件" subtitle="预签名上传的原始文件；删除会连带删除解析条目与切片。" :width="700" @close="originalsOpen = false">
+    <BaseModal :open="originalsOpen" title="知识库原件" subtitle="删除原件不会删除已解析的条目。" :width="700" @close="originalsOpen = false">
       <div class="col gap-2">
         <div v-for="o in originals" :key="o.id" class="original-row">
           <FileText :size="14" />
@@ -433,18 +436,21 @@ onMounted(load)
 </template>
 
 <style scoped>
-.usage-strip { display: flex; align-items: baseline; gap: var(--s5); padding: 10px 14px; margin-bottom: var(--s4); flex-wrap: wrap; }
+.usage-strip { display: flex; align-items: baseline; gap: var(--s5); padding: 0 0 10px; margin-bottom: var(--s4); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .usage-strip .stat { display: flex; align-items: baseline; gap: 6px; }
 .usage-strip .stat .mono { font-size: var(--text-md); }
 .usage-strip .muted { font-size: var(--text-2xs); }
-.knowledge-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--s4); min-height: 620px; }
+.knowledge-layout { display: grid; grid-template-columns: minmax(280px, 320px) minmax(0, 1fr); gap: var(--s4); min-height: 620px; }
 .knowledge-list, .knowledge-detail { min-height: 0; overflow: auto; }
 .views { display: flex; gap: 4px; padding: 9px 12px 0; flex-wrap: wrap; }
 .view-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: var(--text-2xs); cursor: pointer; }
 .view-btn.is-on { border-color: var(--accent); background: var(--surface-2); }
-.library-chips { display: flex; gap: 4px; padding: 8px 12px 0; flex-wrap: wrap; }
+.library-chips { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
 .chip.is-on { border-color: var(--accent); }
 .filters { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.more-filters { margin-top: 7px; }
+.more-filters summary { cursor: pointer; color: var(--muted); font-size: var(--text-2xs); }
+.more-filters__body { padding-top: 8px; }
 .search { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; font-size: var(--text-xs); }
 .search-hits { padding: 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
@@ -462,5 +468,6 @@ onMounted(load)
 .original-row { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .original-row strong { display: block; font-size: var(--text-xs); }
 .original-row .mono { display: block; margin-top: 2px; font-size: var(--text-2xs); }
-@media (max-width: 1100px) { .knowledge-layout { grid-template-columns: 1fr; } }
+@media (max-width: 1200px) { .knowledge-layout { grid-template-columns: 280px minmax(0, 1fr); } }
+@media (max-width: 920px) { .knowledge-layout { grid-template-columns: 1fr; } }
 </style>

@@ -5,7 +5,7 @@ const app = useAppStore()
 </script>
 
 <template>
-  <div class="toasts" aria-live="polite">
+  <TransitionGroup name="toast" tag="div" class="toasts" aria-live="polite">
     <div
       v-for="t in app.toasts"
       :key="t.id"
@@ -15,5 +15,5 @@ const app = useAppStore()
       <i class="dot" style="margin-top: 6px" />
       <span>{{ t.text }}</span>
     </div>
-  </div>
+  </TransitionGroup>
 </template>

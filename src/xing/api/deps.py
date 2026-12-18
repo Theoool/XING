@@ -28,10 +28,11 @@ from xing.agents.actor import set_model_actor
 from xing.core.authz import Perm, has_permission
 from xing.core.config import settings
 from xing.core.errors import ApiError
-from xing.db.session import SessionLocal, bind_rls
+from xing.db.session import SessionLocal, bind_browser_agent_rls, bind_rls
 from xing.db.worker import reset_worker_tenant, set_worker_tenant
 from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceStatus
-from xing.services import auth_service
+from xing.services import auth_service, browser_device_service
+from xing.services.browser_device_service import BrowserDeviceContext
 
 
 def token_from_request(request: Request) -> str | None:
@@ -214,6 +215,45 @@ async def workspace_db(
 WorkspaceDb = Annotated[AsyncSession, Depends(workspace_db)]
 
 
+def browser_agent_bearer_token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("bearer "):
+        raise ApiError(401, "BROWSER_AGENT_UNAUTHENTICATED", "缺少设备令牌")
+    token = header[7:].strip()
+    if not token:
+        raise ApiError(401, "BROWSER_AGENT_UNAUTHENTICATED", "缺少设备令牌")
+    return token
+
+
+async def get_browser_device_context(request: Request) -> BrowserDeviceContext:
+    token = browser_agent_bearer_token(request)
+    ctx = await browser_device_service.authenticate_device_token(token)
+    request.state.browser_device_id = ctx.device_id
+    return ctx
+
+
+BrowserAgentCtx = Annotated[BrowserDeviceContext, Depends(get_browser_device_context)]
+
+
+async def browser_agent_db(
+    device: BrowserAgentCtx,
+) -> AsyncIterator[AsyncSession]:
+    async with SessionLocal() as session:
+        await bind_browser_agent_rls(
+            session,
+            device_id=device.device_id,
+            workspace_id=device.workspace_id,
+        )
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+BrowserAgentDb = Annotated[AsyncSession, Depends(browser_agent_db)]
+
+
 async def user_db(user_id: CurrentUserId) -> AsyncIterator[AsyncSession]:
     """只绑定用户上下文的会话，给 /me 下的个人资源用。
 
@@ -254,6 +294,7 @@ UserDb = Annotated[AsyncSession, Depends(user_db)]
 # 这些别名只做声明，不返回值（下划线参数），真正的校验发生在依赖里。
 ContentWrite = Annotated[WorkspaceContext, Depends(require(Perm.CONTENT_WRITE))]
 ContentApprove = Annotated[WorkspaceContext, Depends(require(Perm.CONTENT_APPROVE))]
+ContentPublish = Annotated[WorkspaceContext, Depends(require(Perm.CONTENT_PUBLISH))]
 TopicWrite = Annotated[WorkspaceContext, Depends(require(Perm.TOPIC_WRITE))]
 EventWrite = Annotated[WorkspaceContext, Depends(require(Perm.EVENT_WRITE))]
 ProfileWrite = Annotated[WorkspaceContext, Depends(require(Perm.PROFILE_WRITE))]

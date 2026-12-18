@@ -1,21 +1,17 @@
 <script setup lang="ts">
 import {
-  Boxes,
   Building2,
   FileText,
   Check,
-  CircleDashed,
   Info,
   KeyRound,
   ListChecks,
   Mail,
   Monitor,
   Palette,
-  Plug,
   RefreshCw,
   Server,
   Play,
-  ScrollText,
   Sparkles,
   Sun,
   Trash2,
@@ -27,7 +23,6 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
-  cancelTask,
   createInvite,
   fetchTasks,
   deleteKnowledgeAsset,
@@ -64,7 +59,6 @@ import {
   getRecipeRun,
   getTaskTrail,
   listTaskRetries,
-  retryTask,
   runRecipe,
   type QueueStatus,
   type RecipeRun,
@@ -77,6 +71,7 @@ import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import PageHead from '@/components/PageHead.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import TaskRowActions from '@/components/TaskRowActions.vue'
 import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
@@ -94,8 +89,14 @@ function resetOnboarding() {
 const route = useRoute()
 const router = useRouter()
 
-type Tab = 'appearance' | 'api' | 'models' | 'account' | 'workspace' | 'members' | 'capabilities' | 'tasks' | 'about'
-const tab = ref<Tab>((route.query.tab as Tab) || 'appearance')
+type Tab = 'appearance' | 'models' | 'account' | 'workspace' | 'members' | 'tasks' | 'about'
+const requestedTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+const initialTab: Tab = ['appearance', 'models', 'account', 'workspace', 'members', 'tasks', 'about'].includes(requestedTab)
+  ? (requestedTab as Tab)
+  : requestedTab === 'api' || requestedTab === 'capabilities'
+    ? 'about'
+    : 'appearance'
+const tab = ref<Tab>(initialTab)
 const tasks = ref<Task[]>([])
 const testing = ref(false)
 const testResult = ref<null | { ok: boolean; text: string }>(null)
@@ -120,6 +121,7 @@ const profileForm = ref({ display_name: '', avatar_url: '' })
 const passwordForm = ref({ current: '', next: '', confirm: '' })
 const authSessions = ref<AuthSession[]>([])
 const accountBusy = ref('')
+const actionBusy = ref('')
 const workspaceName = ref('')
 const newWorkspaceName = ref('')
 const workspaceBusy = ref('')
@@ -137,19 +139,16 @@ const recipeRunDetail = ref<RecipeRun | null>(null)
 
 const tabs = [
   { key: 'appearance', label: '外观', icon: Palette },
-  { key: 'api', label: '接口', icon: Plug },
-  { key: 'models', label: '模型与 API', icon: Server },
+  { key: 'models', label: '模型连接', icon: Server },
   { key: 'account', label: '账号', icon: KeyRound },
   { key: 'workspace', label: '工作区', icon: Building2 },
   { key: 'members', label: '成员', icon: Users },
-  { key: 'capabilities', label: '能力', icon: Boxes },
   { key: 'tasks', label: '任务', icon: ListChecks },
   { key: 'about', label: '关于', icon: Info },
 ] as const
 
 watch(tab, (t) => {
   router.replace({ query: { ...route.query, tab: t } })
-  if (t === 'capabilities' && !recipes.value.length) void loadRegistry()
 })
 
 watch(
@@ -197,6 +196,21 @@ async function loadMembers() {
   } finally {
     membersLoading.value = false
   }
+}
+
+function onAdvancedToggle(event: Event) {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open && !recipes.value.length) void loadRegistry()
+}
+
+const TASK_LABELS: Record<string, string> = {
+  write_content: '撰写内容',
+  fact_check: '事实检查',
+  extract_atoms: '提炼要点',
+  hot_pool_refresh: '刷新热榜',
+}
+function taskLabel(type: string) {
+  return TASK_LABELS[type] ?? '处理任务'
 }
 
 async function loadRegistry() {
@@ -252,25 +266,33 @@ async function savePassword() {
     })
     passwordForm.value = { current: '', next: '', confirm: '' }
     await loadAccount()
-    app.toast('密码已更新，其他设备已退出', 'ok')
+    app.toast('密码已更新，其他设备需要重新登录', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '修改密码失败', 'bad') }
   finally { accountBusy.value = '' }
 }
 
 async function resendEmail() {
+  if (actionBusy.value) return
+  actionBusy.value = 'verify-email'
   try { await resendVerification(); app.toast('验证邮件已发送', 'ok') }
   catch (e) { app.toast(e instanceof Error ? e.message : '发送失败', 'bad') }
+  finally { actionBusy.value = '' }
 }
 
 async function kickSession(session: AuthSession) {
-  if (session.current) return
+  if (session.current || actionBusy.value) return
+  actionBusy.value = `session:${session.id}`
   try { await revokeAuthSession(session.id); await loadAccount(); app.toast('设备已退出', 'ok') }
   catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
+  finally { actionBusy.value = '' }
 }
 
 async function revokeOtherDevices() {
+  if (actionBusy.value) return
+  actionBusy.value = 'revoke-others'
   try { await revokeOtherSessions(); await loadAccount(); app.toast('其他设备已退出', 'ok') }
   catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
+  finally { actionBusy.value = '' }
 }
 
 function loadWorkspace() {
@@ -430,7 +452,8 @@ async function createNewWorkspace() {
 
 async function acceptInvitation() {
   const raw = acceptLink.value.trim()
-  if (!raw) return
+  if (!raw || workspaceBusy.value) return
+  workspaceBusy.value = 'accept'
   let token = raw
   try {
     const url = new URL(raw)
@@ -440,8 +463,9 @@ async function acceptInvitation() {
     const out = await acceptInvite(token)
     await app.refreshIdentity()
     acceptLink.value = ''
-    app.toast(`已加入工作区（${out.role}）`, 'ok')
+    app.toast(`已加入工作区（${roleLabel[out.role] ?? '成员'}）`, 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '接受邀请失败', 'bad') }
+  finally { workspaceBusy.value = '' }
 }
 
 async function loadQueue() {
@@ -469,19 +493,6 @@ async function openTrail(taskId: string) {
     trail.value = detail
     trailRetries.value = retries
   } finally { trailLoading.value = false }
-}
-
-async function retryOne(taskId: string) {
-  try {
-    await retryTask(app.currentWorkspaceId, taskId, '设置页手动重试')
-    await refreshTasks()
-    app.toast('任务已重新入队', 'ok')
-  } catch (e) { app.toast(e instanceof Error ? e.message : '重试失败', 'bad') }
-}
-
-async function cancelOne(taskId: string) {
-  try { await cancelTask(app.currentWorkspaceId, taskId); await refreshTasks(); app.toast('已请求取消', 'ok') }
-  catch (e) { app.toast(e instanceof Error ? e.message : '取消失败', 'bad') }
 }
 
 function openRecipeRun(recipe: Recipe) {
@@ -600,16 +611,20 @@ function removeOne(member: WorkspaceMember | null) {
 }
 
 async function revokeOne(invite: WorkspaceInvite) {
+  if (actionBusy.value) return
+  actionBusy.value = `invite-revoke:${invite.id}`
   try {
     await revokeInvite(app.currentWorkspaceId, invite.id)
     invites.value = invites.value.filter((i) => i.id !== invite.id)
     app.toast('邀请已撤销', 'ok')
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '撤销失败', 'bad')
-  }
+  } finally { actionBusy.value = '' }
 }
 
 async function resendOne(invite: WorkspaceInvite) {
+  if (actionBusy.value) return
+  actionBusy.value = `invite-resend:${invite.id}`
   try {
     const out = await resendInvite(app.currentWorkspaceId, invite.id)
     inviteLink.value = out.link
@@ -618,7 +633,7 @@ async function resendOne(invite: WorkspaceInvite) {
     app.toast('邀请已重发并复制，7 天内有效', 'ok')
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '重发失败', 'bad')
-  }
+  } finally { actionBusy.value = '' }
 }
 
 async function removeKnowledge(row: KnowledgeAsset) {
@@ -644,7 +659,7 @@ const toolSideEffectLabel: Record<string, string> = {
 <template>
   <div class="page">
     <div class="page-inner" style="max-width: 960px">
-      <PageHead title="设置" sub="外观、连接、成员、能力与后台任务。这里没有「保存」按钮：改动即时生效。" />
+      <PageHead title="设置" />
 
       <div class="settings">
         <nav class="settings__nav">
@@ -665,7 +680,6 @@ const toolSideEffectLabel: Record<string, string> = {
           <template v-if="tab === 'appearance'">
             <div class="block">
               <h2 class="block__title">主题</h2>
-              <p class="block__sub">浅色是纸面，深色是墨面。两套都是同一套令牌，对比度均 ≥ 4.5:1。</p>
               <div class="theme-grid">
                 <button
                   class="theme-card"
@@ -695,7 +709,7 @@ const toolSideEffectLabel: Record<string, string> = {
               <div class="setting-row">
                 <div>
                   <span class="setting-row__label">默认收起侧栏</span>
-                  <span class="setting-row__hint">适合只在两个页面之间切换的使用方式。</span>
+                  <span class="setting-row__hint">启动时保持侧栏收起。</span>
                 </div>
                 <button
                   class="toggle"
@@ -710,56 +724,14 @@ const toolSideEffectLabel: Record<string, string> = {
               <div class="setting-row">
                 <div>
                   <span class="setting-row__label">减少动效</span>
-                  <span class="setting-row__hint">跟随系统「减少动态效果」设置，无需单独开关。</span>
+                  <span class="setting-row__hint">跟随系统设置。</span>
                 </div>
                 <span class="mono muted">系统</span>
               </div>
             </div>
           </template>
 
-          <!-- 接口 -->
-          <template v-else-if="tab === 'api'">
-            <div class="block">
-              <h2 class="block__title">后端连接</h2>
-              <p class="block__sub">
-                渲染层通过内置服务器以同源方式访问后端，因此不需要配置 CORS；Cookie 会话可直接使用。
-              </p>
-              <div class="kv-row">
-                <span class="kv-row__k">API 地址</span>
-                <code class="kv-row__v mono">{{ apiBase }}</code>
-              </div>
-              <div class="kv-row">
-                <span class="kv-row__k">当前数据</span>
-                <span class="kv-row__v">
-                  <span class="chip" :class="app.demoMode ? 'chip--warn' : 'chip--ok'">
-                    <i class="dot" />{{ app.demoMode ? '演示数据（后端不可达）' : '真实数据' }}
-                  </span>
-                </span>
-              </div>
-              <div class="row gap-2" style="margin-top: var(--s4)">
-                <button class="btn btn--sm" :disabled="testing" @click="testConnection">
-                  <RefreshCw :size="13" :class="{ spin: testing }" />测试连接
-                </button>
-                <span v-if="testResult" class="chip" :class="testResult.ok ? 'chip--ok' : 'chip--bad'">
-                  <i class="dot" />{{ testResult.text }}
-                </span>
-              </div>
-              <p class="block__note">
-                地址在打包后由主进程读取用户设置；开发期由 Vite 代理到 <code>localhost:8000</code>。
-              </p>
-            </div>
-
-            <div class="block">
-              <h2 class="block__title">后端仍未提供的能力</h2>
-              <p class="block__sub">前端已显式占位，不会用假数据冒充：</p>
-              <ul class="todo">
-                <li><CircleDashed :size="12" />观点聚类与「过去 / 现在」自动对照</li>
-                <li><CircleDashed :size="12" />导入后自动生成六维分类候选</li>
-              </ul>
-            </div>
-          </template>
-
-          <!-- 模型与 API -->
+          <!-- 模型连接 -->
           <template v-else-if="tab === 'models'">
             <ModelConnectionsPanel :workspace-id="app.currentWorkspaceId" />
           </template>
@@ -773,28 +745,28 @@ const toolSideEffectLabel: Record<string, string> = {
                 <div class="field"><label class="field__label">显示名</label><input v-model="profileForm.display_name" class="input" /></div>
                 <div class="field"><label class="field__label">头像 URL<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="profileForm.avatar_url" class="input mono" /></div>
               </div>
-              <div class="row gap-2" style="margin-top: 10px"><span class="mono muted">{{ app.user?.email }}</span><span class="spacer" /><button class="btn btn--sm" @click="resendEmail">重发验证邮件</button><button class="btn btn--sm btn--primary" :disabled="accountBusy === 'profile'" @click="saveProfile">保存资料</button></div>
+              <div class="row gap-2" style="margin-top: 10px"><span class="mono muted">{{ app.user?.email }}</span><span class="spacer" /><button class="btn btn--sm" :disabled="!!actionBusy" @click="resendEmail">{{ actionBusy === 'verify-email' ? '发送中…' : '重发验证邮件' }}</button><button class="btn btn--sm btn--primary" :disabled="accountBusy === 'profile'" @click="saveProfile">{{ accountBusy === 'profile' ? '保存中…' : '保存资料' }}</button></div>
             </div>
 
             <div class="block">
               <h2 class="block__title">修改密码</h2>
-              <p class="block__sub">修改后其他设备会被踢出。</p>
+              <p class="block__sub">修改后其他设备需要重新登录。</p>
               <div class="grid-2">
                 <div class="field"><label class="field__label">当前密码</label><input v-model="passwordForm.current" class="input" type="password" /></div>
                 <div class="field"><label class="field__label">新密码</label><input v-model="passwordForm.next" class="input" type="password" /></div>
               </div>
               <div class="field" style="margin-top: 10px"><label class="field__label">确认新密码</label><input v-model="passwordForm.confirm" class="input" type="password" /></div>
-              <div class="row" style="margin-top: 10px"><span class="spacer" /><button class="btn btn--primary btn--sm" :disabled="accountBusy === 'password' || !passwordForm.next" @click="savePassword">更新密码</button></div>
+              <div class="row" style="margin-top: 10px"><span class="spacer" /><button class="btn btn--primary btn--sm" :disabled="accountBusy === 'password' || !passwordForm.next" @click="savePassword">{{ accountBusy === 'password' ? '更新中…' : '更新密码' }}</button></div>
             </div>
 
             <div class="block">
-              <div class="row"><h2 class="block__title" style="margin: 0">登录设备</h2><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="revokeOtherDevices">退出其他设备</button><button class="btn btn--sm btn--ghost" @click="loadAccount">刷新</button></div>
+              <div class="row"><h2 class="block__title" style="margin: 0">登录设备</h2><span class="spacer" /><button class="btn btn--sm btn--ghost" :disabled="!!actionBusy" @click="revokeOtherDevices">{{ actionBusy === 'revoke-others' ? '退出中…' : '退出其他设备' }}</button><button class="btn btn--sm btn--ghost" @click="loadAccount">刷新</button></div>
               <div class="sessions">
                 <div v-for="s in authSessions" :key="s.id" class="session-row">
                   <Monitor :size="14" />
                   <div class="grow"><strong>{{ s.user_agent || s.auth_method }}</strong><span class="mono muted">{{ s.ip || '未知 IP' }} · 最近 {{ relativeTime(s.last_seen_at) }}</span></div>
                   <span v-if="s.current" class="chip chip--ok">本机</span>
-                  <button v-else class="link link--danger" @click="kickSession(s)">退出</button>
+                  <button v-else class="link link--danger" :disabled="!!actionBusy" @click="kickSession(s)">{{ actionBusy === `session:${s.id}` ? '退出中…' : '退出' }}</button>
                 </div>
                 <div v-if="!authSessions.length" class="muted" style="font-size: var(--text-xs)">没有设备记录</div>
               </div>
@@ -802,8 +774,7 @@ const toolSideEffectLabel: Record<string, string> = {
 
             <div class="block">
               <h2 class="block__title">第三方登录</h2>
-              <p class="block__sub">桌面端会打开系统浏览器，通过本机回环地址完成 GitHub 授权。</p>
-              <span class="chip chip--plain">GitHub：{{ app.isDesktop ? '系统浏览器 + 回环回调' : '取决于后端配置' }}</span>
+              <span class="chip chip--plain">GitHub 登录</span>
             </div>
           </template>
 
@@ -811,12 +782,12 @@ const toolSideEffectLabel: Record<string, string> = {
           <template v-else-if="tab === 'workspace'">
             <div class="block">
               <h2 class="block__title">当前工作区</h2>
-              <p class="block__sub">改名不影响资产与成员；切换工作区会改变所有页面的数据范围。</p>
-              <div class="row gap-2"><input v-model="workspaceName" class="input grow" /><button class="btn btn--primary btn--sm" :disabled="workspaceBusy === 'rename' || !workspaceName.trim()" @click="renameWorkspace">保存名称</button><button class="btn btn--sm btn--ghost" :disabled="workspaceBusy === 'archive'" @click="pendingDanger = 'archive'">归档</button></div>
+              <p class="block__sub">名称可随时修改。</p>
+              <div class="row gap-2"><input v-model="workspaceName" class="input grow" /><button class="btn btn--primary btn--sm" :disabled="!!workspaceBusy || !workspaceName.trim()" @click="renameWorkspace">{{ workspaceBusy === 'rename' ? '保存中…' : '保存名称' }}</button><button class="btn btn--sm btn--ghost" :disabled="workspaceBusy === 'archive'" @click="pendingDanger = 'archive'">归档</button></div>
             </div>
             <div class="block">
               <h2 class="block__title">新建工作区</h2>
-              <div class="row gap-2"><input v-model="newWorkspaceName" class="input grow" placeholder="例如：新客户项目" /><button class="btn btn--primary btn--sm" :disabled="workspaceBusy === 'create' || !newWorkspaceName.trim()" @click="createNewWorkspace">创建并切换</button></div>
+              <div class="row gap-2"><input v-model="newWorkspaceName" class="input grow" placeholder="例如：新客户项目" /><button class="btn btn--primary btn--sm" :disabled="!!workspaceBusy || !newWorkspaceName.trim()" @click="createNewWorkspace">{{ workspaceBusy === 'create' ? '创建中…' : '创建并切换' }}</button></div>
             </div>
             <div class="block">
               <h2 class="block__title">我参与的工作区</h2>
@@ -829,7 +800,7 @@ const toolSideEffectLabel: Record<string, string> = {
             </div>
             <div class="block">
               <h2 class="block__title">已归档的工作区</h2>
-              <p class="block__sub">归档工作区不会出现在工作区菜单里；恢复后才能继续进入，删除后不可恢复。</p>
+              <p class="block__sub">删除后不可恢复。</p>
               <div v-if="archivedWorkspaces.length" class="sessions">
                 <div v-for="w in archivedWorkspaces" :key="w.id" class="session-row">
                   <Building2 :size="14" />
@@ -842,7 +813,7 @@ const toolSideEffectLabel: Record<string, string> = {
             </div>
             <div class="block">
               <h2 class="block__title">离开或删除</h2>
-              <p class="block__sub">离开后立刻失去访问权；删除会移除工作区及其全部内容，无法恢复。最后一个所有者需先转让所有权。</p>
+              <p class="block__sub">删除会移除工作区及其全部内容。</p>
               <div class="row gap-2">
                 <button class="btn btn--sm btn--ghost" :disabled="!!workspaceBusy" @click="pendingDanger = 'leave-workspace'">离开当前工作区</button>
                 <button v-if="app.currentWorkspace?.role === 'OWNER'" class="btn btn--sm btn--danger" :disabled="!!workspaceBusy" @click="workspaceToDelete = app.currentWorkspace; pendingDanger = 'delete-workspace'">删除当前工作区</button>
@@ -856,7 +827,7 @@ const toolSideEffectLabel: Record<string, string> = {
               <div class="row" style="margin-bottom: var(--s4)">
                 <div>
                   <h2 class="block__title" style="margin: 0">成员与权限</h2>
-                  <p class="block__sub" style="margin: 4px 0 0">角色与权限点由后端下发；邀请链接只显示一次。</p>
+                  <p class="block__sub" style="margin: 4px 0 0">邀请链接只显示一次。</p>
                 </div>
                 <span class="spacer" />
                 <span class="chip chip--plain">{{ members.length }} 人</span>
@@ -923,113 +894,19 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span class="chip chip--plain">{{ roleLabel[i.role] }}</span>
                   <span class="mono muted">{{ shortDate(i.expires_at) }} 到期</span>
                   <span class="spacer" />
-                  <button class="link" @click="resendOne(i)">重发</button>
-                  <button class="link link--danger" @click="revokeOne(i)">撤销</button>
+                  <button class="link" :disabled="!!actionBusy" @click="resendOne(i)">{{ actionBusy === `invite-resend:${i.id}` ? '重发中…' : '重发' }}</button>
+                  <button class="link link--danger" :disabled="!!actionBusy" @click="revokeOne(i)">{{ actionBusy === `invite-revoke:${i.id}` ? '撤销中…' : '撤销' }}</button>
                 </div>
               </div>
 
               <div class="invite-box" style="margin-top: var(--s4)">
                 <div class="section__head"><span class="section__title">接受别人的邀请</span></div>
                 <div class="create-row">
-                  <input v-model="acceptLink" class="input grow mono" placeholder="粘贴邀请链接或 token" />
-                  <button class="btn btn--sm" :disabled="!acceptLink.trim()" @click="acceptInvitation">加入工作区</button>
+                  <input v-model="acceptLink" class="input grow" placeholder="粘贴邀请链接或邀请码" />
+                  <button class="btn btn--sm" :disabled="!!workspaceBusy || !acceptLink.trim()" @click="acceptInvitation">{{ workspaceBusy === 'accept' ? '加入中…' : '加入工作区' }}</button>
                 </div>
               </div>
 
-              <div class="permission-box">
-                <div class="section__head"><span class="section__title">当前账号权限点</span></div>
-                <div class="row gap-2" style="flex-wrap: wrap">
-                  <span v-for="p in permissions" :key="p" class="chip chip--plain mono">{{ p }}</span>
-                  <span v-if="!permissions.length" class="muted" style="font-size: var(--text-xs)">后端未下发权限点</span>
-                </div>
-              </div>
-
-              <p class="block__note">
-                权限以工作区角色为基础（OWNER / ADMIN / EDITOR / VIEWER）；资产与集合还可通过各自的权限面板配置内容级 / 集合级访问控制。
-              </p>
-            </div>
-          </template>
-
-          <!-- 能力注册表 -->
-          <template v-else-if="tab === 'capabilities'">
-            <div class="block">
-              <div class="row" style="margin-bottom: var(--s4)">
-                <div>
-                  <h2 class="block__title" style="margin: 0">配方 / 工具注册表</h2>
-                  <p class="block__sub" style="margin: 4px 0 0">只读能力目录；版本由服务端管理，桌面端不直接改写定义。</p>
-                </div>
-                <span class="spacer" />
-                <span class="chip chip--plain">{{ recipes.length }} 个配方</span>
-                <span class="chip chip--plain">{{ tools.length }} Tool</span>
-                <button class="btn btn--sm btn--ghost" :disabled="registryLoading" @click="loadRegistry">
-                  <RefreshCw :size="13" :class="{ spin: registryLoading }" />刷新
-                </button>
-              </div>
-
-              <div v-if="registryLoading && !recipes.length" class="col gap-2">
-                <div v-for="i in 4" :key="i" class="skeleton" style="height: 60px" />
-              </div>
-              <template v-else>
-                <div class="section__head"><span class="section__title">配方</span></div>
-                <div class="registry">
-                  <div v-for="s in recipes" :key="s.key" class="registry-card">
-                    <div class="row gap-2">
-                      <Sparkles :size="14" style="color: var(--accent)" />
-                      <strong>{{ s.name }}</strong>
-                      <span class="mono muted">{{ s.key }}</span>
-                      <span class="spacer" />
-                      <span class="chip chip--plain">v{{ s.current_version }}</span>
-                      <span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ s.status }}</span>
-                      <button class="btn btn--sm btn--ghost" @click="openRecipeRun(s)"><Play :size="12" />运行</button>
-                    </div>
-                    <p>{{ s.description }}</p>
-                    <span v-if="s.version.tool_allowlist.length" class="registry-meta">
-                      工具白名单：{{ s.version.tool_allowlist.join(' · ') }}
-                    </span>
-                  </div>
-                </div>
-
-                <div class="section__head" style="margin-top: var(--s5)"><span class="section__title">Tools</span></div>
-                <div class="registry">
-                  <div v-for="t in tools" :key="t.key" class="registry-card">
-                    <div class="row gap-2">
-                      <Wrench :size="14" style="color: var(--info)" />
-                      <strong>{{ t.name }}</strong>
-                      <span class="mono muted">{{ t.key }}</span>
-                      <span class="spacer" />
-                      <span class="chip chip--plain">{{ t.kind }}</span>
-                      <span class="chip" :class="t.side_effect === 'NONE' ? 'chip--ok' : 'chip--warn'">
-                        {{ toolSideEffectLabel[t.side_effect] ?? t.side_effect }}
-                      </span>
-                    </div>
-                    <p>{{ t.description }}</p>
-                    <span class="registry-meta">
-                      handler {{ t.version.handler_key }} · timeout {{ t.version.timeout_ms }}ms
-                    </span>
-                  </div>
-                </div>
-
-                <div class="section__head" style="margin-top: var(--s5)"><span class="section__title">知识库原件</span></div>
-                <div class="registry">
-                  <div v-for="k in knowledgeAssets" :key="k.id" class="registry-card">
-                    <div class="row gap-2">
-                      <FileText :size="14" style="color: var(--ink-2)" />
-                      <strong>{{ k.filename }}</strong>
-                      <span class="spacer" />
-                      <span class="mono muted">{{ Math.ceil(k.size_bytes / 1024) }} KB</span>
-                      <span class="chip" :class="k.status === 'READY' ? 'chip--ok' : k.status === 'FAILED' ? 'chip--bad' : 'chip--warn'">{{ k.status }}</span>
-                      <button class="link link--danger" @click="removeKnowledge(k)">删除</button>
-                    </div>
-                    <span v-if="k.error" class="registry-meta" style="color: var(--bad)">{{ k.error }}</span>
-                    <span v-else class="registry-meta">解析字符 {{ k.char_count }} · 入库 {{ shortDate(k.created_at) }}</span>
-                  </div>
-                  <div v-if="!knowledgeAssets.length" class="empty" style="padding: var(--s6)">
-                    <FileText :size="18" />
-                    <span style="font-size: var(--text-sm)">还没有归档原件</span>
-                    <span class="empty__body">在资产库导入文件时勾选「同时归档原件到知识库」。</span>
-                  </div>
-                </div>
-              </template>
             </div>
           </template>
 
@@ -1037,26 +914,24 @@ const toolSideEffectLabel: Record<string, string> = {
           <template v-else-if="tab === 'tasks'">
             <div class="block">
               <div class="row"><h2 class="block__title" style="margin: 0">任务队列</h2><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="refreshTasks">刷新</button></div>
-              <p class="block__sub">异步任务失败会自动重试；仍失败时保留输入，可原地重试。</p>
+              <p class="block__sub">失败的任务可以重试；排队中的任务可编辑，已结束的历史任务可删除。</p>
               <div v-if="queueStatus" class="queue-card">
-                <div><span class="mono">{{ queueStatus.workers_online ?? '—' }}</span><em>Worker</em></div>
+                <div><span class="mono">{{ queueStatus.workers_online ?? '—' }}</span><em>服务在线</em></div>
                 <div><span class="mono">{{ queueStatus.queued }}</span><em>排队</em></div>
                 <div><span class="mono">{{ queueStatus.running }}</span><em>执行中</em></div>
                 <div><span class="mono">{{ queueStatus.oldest_wait_s == null ? '—' : `${queueStatus.oldest_wait_s}s` }}</span><em>最久等待</em></div>
-                <span v-if="queueStatus.stalled" class="chip chip--bad">队列停滞</span>
+                <span v-if="queueStatus.stalled" class="chip chip--bad">任务卡住了</span>
               </div>
               <div class="tasks">
                 <div v-for="t in tasks" :key="t.id" class="task">
                   <span class="task__dot" :class="`is-${t.status.toLowerCase()}`" />
                   <div class="grow" style="min-width: 0">
-                    <span class="task__kind mono">{{ t.task_type }}</span>
+                    <span class="task__kind">{{ taskLabel(t.task_type) }}</span>
                     <span v-if="t.error" class="task__err">{{ t.error.message ?? t.error.code }}</span>
-                    <span v-else class="task__meta">{{ relativeTime(t.completed_at ?? t.started_at ?? t.created_at) }} · {{ t.id }}</span>
+                    <span v-else class="task__meta">{{ relativeTime(t.completed_at ?? t.started_at ?? t.created_at) }}</span>
                   </div>
                   <StatusChip :status="t.status" />
-                  <button class="btn btn--sm btn--ghost" @click="openTrail(t.id)"><ScrollText :size="12" />取证</button>
-                  <button v-if="t.status === 'FAILED'" class="btn btn--sm" @click="retryOne(t.id)">重试</button>
-                  <button v-if="['PENDING','READY','RUNNING','RETRYING','WAITING'].includes(t.status)" class="btn btn--sm" @click="cancelOne(t.id)">取消</button>
+                  <TaskRowActions :task="t" :workspace-id="app.currentWorkspaceId" @detail="openTrail" @changed="refreshTasks" />
                 </div>
                 <div v-if="!tasks.length" class="empty" style="padding: var(--s8)">
                   <Server :size="18" />
@@ -1071,18 +946,11 @@ const toolSideEffectLabel: Record<string, string> = {
             <div class="block">
               <h2 class="block__title">XING 桌面端</h2>
               <div class="kv-row"><span class="kv-row__k">版本</span><span class="kv-row__v mono">{{ version }}</span></div>
-              <div class="kv-row"><span class="kv-row__k">平台</span><span class="kv-row__v mono">{{ app.appInfo?.platform ?? '浏览器' }}</span></div>
-              <div class="kv-row"><span class="kv-row__k">外壳</span><span class="kv-row__v">{{ app.isDesktop ? 'Electron（自绘标题栏）' : '浏览器预览' }}</span></div>
-              <div class="kv-row"><span class="kv-row__k">渲染</span><span class="kv-row__v mono">Vue 3 · Vite</span></div>
-              <p class="block__note">
-                数据默认留在你的工作区。导出格式为 Markdown + manifest，离开本产品也能读。
-              </p>
+              <div class="kv-row"><span class="kv-row__k">平台</span><span class="kv-row__v">{{ app.isDesktop ? '桌面端' : '浏览器' }}</span></div>
+              <p class="block__note">内容可随时导出。</p>
             </div>
             <div class="block">
               <h2 class="block__title">上手引导</h2>
-              <p class="block__note" style="margin-bottom: 10px">
-                首页的四步引导可以随时重新打开。它按库里真实的数据判断进度，不会替你打勾。
-              </p>
               <button class="btn btn--sm" @click="resetOnboarding">重新显示上手引导</button>
             </div>
             <div class="block">
@@ -1095,12 +963,62 @@ const toolSideEffectLabel: Record<string, string> = {
                 <div><kbd class="kbd">⌘1–8</kbd><span>在八个主入口之间跳转</span></div>
               </div>
             </div>
+
+            <details class="advanced-details" @toggle="onAdvancedToggle">
+              <summary>高级诊断</summary>
+              <div class="advanced-body">
+                <div class="row gap-2" style="align-items: center">
+                  <span class="chip" :class="app.demoMode ? 'chip--warn' : 'chip--ok'">
+                    <i class="dot" />{{ app.demoMode ? '演示数据' : '真实数据' }}
+                  </span>
+                  <button class="btn btn--sm" :disabled="testing" @click="testConnection">
+                    <RefreshCw :size="13" :class="{ spin: testing }" />{{ testing ? '测试中…' : '测试连接' }}
+                  </button>
+                  <span v-if="testResult" class="chip" :class="testResult.ok ? 'chip--ok' : 'chip--bad'">
+                    <i class="dot" />{{ testResult.ok ? '连接正常' : '无法连接' }}
+                  </span>
+                </div>
+                <div class="kv-row"><span class="kv-row__k">服务地址</span><code class="kv-row__v mono">{{ apiBase }}</code></div>
+                <div class="row gap-2 wrap" style="margin-top: var(--s4)">
+                  <span class="chip chip--plain">{{ recipes.length }} 个流程</span>
+                  <span class="chip chip--plain">{{ tools.length }} 个工具</span>
+                  <button class="btn btn--sm btn--ghost" :disabled="registryLoading" @click="loadRegistry">
+                    <RefreshCw :size="13" :class="{ spin: registryLoading }" />刷新能力
+                  </button>
+                </div>
+                <div v-if="registryLoading && !recipes.length" class="skeleton" style="height: 48px; margin-top: 10px" />
+                <div v-else class="advanced-list">
+                  <div v-for="s in recipes" :key="s.key" class="advanced-row">
+                    <Sparkles :size="13" style="color: var(--accent)" />
+                    <strong>{{ s.name }}</strong>
+                    <span class="muted">{{ s.description }}</span>
+                    <button class="btn btn--sm btn--ghost" @click="openRecipeRun(s)"><Play :size="12" />运行</button>
+                  </div>
+                  <div v-for="t in tools" :key="t.key" class="advanced-row">
+                    <Wrench :size="13" style="color: var(--info)" />
+                    <strong>{{ t.name }}</strong>
+                    <span class="muted">{{ t.description }}</span>
+                    <span class="chip chip--plain">{{ toolSideEffectLabel[t.side_effect] ?? t.side_effect }}</span>
+                  </div>
+                </div>
+                <div v-if="knowledgeAssets.length" class="advanced-sources">
+                  <span class="section__title">归档原件</span>
+                  <div v-for="k in knowledgeAssets" :key="k.id" class="advanced-row">
+                    <FileText :size="13" />
+                    <strong>{{ k.filename }}</strong>
+                    <span class="muted">{{ Math.ceil(k.size_bytes / 1024) }} KB</span>
+                    <button class="link link--danger" @click="removeKnowledge(k)">删除</button>
+                  </div>
+                </div>
+                <p class="block__note">仅用于排查问题，日常使用无需调整。</p>
+              </div>
+            </details>
           </template>
         </section>
       </div>
     </div>
   </div>
-  <BaseModal :open="trailOpen" title="任务取证" subtitle="输入、检索、模型步骤与花费。" :width="780" @close="trailOpen = false">
+  <BaseModal :open="trailOpen" title="任务详情" :width="780" @close="trailOpen = false">
     <div v-if="trailLoading" class="empty" style="padding: var(--s8)"><span>正在读取轨迹…</span></div>
     <div v-else-if="trail" class="col gap-4">
       <div class="queue-card">
@@ -1671,6 +1589,72 @@ const toolSideEffectLabel: Record<string, string> = {
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
+}
+
+.advanced-details {
+  margin-top: var(--s6);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.advanced-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  list-style: none;
+}
+
+.advanced-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-details summary::before {
+  content: '+';
+  width: 16px;
+  font-family: var(--font-mono);
+}
+
+.advanced-details[open] summary::before {
+  content: '−';
+}
+
+.advanced-body {
+  display: grid;
+  gap: 8px;
+  margin-top: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.advanced-list,
+.advanced-sources {
+  display: grid;
+  gap: 6px;
+}
+
+.advanced-sources {
+  margin-top: var(--s2);
+}
+
+.advanced-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-size: var(--text-xs);
+}
+
+.advanced-row .muted {
+  flex: 1;
+  min-width: 0;
 }
 
 </style>

@@ -30,7 +30,7 @@ from xing.cache import heartbeat
 from xing.core.errors import ApiError
 from xing.models.runtime import AgentRun
 from xing.models.task import Task, TaskRetry, TaskStatus
-from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut
+from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut, TaskUpdate
 
 #: 队列里「等人来领」与「正在跑」的分界。PENDING 是在等前置任务，
 #: 它没在等人，但也不在执行 —— 两条都不是「执行中」。
@@ -203,6 +203,54 @@ async def queue_status(session: AsyncSession, *, workspace_id: UUID) -> QueueSta
     )
 
 
+async def update_task(
+    session: AsyncSession, *, workspace_id: UUID, task_id: UUID, payload: TaskUpdate
+) -> TaskOut:
+    task = (
+        await session.execute(
+            select(Task)
+            .where(Task.id == task_id, Task.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise ApiError(404, "TASK_NOT_FOUND", "任务不存在")
+    if task.status not in (TaskStatus.PENDING, TaskStatus.READY, TaskStatus.RETRYING):
+        raise ApiError(409, "TASK_NOT_EDITABLE", "只有尚未执行的排队/重试任务可以修改")
+    fields = payload.model_fields_set
+    if "priority" in fields and payload.priority is not None:
+        task.priority = payload.priority
+    if "input" in fields:
+        if payload.input is None:
+            raise ApiError(422, "TASK_INPUT_REQUIRED", "input 不能设为 null")
+        task.input = payload.input
+    if "available_at" in fields and payload.available_at is not None:
+        task.available_at = payload.available_at
+    if "max_retries" in fields and payload.max_retries is not None:
+        task.max_retries = payload.max_retries
+    if "assigned_agent" in fields:
+        task.assigned_agent = payload.assigned_agent
+    await session.commit()
+    await session.refresh(task)
+    return _to_out(task)
+
+
+async def delete_task(*, session: AsyncSession, workspace_id: UUID, task_id: UUID) -> None:
+    task = (
+        await session.execute(
+            select(Task)
+            .where(Task.id == task_id, Task.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise ApiError(404, "TASK_NOT_FOUND", "任务不存在")
+    if task.status not in (TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+        raise ApiError(409, "TASK_NOT_DELETABLE", "只有已结束的历史任务可以删除")
+    await session.delete(task)
+    await session.commit()
+
+
 async def cancel_task(
     session: AsyncSession, *, workspace_id: UUID, task_id: UUID, reason: str | None
 ) -> TaskOut:
@@ -256,7 +304,6 @@ async def retry_aware_key(session: AsyncSession, *, workspace_id: UUID, base: st
         candidate = f"{base}#r{attempt}"
 
 
-
 async def retry_task(
     session: AsyncSession,
     *,
@@ -283,9 +330,7 @@ async def retry_task(
         )
 
     max_attempt = int(
-        await session.scalar(
-            select(func.max(AgentRun.attempt)).where(AgentRun.task_id == task.id)
-        )
+        await session.scalar(select(func.max(AgentRun.attempt)).where(AgentRun.task_id == task.id))
         or 0
     )
     next_retry_count = max(task.retry_count, max_attempt)
@@ -293,7 +338,9 @@ async def retry_task(
     if task.depends_on:
         pending_deps = int(
             await session.scalar(
-                select(func.count()).select_from(Task).where(
+                select(func.count())
+                .select_from(Task)
+                .where(
                     Task.id.in_(task.depends_on),
                     Task.status != TaskStatus.SUCCEEDED,
                 )
@@ -343,14 +390,18 @@ async def list_task_retries(
     if exists is None:
         raise ApiError(404, "TASK_NOT_FOUND", "任务不存在")
     rows = (
-        await session.execute(
-            select(TaskRetry)
-            .where(
-                TaskRetry.workspace_id == workspace_id,
-                TaskRetry.task_id == task_id,
+        (
+            await session.execute(
+                select(TaskRetry)
+                .where(
+                    TaskRetry.workspace_id == workspace_id,
+                    TaskRetry.task_id == task_id,
+                )
+                .order_by(TaskRetry.created_at.desc())
+                .limit(limit)
             )
-            .order_by(TaskRetry.created_at.desc())
-            .limit(limit)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return [TaskRetryOut.model_validate(row, from_attributes=True) for row in rows]

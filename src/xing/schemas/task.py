@@ -20,6 +20,14 @@ class TaskCreate(BaseModel):
     dedup_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class TaskUpdate(BaseModel):
+    priority: int | None = Field(default=None, ge=-100, le=100)
+    input: dict[str, Any] | None = None
+    available_at: datetime | None = None
+    max_retries: int | None = Field(default=None, ge=0, le=10)
+    assigned_agent: str | None = Field(default=None, max_length=50)
+
+
 class TaskOut(BaseModel):
     id: UUID
     task_type: str

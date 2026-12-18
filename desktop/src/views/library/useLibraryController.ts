@@ -8,8 +8,9 @@ import { addAssetVersion, archiveAsset, archiveTag, createTag, listAssetTags, li
 import { chooseTitle, fetchTitleCandidates, generateTitles, type TitleCandidateSet } from '@/api/titles'
 import { createRun } from '@/api/editorial'
 import type { Asset, Collection, FactCheckItem, TrashedAsset } from '@/api/types'
+import { segmentsFromMetadata } from '@/lib/articleMarkdown'
 import { on } from '@/lib/bus'
-import type { SocialPlatform } from '@/lib/contentStudio'
+import type { ContentSegment, SocialPlatform } from '@/lib/contentStudio'
 import { saveBlob } from '@/lib/download'
 import { KIND_LABEL, TYPE_LABEL, fullDate, relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -1171,22 +1172,11 @@ function reviseCurrent() {
   if (detail.value) void router.push(`/revise/${detail.value.id}`)
 }
 
-const paragraphs = computed(() => {
-  const body = detail.value?.current_version?.body ?? ''
-  const blocks = body
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-  const first = blocks[0]
-  const heading = first?.startsWith('# ') ? first.replace(/^#\s*/, '').trim() : ''
-  const title = (detail.value?.title ?? '').trim()
-  if (heading.length >= 6 && (heading === title || title.includes(heading))) {
-    blocks.shift()
-  }
-  return blocks
-})
+const contentSegments = computed<ContentSegment[]>(() =>
+  segmentsFromMetadata(detail.value?.current_version?.metadata),
+)
 
 const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'CONFLICT').length)
 
-  return { IMPORT_TERMINAL, KIND_LABEL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, archiveOne, archiveTagRow, askEmpty, askPurge, assetTagIds, assetVersions, batchJob, batchProgressPercent, batchStatusText, canWrite, cancelBatch, checks, closeBatch, closePending, collectionBusy, collectionFilter, collectionFilterOptions, collectionForm, collectionKindLabel, collectionKindOptions, collectionMoveOptions, collectionOpen, collections, conflictCount, copyTitle, createNewCollection, createNewTag, deleteOne, detachVariantRow, detail, detailTab, doReady, doTrash, editCollectionName, editingCollection, exportAll, exportOne, exporting, extraBusy, filterByCollection, filteredNote, formatSize, fullDate, hasMore, illustrationOpen, illustrationRefreshKey, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, isSocialVariant, itemStatusLabel, loadMore, loading, loadingMore, moveToCollection, newTagForm, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onStudioSaved, onZipPicked, openAssetPermissions, openCollectionPermissions, openStudio, openTags, openTrash, openVariants, openVersions, paragraphs, pending, pendingCopy, permissionTarget, permissionsOpen, pickFile, pickFiles, pickOpml, pickZip, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, restoreOne, retryFailedBatch, reviseCurrent, router, rows, runPending, saveAssetTags, saveRename, saveVersion, select, selectAllRssItems, selectTitle, setImportMode, startRename, startWorkFromContent, status, statusOptions, studioOpen, studioPlatform, submitImport, tagRows, tagsOpen, titleBusy, titleCandidates, toggleRssSelection, trashLoading, trashOpen, trashRows, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, versionForm, versionsOpen, wechatOpen }
+  return { IMPORT_TERMINAL, KIND_LABEL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, archiveOne, archiveTagRow, askEmpty, askPurge, assetTagIds, assetVersions, batchJob, batchProgressPercent, batchStatusText, canWrite, cancelBatch, checks, closeBatch, closePending, collectionBusy, collectionFilter, collectionFilterOptions, collectionForm, collectionKindLabel, collectionKindOptions, collectionMoveOptions, collectionOpen, collections, conflictCount, copyTitle, createNewCollection, createNewTag, deleteOne, detachVariantRow, detail, detailTab, doReady, doTrash, editCollectionName, editingCollection, exportAll, exportOne, exporting, extraBusy, filterByCollection, filteredNote, formatSize, fullDate, hasMore, illustrationOpen, illustrationRefreshKey, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, isSocialVariant, itemStatusLabel, loadMore, loading, loadingMore, moveToCollection, newTagForm, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onStudioSaved, onZipPicked, openAssetPermissions, openCollectionPermissions, openStudio, openTags, openTrash, openVariants, openVersions, contentSegments, pending, pendingCopy, permissionTarget, permissionsOpen, pickFile, pickFiles, pickOpml, pickZip, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, restoreOne, retryFailedBatch, reviseCurrent, router, rows, runPending, saveAssetTags, saveRename, saveVersion, select, selectAllRssItems, selectTitle, setImportMode, startRename, startWorkFromContent, status, statusOptions, studioOpen, studioPlatform, submitImport, tagRows, tagsOpen, titleBusy, titleCandidates, toggleRssSelection, trashLoading, trashOpen, trashRows, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, versionForm, versionsOpen, wechatOpen }
 }

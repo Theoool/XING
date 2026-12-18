@@ -40,7 +40,10 @@ export interface Me {
 export interface AssetVersion {
   id: string
   version_number: number
+  title?: string
   body: string
+  metadata?: Record<string, unknown> | null
+  change_summary?: string | null
   created_at: string
   created_by: string | null
 }
@@ -323,6 +326,8 @@ export interface Task {
   error: { code?: string; message?: string } | null
   depends_on: string[]
   dedup_key: string | null
+  max_retries?: number
+  available_at?: string
   started_at: string | null
   completed_at: string | null
   created_at: string

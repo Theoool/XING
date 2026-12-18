@@ -31,7 +31,7 @@ watch(() => route.query.tab, (t) => {
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead eyebrow="运营" title="战略、审核、采集与决策" sub="把内容生产之外，但仍影响内容质量的那部分工作放到同一处。">
+      <PageHead title="运营">
         <template #actions>
           <div class="segmented">
             <button v-for="t in tabs" :key="t.key" class="segmented__item" :class="{ 'is-active': tab === t.key }" @click="tab = t.key">

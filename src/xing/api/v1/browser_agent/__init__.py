@@ -1,0 +1,1 @@
+"""Pairing and execution endpoints used only by the local browser worker."""

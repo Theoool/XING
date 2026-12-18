@@ -6,6 +6,7 @@
 
 from fastapi import APIRouter
 
+from xing.api.v1.browser_agent.router import router as browser_agent_router
 from xing.api.v1.creation.router import router as creation_router
 from xing.api.v1.discovery.router import router as discovery_router
 from xing.api.v1.identity.router import router as identity_router
@@ -17,6 +18,7 @@ router = APIRouter()
 
 for domain_router in (
     identity_router,
+    browser_agent_router,
     discovery_router,
     creation_router,
     platform_router,

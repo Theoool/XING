@@ -231,11 +231,7 @@ onMounted(() => load(true))
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead
-        eyebrow="阅览"
-        title="库里有什么"
-        sub="全量时间线，不评分、不隐藏。按来源折叠，点开才抓正文；没有全文时只做 title / summary 线索。"
-      >
+      <PageHead title="全部线索">
         <template #actions>
           <NButton secondary @click="router.push('/discover')">
             <template #icon><ArrowLeft :size="14" /></template>

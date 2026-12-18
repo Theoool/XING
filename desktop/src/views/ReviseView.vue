@@ -160,7 +160,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead eyebrow="对话修订" :title="asset?.title ?? '对话修订'" sub="正文与对话并排：点某一段重写，或直接问整篇怎么改。">
+      <PageHead :title="asset?.title ?? '对话修订'">
         <template #actions>
           <button class="btn btn--sm" @click="router.push(`/library/${route.params.assetId}`)"><ArrowLeft :size="13" />回到资产</button>
           <button class="btn btn--sm" :disabled="loading" @click="load"><RefreshCw :size="13" />刷新</button>

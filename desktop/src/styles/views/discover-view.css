@@ -259,7 +259,6 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
   overflow: hidden;
   cursor: pointer;
   transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
@@ -521,7 +520,6 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
   transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
 }
 
@@ -594,6 +592,7 @@
 .pipeline {
   margin-bottom: 12px;
   padding: 14px 16px;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -669,9 +668,9 @@
 .aside-card {
   padding: 15px;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
 }
 
 .aside-card__head {
@@ -684,6 +683,11 @@
 .aside-card h3 {
   margin: 9px 0 4px;
   font-size: var(--text-lg);
+}
+
+.aside-card > h3:first-child {
+  margin-top: 0;
+  font-size: var(--text-md);
 }
 
 .aside-card__headline {

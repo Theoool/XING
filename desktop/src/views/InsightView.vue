@@ -115,7 +115,7 @@ async function refreshHot() {
   refreshing.value = true
   await load()
   setTimeout(() => (refreshing.value = false), 600)
-  app.toast('已刷新：按资产匹配度 × 0.6 + 热度 × 0.25 + 受众 × 0.15 重排', 'ok')
+  app.toast('已按匹配度重新排序', 'ok')
 }
 
 function taskLabel(status: string) {
@@ -417,11 +417,7 @@ const changeLabel: Record<string, string> = {
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead
-        eyebrow="洞察引擎"
-        title="外面在讨论什么，你能写什么"
-        sub="热点只提供时效，资产匹配度决定资格。这里的三块内容都从你自己的资产长出来。"
-      >
+      <PageHead title="洞察">
         <template #actions>
           <button class="btn" :disabled="refreshing" @click="refreshHot">
             <RefreshCw :size="14" :class="{ spin: refreshing }" />刷新热点
@@ -524,7 +520,7 @@ const changeLabel: Record<string, string> = {
             <Radar :size="20" />
             <span class="empty__title">没有匹配的热点</span>
             <span class="empty__body">
-              热点池需要外部采集器灌入；当前接口只做排序。可以先手动录入几条，验证匹配逻辑。
+              暂时没有匹配的热点。
             </span>
           </div>
         </template>
@@ -605,7 +601,7 @@ const changeLabel: Record<string, string> = {
             </div>
             <div style="margin: 10px 0 8px"><MeterBar :value="profileConfidence * 100" tone="warn" /></div>
             <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              身份字段由模型从资产推断，逐条引文必须回指原文；语气统计由确定性指标校准。
+              画像来自你的内容资产。
               低于 10 篇时画像仅供参考。
             </p>
             <div class="row gap-2" style="margin-top: 10px; flex-wrap: wrap">
@@ -682,7 +678,7 @@ const changeLabel: Record<string, string> = {
           <div v-if="!points.length && !loading" class="empty">
             <GitBranch :size="18" />
             <span>还没有可用的观点</span>
-            <span class="empty__body">先导入资产，再点「分析观点」自动聚类；没有原子时也会读取正文。</span>
+            <span class="empty__body">导入资产后，点「分析观点」生成观点。</span>
           </div>
         </div>
 
@@ -738,7 +734,7 @@ const changeLabel: Record<string, string> = {
               </div>
             </div>
             <p v-else class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              还没有检测到可对照的变化。观点分析会要求变化两侧都有可回指原文的引文。
+              还没有可对照的观点变化。
             </p>
           </div>
 

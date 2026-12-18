@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-AgeBucket = Literal["1H", "6H", "24H", "7D", "30D"]
+AgeBucket = Literal["1H", "6H", "24H", "72H", "7D", "30D"]
 
 
 class PublicationRegister(BaseModel):

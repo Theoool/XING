@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>XING Browser Worker P0 Fixture</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 24px; color: #172033; }
+      h1 { font-size: 24px; }
+      .notice { background: #fff7d6; border: 1px solid #ead48a; padding: 12px 16px; border-radius: 10px; }
+      label { display: block; margin-top: 18px; font-weight: 600; }
+      input[type="text"], textarea { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 10px; font: inherit; }
+      textarea { min-height: 120px; }
+      #preview { display: block; max-width: 120px; max-height: 120px; margin-top: 12px; }
+      #upload-state { margin-top: 8px; color: #475569; }
+      button { margin-top: 20px; padding: 10px 16px; font: inherit; cursor: pointer; }
+      #status { display: inline-block; margin-left: 12px; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <h1>XING P0 本地验证页</h1>
+    <p class="notice">此页面只写入浏览器 localStorage，不会向任何平台发送请求，也没有真实发布能力。</p>
+
+    <form id="draft-form" autocomplete="off">
+      <label for="title">标题</label>
+      <input id="title" name="title" type="text" />
+
+      <label for="body">正文</label>
+      <textarea id="body" name="body"></textarea>
+
+      <label for="media">封面图</label>
+      <input id="media" name="media" type="file" accept="image/*" />
+      <div id="upload-state" data-state="empty" data-file-name="" data-file-size="0">尚未选择图片</div>
+      <img id="preview" alt="本地图片预览" hidden />
+
+      <button id="save-draft" type="button">保存本地草稿（不会发布）</button>
+      <output id="status" data-state="idle">IDLE</output>
+    </form>
+
+    <script>
+      const fileInput = document.querySelector('#media');
+      const uploadState = document.querySelector('#upload-state');
+      const preview = document.querySelector('#preview');
+      const status = document.querySelector('#status');
+
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          uploadState.dataset.state = 'empty';
+          uploadState.dataset.fileName = '';
+          uploadState.dataset.fileSize = '0';
+          uploadState.textContent = '尚未选择图片';
+          preview.hidden = true;
+          return;
+        }
+        uploadState.dataset.state = 'loading';
+        uploadState.textContent = '正在读取本地图片…';
+        const reader = new FileReader();
+        reader.onload = () => {
+          preview.src = String(reader.result || '');
+          preview.hidden = false;
+          uploadState.dataset.state = 'ready';
+          uploadState.dataset.fileName = file.name;
+          uploadState.dataset.fileSize = String(file.size);
+          uploadState.textContent = `${file.name} · ${file.size} bytes · READY`;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      document.querySelector('#draft-form').addEventListener('input', () => {
+        status.dataset.state = 'dirty';
+        status.textContent = 'UNSAVED';
+      });
+
+      document.querySelector('#save-draft').addEventListener('click', () => {
+        const draft = {
+          title: document.querySelector('#title').value,
+          body: document.querySelector('#body').value,
+          fileName: uploadState.dataset.fileName || null,
+          savedAt: new Date().toISOString(),
+        };
+        localStorage.setItem('xing-p0-local-draft', JSON.stringify(draft));
+        status.dataset.state = 'saved';
+        status.textContent = 'LOCAL_DRAFT_SAVED';
+      });
+    </script>
+  </body>
+</html>

@@ -333,12 +333,7 @@ function statusText(work: WorkSummary) {
 <template>
   <div class="page">
     <div class="page-inner page-inner--wide">
-      <PageHead
-        v-if="!runId"
-        eyebrow="作品"
-        title="创作"
-        sub="选定选题之后，只在这条线上走：研究 → 写作 → 评审 → 终审。完成会留下回执，不再只弹一个 toast。"
-      >
+      <PageHead v-if="!runId" title="创作">
         <template #actions>
           <NButton secondary @click="router.push('/topics')">
             <template #icon><Sparkles :size="14" /></template>
@@ -589,7 +584,7 @@ function statusText(work: WorkSummary) {
                   <div>
                     <h3>正在把选题变成可写的简报</h3>
                     <p>
-                      系统正在检索材料、抽取立场、建立证据。完成后会自动进入写作，不需要你手动点“开始流程”。
+                      正在整理材料和证据。完成后会自动进入写作。
                     </p>
                   </div>
                   <div class="research-grid">
@@ -631,7 +626,7 @@ function statusText(work: WorkSummary) {
                   <div>
                     <span class="eyebrow">最后一步</span>
                     <h3>你来签字</h3>
-                    <p>通过后成稿进入资产库；驳回会带着原因进入修订，最多再修 2 轮。</p>
+                    <p>通过后进入资产库，驳回后会按意见修订。</p>
                   </div>
                   <div class="row gap-2">
                     <NButton type="primary" size="small" @click="openHuman('approve')">
@@ -653,7 +648,7 @@ function statusText(work: WorkSummary) {
 
             <aside class="wb-aside">
               <section class="card side-card">
-                <span class="eyebrow">这篇的判断题</span>
+                <span class="eyebrow">核心判断</span>
                 <p class="side-thesis">{{ facts.thesis ?? '还没有形成一句可被反驳的判断。' }}</p>
                 <div v-if="facts.audience" class="side-kv">
                   <span>写给谁</span><b>{{ facts.audience }}</b>
@@ -678,13 +673,13 @@ function statusText(work: WorkSummary) {
                   <p class="source-rule">这篇成文至少要回应这条线索的主体、时间或具体事实，不能写成与它无关的泛论。</p>
                 </template>
                 <p v-else class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-                  这是方向型选题，没有外部原线索。写作依据来自简报与证据。
+                  这个选题没有外部原线索。
                 </p>
               </section>
 
               <section class="card side-card">
                 <div class="side-card__head">
-                  <span class="eyebrow">凭什么</span>
+                  <span class="eyebrow">判断依据</span>
                   <NTag size="small" :type="facts.verdict === 'GROUNDED' ? 'success' : facts.verdict ? 'warning' : 'default'">
                     {{ verdictLabel(facts.verdict) }}
                   </NTag>
@@ -700,7 +695,7 @@ function statusText(work: WorkSummary) {
 
               <section class="card side-card side-card--muted">
                 <div class="side-card__head">
-                  <span class="eyebrow">流程事实</span>
+                  <span class="eyebrow">作品信息</span>
                   <Clock3 :size="13" style="color: var(--muted)" />
                 </div>
                 <div class="side-kv"><span>开始于</span><b>{{ relativeTime(run.updated_at) }}</b></div>
@@ -772,7 +767,7 @@ function statusText(work: WorkSummary) {
     <NModal v-model:show="cancelOpen" preset="card" style="width: 520px" title="中断这条作品">
       <div class="col gap-4">
         <p class="muted" style="line-height: 1.7">
-          中断会取消当前研究/写作/评审任务，已生成的正文保留为草稿。选题仍然保留在“进行中”，之后可以重新开始一条作品。
+          中断会保留已生成的正文，之后可以重新开始。
         </p>
         <NInput
           v-model:value="cancelReason"
@@ -1390,7 +1385,6 @@ function statusText(work: WorkSummary) {
 .work-row {
   padding: 18px 20px;
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
   margin-bottom: 10px;
   transition: background var(--t-fast), border-color var(--t-fast),
     box-shadow var(--t-fast), transform var(--t-fast);
@@ -1429,7 +1423,6 @@ function statusText(work: WorkSummary) {
 
 .stagebar {
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
 }
 
 </style>

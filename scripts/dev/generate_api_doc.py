@@ -96,8 +96,8 @@ DOMAINS = [
     {
         "key": "publish",
         "title": "配图与发布",
-        "tags": ["illustrations", "publications", "wechat"],
-        "intro": "成稿配图分槽位与候选图；发布登记记录渠道与表现数据；公众号接口提供排版模板。",
+        "tags": ["illustrations", "publications", "wechat", "publishing", "browser-agent"],
+        "intro": "成稿配图分槽位与候选图；发布登记记录最终发布事实；公众号接口提供排版模板；publishing 管理浏览器设备、平台账号和发布任务；browser-agent 是本地 Worker 的设备令牌协议。",
     },
     {
         "key": "asset",
@@ -193,7 +193,10 @@ def route_permissions(dependant) -> set[str]:
 
 def route_requires_auth(dependant) -> bool:
     call = getattr(dependant, "call", None)
-    if call is not None and getattr(call, "__name__", "") == "get_current_user":
+    if call is not None and getattr(call, "__name__", "") in {
+        "get_current_user",
+        "get_browser_device_context",
+    }:
         return True
     return any(route_requires_auth(sub) for sub in dependant.dependencies or [])
 

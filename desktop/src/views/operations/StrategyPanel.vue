@@ -137,14 +137,14 @@ onMounted(load)
       <div v-if="loading" class="col gap-2" style="padding: 10px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
       <EmptyState v-else-if="!strategies.length" title="还没有战略" body="先建一份，选题推荐和决策都会引用当前生效版本。"><template #icon><Rocket :size="18" /></template></EmptyState>
       <button v-for="s in strategies" v-else :key="s.id" class="strategy-row" :class="{ 'is-on': selected?.id === s.id }" @click="pick(s)">
-        <div class="row gap-2"><strong>{{ s.name }}</strong><span class="spacer" /><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--plain'">{{ s.status }}</span></div>
+        <div class="row gap-2"><strong>{{ s.name }}</strong><span class="spacer" /><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--plain'">{{ s.status === 'ACTIVE' ? '生效中' : '已停用' }}</span></div>
         <span class="mono muted">v{{ s.current_version_number }} · {{ fullDate(s.updated_at) }}</span>
       </button>
     </aside>
 
     <section class="card ops-detail">
       <template v-if="selected">
-        <div class="row gap-2"><span class="eyebrow">当前战略</span><span class="spacer" /><span class="chip chip--plain">v{{ selected.current_version_number }}</span><span class="chip" :class="selected.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ selected.status }}</span></div>
+        <div class="row gap-2"><span class="eyebrow">当前战略</span><span class="spacer" /><span class="chip chip--plain">v{{ selected.current_version_number }}</span><span class="chip" :class="selected.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ selected.status === 'ACTIVE' ? '生效中' : '已停用' }}</span></div>
         <h2 class="display" style="font-size: var(--text-xl); margin-top: 8px">{{ selected.name }}</h2>
         <div class="row gap-2" style="margin-top: 12px">
           <button class="btn btn--sm" :disabled="!canWrite" @click="openRename">改名</button>
@@ -164,7 +164,7 @@ onMounted(load)
       <EmptyState v-else title="选一份战略" body="左侧选择或新建战略。"><template #icon><Rocket :size="18" /></template></EmptyState>
     </section>
 
-    <BaseModal :open="createOpen" title="新建战略" subtitle="战略是版本化对象；创建后还需要激活。" :width="620" @close="createOpen = false">
+    <BaseModal :open="createOpen" title="新建战略" subtitle="创建后手动激活。" :width="620" @close="createOpen = false">
       <div class="col gap-4">
         <div class="field"><label class="field__label">名称</label><input v-model="form.name" class="input" placeholder="例如：v0.2 AI 采用率方向" /></div>
         <div class="grid-2"><div class="field"><label class="field__label">定位</label><input v-model="form.positioning" class="input" placeholder="面向谁、提供什么判断" /></div><div class="field"><label class="field__label">目标受众</label><input v-model="form.audience" class="input" placeholder="产品负责人，独立开发者" /></div></div>
@@ -174,7 +174,7 @@ onMounted(load)
       <template #footer><button class="btn" @click="createOpen = false">取消</button><button class="btn btn--primary" :disabled="busy === 'create' || !form.name.trim()" @click="create">创建</button></template>
     </BaseModal>
 
-    <BaseModal :open="versionOpen" title="新增战略版本" subtitle="旧版本保留，新增版本不会自动激活。" :width="620" @close="versionOpen = false">
+    <BaseModal :open="versionOpen" title="新增战略版本" subtitle="旧版本会保留，新版本需要手动激活。" :width="620" @close="versionOpen = false">
       <div class="col gap-4">
         <div class="grid-2"><div class="field"><label class="field__label">定位</label><input v-model="form.positioning" class="input" /></div><div class="field"><label class="field__label">目标受众</label><input v-model="form.audience" class="input" /></div></div>
         <div class="field"><label class="field__label">内容方向</label><input v-model="form.directions" class="input" /></div>

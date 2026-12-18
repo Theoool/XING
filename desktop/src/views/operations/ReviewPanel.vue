@@ -19,8 +19,10 @@ import {
   type ContentVersion,
 } from '@/api/operations'
 import BaseModal from '@/components/BaseModal.vue'
+import ArticleReader from '@/components/article/ArticleReader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import { segmentsFromMetadata } from '@/lib/articleMarkdown'
 import { fullDate, relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
@@ -272,6 +274,10 @@ async function createNew() {
   finally { busy.value = '' }
 }
 
+const selectedSegments = computed(() =>
+  segmentsFromMetadata(selected.value?.current_version?.metadata),
+)
+
 onMounted(load)
 </script>
 
@@ -314,7 +320,20 @@ onMounted(load)
         <div class="review-grid">
           <div class="review-body">
             <div class="section__head"><span class="section__title">当前版本</span><span class="mono muted">{{ selected.current_version?.title }}</span></div>
-            <pre class="review-pre">{{ selected.current_version?.body || '暂无正文' }}</pre>
+            <div v-if="selected.current_version?.body" class="review-preview">
+              <ArticleReader
+                :workspace-id="app.currentWorkspaceId"
+                :content-id="selected.id"
+                :version-number="selected.current_version_number"
+                :title="selected.title"
+                :body="selected.current_version.body"
+                :segments="selectedSegments"
+                density="compact"
+                show-meta
+                drop-leading-title
+              />
+            </div>
+            <div v-else class="review-pre">暂无正文</div>
           </div>
           <aside class="review-side">
             <div class="section__head"><span class="section__title">审批历史</span></div>
@@ -372,7 +391,8 @@ onMounted(load)
 .ops-detail { padding: var(--s5); }
 .review-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); margin-top: var(--s5); }
 .review-body { min-width: 0; }
-.review-pre { white-space: pre-wrap; font-family: var(--font-body); font-size: var(--text-sm); line-height: 1.8; color: var(--ink-2); padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); max-height: 420px; overflow: auto; }
+.review-pre { padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-sm); color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.review-preview { padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); max-height: 420px; overflow: auto; }
 .review-side { border-left: 1px solid var(--line); padding-left: var(--s4); }
 .version-row { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
 .version-row.is-fresh { color: var(--ok); font-weight: 600; }

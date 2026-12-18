@@ -44,6 +44,23 @@ interface DesktopBridge {
   oauth?: {
     github: () => Promise<{ ticket: string }>
   }
+  browserWorker?: {
+    identity: () => Promise<{ installationId: string }>
+    status: () => Promise<{
+      available: boolean
+      version: string | null
+      entry: string
+      running: boolean
+      pid: number | null
+      paired: boolean
+      lastEvent: Record<string, unknown> | null
+      lastError: string | null
+    }>
+    pair: (payload: { code: string; deviceName?: string }) => Promise<unknown>
+    start: () => Promise<unknown>
+    stop: () => Promise<unknown>
+    onEvent: (cb: (payload: { type: string; [key: string]: unknown }) => void) => () => void
+  }
   openExternal: (url: string) => Promise<void>
   saveFile?: (name: string, data: ArrayBuffer) => Promise<{ saved: boolean; path?: string } | null>
   pickFiles: () => Promise<{ path: string; name: string; size: number }[]>

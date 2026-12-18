@@ -288,7 +288,7 @@ onMounted(() => void load())
       <div class="section__head">
         <div>
           <h2 class="block__title" style="margin: 0"><KeyRound :size="15" /> 我的模型连接</h2>
-          <p class="block__sub">API Key 只会加密保存，保存后不再显示完整内容。</p>
+          <p class="block__sub">保存后不再显示完整密钥。</p>
         </div>
         <button class="btn btn--sm btn--primary" @click="openCreate('USER')">
           <Plus :size="13" />新增连接
@@ -297,7 +297,7 @@ onMounted(() => void load())
 
       <div v-if="loading" class="muted" style="font-size: var(--text-xs)">加载中…</div>
       <div v-else-if="!userConnections.length" class="mcp-empty">
-        还没有配置自己的模型。未配置时会自动使用平台默认模型。
+        还没有配置自己的模型，当前使用平台默认模型。
       </div>
       <div v-else class="mcp-list">
         <div v-for="item in userConnections" :key="item.id" class="mcp-card">
@@ -339,7 +339,7 @@ onMounted(() => void load())
         <div class="section__head">
           <div>
             <h2 class="block__title" style="margin: 0"><ShieldCheck :size="15" /> 工作区共享模型</h2>
-            <p class="block__sub">供工作区后台任务使用；只有 OWNER / ADMIN 可以管理。</p>
+            <p class="block__sub">供工作区内的自动任务使用。</p>
           </div>
           <button class="btn btn--sm" @click="openCreate('WORKSPACE')">
             <Plus :size="13" />新增共享连接
@@ -347,7 +347,7 @@ onMounted(() => void load())
         </div>
 
         <div v-if="!workspaceConnections.length" class="mcp-empty">
-          没有工作区共享连接。定时任务和 Embedding 会回退到平台默认。
+          没有工作区共享连接，当前使用平台默认模型。
         </div>
         <div v-else class="mcp-list">
           <div v-for="item in workspaceConnections" :key="item.id" class="mcp-card">
@@ -381,13 +381,13 @@ onMounted(() => void load())
       <div class="block">
         <div class="section__head">
           <div>
-            <h2 class="block__title" style="margin: 0">工作区向量模型</h2>
-            <p class="block__sub">同一工作区的所有切片必须使用同一个 1024 维模型。切换后需要重建索引。</p>
+            <h2 class="block__title" style="margin: 0">内容索引</h2>
+            <p class="block__sub">切换模型后，需要重新整理已有内容。</p>
           </div>
         </div>
         <div class="grid-2">
           <div class="field">
-            <label class="field__label">Embedding 连接</label>
+            <label class="field__label">索引模型</label>
             <BaseSelect
               :model-value="settings?.embedding_connection_id ?? ''"
               :options="embeddingOptions"
@@ -397,12 +397,11 @@ onMounted(() => void load())
           </div>
           <div class="field">
             <label class="field__label">当前模型</label>
-            <input class="input mono" :value="embeddingConnection?.embedding_model || '平台默认文本向量模型'" readonly />
+            <input class="input" :value="embeddingConnection?.embedding_model || '平台默认索引模型'" readonly />
           </div>
         </div>
         <p v-if="settings?.embedding_connection_id" class="block__note">
-          当前：{{ embeddingConnection?.name || '连接已删除' }} · {{ settings.embedding_dim }} 维。
-          切换模型后请到资产库执行全量重索引。
+          当前：{{ embeddingConnection?.name || '连接已删除' }}。切换后请到资产库重新整理内容。
         </p>
       </div>
     </template>
@@ -410,7 +409,7 @@ onMounted(() => void load())
     <BaseModal
       :open="modalOpen"
       :title="editing ? '编辑模型连接' : scope === 'USER' ? '新增个人模型连接' : '新增工作区共享连接'"
-      subtitle="密钥会以 AES-GCM 加密保存；保存后不会再返回完整 Key。"
+      subtitle="保存后不再显示完整密钥。"
       :width="640"
       @close="modalOpen = false"
     >
@@ -425,47 +424,47 @@ onMounted(() => void load())
         </div>
       </div>
       <div class="field">
-        <label class="field__label">Base URL</label>
+        <label class="field__label">服务地址</label>
         <input v-model="form.base_url" class="input mono" placeholder="https://api.example.com/v1" />
       </div>
       <div class="field">
-        <label class="field__label">API Key</label>
+        <label class="field__label">密钥</label>
         <input v-model="form.api_key" class="input mono" type="password" :placeholder="editing ? '留空表示不修改' : 'sk-...'" autocomplete="off" />
       </div>
       <div class="field">
-        <label class="field__label">能力</label>
+        <label class="field__label">用途</label>
         <label class="row gap-2" style="font-size: var(--text-sm)">
           <input type="checkbox" :checked="form.capabilities.includes('CHAT')" @change="toggleCapability('CHAT', ($event.target as HTMLInputElement).checked)" />
-          Chat / Agent
+          对话
           <template v-if="scope === 'WORKSPACE'">
             <input type="checkbox" :checked="form.capabilities.includes('EMBEDDING')" @change="toggleCapability('EMBEDDING', ($event.target as HTMLInputElement).checked)" />
-            Embedding
+            内容索引
           </template>
-          <span v-else class="muted">Embedding 请在工作区共享模型中配置</span>
+          <span v-else class="muted">内容索引由工作区统一配置</span>
         </label>
       </div>
       <div v-if="form.capabilities.includes('CHAT')" class="grid-2">
         <div class="field">
-          <label class="field__label">Chat 模型名</label>
+          <label class="field__label">对话模型</label>
           <input v-model="form.chat_model" class="input mono" placeholder="deepseek-chat" />
         </div>
         <div class="field">
           <label class="field__label">快速档模型（可选）</label>
-          <input v-model="form.fast_model" class="input mono" placeholder="留空跟随 Chat 模型" />
+          <input v-model="form.fast_model" class="input mono" placeholder="留空沿用对话模型" />
         </div>
         <div class="field">
           <label class="field__label">高质量档模型（可选）</label>
-          <input v-model="form.smart_model" class="input mono" placeholder="留空跟随 Chat 模型" />
+          <input v-model="form.smart_model" class="input mono" placeholder="留空沿用对话模型" />
         </div>
       </div>
       <div v-if="form.capabilities.includes('EMBEDDING')" class="grid-2">
         <div class="field">
-          <label class="field__label">Embedding 模型名</label>
+          <label class="field__label">索引模型名</label>
           <input v-model="form.embedding_model" class="input mono" placeholder="text-embedding-v3" />
         </div>
         <div class="field">
-          <label class="field__label">向量维度</label>
-          <input class="input mono" value="1024（固定）" readonly />
+          <label class="field__label">索引规格</label>
+          <input class="input" value="标准" readonly />
         </div>
       </div>
       <label class="row gap-2" style="font-size: var(--text-sm); margin-top: 12px">
@@ -475,8 +474,7 @@ onMounted(() => void load())
       <div v-if="testResult" class="mcp-test-result" :class="{ 'is-bad': !testResult.ok }">
         <strong>{{ testResult.ok ? '测试通过' : testResult.message || '测试失败' }}</strong>
         <div v-for="check in testResult.checks" :key="`${check.capability}:${check.model}`" class="muted mono">
-          {{ check.capability }} · {{ check.model }} · {{ check.latency_ms }}ms
-          <span v-if="check.error_code"> · {{ check.error_code }}</span>
+          {{ check.capability === 'CHAT' ? '对话' : '内容索引' }} · {{ check.model }} · {{ check.latency_ms }}ms
         </div>
       </div>
 

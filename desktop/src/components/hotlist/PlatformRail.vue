@@ -55,7 +55,7 @@ function dotClass(status: HotlistPlatform['status']) {
       </button>
     </div>
     <p v-if="!loading && !platforms.length" class="hot-rail__empty">
-      还没有热榜数据。先配置 newsnow，再等 worker 采集一轮。
+      还没有热榜数据，请稍后刷新。
     </p>
   </aside>
 </template>

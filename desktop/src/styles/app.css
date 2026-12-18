@@ -222,7 +222,7 @@ button {
 .page-inner {
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: var(--s10) var(--s12) 72px;
+  padding: var(--s8) var(--s10) 56px;
 }
 
 .page-inner--wide {
@@ -463,11 +463,17 @@ button {
 .page-head {
   position: relative;
   display: flex;
-  align-items: flex-end;
-  gap: var(--s4);
-  padding-bottom: var(--s5);
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  padding-bottom: var(--s4);
   border-bottom: 1px solid var(--line);
-  margin-bottom: var(--s6);
+  margin-bottom: var(--s4);
+}
+
+.page-head > .grow {
+  flex: 1 1 300px;
+  min-width: 0;
 }
 
 .page-head::after {
@@ -488,9 +494,9 @@ button {
 
 .page-head__title {
   font-family: var(--font-display);
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.25;
   letter-spacing: -0.02em;
   color: var(--ink);
 }
@@ -498,18 +504,18 @@ button {
 .page-head__sub {
   color: var(--ink-3);
   font-size: var(--text-sm);
-  line-height: 1.65;
-  margin-top: 8px;
-  max-width: 760px;
+  line-height: 1.55;
+  margin-top: 4px;
+  max-width: 680px;
 }
 
 .page-head__actions {
   margin-left: auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--s2);
   flex: none;
-  padding-bottom: 2px;
 }
 
 /* ── 按钮 ─────────────────────────────────────────────────────── */
@@ -724,7 +730,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
 }
 
 .card--pad {
@@ -1062,7 +1068,6 @@ input[type='checkbox']:checked::after {
   z-index: 60;
   display: grid;
   place-items: center;
-  animation: fade 140ms both;
 }
 
 @keyframes fade {
@@ -1080,7 +1085,27 @@ input[type='checkbox']:checked::after {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: rise 220ms var(--ease-out) both;
+}
+
+.dialog-enter-active,
+.dialog-leave-active {
+  transition: opacity 160ms var(--ease);
+}
+
+.dialog-enter-active .modal,
+.dialog-leave-active .modal {
+  transition: opacity 160ms var(--ease), transform 200ms var(--ease-out);
+}
+
+.dialog-enter-from,
+.dialog-leave-to {
+  opacity: 0;
+}
+
+.dialog-enter-from .modal,
+.dialog-leave-to .modal {
+  opacity: 0;
+  transform: translateY(8px) scale(0.985);
 }
 
 .modal__head {
@@ -1131,8 +1156,18 @@ input[type='checkbox']:checked::after {
   display: flex;
   gap: var(--s2);
   align-items: flex-start;
-  animation: rise 180ms both;
   pointer-events: auto;
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
 }
 
 .toast--bad {

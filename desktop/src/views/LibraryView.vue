@@ -4,6 +4,7 @@ import { CheckCheck, Copy, Download, History, FileText, FolderClosed, FolderPlus
 import BaseSelect from '@/components/BaseSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import ArticleReader from '@/components/article/ArticleReader.vue'
 import PublicationPanel from '@/components/publication/PublicationPanel.vue'
 import LibraryModals from './library/LibraryModals.vue'
 import { LIBRARY_CONTEXT } from './library/context'
@@ -11,7 +12,7 @@ import { useLibraryController } from './library/useLibraryController'
 
 const controller = useLibraryController()
 provide(LIBRARY_CONTEXT, controller)
-const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite, checks, collectionFilter, collectionFilterOptions, collectionMoveOptions, collectionOpen, conflictCount, copyTitle, detachVariantRow, detail, detailTab, doReady, doTrash, exportAll, exportOne, exporting, extraBusy, filteredNote, fullDate, hasMore, illustrationOpen, importOpen, isSocialVariant, loadMore, loading, loadingMore, moveToCollection, openAssetPermissions, openStudio, openTags, openTrash, openVariants, openVersions, paragraphs, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, reviseCurrent, router, rows, select, selectTitle, startWorkFromContent, status, statusOptions, titleBusy, titleCandidates, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, wechatOpen } = controller
+const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite, checks, collectionFilter, collectionFilterOptions, collectionMoveOptions, collectionOpen, conflictCount, copyTitle, detachVariantRow, detail, detailTab, doReady, doTrash, exportAll, exportOne, exporting, extraBusy, filteredNote, fullDate, hasMore, contentSegments, illustrationOpen, illustrationRefreshKey, importOpen, isSocialVariant, loadMore, loading, loadingMore, moveToCollection, openAssetPermissions, openStudio, openTags, openTrash, openVariants, openVersions, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, reviseCurrent, router, rows, select, selectTitle, startWorkFromContent, status, statusOptions, titleBusy, titleCandidates, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, wechatOpen } = controller
 </script>
 
 <template>
@@ -20,8 +21,7 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
     <header class="lib__head">
       <div class="lib__title-row">
         <div class="col" style="gap: 2px; min-width: 0">
-          <span class="eyebrow">资产库</span>
-          <h1 class="page-head__title" style="font-size: var(--text-xl)">所有内容资产</h1>
+          <h1 class="page-head__title">资产库</h1>
           <span class="mono muted">{{ rows.length }} 篇 · {{ filteredNote }}</span>
         </div>
 
@@ -88,7 +88,7 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
         <EmptyState
           v-else-if="!rows.length"
           title="这个范围里没有资产"
-          body="换个筛选条件，或者先导入一篇：粘贴正文即可，分块与索引会自动完成。"
+          body="换个筛选条件，或者先导入一篇。"
         >
           <template #icon><FolderClosed :size="18" :stroke-width="1.6" /></template>
           <template #action>
@@ -128,9 +128,15 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
         </button>
       </div>
 
-      <aside class="inspector">
+      <Transition name="scrim">
+        <div v-if="detail" class="inspector-scrim" @click="router.push('/library')" />
+      </Transition>
+      <aside class="inspector" :class="{ 'is-open': !!detail }">
         <template v-if="detail">
           <div class="inspector__head">
+            <button class="icon-btn inspector__close" aria-label="关闭详情" @click="router.push('/library')">
+              <X :size="15" :stroke-width="1.7" />
+            </button>
             <div class="row gap-2" style="flex-wrap: wrap">
               <span class="chip chip--plain">{{ TYPE_LABEL[detail.asset_type] ?? detail.asset_type }}</span>
               <span class="chip chip--plain">{{ KIND_LABEL[detail.asset_kind] ?? detail.asset_kind }}</span>
@@ -155,14 +161,21 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
 
           <div class="inspector__scroll">
             <template v-if="detailTab === 'body'">
-              <div class="prose selectable">
-                <template v-for="(p, i) in paragraphs" :key="i">
-                  <h3 v-if="p.startsWith('## ')" class="prose__h">{{ p.replace(/^##\s*/, '') }}</h3>
-                  <p v-else-if="p.startsWith('# ')" class="prose__h prose__h--1">{{ p.replace(/^#\s*/, '') }}</p>
-                  <p v-else class="prose__p">{{ p }}</p>
-                </template>
-                <div v-if="!paragraphs.length" class="muted" style="font-size: var(--text-sm)">这篇还没有正文。</div>
-              </div>
+              <ArticleReader
+                v-if="detail.current_version?.body"
+                :workspace-id="app.currentWorkspaceId"
+                :content-id="detail.id"
+                :version-number="detail.current_version_number"
+                :title="detail.title"
+                :summary="detail.summary"
+                :body="detail.current_version.body"
+                :segments="contentSegments"
+                :refresh-key="illustrationRefreshKey"
+                density="compact"
+                show-meta
+                drop-leading-title
+              />
+              <div v-else class="muted" style="font-size: var(--text-sm)">这篇还没有正文。</div>
             </template>
 
             <template v-else-if="detailTab === 'titles'">
@@ -317,7 +330,7 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
 
             <template v-else-if="detailTab === 'variants'">
               <div class="variant-home">
-                <p class="variant-home__lead">不再只生成一篇换皮文字。选一个平台，直接得到可发布的 3:4 贴图卡组、发布文案和可下载文件。</p>
+                <p class="variant-home__lead">选择发布平台，生成贴图卡组和发布文案。</p>
                 <button class="variant-format" :disabled="!canWrite" @click="openStudio('wechat')">
                   <span class="variant-format__mark is-wechat"><Images :size="17" /></span>
                   <span class="variant-format__copy">
@@ -427,7 +440,7 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
               <RotateCcw :size="13" />恢复
             </button>
             <button class="btn btn--sm btn--ghost" :disabled="!canWrite || extraBusy === 'reindex'" @click="reindexCurrent">
-              <RefreshCw :size="13" :class="{ spin: extraBusy === 'reindex' }" />重索引
+              <RefreshCw :size="13" :class="{ spin: extraBusy === 'reindex' }" />{{ extraBusy === 'reindex' ? '整理中…' : '重新整理' }}
             </button>
             <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openAssetPermissions">
               <ShieldCheck :size="13" />权限
@@ -438,7 +451,7 @@ const { KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite
         </template>
 
         <div v-else class="inspector__empty">
-          <EmptyState title="选一篇看细节" body="左侧点开任意资产，这里会显示正文、事实检查与元数据。">
+          <EmptyState title="选择一篇资产" body="这里会显示正文、事实检查和元数据。">
             <template #icon><FileText :size="18" :stroke-width="1.6" /></template>
           </EmptyState>
         </div>

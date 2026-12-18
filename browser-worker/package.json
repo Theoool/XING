@@ -1,0 +1,28 @@
+{
+  "name": "xing-browser-worker",
+  "version": "0.3.0",
+  "private": true,
+  "description": "XING dedicated-Chrome browser worker (P0 validation)",
+  "type": "module",
+  "main": "dist/cli.js",
+  "bin": {
+    "xing-browser-worker": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:chrome": "npm run build && node scripts/p0-chrome-smoke.mjs",
+    "p0": "npm run build --silent && node dist/cli.js"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.1",
+    "typescript": "5.7.3"
+  }
+}

@@ -28,6 +28,7 @@ const {
   transportForUrl,
 } = require('./net.cjs')
 const { createGithubDesktopLogin } = require('./oauth.cjs')
+const { BrowserWorkerController } = require('./browser-worker.cjs')
 
 const isDev = Boolean(process.env.XING_DEV_URL)
 const DEFAULT_API = process.env.XING_API_BASE || 'http://localhost:8000'
@@ -157,6 +158,14 @@ function startServer(root) {
 /* ── 窗口 ─────────────────────────────────────────────────────── */
 
 let win = null
+
+const browserWorker = new BrowserWorkerController({
+  app,
+  apiBase,
+  notify: (payload) => {
+    if (win && !win.isDestroyed()) win.webContents.send('browser-worker:event', payload)
+  },
+})
 let appPort = 0
 
 async function createWindow() {
@@ -320,6 +329,18 @@ ipcMain.handle('settings:set', (_e, patch) => {
   return writeSettings(sanitizeSettingsPatch(patch))
 })
 
+ipcMain.handle('browser-worker:status', () => browserWorker.status())
+
+ipcMain.handle('browser-worker:identity', () => browserWorker.identity())
+
+ipcMain.handle('browser-worker:pair', async (_e, payload) => {
+  const code = typeof payload?.code === 'string' ? payload.code : ''
+  const deviceName = typeof payload?.deviceName === 'string' ? payload.deviceName : ''
+  return await browserWorker.pair({ code, deviceName })
+})
+
+ipcMain.handle('browser-worker:start', () => browserWorker.start())
+ipcMain.handle('browser-worker:stop', () => browserWorker.stop())
 ipcMain.handle('clipboard:write-html', (_e, payload) => {
   const html = typeof payload?.html === 'string' ? payload.html : ''
   const text = typeof payload?.text === 'string' ? payload.text : ''
@@ -395,5 +416,8 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit()
   })
 
-  app.on('before-quit', () => githubOauth.cancel())
+  app.on('before-quit', () => {
+    browserWorker.stop()
+    githubOauth.cancel()
+  })
 }

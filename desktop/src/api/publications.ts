@@ -1,7 +1,7 @@
 import { http } from './client'
 import { withDemo, ws } from './index'
 
-export type AgeBucket = '1H' | '6H' | '24H' | '7D' | '30D'
+export type AgeBucket = '1H' | '6H' | '24H' | '72H' | '7D' | '30D'
 
 export interface Publication {
   id: string

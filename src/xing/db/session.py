@@ -42,10 +42,16 @@ SessionLocal = async_sessionmaker(
 # 会话级上下文，存在 sync_session.info 里，随 AsyncSession 一起被丢弃
 RLS_USER_ID = "rls_user_id"
 RLS_WORKSPACE_ID = "rls_workspace_id"
+RLS_BROWSER_DEVICE_ID = "rls_browser_device_id"
+RLS_BROWSER_AGENT = "rls_browser_agent"
 
 _SET_RLS = text(
     "select set_config('app.user_id', :user_id, true),"
     "       set_config('app.workspace_id', :workspace_id, true)"
+)
+_SET_BROWSER_CONTEXT = text(
+    "select set_config('app.browser_device_id', :device_id, true),"
+    "       set_config('app.browser_agent', :browser_agent, true)"
 )
 
 
@@ -79,6 +85,16 @@ def _inject_rls_context(
         return
 
     connection.execute(_SET_RLS, _rls_params(user_id, workspace_id))  # type: ignore[attr-defined]
+    browser_device_id = session.info.get(RLS_BROWSER_DEVICE_ID)
+    browser_agent = session.info.get(RLS_BROWSER_AGENT)
+    if browser_device_id is not None or browser_agent is not None:
+        connection.execute(  # type: ignore[attr-defined]
+            _SET_BROWSER_CONTEXT,
+            {
+                "device_id": "" if browser_device_id is None else str(browser_device_id),
+                "browser_agent": "on" if browser_agent else "",
+            },
+        )
 
 
 async def bind_rls(
@@ -99,6 +115,31 @@ async def bind_rls(
 
     if session.sync_session.in_transaction():
         await session.execute(_SET_RLS, _rls_params(user_id, workspace_id))
+
+
+async def bind_browser_agent_rls(
+    session: AsyncSession,
+    *,
+    device_id: UUID | str,
+    workspace_id: UUID | str,
+) -> None:
+    """绑定已认证本地 Worker 的 RLS 上下文。
+
+    认证查询本身走 token 哈希的窄策略；认证成功后，后续业务查询只能落在
+    服务端确认过的 workspace + device_id 内，不接受客户端自带 workspace。
+    """
+    info = session.sync_session.info
+    info[RLS_USER_ID] = None
+    info[RLS_WORKSPACE_ID] = workspace_id
+    info[RLS_BROWSER_DEVICE_ID] = device_id
+    info[RLS_BROWSER_AGENT] = True
+
+    if session.sync_session.in_transaction():
+        await session.execute(_SET_RLS, _rls_params(None, workspace_id))
+        await session.execute(
+            _SET_BROWSER_CONTEXT,
+            {"device_id": str(device_id), "browser_agent": "on"},
+        )
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:

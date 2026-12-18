@@ -166,7 +166,7 @@ function leadMatchText(item: Lead) {
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead :eyebrow="today" title="今天，先做哪一步？" :sub="statusSummary">
+      <PageHead :eyebrow="today" title="今天" :sub="statusSummary">
         <template #actions>
           <NButton secondary @click="router.push('/library?import=1')">
             <template #icon><Upload :size="14" /></template>
@@ -203,8 +203,7 @@ function leadMatchText(item: Lead) {
             <section class="section works-section">
               <div class="section__head">
                 <div>
-                  <span class="eyebrow">正在推进</span>
-                  <h2>需要你继续的作品</h2>
+                  <h2>继续创作</h2>
                 </div>
                 <button class="link" @click="router.push('/work')">全部作品 <ArrowRight :size="12" /></button>
               </div>
@@ -275,8 +274,7 @@ function leadMatchText(item: Lead) {
             <section class="section topics-section">
               <div class="section__head">
                 <div>
-                  <span class="eyebrow">等你判断</span>
-                  <h2>这些候选值得写吗</h2>
+                  <h2>待判断选题</h2>
                 </div>
                 <button class="link" @click="router.push('/topics')">去选题池 <ArrowRight :size="12" /></button>
               </div>
@@ -316,8 +314,7 @@ function leadMatchText(item: Lead) {
             <section class="side-section">
               <div class="section__head">
                 <div>
-                  <span class="eyebrow">新线索</span>
-                  <h2>外面在发生什么</h2>
+                  <h2>新线索</h2>
                 </div>
                 <Flame :size="16" style="color: var(--accent)" />
               </div>
@@ -473,7 +470,6 @@ function leadMatchText(item: Lead) {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
@@ -649,7 +645,6 @@ function leadMatchText(item: Lead) {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
   transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
 }
 
@@ -717,7 +712,6 @@ function leadMatchText(item: Lead) {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
 }
 
 .side-section .section__head {

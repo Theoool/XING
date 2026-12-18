@@ -105,6 +105,12 @@ function switchView(next: 'sources' | 'items') {
   if (next === 'items' && !items.value.length) void loadItems()
 }
 
+function runStatusLabel(status: string) {
+  if (status === 'SUCCEEDED') return '已完成'
+  if (status === 'FAILED') return '失败'
+  return '进行中'
+}
+
 async function importOne(row: RssItem) {
   if (importing.value) return
   importing.value = row.id
@@ -112,12 +118,7 @@ async function importOne(row: RssItem) {
     const out = await importRssItem(app.currentWorkspaceId, row.id)
     row.imported_content_id = out.asset.id
     if (detailItem.value?.id === row.id) detailItem.value = { ...row }
-    app.toast(
-      out.chunks > 0
-        ? `已导入《${out.asset.title}》，切了 ${out.chunks} 个索引块`
-        : `已导入《${out.asset.title}》，正文太短暂未切块`,
-      'ok',
-    )
+    app.toast(`已导入《${out.asset.title}》`, 'ok')
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '导入失败', 'bad')
   } finally {
@@ -262,35 +263,34 @@ onMounted(() => {
     <div class="row gap-2">
       <span class="section__title">新闻源</span>
       <span class="mono muted">{{ visibleSources.length }} / {{ sources.length }}</span>
-      <span class="muted" style="font-size: var(--text-2xs)">同一账号的订阅会在你的可编辑工作区之间自动互通</span>
       <input v-model="search" class="input" style="width: 220px; height: 30px" placeholder="搜索名称或 URL" />
       <BaseSelect v-model="categoryFilter" :options="categoryOptions" width="120px" size="sm" />
       <span class="spacer" />
-      <button class="btn btn--sm" :disabled="!canWrite || busy === 'due'" @click="collectAllDue"><RefreshCw :size="13" />采集到期</button>
-      <button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />添加源</button>
+      <button class="btn btn--sm" :disabled="!canWrite || busy === 'due'" @click="collectAllDue"><RefreshCw :size="13" />刷新全部</button>
+      <button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />添加订阅</button>
     </div>
 
     <div class="card">
       <div v-if="loading" class="col gap-2" style="padding: 12px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 48px" /></div>
-      <EmptyState v-else-if="!sources.length" title="还没有 RSS 源" body="添加一个公开 Feed，热点池才会有持续输入。"><template #icon><Radio :size="18" /></template></EmptyState>
-      <EmptyState v-else-if="!visibleSources.length" title="没有匹配的 RSS 源" body="换个关键词或分类。"><template #icon><Radio :size="18" /></template></EmptyState>
+      <EmptyState v-else-if="!sources.length" title="还没有订阅源" body="添加订阅源，自动收集更新。"><template #icon><Radio :size="18" /></template></EmptyState>
+      <EmptyState v-else-if="!visibleSources.length" title="没有匹配的订阅源" body="换个关键词或分类。"><template #icon><Radio :size="18" /></template></EmptyState>
       <div v-for="s in visibleSources" v-else :key="s.id" class="rss-row">
         <div class="grow" style="min-width: 0">
-          <div class="row gap-2"><strong class="truncate">{{ s.name }}</strong><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ s.status }}</span><span v-if="s.auto_paused" class="chip chip--bad">自动暂停</span></div>
+          <div class="row gap-2"><strong class="truncate">{{ s.name }}</strong><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ s.status === 'ACTIVE' ? '启用中' : '已暂停' }}</span><span v-if="s.auto_paused" class="chip chip--bad">自动暂停</span></div>
           <span class="rss-url mono truncate">{{ s.url }}</span>
           <span class="mono muted">上次 {{ s.last_run_at ? relativeTime(s.last_run_at) : '—' }} · 每 {{ s.fetch_interval_minutes }} 分钟<template v-if="s.last_error"> · {{ s.last_error }}</template></span>
         </div>
-        <button class="btn btn--sm" :disabled="!canWrite || busy === `collect-${s.id}`" @click="collect(s)"><Loader2 v-if="busy === `collect-${s.id}`" :size="13" class="spin" /><RefreshCw v-else :size="13" />采集</button>
+        <button class="btn btn--sm" :disabled="!canWrite || busy === `collect-${s.id}`" @click="collect(s)"><Loader2 v-if="busy === `collect-${s.id}`" :size="13" class="spin" /><RefreshCw v-else :size="13" />刷新</button>
         <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openEdit(s)">编辑</button>
         <button class="icon-btn" :disabled="!canWrite" @click="remove(s)"><Trash2 :size="13" /></button>
       </div>
     </div>
 
     <div class="section">
-      <div class="section__head"><span class="section__title">最近采集</span><span class="mono muted">{{ runs.length }}</span></div>
+      <div class="section__head"><span class="section__title">最近更新</span><span class="mono muted">{{ runs.length }}</span></div>
       <div class="card">
         <div v-for="r in runs" :key="r.id" class="run-row">
-          <span class="chip" :class="r.status === 'SUCCEEDED' ? 'chip--ok' : r.status === 'FAILED' ? 'chip--bad' : 'chip--warn'">{{ r.status }}</span>
+          <span class="chip" :class="r.status === 'SUCCEEDED' ? 'chip--ok' : r.status === 'FAILED' ? 'chip--bad' : 'chip--warn'">{{ runStatusLabel(r.status) }}</span>
           <span class="grow">{{ r.source_name }}</span>
           <span class="mono muted">{{ r.inserted_count }} 新增 / {{ r.item_count }} 条</span>
           <span class="mono muted">{{ fullDate(r.started_at) }}</span>
@@ -303,7 +303,7 @@ onMounted(() => {
 
     <template v-else>
       <div class="row gap-2">
-        <span class="section__title">采集到的内容</span>
+        <span class="section__title">已收集内容</span>
         <span class="mono muted">{{ items.length }} / {{ itemsTotal }}</span>
         <span class="spacer" />
         <input v-model="itemQuery" class="input" style="width: 200px; height: 30px" placeholder="搜标题或摘要" @keyup.enter="loadItems" />
@@ -332,7 +332,7 @@ onMounted(() => {
           <div class="grow" style="min-width: 0">
             <div class="row gap-2">
               <strong class="truncate">{{ row.title }}</strong>
-              <span v-if="row.imported_content_id" class="chip chip--ok">已入库</span>
+              <span v-if="row.imported_content_id" class="chip chip--ok">已导入</span>
             </div>
             <p class="item-row__sum">{{ row.summary || '这条没有摘要，点开看原文。' }}</p>
             <span class="mono muted" style="font-size: var(--text-2xs)">
@@ -360,11 +360,11 @@ onMounted(() => {
           <span>{{ detailItem.source_name || '未知来源' }}</span>
           <span>·</span>
           <span>{{ fullDate(detailItem.published_at || detailItem.discovered_at) }}</span>
-          <span v-if="detailItem.imported_content_id" class="chip chip--ok">已入库</span>
+          <span v-if="detailItem.imported_content_id" class="chip chip--ok">已导入</span>
         </div>
         <p class="detail-body">{{ detailItem.summary || '源站没有提供摘要。导入时会尝试抓取原文；抓不到就只保留标题与链接。' }}</p>
         <p class="muted" style="font-size: var(--text-xs); line-height: 1.7">
-          RSS 只给摘要，正文要点开原文读。导入资产时会先尝试抓全文，抓不到则退回顾摘要并在正文里标明来源。
+          导入时会尝试抓取全文，抓不到时保留摘要。
         </p>
       </div>
       <template #footer>
@@ -393,10 +393,10 @@ onMounted(() => {
       @close="sourceToDelete = null"
     />
 
-    <BaseModal :open="modalOpen" :title="editing ? '编辑 RSS 源' : '添加 RSS 源'" subtitle="同一账号的多个可编辑工作区会互通这份订阅配置。只支持公开 Feed，不支持 URL 内嵌账号密码。" :width="620" @close="modalOpen = false">
+    <BaseModal :open="modalOpen" :title="editing ? '编辑订阅源' : '添加订阅源'" subtitle="只支持公开订阅地址。" :width="620" @close="modalOpen = false">
       <div class="col gap-4">
         <div class="grid-2"><div class="field"><label class="field__label">名称</label><input v-model="form.name" class="input" /></div><div class="field"><label class="field__label">分类</label><input v-model="form.category" class="input" placeholder="AI / 产品 / 行业" /></div></div>
-        <div class="field"><label class="field__label">Feed URL</label><input v-model="form.url" class="input mono" placeholder="https://example.com/feed.xml" /></div>
+        <div class="field"><label class="field__label">订阅地址</label><input v-model="form.url" class="input mono" placeholder="https://example.com/feed.xml" /></div>
         <div class="field"><label class="field__label">站点 URL<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="form.site_url" class="input mono" /></div>
         <div class="grid-2"><div class="field"><label class="field__label">采集间隔（分钟）</label><input v-model.number="form.fetch_interval_minutes" class="input" type="number" min="60" max="1440" /></div><div class="field"><label class="field__label">状态</label><BaseSelect v-model="form.status" :options="[{ value: 'ACTIVE', label: '启用' }, { value: 'PAUSED', label: '暂停' }]" /></div></div>
         <div class="field"><label class="field__label">包含关键词</label><input v-model="form.include_keywords" class="input" placeholder="AI，产品，模型" /></div>

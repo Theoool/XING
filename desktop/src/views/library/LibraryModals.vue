@@ -20,7 +20,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
     <BaseModal
       :open="importOpen"
       title="导入资产"
-      subtitle="文本、文件、URL、ZIP、OPML 与 RSS 都走同一条解析、切块与索引链路；批量任务可逐条追踪进度。"
+      subtitle="粘贴正文、上传文件，或导入网页和订阅。"
       :width="680"
       @close="importOpen = false"
     >
@@ -52,7 +52,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
               placeholder="粘贴 Markdown 或纯文本。单篇上限 200 万字符。"
             />
             <span class="field__hint" :class="{ 'text-danger': importForm.text.length > MAX_TEXT_CHARS }">
-              {{ importForm.text.length }} / {{ MAX_TEXT_CHARS.toLocaleString() }} 字符 · 分块 512 token，重叠 64
+              {{ importForm.text.length }} / {{ MAX_TEXT_CHARS.toLocaleString() }} 字符
             </span>
           </div>
         </template>
@@ -73,7 +73,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
             <input v-model="importArchive" type="checkbox" />
             <span>
               同时归档原件到知识库
-              <em>使用预签名直传对象存储；失败不影响正文入库</em>
+              <em>原文件会单独保存，不影响正文导入</em>
             </span>
           </label>
         </template>
@@ -82,7 +82,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
           <div class="field">
             <label class="field__label">网页地址</label>
             <input v-model="importUrlValue" class="input" placeholder="https://example.com/article" spellcheck="false" />
-            <span class="field__hint">服务端会抽取正文与标题，去掉导航和评论后入库。</span>
+            <span class="field__hint">会自动提取正文和标题。</span>
           </div>
         </template>
 
@@ -97,7 +97,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
               spellcheck="false"
             />
             <span class="field__hint">
-              最多 200 个。跟踪参数会被清理；同批次或已导入的地址会标为「跳过」并回填已有资产。
+              最多 200 个。同批次或已导入的地址会自动跳过。
             </span>
           </div>
         </template>
@@ -254,12 +254,12 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
           {{ importing
             ? '处理中…'
             : importMode === 'file'
-              ? '解析并导入'
+              ? '导入'
               : importMode === 'url'
-                ? '抓取并导入'
+                ? '导入'
                 : ['urls', 'files', 'zip', 'opml', 'rss'].includes(importMode)
-                  ? '创建批次'
-                  : '导入并建索引' }}
+                  ? '开始导入'
+                  : '导入' }}
         </button>
       </template>
     </BaseModal>
@@ -267,7 +267,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
     <BaseModal
       :open="collectionOpen"
       title="集合管理"
-      subtitle="集合是资产的归属，不改变正文与版本。归档后不再出现在筛选里。"
+      subtitle="用集合整理资产，不影响正文和版本。"
       :width="640"
       @close="collectionOpen = false"
     >
@@ -369,7 +369,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
     <BaseModal
       :open="illustrationOpen && !!detail"
       title="文中信息图"
-      subtitle="信息图与自动配图统一在这里管理；选中的视觉内容会显示在正文，信息图可随公众号导出一起复制。"
+      subtitle="管理文中信息图和自动配图。"
       :width="1120"
       @close="illustrationOpen = false"
     >

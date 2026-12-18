@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from xing.api.deps import ContentWrite, CurrentUserId, WorkspaceDb
-from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut
+from xing.schemas.task import QueueStatus, TaskCreate, TaskOut, TaskRetryOut, TaskUpdate
 from xing.schemas.trace import TaskTrace
 from xing.services import task_service, trace_service
 
@@ -64,6 +64,29 @@ async def get_task(workspace_id: UUID, task_id: UUID, session: WorkspaceDb) -> T
     return await task_service.get_task(session, workspace_id=workspace_id, task_id=task_id)
 
 
+@router.patch("/{task_id}", response_model=TaskOut, summary="修改尚未执行的任务")
+async def update_task(
+    workspace_id: UUID,
+    task_id: UUID,
+    payload: TaskUpdate,
+    session: WorkspaceDb,
+    _perm: ContentWrite,
+) -> TaskOut:
+    return await task_service.update_task(
+        session, workspace_id=workspace_id, task_id=task_id, payload=payload
+    )
+
+
+@router.delete("/{task_id}", status_code=204, summary="删除已结束的历史任务")
+async def delete_task(
+    workspace_id: UUID,
+    task_id: UUID,
+    session: WorkspaceDb,
+    _perm: ContentWrite,
+) -> None:
+    await task_service.delete_task(session=session, workspace_id=workspace_id, task_id=task_id)
+
+
 @router.get("/{task_id}/trail", response_model=TaskTrace, summary="取证轨迹（检索/思考/立场）")
 async def task_trail(workspace_id: UUID, task_id: UUID, session: WorkspaceDb) -> TaskTrace:
     """一个任务到底怎么做的：检索参数、回来的材料、模型每一步的输入输出。
@@ -85,7 +108,6 @@ async def cancel_task(
     return await task_service.cancel_task(
         session, workspace_id=workspace_id, task_id=task_id, reason=reason
     )
-
 
 
 @router.post("/{task_id}/retry", response_model=TaskOut, summary="原地重试任务")

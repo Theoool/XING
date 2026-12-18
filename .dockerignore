@@ -14,3 +14,14 @@ htmlcov
 .env.*
 !.env.example
 docker-compose.override.yml
+# Dependencies and build output are never part of backend images.
+**/node_modules
+**/dist
+**/release
+browser-worker/.runtime
+desktop/.shots*
+desktop/.tmp-shot
+desktop/backups
+backups
+evals/.runs
+evals/.cache

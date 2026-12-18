@@ -1,4 +1,4 @@
-﻿"""内容生产与发布路由树：只做聚合，端点实现见同目录的域模块。"""
+"""内容生产与发布路由树：只做聚合，端点实现见同目录的域模块。"""
 
 from fastapi import APIRouter
 
@@ -12,6 +12,7 @@ from xing.api.v1.production import (
     import_jobs,
     media,
     publications,
+    publishing,
     workflows,
     works,
 )
@@ -27,5 +28,6 @@ router.include_router(editorial.router)
 router.include_router(assets.router)
 router.include_router(import_jobs.router)
 router.include_router(publications.router)
+router.include_router(publishing.router)
 router.include_router(works.router)
 router.include_router(workflows.router)

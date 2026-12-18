@@ -398,7 +398,7 @@ watch(
   <BaseModal
     :open="open"
     title="贴图工坊"
-    subtitle="把这篇正文拆成可编辑的 3:4 贴图卡组和发布文案；图片、文案一次交付。"
+    subtitle="编辑贴图卡组和发布文案。"
     :width="1180"
     @close="close"
   >

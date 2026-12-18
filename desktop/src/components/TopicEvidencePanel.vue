@@ -198,7 +198,7 @@ watch(open, (value) => {
     <InspectorDrawer
       :open="open"
       title="选题证据"
-      subtitle="确认哪些知识真正支撑这条选题"
+      subtitle="确认支持这条选题的资料"
       :width="460"
       @close="open = false"
     >
@@ -262,7 +262,7 @@ watch(open, (value) => {
     <BaseModal
       :open="addOpen"
       title="关联知识"
-      subtitle="搜索或浏览知识库，选择一条挂到这条选题上。"
+      subtitle="选择一条知识作为依据。"
       :width="620"
       @close="addOpen = false"
     >

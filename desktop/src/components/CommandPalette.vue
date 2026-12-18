@@ -148,7 +148,8 @@ watch(query, () => {
 
 <template>
   <Teleport to="body">
-    <div v-if="app.paletteOpen" class="palette-overlay" @mousedown.self="close">
+    <Transition name="palette">
+      <div v-if="app.paletteOpen" class="palette-overlay" @mousedown.self="close">
       <div class="palette" role="dialog" aria-label="命令面板">
         <div class="palette__input">
           <Search :size="15" :stroke-width="1.7" style="color: var(--muted)" />
@@ -202,11 +203,10 @@ watch(query, () => {
         <div class="palette__foot">
           <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span>
           <span><kbd class="kbd">↵</kbd> 打开</span>
-          <span class="spacer" />
-          <span>搜索范围：资产标题、标签</span>
         </div>
       </div>
-    </div>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -220,7 +220,6 @@ watch(query, () => {
   display: flex;
   justify-content: center;
   padding-top: 12vh;
-  animation: fade 120ms both;
 }
 
 .palette {
@@ -234,7 +233,27 @@ watch(query, () => {
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-3);
   overflow: hidden;
-  animation: rise 160ms both;
+}
+
+.palette-enter-active,
+.palette-leave-active {
+  transition: opacity 140ms var(--ease);
+}
+
+.palette-enter-active .palette,
+.palette-leave-active .palette {
+  transition: opacity 140ms var(--ease), transform 160ms var(--ease-out);
+}
+
+.palette-enter-from,
+.palette-leave-to {
+  opacity: 0;
+}
+
+.palette-enter-from .palette,
+.palette-leave-to .palette {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 
 .palette__input {

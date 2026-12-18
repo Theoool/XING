@@ -486,11 +486,7 @@ function statusType(topic: Topic) {
 <template>
   <div class="page">
     <div class="page-inner page-inner--wide">
-      <PageHead
-        eyebrow="选题判断台"
-        title="先看调研台账，再判断选题"
-        sub="台账按线索组织：每条线索调研到哪、派生了什么选题、下一步做什么。点开案卷看来源、证据、判断条件和作品去向。"
-      >
+      <PageHead title="选题">
         <template #actions>
           <NButton secondary :loading="topicsQuery.isFetching.value" @click="topicsQuery.refetch(); worksQuery.refetch(); leadsQuery.refetch()">
             <template #icon><RefreshCw :size="14" /></template>
@@ -533,7 +529,7 @@ function statusType(topic: Topic) {
           </div>
         </section>
 
-        <section class="ledger-toolbar card">
+        <section class="ledger-toolbar">
           <label class="ledger-search">
             <Search :size="14" />
             <input v-model="leadSearch" placeholder="搜索线索标题，或它派生的选题…" />
@@ -551,7 +547,7 @@ function statusType(topic: Topic) {
           </div>
         </section>
 
-        <section class="ledger-table card">
+        <section class="ledger-table">
           <div class="ledger-head">
             <span>线索</span>
             <span>调研</span>
@@ -748,7 +744,7 @@ function statusType(topic: Topic) {
               <section class="card" style="padding: 14px; display: grid; gap: 8px">
                 <span class="eyebrow">完整工作流</span>
                 <p class="muted" style="margin: 0; font-size: var(--text-xs); line-height: 1.7">
-                  查看每一步做了什么、为什么停、接下来做什么。
+                  查看进度、卡点和下一步。
                 </p>
                 <div>
                   <NButton size="small" @click="openWorkflow">查看工作流</NButton>
@@ -811,10 +807,6 @@ function statusType(topic: Topic) {
               <div class="score-row"><span>风险</span><b>{{ Math.round((selected.risk_score ?? 0) * 100) }}</b></div>
             </section>
 
-            <section class="rail-card rail-card--muted">
-              <span class="eyebrow">提示</span>
-              <p class="rail-copy">创意是“可以怎么写”；选题是“决定写什么”。判断完成后，右侧作品会承接研究与写作。</p>
-            </section>
           </aside>
         </div>
       </template>
@@ -822,9 +814,7 @@ function statusType(topic: Topic) {
 
     <NModal v-model:show="selectOpen" preset="card" style="width: 540px" title="选定并开始创作">
       <div class="col gap-4">
-        <p class="muted" style="line-height: 1.7">
-          选定会写一条决策记录，并立即创建作品。之后这条选题从“待判断”移动到“进行中”。
-        </p>
+        <p class="muted" style="line-height: 1.7">选定后会立即创建作品。</p>
         <div class="field" style="display: flex; flex-direction: column; gap: 6px">
           <label class="eyebrow">选定选项</label>
           <NInput v-model:value="selectForm.option" />
@@ -836,7 +826,7 @@ function statusType(topic: Topic) {
         <div class="field" style="display: flex; flex-direction: column; gap: 6px">
           <label class="eyebrow">文章最长字数（可选）</label>
           <NInputNumber v-model:value="maxChars" :min="200" :max="50000" :step="100" placeholder="例如 3000；留空按内容类型默认" />
-          <span class="muted" style="font-size: var(--text-xs)">这是上限，不是硬性目标；正文超过它会在评审时提示。</span>
+          <span class="muted" style="font-size: var(--text-xs)">超过字数时会在评审中提示。</span>
         </div>
         <div v-if="readiness?.missing_details?.length" class="readiness-gaps">
           <strong>选了会虚的地方</strong>
@@ -859,7 +849,7 @@ function statusType(topic: Topic) {
         </div>
         <template v-else>
           <p class="muted" style="line-height: 1.7">
-            这条候选现在只有标题和摘要，或者舆论检测还没完成。补一次调研会走完检索、抽立场和检测；完成后就能判断。
+            先补一次调研，完成后就能判断。
           </p>
           <div v-if="readiness" class="readiness-gaps">
             <strong>{{ readiness.reason_detail ?? '还差这些' }}</strong>
@@ -889,7 +879,7 @@ function statusType(topic: Topic) {
 
     <NModal v-model:show="researchOpen" preset="card" style="width: 560px" title="新建选题调研">
       <div class="col gap-4">
-        <p class="muted" style="line-height: 1.7">输入一个方向，系统会先搜索公开材料与社媒讨论，再生成带来源的候选选题。</p>
+        <p class="muted" style="line-height: 1.7">输入方向，生成带来源的候选选题。</p>
         <NInput v-model:value="researchForm" type="textarea" :autosize="{ minRows: 4, maxRows: 7 }" placeholder="例如：AI 功能采用率低，团队为什么还在优化准确率" />
       </div>
       <template #footer>
@@ -903,7 +893,7 @@ function statusType(topic: Topic) {
     <NModal v-model:show="cancelOpen" preset="card" style="width: 520px" title="中断这条作品的创作链">
       <div class="col gap-4">
         <p class="muted" style="line-height: 1.7">
-          中断会取消当前研究/写作/评审任务，已生成的正文保留。选题不会退回候选池，仍然留在“进行中”，之后可以重新开始。
+          中断会保留已生成的正文，之后可以重新开始。
         </p>
         <NInput
           v-model:value="cancelReason"
@@ -1451,34 +1441,44 @@ button.ledger-topic { cursor: pointer; }
 
 /* ── v2 视觉升级 ─────────────────────────────────────────────── */
 .ledger-strip {
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: 0;
+  margin-bottom: 12px;
   border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   background: transparent;
 }
 
 .ledger-stat {
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
+  padding: 12px 16px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.ledger-stat--muted { background: var(--surface-2); }
-.ledger-stat .eyebrow { font-size: 10px; color: var(--muted); letter-spacing: 0.16em; }
+.ledger-stat:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.ledger-stat--muted { background: transparent; }
+.ledger-stat .eyebrow { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
 
 .ledger-stat strong {
-  font-size: var(--text-2xl);
+  font-family: var(--font-ui);
+  font-size: var(--text-xl);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .ledger-toolbar {
-  border-radius: var(--r-lg);
-  padding: 11px 12px;
+  border-radius: 0;
+  padding: 0;
   margin-bottom: 10px;
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
+  background: transparent;
 }
 
 .ledger-search {
@@ -1515,8 +1515,10 @@ button.ledger-topic { cursor: pointer; }
 }
 
 .ledger-table {
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: none;
+  background: var(--surface);
 }
 
 .ledger-head {
@@ -1537,7 +1539,7 @@ button.ledger-topic { cursor: pointer; }
 
 .ledger-main strong { font-weight: 600; letter-spacing: -0.008em; }
 
-.topic-list { border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
-.topic-detail { border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
+.topic-list { border-radius: var(--r-md); box-shadow: none; }
+.topic-detail { border-radius: var(--r-md); box-shadow: none; }
 
 </style>

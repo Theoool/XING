@@ -31,6 +31,14 @@ const digest = ref<Digest | null>(null)
 const memories = ref<MemoryItem[]>([])
 const hits = ref<MemoryHit[]>([])
 const query = ref('')
+const showForm = ref(false)
+const KIND_LABEL: Record<string, string> = {
+  PREFERENCE: '偏好',
+  DECISION: '决策',
+  GOAL: '目标',
+  FACT: '事实',
+  ENTITY: '实体',
+}
 const form = ref<{ title: string; content: string; kind: MemoryKind; importance: number }>({
   title: '',
   content: '',
@@ -109,6 +117,7 @@ async function addMemory() {
   try {
     await createMemory(workspaceId, form.value)
     form.value = { title: '', content: '', kind: 'PREFERENCE', importance: 4 }
+    showForm.value = false
     app.toast('已记住', 'ok')
     await load()
   } catch (error) {
@@ -140,11 +149,7 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead
-        eyebrow="MEMORY"
-        title="今天与记忆"
-        sub="活动账本、每日摘要和可推翻的长期事实。Agent 每次回答前都会读这里。"
-      >
+      <PageHead title="记忆">
         <template #actions>
           <button class="btn btn--ghost" :disabled="busy" @click="rebuild">
             <RefreshCw :size="14" :class="{ spin: busy }" />重建今日摘要
@@ -152,14 +157,7 @@ onMounted(load)
         </template>
       </PageHead>
 
-      <div
-        style="
-          display: grid;
-          grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
-          gap: var(--s5);
-          align-items: start;
-        "
-      >
+      <div class="memory-layout">
         <section class="section">
           <div class="section__head">
             <h2 class="section__title">今日摘要</h2>
@@ -208,28 +206,28 @@ onMounted(load)
 
         <section class="section">
           <div class="section__head">
-            <h2 class="section__title">长期记忆</h2>
-            <span class="mono muted">{{ memoryRows.length }} 条</span>
+            <div class="row gap-2">
+              <h2 class="section__title">长期记忆</h2>
+              <span class="mono muted">{{ memoryRows.length }} 条</span>
+            </div>
+            <button class="btn btn--sm" @click="showForm = !showForm">{{ showForm ? '收起' : '新增记忆' }}</button>
           </div>
 
-          <div class="card card--pad" style="margin-bottom: var(--s4)">
+          <div v-if="memories.length || hits.length || query" class="card card--pad" style="margin-bottom: var(--s4)">
             <div class="row" style="gap: 8px">
               <input
                 v-model="query"
                 class="input grow"
-                placeholder="搜索记忆：定位、语气、决策…"
+                placeholder="搜索记忆"
                 @keydown.enter="runSearch"
               />
-              <button class="btn btn--ghost" :disabled="busy" @click="runSearch">
+              <button class="btn btn--ghost" :disabled="busy" aria-label="搜索记忆" @click="runSearch">
                 <Search :size="14" />
               </button>
             </div>
-            <div class="mono muted" style="margin-top: 8px">
-              混合检索：pgvector + jieba 关键词 + RRF
-            </div>
           </div>
 
-          <div class="card card--pad" style="margin-bottom: var(--s4)">
+          <div v-if="showForm" class="card card--pad" style="margin-bottom: var(--s4)">
             <div class="row" style="gap: 8px; margin-bottom: 8px">
               <input v-model="form.title" class="input grow" placeholder="标题，例如：写作语气" />
               <select v-model="form.kind" class="input" style="width: 120px">
@@ -257,12 +255,12 @@ onMounted(load)
 
           <div v-if="!memoryRows.length" class="empty card" style="padding: var(--s6)">
             <Brain :size="22" />
-            <span class="empty__body">还没有记忆。先写一条偏好，Agent 下次回答会带上它。</span>
+            <span class="empty__body">还没有长期记忆。</span>
           </div>
 
           <div v-for="memory in memoryRows" :key="memory.id" class="card card--pad" style="margin-bottom: 10px">
             <div class="row" style="gap: 8px">
-              <span class="chip chip--plain">{{ memory.kind }}</span>
+              <span class="chip chip--plain">{{ KIND_LABEL[memory.kind] ?? memory.kind }}</span>
               <strong class="grow truncate">{{ memory.title }}</strong>
               <span class="mono muted">I{{ memory.importance }}</span>
               <button class="btn btn--ghost btn--sm" :disabled="busy" @click="removeMemory(memory.id)">
@@ -270,12 +268,24 @@ onMounted(load)
               </button>
             </div>
             <p style="margin: 8px 0 0; line-height: 1.7">{{ memory.content }}</p>
-            <div class="mono muted" style="margin-top: 8px">
-              {{ memory.scope }} · {{ memory.status }} · 置信度 {{ Math.round(memory.confidence * 100) }}%
-            </div>
           </div>
         </section>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.memory-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  gap: var(--s5);
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .memory-layout {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Xiaohongshu fixture</title></head><body>
+<h1>发布笔记</h1>
+<input placeholder="填写标题" />
+<div class="ql-editor" contenteditable="true" data-placeholder="输入正文"></div>
+<button id="save" type="button">暂存离开</button>
+<button type="button" onclick="window.published=true">发布</button>
+<div id="status"></div>
+<script>
+document.querySelector('#save').addEventListener('click', () => {
+  document.querySelector('#status').textContent = '暂存成功';
+  document.body.dataset.draftSaved = 'true';
+});
+</script>
+</body></html>

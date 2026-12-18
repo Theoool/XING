@@ -56,12 +56,13 @@ const roleOptions = [
   { value: 'EDITOR', label: '编辑' },
   { value: 'VIEWER', label: '只读' },
 ]
+const CAPABILITY_LABEL: Record<string, string> = { READ: '可读', WRITE: '可写', MANAGE: '可管理' }
 const subjectOptions = computed(() => [
-  ...members.value.map((m) => ({ value: `user:${m.user_id}`, label: `${m.display_name || m.email}（${m.role}）` })),
+  ...members.value.map((m) => ({ value: `user:${m.user_id}`, label: `${m.display_name || m.email}（${roleOptions.find((r) => r.value === m.role)?.label ?? '成员'}）` })),
   ...roleOptions.map((r) => ({ value: `role:${r.value}`, label: `角色：${r.label}` })),
 ])
 
-const effectiveLabel = computed(() => permissions.value?.effective_capabilities.join(' / ') || '—')
+const effectiveLabel = computed(() => permissions.value?.effective_capabilities.map((item) => CAPABILITY_LABEL[item] ?? item).join(' / ') || '—')
 
 function resetDraft() {
   draft.value = { subject: '', capability: 'READ', role: 'EDITOR' }
@@ -192,7 +193,7 @@ async function save() {
             <div class="col gap-2">
               <div v-for="(g, i) in grants" :key="`${g.subject_type}-${g.user_id ?? g.role}-${g.capability}-${i}`" class="row gap-2 card card--pad" style="padding: 10px 12px">
                 <span class="grow">{{ grantLabel(g) }}</span>
-                <span class="chip chip--plain">{{ g.capability }}</span>
+                <span class="chip chip--plain">{{ CAPABILITY_LABEL[g.capability] ?? g.capability }}</span>
                 <button class="icon-btn" aria-label="移除授权" @click="removeGrant(i)"><Trash2 :size="13" /></button>
               </div>
               <div class="row gap-2" style="flex-wrap: wrap">
@@ -205,7 +206,7 @@ async function save() {
         </template>
 
         <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-          PRIVATE 仅创建者与 OWNER / ADMIN 可见；SHARED 在指定成员或角色范围内可见；WORKSPACE 按工作区角色读取。
+          可见范围决定谁可以查看和修改。
         </p>
       </template>
     </div>

@@ -182,16 +182,17 @@ watch(
 }
 
 .page-enter-active {
-  transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
 }
 .page-leave-active {
-  transition: opacity 90ms var(--ease);
+  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
 }
 .page-enter-from {
   opacity: 0;
-  transform: translateY(5px);
+  transform: translateY(4px);
 }
 .page-leave-to {
   opacity: 0;
+  transform: translateY(-4px);
 }
 </style>

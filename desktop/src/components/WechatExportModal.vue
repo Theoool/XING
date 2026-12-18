@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
   <BaseModal
     :open="open"
     title="公众号排版导出"
-    subtitle="样式全部内联；文中信息图会作为 PNG 一起嵌进富文本。复制后去公众号编辑器粘贴即可。"
+    subtitle="图片会随正文一起复制，粘贴到公众号编辑器即可。"
     :width="1080"
     @close="emit('close')"
   >

@@ -1,0 +1,384 @@
+"""一键追爆款（chase_viral）的应用服务：创建、读模型、指定角度重出。"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from xing.core.errors import ApiError
+from xing.models.task import Task
+from xing.models.viral import ViralReport
+from xing.schemas.task import TaskCreate, TaskOut
+from xing.schemas.viral import (
+    ViralAngle,
+    ViralGeneCard,
+    ViralGenerateRequest,
+    ViralLinkFetchOut,
+    ViralLinkFetchRequest,
+    ViralReportCreate,
+    ViralReportOut,
+    ViralReportSummary,
+)
+from xing.services import task_service
+from xing.viral import pick_angle
+from xing.viral.fetcher import FetchedViralLink, ViralLinkError, fetch_viral_link
+from xing.viral.scoring import content_signals
+
+_TERMINAL_FAILURE = ("FAILED", "CANCELLED")
+
+
+async def _task_map(session: AsyncSession, reports: list[ViralReport]) -> dict[UUID, Task]:
+    ids = {
+        task_id
+        for report in reports
+        for task_id in (
+            report.analyze_task_id,
+            report.angles_task_id,
+            report.draft_task_id,
+        )
+        if task_id is not None
+    }
+    if not ids:
+        return {}
+    rows = (await session.execute(select(Task).where(Task.id.in_(ids)))).scalars().all()
+    return {task.id: task for task in rows}
+
+
+def _task_error(task: Task, stage: str) -> dict:
+    detail = dict(task.error) if isinstance(task.error, dict) else {}
+    detail.update({"stage": stage, "task_id": str(task.id), "task_status": task.status})
+    return detail
+
+
+def _effective_status(report: ViralReport, tasks: dict[UUID, Task]) -> tuple[str, dict | None]:
+    """持久状态 + 关联任务终态 → 对外状态。
+
+    handler 没机会写 FAILED（重试耗尽由 runner 落终态），所以读取时看任务：
+    分析阶段的任务失败 → 整份报告 FAILED；草稿任务失败 → 同样 FAILED 并标 stage=draft。
+    """
+    status = report.status
+    error = report.error
+
+    def _failed(task_id: UUID | None, stage: str) -> tuple[str, dict] | None:
+        if task_id is None:
+            return None
+        task = tasks.get(task_id)
+        if task is not None and task.status in _TERMINAL_FAILURE:
+            return "FAILED", _task_error(task, stage)
+        return None
+
+    if status in ("QUEUED", "ANALYZING"):
+        # ANALYZING 同时覆盖「拆解任务在跑」与「拆解完成、角度任务在排队」两段。
+        hit = _failed(report.analyze_task_id, "analyze") or _failed(report.angles_task_id, "angles")
+        if hit is not None:
+            return hit
+    if status == "ANGLING":
+        hit = _failed(report.angles_task_id, "angles")
+        if hit is not None:
+            return hit
+    if status in ("ANGLES_READY", "GENERATING"):
+        hit = _failed(report.draft_task_id, "draft")
+        if hit is not None:
+            return hit
+    return status, error
+
+
+def _out(report: ViralReport, tasks: dict[UUID, Task]) -> ViralReportOut:
+    status, error = _effective_status(report, tasks)
+    breakdown = dict(report.score_breakdown or {})
+    gene_card = ViralGeneCard.model_validate(report.gene_card) if report.gene_card else None
+    angles = [ViralAngle.model_validate(item) for item in (report.angles or [])]
+    return ViralReportOut(
+        id=report.id,
+        workspace_id=report.workspace_id,
+        status=status,  # type: ignore[arg-type]
+        platform=report.platform,
+        source_url=report.source_url,
+        title=report.title,
+        body=report.body,
+        author=report.author,
+        metrics=dict(report.metrics or {}),
+        viral_score=float(report.viral_score) if report.viral_score is not None else None,
+        tier=breakdown.get("tier"),
+        score_breakdown=breakdown,
+        signals=content_signals(report.title, report.body),
+        gene_card=gene_card,
+        angles=angles,
+        recommended_angle_id=report.recommended_angle_id,
+        selected_angle_id=report.selected_angle_id,
+        auto_generate=report.auto_generate,
+        content_id=report.content_id,
+        analyze_task_id=report.analyze_task_id,
+        angles_task_id=report.angles_task_id,
+        draft_task_id=report.draft_task_id,
+        error=error,
+        created_at=report.created_at,
+        updated_at=report.updated_at,
+    )
+
+
+def _summary(report: ViralReport, tasks: dict[UUID, Task]) -> ViralReportSummary:
+    status, _error = _effective_status(report, tasks)
+    breakdown = report.score_breakdown or {}
+    return ViralReportSummary(
+        id=report.id,
+        status=status,  # type: ignore[arg-type]
+        platform=report.platform,
+        title=report.title,
+        author=report.author,
+        viral_score=float(report.viral_score) if report.viral_score is not None else None,
+        tier=breakdown.get("tier"),
+        content_id=report.content_id,
+        angles_count=len(report.angles or []),
+        created_at=report.created_at,
+        updated_at=report.updated_at,
+    )
+
+
+async def _load_report(
+    session: AsyncSession, *, workspace_id: UUID, report_id: UUID
+) -> ViralReport:
+    report = await session.scalar(
+        select(ViralReport).where(
+            ViralReport.id == report_id,
+            ViralReport.workspace_id == workspace_id,
+        )
+    )
+    if report is None:
+        raise ApiError(404, "VIRAL_REPORT_NOT_FOUND", "爆款报告不存在")
+    return report
+
+
+def _link_out(fetched: FetchedViralLink) -> ViralLinkFetchOut:
+    return ViralLinkFetchOut(
+        platform=fetched.platform,
+        source_url=fetched.source_url,
+        final_url=fetched.final_url,
+        title=fetched.title,
+        body=fetched.body,
+        author=fetched.author,
+        metrics=dict(fetched.metrics),
+        published_at=fetched.published_at,
+        confidence=fetched.confidence,
+        warnings=list(fetched.warnings),
+        adapter=fetched.adapter,
+    )
+
+
+async def fetch_link_preview(payload: ViralLinkFetchRequest) -> ViralLinkFetchOut:
+    """读取一条爆款链接并返回预览（不落库）；失败抛 422 problem。"""
+    try:
+        fetched = await fetch_viral_link(payload.url)
+    except ViralLinkError as exc:
+        raise ApiError(422, exc.code, str(exc)) from exc
+    return _link_out(fetched)
+
+
+async def create_report(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    payload: ViralReportCreate,
+) -> ViralReportOut:
+    """一键追爆款入口：落报告 + 排 analyze_viral 任务（分析完自动排草稿）。
+
+    只给 ``source_url`` 时先抓取链接补齐标题/正文/作者/指标；标题正文已给但没给
+    ``metrics`` 时也会尝试抓一次补指标（失败不阻塞创建）。
+    """
+    title = payload.title
+    body = payload.body
+    author = payload.author
+    platform = payload.platform
+    metrics = payload.metrics.model_dump(exclude_none=True) if payload.metrics else {}
+
+    if payload.source_url and (not (title and body) or payload.metrics is None):
+        fetched: FetchedViralLink | None = None
+        try:
+            fetched = await fetch_viral_link(payload.source_url)
+        except ViralLinkError as exc:
+            if not (title and body):
+                raise ApiError(422, exc.code, str(exc)) from exc
+        if fetched is not None:
+            title = title or fetched.title
+            body = body or fetched.body
+            author = author or fetched.author
+            if platform == "generic" and fetched.platform != "generic":
+                platform = fetched.platform
+            if not metrics and fetched.metrics:
+                metrics = dict(fetched.metrics)
+
+    if not title or not body:
+        raise ApiError(422, "VIRAL_CONTENT_REQUIRED", "需要标题和正文，或者一个可以抓取的爆款链接")
+    title = title[:300]
+    body = body[:30000]
+
+    report = ViralReport(
+        workspace_id=workspace_id,
+        created_by=user_id,
+        status="QUEUED",
+        platform=platform,
+        source_url=payload.source_url,
+        title=title,
+        body=body,
+        author=author,
+        metrics=metrics,
+        auto_generate=payload.auto_generate,
+        instruction=payload.instruction,
+        target_chars=payload.target_chars,
+    )
+    session.add(report)
+    await session.flush()
+
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        action_kind="analyze_viral",
+        payload=TaskCreate(
+            task_type="analyze_viral",
+            input={"report_id": str(report.id)},
+            dedup_key=f"viral:{report.id}:analyze",
+        ),
+    )
+    report.analyze_task_id = task.id
+    await session.commit()
+    await session.refresh(report)
+    return _out(report, {})
+
+
+async def list_reports(
+    session: AsyncSession, *, workspace_id: UUID, limit: int = 50
+) -> list[ViralReportSummary]:
+    rows = (
+        (
+            await session.execute(
+                select(ViralReport)
+                .where(ViralReport.workspace_id == workspace_id)
+                .order_by(ViralReport.created_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reports = list(rows)
+    tasks = await _task_map(session, reports)
+    return [_summary(report, tasks) for report in reports]
+
+
+async def get_report(
+    session: AsyncSession, *, workspace_id: UUID, report_id: UUID
+) -> ViralReportOut:
+    report = await _load_report(session, workspace_id=workspace_id, report_id=report_id)
+    tasks = await _task_map(session, [report])
+    return _out(report, tasks)
+
+
+async def queue_angles(
+    session: AsyncSession,
+    *,
+    report: ViralReport,
+    user_id: UUID,
+) -> TaskOut:
+    """拆解完成后排 viral_angles 任务（一个任务只跑一个 Recipe）。"""
+    return await task_service.create_task(
+        session,
+        workspace_id=report.workspace_id,
+        created_by=user_id,
+        action_kind="viral_angles",
+        payload=TaskCreate(
+            task_type="viral_angles",
+            input={"report_id": str(report.id)},
+            depends_on=[report.analyze_task_id] if report.analyze_task_id else [],
+            dedup_key=f"viral:{report.id}:angles",
+        ),
+    )
+
+
+async def queue_draft(
+    session: AsyncSession,
+    *,
+    report: ViralReport,
+    user_id: UUID,
+    angle_id: str,
+) -> TaskOut:
+    """排 generate_viral_draft 任务。同一角度幂等；旧任务失败后换键重新排队。"""
+    base_key = f"viral:{report.id}:draft:{angle_id}"
+    existing = await session.scalar(
+        select(Task).where(
+            Task.workspace_id == report.workspace_id,
+            Task.dedup_key == base_key,
+        )
+    )
+    dedup_key = base_key
+    if existing is not None and existing.status in _TERMINAL_FAILURE:
+        dedup_key = f"{base_key}:{existing.id}"
+    upstream = report.angles_task_id or report.analyze_task_id
+    return await task_service.create_task(
+        session,
+        workspace_id=report.workspace_id,
+        created_by=user_id,
+        action_kind="generate_viral_draft",
+        payload=TaskCreate(
+            task_type="generate_viral_draft",
+            input={"report_id": str(report.id), "angle_id": angle_id},
+            depends_on=[upstream] if upstream else [],
+            dedup_key=dedup_key,
+        ),
+    )
+
+
+async def request_generation(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    report_id: UUID,
+    payload: ViralGenerateRequest,
+) -> ViralReportOut:
+    """按指定角度（缺省 = 当前/推荐角度）重出成稿。"""
+    report = await _load_report(session, workspace_id=workspace_id, report_id=report_id)
+    angles = list(report.angles or [])
+    if not angles:
+        raise ApiError(409, "VIRAL_NOT_READY", "爆款拆解尚未完成，暂时不能生成成稿")
+
+    requested = (payload.angle_id or "").strip() or None
+    target = requested or report.selected_angle_id or report.recommended_angle_id
+    angle = pick_angle(angles, target)
+    if angle is None and requested is not None:
+        raise ApiError(400, "VIRAL_ANGLE_NOT_FOUND", f"角度不存在: {requested}")
+    if angle is None:
+        angle = pick_angle(angles, None)
+    if angle is None:
+        raise ApiError(409, "VIRAL_NOT_READY", "没有可用角度")
+
+    angle_id = str(angle["id"])
+    if payload.instruction is not None:
+        report.instruction = payload.instruction.strip() or None
+    if payload.target_chars is not None:
+        report.target_chars = payload.target_chars
+
+    task = await queue_draft(session, report=report, user_id=user_id, angle_id=angle_id)
+    report.selected_angle_id = angle_id
+    report.draft_task_id = task.id
+    if report.status in ("FAILED", "DRAFT_READY"):
+        report.status = "ANGLES_READY"
+    report.error = None
+    await session.commit()
+    await session.refresh(report)
+    tasks = await _task_map(session, [report])
+    return _out(report, tasks)
+
+
+__all__ = [
+    "create_report",
+    "fetch_link_preview",
+    "get_report",
+    "list_reports",
+    "queue_angles",
+    "queue_draft",
+    "request_generation",
+]

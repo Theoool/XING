@@ -17,3 +17,5 @@ export type { Asset, Brief, Draft, HotTopic, Idea, Lead, LeadBrief, OpinionPoint
 
 export { listBrowserDevices, createPairingCode, revokeBrowserDevice, listPlatformAccounts, createPlatformAccount, listPublishJobs, createPublishJob, updatePublishJob, deletePublishJob, approvePublishJob, enqueuePublishJob, cancelPublishJob, requeuePublishJobAfterReview, markPublishJobPublished, getPublishJobDetail, listPublishJobCollections, createCollectionJob, listCollectionJobs, getCollectionJob, updateCollectionJob, deleteCollectionJob } from './publishing'
 export type { BrowserDevice, PairingCodeResult, PlatformAccount, PublishAttempt, PublishJob, PublishJobDetail } from './publishing'
+export { createViralReport, fetchViralLink, listViralReports, getViralReport, generateViralDraft } from './viral'
+export type { ViralAngle, ViralGeneCard, ViralLinkPreview, ViralMetrics, ViralReport, ViralReportCreate, ViralReportSummary, ViralStatus } from './viral'

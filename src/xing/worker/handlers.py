@@ -131,3 +131,6 @@ from xing.recipes import humanize_handler as _humanize_handler  # noqa: E402,F40
 from xing.recipes import task_handler as _recipe_task_handler  # noqa: E402,F401
 from xing.recipes import variant_handler as _variant_handler  # noqa: E402,F401
 from xing.rss import handler as _rss_handler  # noqa: E402,F401
+
+# 一键追爆款：analyze_viral（拆解+角度）→ generate_viral_draft（成稿）。
+from xing.viral import handler as _viral_handler  # noqa: E402,F401

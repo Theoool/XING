@@ -241,6 +241,18 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_items     TO xing_worker;
 GRANT SELECT, INSERT, DELETE         ON hotlist_snapshots TO xing_worker;
 REVOKE UPDATE, TRUNCATE ON hotlist_snapshots FROM xing_worker;
 
+-- 一键追爆款（0103）：报告状态由 analyze_viral / viral_angles / generate_viral_draft 推进。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'viral_reports'
+    ) THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON viral_reports TO xing_worker;
+    END IF;
+END
+$$;
+
 -- 只在 xing_worker 已获准的运行期表集合内，补 xing_app 的 SELECT/INSERT/UPDATE：
 -- 例如 creative_briefs UPDATE，但不把 users / feedback 等非运行期表带进来，
 -- 也不继承 app 的 DELETE（删除边界仍以 worker 显式授权为准）。每次重跑先清空

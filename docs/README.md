@@ -37,6 +37,7 @@
 | [architecture/model-connections.md](architecture/model-connections.md) | BYOK 模型连接 |
 | [architecture/illustration-pipeline.md](architecture/illustration-pipeline.md) | 配图链路 |
 | [architecture/resource-library.md](architecture/resource-library.md) | 资源库与选题线索 |
+| [architecture/CHASE_VIRAL.md](architecture/CHASE_VIRAL.md) | 一键追爆款（chase_viral）实验设计 |
 
 ## 计划与审计（有日期，读前先看结论）
 

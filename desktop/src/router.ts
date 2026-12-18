@@ -45,6 +45,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '热榜' },
   },
   {
+    path: '/viral',
+    name: 'viral',
+    component: () => import('@/views/ViralView.vue'),
+    meta: { title: '追爆款' },
+  },
+  {
     path: '/discover/all',
     name: 'reader',
     component: () => import('@/views/ReaderView.vue'),

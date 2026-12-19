@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput, NSelect } from 'naive-ui'
 import { Sparkles } from 'lucide-vue-next'
 
@@ -23,6 +23,7 @@ import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
 const router = useRouter()
+const route = useRoute()
 const wsId = computed(() => app.currentWorkspaceId)
 
 const platformOptions = [
@@ -316,7 +317,11 @@ function openDraft() {
   if (current.value?.content_id) void router.push(`/library/${current.value.content_id}`)
 }
 
-onMounted(() => void refreshList())
+onMounted(async () => {
+  await refreshList()
+  const wanted = route.query.report
+  if (typeof wanted === 'string' && wanted) void selectReport(wanted)
+})
 onBeforeUnmount(() => stopPolling())
 </script>
 

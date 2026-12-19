@@ -1,0 +1,479 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { NButton } from 'naive-ui'
+import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-vue-next'
+
+import {
+  chaseAuthorWork,
+  getAuthor,
+  listAuthorWorks,
+  listAuthorWorkSnapshots,
+  syncAuthor,
+  updateAuthor,
+  type Author,
+  type AuthorWork,
+  type AuthorWorkSnapshot,
+} from '@/api/authors'
+import { errorMessage } from '@/api/client'
+import PageHead from '@/components/PageHead.vue'
+import { relativeTime, shortDate } from '@/lib/format'
+import { useAppStore } from '@/stores/app'
+
+const app = useAppStore()
+const route = useRoute()
+const router = useRouter()
+const wsId = computed(() => app.currentWorkspaceId)
+const authorId = computed(() => String(route.params.id ?? ''))
+
+const author = ref<Author | null>(null)
+const works = ref<AuthorWork[]>([])
+const nextCursor = ref<string | null>(null)
+const loading = ref(false)
+const loadingMore = ref(false)
+const syncing = ref(false)
+const toggling = ref(false)
+const chasingId = ref('')
+const errorText = ref('')
+
+const snapshotWorkId = ref('')
+const snapshots = ref<AuthorWorkSnapshot[]>([])
+const snapshotLoading = ref(false)
+
+const STATUS_TEXT: Record<string, string> = {
+  ACTIVE: '追踪中',
+  AUTH_REQUIRED: '需要重新登录',
+  ERROR: '同步异常',
+  PAUSED: '已暂停',
+}
+const PLATFORM_TEXT: Record<string, string> = { douyin: '抖音', wechat_mp: '公众号' }
+const KIND_TEXT: Record<string, string> = { video: '视频', images: '图文', article: '文章' }
+
+function authorName(item: Author | null): string {
+  if (!item) return ''
+  return item.nickname || item.platform_author_id
+}
+function platformLabel(platform: string): string {
+  return PLATFORM_TEXT[platform] ?? platform
+}
+function statusText(status: string): string {
+  return STATUS_TEXT[status] ?? status
+}
+function compact(value: number | null): string {
+  if (value === null) return '—'
+  if (value >= 10000) return `${(value / 10000).toFixed(1)} 万`
+  return String(value)
+}
+function intervalText(seconds: number): string {
+  if (seconds % 3600 === 0) return `${seconds / 3600} 小时`
+  return `${Math.max(1, Math.round(seconds / 60))} 分钟`
+}
+function formatDuration(ms: number | null): string {
+  if (!ms || ms <= 0) return ''
+  const total = Math.round(ms / 1000)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+function statsLine(stats: Record<string, unknown>): string {
+  const pairs: [string, string][] = [
+    ['likes', '赞'],
+    ['comments', '评'],
+    ['shares', '转'],
+    ['saves', '藏'],
+    ['views', '播'],
+  ]
+  const parts: string[] = []
+  for (const [key, label] of pairs) {
+    const value = stats[key]
+    if (typeof value === 'number') {
+      parts.push(`${label} ${value >= 10000 ? `${(value / 10000).toFixed(1)}万` : value}`)
+    }
+  }
+  return parts.join(' · ') || '暂无数据'
+}
+
+async function loadAuthor() {
+  if (!wsId.value || !authorId.value) return
+  loading.value = true
+  errorText.value = ''
+  try {
+    const [detail, page] = await Promise.all([
+      getAuthor(wsId.value, authorId.value),
+      listAuthorWorks(wsId.value, authorId.value, undefined, 20),
+    ])
+    author.value = detail
+    works.value = page.items
+    nextCursor.value = page.next_cursor
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMore() {
+  if (!wsId.value || !nextCursor.value || loadingMore.value) return
+  loadingMore.value = true
+  try {
+    const page = await listAuthorWorks(wsId.value, authorId.value, nextCursor.value, 20)
+    works.value = [...works.value, ...page.items]
+    nextCursor.value = page.next_cursor
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+async function syncNow() {
+  if (!wsId.value || syncing.value) return
+  syncing.value = true
+  errorText.value = ''
+  try {
+    await syncAuthor(wsId.value, authorId.value)
+    app.toast('已排入同步队列，等本机浏览器 worker 来取', 'ok')
+    await loadAuthor()
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    syncing.value = false
+  }
+}
+
+async function togglePause() {
+  if (!wsId.value || !author.value || toggling.value) return
+  toggling.value = true
+  try {
+    const next = author.value.status === 'PAUSED' ? 'ACTIVE' : 'PAUSED'
+    author.value = await updateAuthor(wsId.value, author.value.id, { status: next })
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    toggling.value = false
+  }
+}
+
+async function toggleAutoChase() {
+  if (!wsId.value || !author.value || toggling.value) return
+  toggling.value = true
+  try {
+    author.value = await updateAuthor(wsId.value, author.value.id, {
+      auto_chase: !author.value.auto_chase,
+    })
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    toggling.value = false
+  }
+}
+
+async function chase(work: AuthorWork) {
+  if (!wsId.value || chasingId.value) return
+  chasingId.value = work.id
+  errorText.value = ''
+  try {
+    const result = await chaseAuthorWork(wsId.value, authorId.value, work.id)
+    app.toast('已提交追爆款，正在分析…', 'ok')
+    void router.push({ path: '/viral', query: { report: result.report_id } })
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    chasingId.value = ''
+  }
+}
+
+async function toggleSnapshots(work: AuthorWork) {
+  if (snapshotWorkId.value === work.id) {
+    snapshotWorkId.value = ''
+    snapshots.value = []
+    return
+  }
+  if (!wsId.value) return
+  snapshotWorkId.value = work.id
+  snapshots.value = []
+  snapshotLoading.value = true
+  try {
+    snapshots.value = await listAuthorWorkSnapshots(wsId.value, authorId.value, work.id)
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    snapshotLoading.value = false
+  }
+}
+
+onMounted(() => void loadAuthor())
+watch(authorId, () => void loadAuthor())
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-inner">
+      <button class="back-link" type="button" @click="router.push('/authors')">
+        <ArrowLeft :size="14" /> 作者追踪
+      </button>
+
+      <div v-if="errorText" class="author-error">{{ errorText }}</div>
+      <div v-if="loading && !author" class="author-empty">正在加载…</div>
+
+      <template v-if="author">
+        <PageHead
+          :title="authorName(author)"
+          :sub="author.signature || `平台：${platformLabel(author.platform)}`"
+          :eyebrow="`${platformLabel(author.platform)} · ${statusText(author.status)}`"
+        >
+          <template #actions>
+            <NButton size="small" :loading="syncing" @click="syncNow">
+              <template #icon><RefreshCw :size="14" /></template>
+              立即同步
+            </NButton>
+            <NButton size="small" :loading="toggling" @click="togglePause">
+              {{ author.status === 'PAUSED' ? '恢复追踪' : '暂停追踪' }}
+            </NButton>
+            <NButton size="small" :loading="toggling" @click="toggleAutoChase">
+              自动追爆款：{{ author.auto_chase ? '开' : '关' }}
+            </NButton>
+          </template>
+        </PageHead>
+
+        <div v-if="author.status === 'AUTH_REQUIRED'" class="auth-banner">
+          抖音登录态已失效：请在这台机器的专用 Chrome 里重新登录抖音，然后点「立即同步」。
+        </div>
+
+        <section class="author-stats">
+          <div class="stat"><span class="stat__num">{{ compact(author.follower_count) }}</span><span class="stat__label">粉丝</span></div>
+          <div class="stat"><span class="stat__num">{{ compact(author.following_count) }}</span><span class="stat__label">关注</span></div>
+          <div class="stat"><span class="stat__num">{{ compact(author.total_likes) }}</span><span class="stat__label">获赞</span></div>
+          <div class="stat"><span class="stat__num">{{ compact(author.work_count) }}</span><span class="stat__label">作品</span></div>
+          <div class="stat stat--meta">
+            <span class="stat__label">
+              上次成功：{{ author.last_success_at ? relativeTime(author.last_success_at) : '尚未同步' }} ·
+              每 {{ intervalText(author.sync_interval_seconds) }} 自动同步
+            </span>
+          </div>
+        </section>
+
+        <div v-if="!works.length" class="author-empty">
+          还没有作品。点「立即同步」，等本机浏览器 worker 拉回作品后会出现在这里。
+        </div>
+        <div v-else class="work-grid">
+          <article v-for="work in works" :key="work.id" class="work-card">
+            <a class="work-cover" :href="work.url" target="_blank" rel="noreferrer">
+              <img v-if="work.cover_url" :src="work.cover_url" alt="" />
+              <span v-else class="work-cover__fallback">{{ KIND_TEXT[work.media_kind] ?? work.media_kind }}</span>
+              <span v-if="work.is_pinned" class="work-pin">置顶</span>
+              <span v-if="work.duration_ms" class="work-duration">{{ formatDuration(work.duration_ms) }}</span>
+            </a>
+            <div class="work-body">
+              <p class="work-title">{{ work.title || work.description || work.platform_work_id }}</p>
+              <p class="work-stats">{{ statsLine(work.latest_stats) }}</p>
+              <p class="work-meta">
+                {{ work.published_at ? shortDate(work.published_at) : '' }}
+                · {{ KIND_TEXT[work.media_kind] ?? work.media_kind }}
+              </p>
+              <div class="work-actions">
+                <NButton
+                  size="tiny"
+                  type="primary"
+                  :loading="chasingId === work.id"
+                  @click="chase(work)"
+                >
+                  <template #icon><Sparkles :size="12" /></template>
+                  追爆款
+                </NButton>
+                <NButton size="tiny" @click="toggleSnapshots(work)">
+                  {{ snapshotWorkId === work.id ? '收起快照' : '快照' }}
+                </NButton>
+              </div>
+              <div v-if="snapshotWorkId === work.id" class="snap-list">
+                <span v-if="snapshotLoading" class="snap-empty">正在读取快照…</span>
+                <span v-else-if="!snapshots.length" class="snap-empty">还没有快照</span>
+                <div v-for="snap in snapshots" :key="snap.captured_at" class="snap-row">
+                  <span class="snap-time">{{ relativeTime(snap.captured_at) }}</span>
+                  <span>{{ statsLine(snap.stats) }}</span>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div v-if="nextCursor" class="load-more">
+          <NButton size="small" :loading="loadingMore" @click="loadMore">加载更多</NButton>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: var(--s3);
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.author-error {
+  margin-bottom: var(--s3);
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.author-empty {
+  padding: var(--s6) var(--s4);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.auth-banner {
+  margin-bottom: var(--s3);
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.author-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s5);
+  align-items: baseline;
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat__num {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  color: var(--ink);
+}
+.stat__label {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+.stat--meta {
+  margin-left: auto;
+}
+.work-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+.work-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.work-cover {
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 4;
+  background: var(--surface-2);
+}
+.work-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.work-cover__fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.work-pin,
+.work-duration {
+  position: absolute;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: var(--text-2xs);
+}
+.work-pin {
+  top: 6px;
+  left: 6px;
+}
+.work-duration {
+  right: 6px;
+  bottom: 6px;
+}
+.work-body {
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.work-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.work-stats {
+  margin: 0;
+  font-size: var(--text-2xs);
+  color: var(--ink-3);
+}
+.work-meta {
+  margin: 0;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+.work-actions {
+  display: flex;
+  gap: var(--s2);
+  margin-top: 4px;
+}
+.snap-list {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-2xs);
+  color: var(--ink-3);
+}
+.snap-row {
+  display: flex;
+  gap: 6px;
+}
+.snap-time {
+  color: var(--muted);
+  flex: none;
+}
+.snap-empty {
+  color: var(--muted);
+}
+.load-more {
+  margin-top: var(--s4);
+  text-align: center;
+}
+</style>

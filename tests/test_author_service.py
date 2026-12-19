@@ -508,3 +508,35 @@ async def test_worker_maintenance_schedules_due_author(env: AuthorEnv) -> None:
         )
         assert len(jobs) == 1
         assert jobs[0].reason == "SCHEDULE"
+
+
+async def test_create_author_from_wechat_article_link(env: AuthorEnv) -> None:
+    """公众号：文章链接里的 __biz 就是 mp 后台 appmsg 接口的 fakeid。"""
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        author = await author_service.create_tracked_author(
+            session,
+            workspace_id=env.workspace_id,
+            user_id=env.user_id,
+            payload=AuthorCreateIn(
+                url=(
+                    "https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ=="
+                    "&mid=2247483647&idx=1&sn=abc"
+                )
+            ),
+        )
+        assert author.platform == "wechat_mp"
+        assert author.platform_author_id == "MzA3NDk1NjY4NQ=="
+
+
+async def test_wechat_link_without_biz_is_rejected(env: AuthorEnv) -> None:
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        with pytest.raises(ApiError) as exc:
+            await author_service.create_tracked_author(
+                session,
+                workspace_id=env.workspace_id,
+                user_id=env.user_id,
+                payload=AuthorCreateIn(url="https://mp.weixin.qq.com/s/AbCdEf"),
+            )
+        assert exc.value.code == "AUTHOR_URL_UNRECOGNIZED"

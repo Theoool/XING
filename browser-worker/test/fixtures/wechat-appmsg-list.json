@@ -1,0 +1,24 @@
+{
+  "base_resp": { "ret": 0, "err_msg": "ok" },
+  "app_msg_cnt": 120,
+  "app_msg_list": [
+    {
+      "aid": "2247483647_1",
+      "appmsgid": "2247483647",
+      "title": "公众号爆款标题一",
+      "digest": "这里是一段摘要。",
+      "cover": "https://mmbiz.qpic.cn/cover1.jpg",
+      "link": "https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ==&mid=2247483647&idx=1&sn=abc123",
+      "update_time": 1765553415
+    },
+    {
+      "aid": "2247483646_2",
+      "appmsgid": "2247483646",
+      "title": "公众号爆款标题二",
+      "digest": "",
+      "cover": "",
+      "link": "https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ==&mid=2247483646&idx=2&sn=def456",
+      "update_time": 1765553000
+    }
+  ]
+}

@@ -102,7 +102,7 @@ watch(wsId, () => void load())
     <div class="page-inner">
       <PageHead
         title="作者追踪"
-        sub="贴一个抖音作者主页的链接：拉回作品与数据快照，再一键追爆款。"
+        sub="贴抖音作者主页链接，或公众号文章链接：拉回作品与数据快照，再一键追爆款。"
       >
         <template #actions>
           <NButton size="small" :loading="loading" @click="load">
@@ -116,7 +116,7 @@ watch(wsId, () => void load())
         <NInput
           v-model:value="newUrl"
           size="small"
-          placeholder="https://www.douyin.com/user/MS4wLjABAAAA..."
+          placeholder="抖音作者主页链接 / 公众号文章链接"
           @keyup.enter="add"
         />
         <NButton
@@ -131,7 +131,8 @@ watch(wsId, () => void load())
         </NButton>
       </section>
       <p class="author-add__hint">
-        添加后会在本机浏览器（已登录抖音的专用 Chrome）里同步作者资料与最近作品；登录失效时会标成「需要重新登录」。
+        支持：抖音作者主页（douyin.com/user/…）、公众号文章链接（mp.weixin.qq.com/…?__biz=…，贴该号任意一篇即可）。
+        添加后会在本机浏览器（已登录抖音 / 公众号后台的专用 Chrome）里同步作者资料与最近作品；登录失效时会标成「需要重新登录」。
       </p>
 
       <div v-if="errorText" class="author-error">{{ errorText }}</div>

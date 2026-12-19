@@ -9,7 +9,9 @@ import { wechatDraftAdapter } from "../adapters/wechat/WechatDraft.js";
 import { collectWechatPostMetrics } from "../adapters/wechat/WechatMetrics.js";
 import { xiaohongshuDraftAdapter } from "../adapters/web/WebDraftAdapter.js";
 import { douyinAuthorSync } from "../adapters/douyin/DouyinAuthorSync.js";
+import { wechatAuthorSync } from "../adapters/wechat/WechatAuthorSync.js";
 import type {
+  AuthorSyncAdapter,
   AuthorSyncResult,
   ClaimedAuthorSyncJob,
 } from "../adapters/author-sync/contract.js";
@@ -26,7 +28,7 @@ export const AGENT_CAPABILITIES = {
   platforms: ["WECHAT", "XIAOHONGSHU", "DOUYIN"],
   job_kinds: ["WECHAT_DRAFT", "XIAOHONGSHU_DRAFT"],
   collection_kinds: ["WECHAT_POST_METRICS"],
-  author_sync: ["douyin"],
+  author_sync: ["douyin", "wechat_mp"],
   browser_control: "playwright-cdp",
 } as const;
 
@@ -341,6 +343,12 @@ async function executeCollectionJob(
   }
 }
 
+function authorSyncAdapterFor(platform: string): AuthorSyncAdapter | null {
+  if (platform === "douyin") return douyinAuthorSync;
+  if (platform === "wechat_mp") return wechatAuthorSync;
+  return null;
+}
+
 async function executeAuthorSyncJob(
   job: ClaimedAuthorSyncJob,
   token: string,
@@ -376,7 +384,8 @@ async function executeAuthorSyncJob(
   };
 
   try {
-    if (job.platform !== "douyin") {
+    const adapter = authorSyncAdapterFor(job.platform);
+    if (adapter === null) {
       throw new WorkerError(
         "AUTHOR_SYNC_ADAPTER_NOT_FOUND",
         `没有对应的作者同步 Adapter：${job.platform}`,
@@ -388,7 +397,7 @@ async function executeAuthorSyncJob(
       ...(options.chromePath !== undefined ? { chromePath: options.chromePath } : {}),
     });
     heartbeatTimer = setInterval(() => void heartbeatOnce(), 12_000);
-    result = await douyinAuthorSync.sync(session, {
+    result = await adapter.sync(session, {
       jobId: job.id,
       platformAuthorId: job.platform_author_id,
       authorUrl: job.author_url,

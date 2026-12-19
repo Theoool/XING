@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -78,8 +79,24 @@ def _backoff(interval_seconds: int, consecutive_failures: int) -> int:
     )
 
 
+def _extract_wechat_biz(url: str) -> str | None:
+    """从公众号文章链接里取 ``__biz`` —— 它与 mp 后台 appmsg 接口的 ``fakeid`` 同值。"""
+    try:
+        values = parse_qs(urlsplit(url).query).get("__biz") or []
+    except ValueError:
+        return None
+    if not values:
+        return None
+    biz = values[0].strip()
+    return biz or None
+
+
 def _resolve_identity(payload: AuthorCreateIn) -> tuple[str, str]:
-    """从 ``platform_author_id`` 或作者主页链接解析出 (platform, author id)。"""
+    """从 ``platform_author_id`` 或链接解析出 (platform, author id)。
+
+    - 抖音：作者主页链接 ``douyin.com/user/<sec_uid>`` → sec_uid
+    - 公众号：文章链接里的 ``__biz`` → 公众号 fakeid（贴该号任意一篇文章即可）
+    """
     if payload.platform_author_id:
         return "douyin", payload.platform_author_id.strip()
     url = (payload.url or "").strip()
@@ -88,6 +105,15 @@ def _resolve_identity(payload: AuthorCreateIn) -> tuple[str, str]:
         if match is None:
             raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法从链接里解析出抖音作者 id")
         return "douyin", match.group(1)
+    if "mp.weixin.qq.com" in url:
+        biz = _extract_wechat_biz(url)
+        if biz is None:
+            raise ApiError(
+                422,
+                "AUTHOR_URL_UNRECOGNIZED",
+                "无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接）",
+            )
+        return "wechat_mp", biz
     raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法识别这个链接属于哪个平台")
 
 

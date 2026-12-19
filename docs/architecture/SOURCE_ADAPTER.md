@@ -223,7 +223,10 @@ POST /workspaces/{ws}/authors/{author_id}/works/{work_id}/chase  → 202 {report
 
 - **抖音游客只给作者作品第 1 页**：翻页（`has_more`）需要已登录的专用 Chrome；`AUTH_REQUIRED` 时前端横幅提示重新登录。
 - **`auto_chase` 字段已落表（默认 false）但尚未消费**：新作品自动追爆款留给后续（`complete_author_sync` 里已写 `author.new_work` 事件可作触发点）。
-- **公众号（Phase 2）**：`wechat_mp` 能力已登记；需要 mp 后台 `searchbiz` → `appmsg list_ex` 的 `WechatAuthorSync.ts`；阅读数不可得。
+- **公众号（Phase 2，初版已落）**：`wechat_mp` 能力 + `WechatAuthorSync.ts`（mp 后台 `appmsg?action=list_ex`；
+  fakeid = 文章链接里的 `__biz`，贴该号任意一篇文章即可）→ 每页 5 条 `app_msg_list` 归一化成 `media_kind=article` 的
+  `AuthorWorkItem`。**未做**：按名称搜号（`searchbiz`）、作者资料快照（profile 暂缺，UI 显示 `__biz`）、
+  阅读数/点赞数（公众号无公开接口，`stats` 留空）。
 - **开放平台走 HTTP 面（Phase 3）**：B 站 WBI、YouTube yt-dlp。
 - 视频直链为抖音 CDN 短时效签名 URL；`ingest_author_work` 失败重试时若已过期需重新同步作品。
 - 前端快照曲线（仅列表文字）尚未画图。

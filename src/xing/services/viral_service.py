@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,13 +21,45 @@ from xing.schemas.viral import (
     ViralReportCreate,
     ViralReportOut,
     ViralReportSummary,
+    ViralVideoStructure,
 )
 from xing.services import task_service
+from xing.storage import get_storage
 from xing.viral import pick_angle
 from xing.viral.fetcher import FetchedViralLink, ViralLinkError, fetch_viral_link
 from xing.viral.scoring import content_signals
 
 _TERMINAL_FAILURE = ("FAILED", "CANCELLED")
+
+_VIDEO_EXTENSIONS = {
+    ".mp4",
+    ".mov",
+    ".m4v",
+    ".webm",
+    ".mkv",
+    ".avi",
+    ".flv",
+    ".mp3",
+    ".m4a",
+    ".wav",
+    ".flac",
+    ".aac",
+    ".ogg",
+}
+_VIDEO_MIME_TO_EXT = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "audio/mpeg": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/flac": ".flac",
+    "audio/aac": ".aac",
+    "audio/ogg": ".ogg",
+}
 
 
 async def _task_map(session: AsyncSession, reports: list[ViralReport]) -> dict[UUID, Task]:
@@ -34,6 +67,8 @@ async def _task_map(session: AsyncSession, reports: list[ViralReport]) -> dict[U
         task_id
         for report in reports
         for task_id in (
+            report.video_task_id,
+            report.structure_task_id,
             report.analyze_task_id,
             report.angles_task_id,
             report.draft_task_id,
@@ -69,6 +104,16 @@ def _effective_status(report: ViralReport, tasks: dict[UUID, Task]) -> tuple[str
             return "FAILED", _task_error(task, stage)
         return None
 
+    if status in ("QUEUED", "TRANSCRIBING"):
+        hit = _failed(report.video_task_id, "transcribe") or _failed(
+            report.structure_task_id, "structure"
+        )
+        if hit is not None:
+            return hit
+    if status == "STRUCTURING":
+        hit = _failed(report.structure_task_id, "structure")
+        if hit is not None:
+            return hit
     if status in ("QUEUED", "ANALYZING"):
         # ANALYZING 同时覆盖「拆解任务在跑」与「拆解完成、角度任务在排队」两段。
         hit = _failed(report.analyze_task_id, "analyze") or _failed(report.angles_task_id, "angles")
@@ -90,10 +135,16 @@ def _out(report: ViralReport, tasks: dict[UUID, Task]) -> ViralReportOut:
     breakdown = dict(report.score_breakdown or {})
     gene_card = ViralGeneCard.model_validate(report.gene_card) if report.gene_card else None
     angles = [ViralAngle.model_validate(item) for item in (report.angles or [])]
+    video_structure = (
+        ViralVideoStructure.model_validate(report.video_structure)
+        if report.video_structure
+        else None
+    )
     return ViralReportOut(
         id=report.id,
         workspace_id=report.workspace_id,
         status=status,  # type: ignore[arg-type]
+        media_kind=report.media_kind,  # type: ignore[arg-type]
         platform=report.platform,
         source_url=report.source_url,
         title=report.title,
@@ -110,10 +161,18 @@ def _out(report: ViralReport, tasks: dict[UUID, Task]) -> ViralReportOut:
         selected_angle_id=report.selected_angle_id,
         auto_generate=report.auto_generate,
         content_id=report.content_id,
+        video_task_id=report.video_task_id,
+        structure_task_id=report.structure_task_id,
         analyze_task_id=report.analyze_task_id,
         angles_task_id=report.angles_task_id,
         draft_task_id=report.draft_task_id,
         error=error,
+        media_mime=report.media_mime,
+        media_size=report.media_size,
+        media_duration_ms=report.media_duration_ms,
+        transcript=dict(report.transcript) if report.transcript else None,
+        video_stats=dict(report.video_stats) if report.video_stats else None,
+        video_structure=video_structure,
         created_at=report.created_at,
         updated_at=report.updated_at,
     )
@@ -125,6 +184,7 @@ def _summary(report: ViralReport, tasks: dict[UUID, Task]) -> ViralReportSummary
     return ViralReportSummary(
         id=report.id,
         status=status,  # type: ignore[arg-type]
+        media_kind=report.media_kind,  # type: ignore[arg-type]
         platform=report.platform,
         title=report.title,
         author=report.author,
@@ -277,6 +337,120 @@ async def get_report(
     return _out(report, tasks)
 
 
+def _video_ext(filename: str, mime: str) -> str:
+    ext = Path(filename or "").suffix.lower()
+    if ext in _VIDEO_EXTENSIONS:
+        return ext
+    mapped = _VIDEO_MIME_TO_EXT.get((mime or "").split(";")[0].strip().lower())
+    if mapped:
+        return mapped
+    raise ApiError(
+        422,
+        "VIRAL_VIDEO_TYPE_INVALID",
+        "只支持 mp4 / mov / webm / mkv 视频，或 mp3 / m4a / wav 音频",
+    )
+
+
+async def create_video_report(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    filename: str,
+    mime: str,
+    data: bytes,
+    title: str | None = None,
+    platform: str = "generic",
+    instruction: str | None = None,
+) -> ViralReportOut:
+    """上传本地视频：存对象存储 → 落报告 → 排 transcribe_viral_video 任务。"""
+    if not data:
+        raise ApiError(422, "VIRAL_VIDEO_EMPTY", "上传的视频是空文件")
+    ext = _video_ext(filename, mime)
+    clean_mime = (mime or "application/octet-stream").split(";")[0].strip().lower()
+    clean_title = ((title or "").strip() or Path(filename).stem.strip() or "上传的视频")[:300]
+    clean_platform = (platform or "generic").strip()[:40] or "generic"
+    key = f"viral-video/{workspace_id}/{uuid4().hex}{ext}"
+    await get_storage().put(key, data, content_type=clean_mime)
+
+    report = ViralReport(
+        workspace_id=workspace_id,
+        created_by=user_id,
+        status="QUEUED",
+        media_kind="VIDEO",
+        platform=clean_platform,
+        title=clean_title,
+        body="（视频待转写）",
+        metrics={},
+        auto_generate=True,
+        instruction=(instruction or "").strip()[:2000] or None,
+        media_key=key,
+        media_mime=clean_mime,
+        media_size=len(data),
+    )
+    session.add(report)
+    await session.flush()
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        action_kind="transcribe_viral_video",
+        payload=TaskCreate(
+            task_type="transcribe_viral_video",
+            input={"report_id": str(report.id)},
+            dedup_key=f"viral:{report.id}:video",
+        ),
+    )
+    report.video_task_id = task.id
+    await session.commit()
+    await session.refresh(report)
+    return _out(report, {})
+
+
+async def queue_structure(
+    session: AsyncSession,
+    *,
+    report: ViralReport,
+    user_id: UUID,
+) -> TaskOut:
+    """字幕就绪后排队：viral.video_deconstruct（视频结构卡）。"""
+    upstream = report.video_task_id
+    return await task_service.create_task(
+        session,
+        workspace_id=report.workspace_id,
+        created_by=user_id,
+        action_kind="viral_video_structure",
+        payload=TaskCreate(
+            task_type="viral_video_structure",
+            input={"report_id": str(report.id)},
+            depends_on=[upstream] if upstream else [],
+            dedup_key=f"viral:{report.id}:structure",
+        ),
+    )
+
+
+async def enqueue_analyze_task(
+    session: AsyncSession,
+    *,
+    report: ViralReport,
+    user_id: UUID,
+) -> TaskOut:
+    """结构卡就绪后进入既有的 analyze_viral 链（基因卡 → 角度 → 成稿）。"""
+    upstream = report.structure_task_id or report.video_task_id
+    return await task_service.create_task(
+        session,
+        workspace_id=report.workspace_id,
+        created_by=user_id,
+        action_kind="analyze_viral",
+        payload=TaskCreate(
+            task_type="analyze_viral",
+            input={"report_id": str(report.id)},
+            depends_on=[upstream] if upstream else [],
+            dedup_key=f"viral:{report.id}:analyze",
+        ),
+    )
+
+
 async def queue_angles(
     session: AsyncSession,
     *,
@@ -375,10 +549,13 @@ async def request_generation(
 
 __all__ = [
     "create_report",
+    "create_video_report",
+    "enqueue_analyze_task",
     "fetch_link_preview",
     "get_report",
     "list_reports",
     "queue_angles",
+    "queue_structure",
     "queue_draft",
     "request_generation",
 ]

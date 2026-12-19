@@ -332,9 +332,7 @@ class Settings(BaseSettings):
     #: 留空回退 OPENAI_API_KEY（同一个网关）。
     image_api_key: str = ""
     image_timeout: float = 180.0
-    image_negative_prompt: str = (
-        "text, watermark, logo, oversaturated, cartoon, deformed hands"
-    )
+    image_negative_prompt: str = "text, watermark, logo, oversaturated, cartoon, deformed hands"
 
     # ---------------- 视觉复核 ----------------
     vision_enabled: bool = True
@@ -343,6 +341,21 @@ class Settings(BaseSettings):
     vision_max_tokens: int = 400
     #: 每个槽位最多复核几张候选（库 + 网合计）。
     vision_max_candidates: int = 4
+
+    # ---------------- 追爆款：视频字幕提取（本地 ASR） ----------------
+    #: ASR 提供方：faster_whisper（本地推理，默认）| stub（无模型时给固定字幕）
+    viral_asr_provider: str = "faster_whisper"
+    #: faster-whisper 模型：tiny / base / small / medium / large-v3 或本地目录
+    viral_asr_model: str = "small"
+    viral_asr_device: str = "cpu"
+    viral_asr_compute_type: str = "int8"
+    #: 字幕语言：zh 固定中文；auto = 自动检测
+    viral_asr_language: str = "auto"
+    #: HuggingFace 镜像地址（国内网络可填 https://hf-mirror.com）；空 = 官方
+    viral_asr_hf_endpoint: str = ""
+    #: 上传的爆款视频大小上限（MB）与最长转写时长（秒，0 = 不截断）
+    viral_video_max_mb: int = 200
+    viral_video_max_seconds: int = 900
 
     @field_validator("trusted_proxy_cidrs")
     @classmethod

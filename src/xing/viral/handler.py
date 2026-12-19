@@ -1,10 +1,16 @@
 """一键追爆款（chase_viral）的 worker handlers。
 
-三段任务链（一个任务只跑一个 Recipe —— ``agent_runs(task_id, attempt)`` 唯一）：:
+文本链路（一个任务只跑一个 Recipe —— ``agent_runs(task_id, attempt)`` 唯一）：:
 
     analyze_viral         → 确定性算分 + viral.deconstruct → 基因卡
       └─ viral_angles（depends_on analyze）→ viral.angle → 3 个角度
            └─ generate_viral_draft（depends_on angles）→ viral.draft → contents/versions
+
+视频链路（本地上传）在前两步多一段，之后汇入同一条链：
+
+    transcribe_viral_video → 字幕（faster-whisper）→ transcript / video_stats
+      └─ viral_video_structure → viral.video_deconstruct → 视频结构卡
+           └─ analyze_viral（带 transcript + video_structure）→ …
 
 handler 只做编排与落库；拆解/角度/成稿本身是 versioned Recipe（审计、成本、
 输出 schema 校验都在 runtime 里）。任务状态由 worker 推进，这里只推进
@@ -13,12 +19,16 @@ handler 只做编排与落库；拆解/角度/成稿本身是 versioned Recipe�
 
 from __future__ import annotations
 
+import contextlib
+import tempfile
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import structlog
 from sqlalchemy import select
 
+from xing.core.errors import NonRetryableError
 from xing.creative.handoff import render_strategy
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
@@ -26,10 +36,23 @@ from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.viral import ViralReport
 from xing.recipes.runtime import run_recipe
-from xing.schemas.viral import ViralAnglesDoc, ViralDraftDoc, ViralGeneCard
+from xing.schemas.viral import (
+    ViralAnglesDoc,
+    ViralDraftDoc,
+    ViralGeneCard,
+    ViralVideoStructure,
+)
 from xing.services import viral_service, voice_service
+from xing.storage import ObjectNotFound, get_storage
+from xing.style.reuse import reuse_report
+from xing.style.slop import scan as scan_slop
 from xing.viral.angles import normalize_angles, pick_angle
 from xing.viral.scoring import content_signals, score_viral
+from xing.viral.transcribe import (
+    ViralAsrError,
+    compute_video_stats,
+    transcribe_video_file,
+)
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
 
@@ -80,6 +103,188 @@ async def _load_report(session: Any, task: TaskContext, report_id: UUID) -> Vira
     return report
 
 
+_MEDIA_SUFFIX = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "audio/mpeg": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/flac": ".flac",
+    "audio/aac": ".aac",
+    "audio/ogg": ".ogg",
+}
+
+
+def _media_suffix(media_key: str) -> str:
+    suffix = Path(media_key).suffix.lower()
+    return suffix if suffix else ".bin"
+
+
+def _transcript_lines(transcript: dict[str, Any]) -> str:
+    """把 transcript.segments 拼成 ``[0.0-2.5s] 台词`` 的逐行文本（给结构卡 recipe）。"""
+    segments = transcript.get("segments") or []
+    lines: list[str] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            continue
+        start = float(seg.get("start_ms") or 0) / 1000.0
+        end = float(seg.get("end_ms") or 0) / 1000.0
+        lines.append(f"[{start:.1f}-{end:.1f}s] {text}")
+    return "\n".join(lines)
+
+
+@handler("transcribe_viral_video")
+async def transcribe_viral_video(task: TaskContext) -> dict[str, Any]:
+    """视频字幕提取：MinIO 取视频 → faster-whisper → transcript / video_stats。"""
+    report_id = _report_id(task)
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        if report.media_kind != "VIDEO":
+            raise ValueError("transcribe_viral_video 只能处理 VIDEO 报告")
+        created_by = report.created_by
+        # 幂等：租约回收重跑时已经转写过就直接复用，不重复跑 ASR
+        if report.transcript and report.structure_task_id is not None:
+            return {
+                "report_id": str(report_id),
+                "reused": True,
+                "structure_task_id": str(report.structure_task_id),
+            }
+        media_key = report.media_key
+        if not media_key:
+            raise ValueError("视频报告缺少 media_key")
+        report.status = "TRANSCRIBING"
+        report.error = None
+        await session.commit()
+
+    try:
+        data = await get_storage().get(media_key)
+    except ObjectNotFound as exc:
+        raise ValueError("上传的视频对象不存在（可能已被清理）") from exc
+
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=_media_suffix(media_key), delete=False) as handle:
+            handle.write(data)
+            tmp_path = handle.name
+        result = await transcribe_video_file(tmp_path)
+    except ViralAsrError as exc:
+        raise NonRetryableError(str(exc), code=exc.code) from exc
+    finally:
+        if tmp_path:
+            with contextlib.suppress(OSError):
+                Path(tmp_path).unlink(missing_ok=True)
+
+    stats = compute_video_stats(result)
+    transcript = result.to_dict()
+    text = result.text.strip() or "（视频里没有可识别的字幕）"
+
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        report.transcript = transcript
+        report.video_stats = stats
+        report.media_duration_ms = result.duration_ms
+        report.body = text[:30000]
+        report.status = "TRANSCRIBING"
+        report.error = None
+        structure_task = await viral_service.queue_structure(
+            session, report=report, user_id=created_by
+        )
+        report.structure_task_id = structure_task.id
+        await session.commit()
+        structure_task_id = str(structure_task.id)
+
+    try:
+        await get_storage().delete(media_key)
+    except Exception:  # noqa: BLE001 - 对象清理失败不影响主流程
+        log.warning("viral.video_cleanup_failed", report_id=str(report_id))
+
+    log.info(
+        "viral.transcribed",
+        report_id=str(report_id),
+        segments=len(result.segments),
+        duration_ms=result.duration_ms,
+        structure_task_id=structure_task_id,
+    )
+    return {
+        "report_id": str(report_id),
+        "segment_count": len(result.segments),
+        "duration_ms": result.duration_ms,
+        "structure_task_id": structure_task_id,
+    }
+
+
+@handler("viral_video_structure")
+async def viral_video_structure(task: TaskContext) -> dict[str, Any]:
+    """视频结构卡：viral.video_deconstruct，输出后进入既有 analyze_viral 链。"""
+    report_id = _report_id(task)
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        if not report.transcript:
+            raise ValueError("视频字幕尚未就绪，不能生成视频结构卡")
+        report.status = "STRUCTURING"
+        report.error = None
+        await session.commit()
+        platform = report.platform
+        title = report.title
+        transcript = dict(report.transcript)
+        stats = dict(report.video_stats or {})
+        instruction = report.instruction
+        created_by = report.created_by
+
+    lines = _transcript_lines(transcript)
+    duration_s = float(stats.get("duration_s") or (transcript.get("duration_ms") or 0) / 1000.0)
+    structure_input: dict[str, Any] = {
+        "platform": platform,
+        "title": title,
+        "duration_s": max(0.0, round(duration_s, 2)),
+        "transcript": (lines or str(transcript.get("text") or ""))[:24000],
+        "stats": stats,
+    }
+    if instruction:
+        structure_input["instruction"] = instruction
+
+    result = await run_recipe(
+        workspace_id=task.workspace_id,
+        recipe_key="viral.video_deconstruct",
+        input_data=structure_input,
+        task_id=task.id,
+        goal=f"视频结构拆解: {title[:80]}",
+        attempt=task.attempt,
+    )
+    structure = ViralVideoStructure.model_validate(result.output)
+
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        report.video_structure = structure.model_dump(mode="json")
+        report.status = "STRUCTURING"
+        report.error = None
+        analyze_task = await viral_service.enqueue_analyze_task(
+            session, report=report, user_id=created_by
+        )
+        report.analyze_task_id = analyze_task.id
+        await session.commit()
+        analyze_task_id = str(analyze_task.id)
+
+    log.info(
+        "viral.video_structured",
+        report_id=str(report_id),
+        beats=len(structure.beats),
+        analyze_task_id=analyze_task_id,
+    )
+    return {
+        "report_id": str(report_id),
+        "beat_count": len(structure.beats),
+        "analyze_task_id": analyze_task_id,
+    }
+
+
 @handler("analyze_viral")
 async def analyze_viral(task: TaskContext) -> dict[str, Any]:
     """确定性算分 + ``viral.deconstruct`` → 基因卡；随后排 viral_angles。"""
@@ -97,6 +302,9 @@ async def analyze_viral(task: TaskContext) -> dict[str, Any]:
         metrics = dict(report.metrics or {})
         instruction = report.instruction
         created_by = report.created_by
+        media_kind = report.media_kind
+        transcript = dict(report.transcript) if report.transcript else None
+        video_structure = dict(report.video_structure) if report.video_structure else None
 
     score = score_viral(metrics)
     signals = content_signals(title, body)
@@ -111,6 +319,12 @@ async def analyze_viral(task: TaskContext) -> dict[str, Any]:
         deconstruct_input["author"] = author
     if instruction:
         deconstruct_input["instruction"] = instruction
+    if media_kind == "VIDEO":
+        transcript_text = str((transcript or {}).get("text") or "").strip() or body
+        if transcript_text:
+            deconstruct_input["transcript"] = transcript_text[:24000]
+        if video_structure:
+            deconstruct_input["video_structure"] = video_structure
 
     deconstruct = await run_recipe(
         workspace_id=task.workspace_id,
@@ -225,6 +439,33 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
     }
 
 
+def _validate_viral_draft(draft: Any, *, source_body: str) -> tuple[dict[str, Any], str | None]:
+    """成稿后验：原创自检 + 母文复用 + AI 腔扫描；返回可落库报告与拒绝原因。"""
+    reuse = reuse_report(source=source_body, variant=draft.body)
+    slop = scan_slop(draft.body)
+    originality = draft.originality_check.model_dump()
+    report = {
+        "reuse": reuse,
+        "slop": {
+            "score": int(slop["score"]),
+            "risk": str(slop["risk"]),
+            "hits": len(slop.get("hits") or []),
+        },
+        "structure_beats": len(draft.structure),
+        "originality_check": originality,
+    }
+    failure: str | None = None
+    if reuse["level"] == "COPY":
+        failure = f"与原文连续相同 {reuse['longest_common_run']} 字"
+    elif not draft.originality_check.rewritten_not_copied:
+        failure = "模型自检未通过 rewritten_not_copied"
+    elif not draft.originality_check.new_angle_added:
+        failure = "模型自检未通过 new_angle_added"
+    elif len(draft.structure) < 3:
+        failure = "structure 节拍少于 3 条"
+    return report, failure
+
+
 @handler("generate_viral_draft")
 async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
     """按指定角度调用 viral.draft，并把成稿落成 ARTICLE 草稿。"""
@@ -308,6 +549,9 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
         attempt=task.attempt,
     )
     draft = ViralDraftDoc.model_validate(result.output)
+    guard_report, guard_failure = _validate_viral_draft(draft, source_body=body)
+    if guard_failure:
+        raise ValueError(f"viral.draft 后验守卫未通过：{guard_failure}")
 
     async with WorkerSession() as session:
         child = Content(
@@ -347,6 +591,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
                     "platform": platform,
                     "source_url": source_url,
                     "viral_score": viral_score,
+                    "guard_report": guard_report,
                 },
                 created_by=created_by,
             )
@@ -387,4 +632,10 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
     }
 
 
-__all__ = ["analyze_viral", "generate_viral_draft", "viral_angles"]
+__all__ = [
+    "analyze_viral",
+    "generate_viral_draft",
+    "transcribe_viral_video",
+    "viral_angles",
+    "viral_video_structure",
+]

@@ -9,6 +9,7 @@ import {
   createViralReport,
   fetchViralLink,
   generateViralDraft,
+  uploadViralVideo,
   getViralReport,
   listViralReports,
   type ViralAngle,
@@ -35,8 +36,22 @@ const platformOptions = [
 const PLATFORM_TEXT: Record<string, string> = Object.fromEntries(
   platformOptions.map((item) => [item.value, item.label]),
 )
-const STAGE_TEXT: Record<string, string> = { analyze: '拆解', angles: '角度', draft: '成稿' }
-const PENDING = new Set(['QUEUED', 'ANALYZING', 'ANGLING', 'ANGLES_READY', 'GENERATING'])
+const STAGE_TEXT: Record<string, string> = {
+  transcribe: '字幕提取',
+  structure: '视频结构',
+  analyze: '拆解',
+  angles: '角度',
+  draft: '成稿',
+}
+const PENDING = new Set([
+  'QUEUED',
+  'TRANSCRIBING',
+  'STRUCTURING',
+  'ANALYZING',
+  'ANGLING',
+  'ANGLES_READY',
+  'GENERATING',
+])
 
 type MetricKey = 'likes' | 'comments' | 'shares' | 'saves' | 'views' | 'followers' | 'age_hours'
 
@@ -73,6 +88,12 @@ const fetchingLink = ref(false)
 const generatingAngle = ref('')
 const linkHint = ref('')
 const errorText = ref('')
+const mode = ref<'link' | 'video'>('link')
+const videoFile = ref<File | null>(null)
+const videoTitle = ref('')
+const videoPlatform = ref('douyin')
+const uploading = ref(false)
+const videoInput = ref<HTMLInputElement | null>(null)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollBusy = false
 let pollStartedAt = 0
@@ -266,6 +287,31 @@ async function chooseAngle(angle: ViralAngle) {
   }
 }
 
+function onVideoPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  videoFile.value = input.files?.[0] ?? null
+}
+
+async function submitVideo() {
+  if (!wsId.value || !videoFile.value || uploading.value) return
+  uploading.value = true
+  errorText.value = ''
+  try {
+    const report = await uploadViralVideo(wsId.value, videoFile.value, {
+      title: videoTitle.value.trim() || undefined,
+      platform: videoPlatform.value,
+    })
+    current.value = report
+    pollStartedAt = Date.now()
+    if (PENDING.has(report.status)) schedulePoll()
+    void refreshList()
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    uploading.value = false
+  }
+}
+
 function openDraft() {
   if (current.value?.content_id) void router.push(`/library/${current.value.content_id}`)
 }
@@ -284,11 +330,47 @@ onBeforeUnmount(() => stopPolling())
 
       <div class="viral-layout">
         <section class="viral-card viral-form">
-          <h2 class="viral-card__title">粘贴爆款</h2>
-          <p class="viral-card__hint">
+          <div class="mode-tabs" role="tablist" aria-label="爆款输入方式">
+            <button class="mode-tab" :class="{ 'is-on': mode === 'link' }" role="tab"
+              :aria-selected="mode === 'link'" @click="mode = 'link'">链接 / 文本</button>
+            <button class="mode-tab" :class="{ 'is-on': mode === 'video' }" role="tab"
+              :aria-selected="mode === 'video'" @click="mode = 'video'">上传视频</button>
+          </div>
+
+          <p v-if="mode === 'link'" class="viral-card__hint">
             粘贴链接后点「读取链接」自动填充；也可以直接贴标题与正文。互动数字可选，填得越全爆款分越可信。
           </p>
+          <p v-else class="viral-card__hint">
+            上传本地 mp4 / mov / webm（或 mp3 / m4a / wav）：先提取字幕、生成视频结构卡，再走同一套拆解、角度与成稿。
+          </p>
 
+          <template v-if="mode === 'video'">
+            <label class="field">
+              <span>视频文件</span>
+              <input ref="videoInput" class="file-input" type="file" @change="onVideoPicked"
+                accept=".mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.wav,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/wav" />
+            </label>
+            <p v-if="videoFile" class="link-hint">
+              已选：{{ videoFile.name }}（{{ (videoFile.size / 1024 / 1024).toFixed(1) }} MB）
+            </p>
+            <div class="field-row">
+              <label class="field field--platform">
+                <span>平台</span>
+                <NSelect v-model:value="videoPlatform" :options="platformOptions" size="small" />
+              </label>
+              <label class="field grow">
+                <span>标题（可选）</span>
+                <NInput v-model:value="videoTitle" size="small" placeholder="默认用文件名" :maxlength="300" />
+              </label>
+            </div>
+            <div v-if="errorText" class="viral-error">{{ errorText }}</div>
+            <NButton type="primary" :loading="uploading" :disabled="!videoFile || uploading || !wsId" @click="submitVideo">
+              <template #icon><Sparkles :size="14" /></template>
+              上传并追爆款
+            </NButton>
+          </template>
+
+          <template v-else>
           <div class="field-row">
             <label class="field field--platform">
               <span>平台</span>
@@ -348,6 +430,7 @@ onBeforeUnmount(() => stopPolling())
             <template #icon><Sparkles :size="14" /></template>
             一键追爆款
           </NButton>
+          </template>
         </section>
 
         <ViralReportPanel
@@ -453,6 +536,36 @@ onBeforeUnmount(() => stopPolling())
   color: var(--bad);
   font-size: var(--text-xs);
   line-height: 1.5;
+}
+
+.mode-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.mode-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.mode-tab.is-on {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.file-input {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
 }
 
 @media (max-width: 1000px) {

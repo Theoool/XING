@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, File, Form, Query, UploadFile
 
 from xing.api.deps import ContentWrite, WorkspaceDb
+from xing.core.config import settings
+from xing.core.errors import ApiError
 from xing.schemas.viral import (
     ViralGenerateRequest,
     ViralLinkFetchOut,
@@ -44,6 +47,39 @@ async def fetch_viral_link(
 ) -> ViralLinkFetchOut:
     """抓取链接并返回可编辑的预览（标题/正文/作者/指标），不落库。"""
     return await viral_service.fetch_link_preview(payload)
+
+
+@router.post(
+    "/videos",
+    response_model=ViralReportOut,
+    status_code=201,
+    summary="上传视频追爆款",
+)
+async def upload_viral_video(
+    workspace_id: UUID,
+    session: WorkspaceDb,
+    ctx: ContentWrite,
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str | None, Form(max_length=300)] = None,
+    platform: Annotated[str, Form(max_length=40)] = "generic",
+    instruction: Annotated[str | None, Form(max_length=2000)] = None,
+) -> ViralReportOut:
+    """上传本地视频/音频：先转写字幕 + 视频结构卡，再进入基因卡/角度/成稿链。"""
+    max_bytes = settings.viral_video_max_mb * 1024 * 1024
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ApiError(413, "FILE_TOO_LARGE", f"视频超过 {settings.viral_video_max_mb}MB 上限")
+    return await viral_service.create_video_report(
+        session,
+        workspace_id=workspace_id,
+        user_id=ctx.user_id,
+        filename=file.filename or "video.mp4",
+        mime=file.content_type or "application/octet-stream",
+        data=data,
+        title=title,
+        platform=platform,
+        instruction=instruction,
+    )
 
 
 @router.get("", response_model=list[ViralReportSummary], summary="爆款报告列表")

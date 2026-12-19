@@ -4,6 +4,8 @@ import { withDemo, ws } from './index/shared'
 
 export type ViralStatus =
   | 'QUEUED'
+  | 'TRANSCRIBING'
+  | 'STRUCTURING'
   | 'ANALYZING'
   | 'ANGLING'
   | 'ANGLES_READY'
@@ -62,10 +64,52 @@ export interface ViralAngle {
   recommended: boolean
 }
 
+export interface ViralTranscriptSegment {
+  start_ms: number
+  end_ms: number
+  text: string
+}
+
+export interface ViralTranscript {
+  language: string | null
+  provider: string
+  duration_ms: number
+  text: string
+  segments: ViralTranscriptSegment[]
+}
+
+export interface ViralVideoHook {
+  type: string
+  first_sentence: string
+  why_it_works: string
+}
+
+export interface ViralVideoBeat {
+  start_s: number
+  end_s: number
+  role: string
+  summary: string
+  quote: string
+}
+
+export interface ViralVideoStructure {
+  thesis: string
+  hook: ViralVideoHook
+  beats: ViralVideoBeat[]
+  pacing_note: string
+  emotion_arc: string[]
+  retention_devices: string[]
+  transferable_templates: string[]
+  cta: string
+  non_replicable_factors: string[]
+  risks: string[]
+}
+
 export interface ViralReport {
   id: string
   workspace_id: string
   status: ViralStatus
+  media_kind: 'TEXT' | 'VIDEO'
   platform: string
   source_url: string | null
   title: string
@@ -82,10 +126,18 @@ export interface ViralReport {
   selected_angle_id: string | null
   auto_generate: boolean
   content_id: string | null
+  video_task_id: string | null
+  structure_task_id: string | null
   analyze_task_id: string | null
   angles_task_id: string | null
   draft_task_id: string | null
   error: Record<string, unknown> | null
+  media_mime: string | null
+  media_size: number | null
+  media_duration_ms: number | null
+  transcript: ViralTranscript | null
+  video_stats: Record<string, unknown> | null
+  video_structure: ViralVideoStructure | null
   created_at: string
   updated_at: string
 }
@@ -93,6 +145,7 @@ export interface ViralReport {
 export interface ViralReportSummary {
   id: string
   status: ViralStatus
+  media_kind: 'TEXT' | 'VIDEO'
   platform: string
   title: string
   author: string | null
@@ -138,6 +191,7 @@ function demoReport(workspaceId: string, payload: ViralReportCreate): ViralRepor
     id: `viral-demo-${Date.now()}`,
     workspace_id: workspaceId,
     status: 'DRAFT_READY',
+    media_kind: 'TEXT',
     platform: payload.platform ?? 'generic',
     source_url: payload.source_url ?? null,
     title,
@@ -173,10 +227,18 @@ function demoReport(workspaceId: string, payload: ViralReportCreate): ViralRepor
     selected_angle_id: 'a1',
     auto_generate: true,
     content_id: null,
+    video_task_id: null,
+    structure_task_id: null,
     analyze_task_id: null,
     angles_task_id: null,
     draft_task_id: null,
     error: null,
+    media_mime: null,
+    media_size: null,
+    media_duration_ms: null,
+    transcript: null,
+    video_stats: null,
+    video_structure: null,
     created_at: now,
     updated_at: now,
   }
@@ -234,5 +296,73 @@ export function fetchViralLink(workspaceId: string, url: string): Promise<ViralL
   return withDemo(
     () => http.post<ViralLinkPreview>(`${ws(workspaceId)}/viral-reports/fetch-link`, { url }),
     () => demoLinkPreview(url),
+  )
+}
+
+function demoVideoReport(
+  workspaceId: string,
+  fields: { title?: string; platform?: string },
+): ViralReport {
+  const base = demoReport(workspaceId, {
+    title: fields.title || '（演示）口播视频',
+    body: '你收藏了几百个方法，为什么一个都没用上？',
+    platform: fields.platform,
+  })
+  return {
+    ...base,
+    media_kind: 'VIDEO',
+    media_mime: 'video/mp4',
+    media_size: 12_000_000,
+    media_duration_ms: 12000,
+    transcript: {
+      language: 'zh',
+      provider: 'demo',
+      duration_ms: 12000,
+      text: '你收藏了几百个方法，为什么一个都没用上？\n不是因为方法不好，而是收藏让你误以为自己在进步。\n真正的改变，从删掉三个用不上的方法开始。',
+      segments: [
+        { start_ms: 0, end_ms: 2500, text: '你收藏了几百个方法，为什么一个都没用上？' },
+        { start_ms: 2500, end_ms: 7000, text: '不是因为方法不好，而是收藏让你误以为自己在进步。' },
+        { start_ms: 7000, end_ms: 12000, text: '真正的改变，从删掉三个用不上的方法开始。' },
+      ],
+    },
+    video_stats: { duration_s: 12, segment_count: 3, chars_per_second: 4.5, longest_pause_ms: 0 },
+    video_structure: {
+      thesis: '（演示）收藏不等于学会，真正的问题是执行阻力',
+      hook: {
+        type: '提问',
+        first_sentence: '你收藏了几百个方法，为什么一个都没用上？',
+        why_it_works: '戳中收藏党的痛点',
+      },
+      beats: [
+        { start_s: 0, end_s: 2.5, role: '钩子', summary: '提问戳痛点', quote: '你收藏了几百个方法，为什么一个都没用上？' },
+        { start_s: 2.5, end_s: 7, role: '论据', summary: '解释收藏错觉', quote: '收藏让你误以为自己在进步' },
+        { start_s: 7, end_s: 12, role: '收尾', summary: '给出行动', quote: '从删掉三个用不上的方法开始' },
+      ],
+      pacing_note: '开场 3 秒直接抛问题，信息密度高',
+      emotion_arc: ['好奇', '共鸣', '行动'],
+      retention_devices: ['开场提问', '反常识解释', '清单式行动'],
+      transferable_templates: ['提问开场+反常识解释+行动清单'],
+      cta: '先收藏，再删掉三个方法',
+      non_replicable_factors: [],
+      risks: ['避免把个案说成普遍规律'],
+    },
+  }
+}
+
+export function uploadViralVideo(
+  workspaceId: string,
+  file: File,
+  fields: { title?: string; platform?: string; instruction?: string } = {},
+): Promise<ViralReport> {
+  return withDemo(
+    () => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      if (fields.title?.trim()) form.append('title', fields.title.trim())
+      if (fields.platform) form.append('platform', fields.platform)
+      if (fields.instruction?.trim()) form.append('instruction', fields.instruction.trim())
+      return http.upload<ViralReport>(`${ws(workspaceId)}/viral-reports/videos`, form)
+    },
+    () => demoVideoReport(workspaceId, fields),
   )
 }

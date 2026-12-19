@@ -1,6 +1,6 @@
 # 作者追踪 / 爆款源适配（author tracking）开发计划
 
-> 状态：**契约（T0）已落**；其余任务按本计划的依赖顺序并行开工。
+> 状态：**T0.1–T1.9 已落地**（T0.1–T1.9 全部完成；T1.10 的 ADR 见 `SOURCE_ADAPTER.md`）。本文件保留为任务拆分与分工的原始记录。
 > 关联：`docs/architecture/CHASE_VIRAL.md`（一键追爆款）、`docs/architecture/BROWSER_PUBLISHING_P1.md`（browser-worker）。
 
 ## 1. 目标：要统一成的「一个业态」

@@ -1,0 +1,13 @@
+{
+  "status_code": 0,
+  "user": {
+    "uid": "MS4wLjABAAAA_demo_author",
+    "nickname": "一零.",
+    "signature": "日常在 @小十",
+    "follower_count": 241072,
+    "following_count": 264,
+    "total_favorited": 6782589,
+    "aweme_count": 937,
+    "avatar_medium": { "url_list": ["https://p3.douyinpic.example/avatar.jpeg"] }
+  }
+}

@@ -1,3 +1,4 @@
+import type { ClaimedAuthorSyncJob } from "../adapters/author-sync/contract.js";
 import { normalizeApiBase } from "./DeviceStore.js";
 
 export class AgentApiError extends Error {
@@ -182,6 +183,38 @@ export class AgentClient {
     payload: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     return this.request("POST", `/api/v1/browser-agent/collections/${collectionId}/complete`, {
+      token,
+      body: payload,
+      timeoutMs: 20_000,
+    });
+  }
+
+  claimAuthorSync(token: string): Promise<ClaimedAuthorSyncJob | null> {
+    return this.request<ClaimedAuthorSyncJob | null>(
+      "POST",
+      "/api/v1/browser-agent/author-sync/claim",
+      { token, body: {} },
+    );
+  }
+
+  heartbeatAuthorSync(
+    token: string,
+    jobId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return this.request("POST", `/api/v1/browser-agent/author-sync/${jobId}/heartbeat`, {
+      token,
+      body: payload,
+      timeoutMs: 10_000,
+    });
+  }
+
+  completeAuthorSync(
+    token: string,
+    jobId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return this.request("POST", `/api/v1/browser-agent/author-sync/${jobId}/complete`, {
       token,
       body: payload,
       timeoutMs: 20_000,

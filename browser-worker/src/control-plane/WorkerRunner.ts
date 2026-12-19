@@ -8,6 +8,11 @@ import type {
 import { wechatDraftAdapter } from "../adapters/wechat/WechatDraft.js";
 import { collectWechatPostMetrics } from "../adapters/wechat/WechatMetrics.js";
 import { xiaohongshuDraftAdapter } from "../adapters/web/WebDraftAdapter.js";
+import { douyinAuthorSync } from "../adapters/douyin/DouyinAuthorSync.js";
+import type {
+  AuthorSyncResult,
+  ClaimedAuthorSyncJob,
+} from "../adapters/author-sync/contract.js";
 import {
   AgentApiError,
   AgentClient,
@@ -18,9 +23,10 @@ import { loadPairedDevice } from "./DeviceStore.js";
 
 export const AGENT_VERSION = "0.3.0";
 export const AGENT_CAPABILITIES = {
-  platforms: ["WECHAT", "XIAOHONGSHU"],
+  platforms: ["WECHAT", "XIAOHONGSHU", "DOUYIN"],
   job_kinds: ["WECHAT_DRAFT", "XIAOHONGSHU_DRAFT"],
   collection_kinds: ["WECHAT_POST_METRICS"],
+  author_sync: ["douyin"],
   browser_control: "playwright-cdp",
 } as const;
 
@@ -37,6 +43,7 @@ export interface WorkerRunResult {
   claimed: boolean;
   jobId?: string;
   collectionJobId?: string;
+  authorSyncJobId?: string;
   outcome?: string;
   state?: string;
   leaseLost?: boolean;
@@ -334,6 +341,121 @@ async function executeCollectionJob(
   }
 }
 
+async function executeAuthorSyncJob(
+  job: ClaimedAuthorSyncJob,
+  token: string,
+  client: AgentClient,
+  options: WorkerRunOptions,
+): Promise<WorkerRunResult> {
+  emit(options, {
+    event: "author_sync.claimed",
+    authorSyncJobId: job.id,
+    platform: job.platform,
+  });
+  let session: DedicatedChromeSession | null = null;
+  let heartbeatTimer: NodeJS.Timeout | null = null;
+  let result: AuthorSyncResult | null = null;
+  let errorCode: string | undefined;
+  let errorMessage: string | undefined;
+
+  const heartbeatOnce = async (): Promise<void> => {
+    try {
+      await client.heartbeatAuthorSync(token, job.id, {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+      });
+    } catch (error) {
+      if (!(error instanceof AgentApiError && error.status === 409)) {
+        emit(options, {
+          event: "author_sync.heartbeat_error",
+          authorSyncJobId: job.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  };
+
+  try {
+    if (job.platform !== "douyin") {
+      throw new WorkerError(
+        "AUTHOR_SYNC_ADAPTER_NOT_FOUND",
+        `没有对应的作者同步 Adapter：${job.platform}`,
+      );
+    }
+    session = await ensureDedicatedChrome({
+      profileKey: job.account.profile_key,
+      ...(options.profilesRoot !== undefined ? { profilesRoot: options.profilesRoot } : {}),
+      ...(options.chromePath !== undefined ? { chromePath: options.chromePath } : {}),
+    });
+    heartbeatTimer = setInterval(() => void heartbeatOnce(), 12_000);
+    result = await douyinAuthorSync.sync(session, {
+      jobId: job.id,
+      platformAuthorId: job.platform_author_id,
+      authorUrl: job.author_url,
+      pageLimit: job.page_limit,
+      cursor: job.cursor,
+      onProgress: async (progress) => {
+        emit(options, {
+          event: "author_sync.progress",
+          authorSyncJobId: job.id,
+          phase: progress.phase,
+          message: progress.message,
+        });
+      },
+    });
+  } catch (error) {
+    if (error instanceof WorkerError) {
+      errorCode = error.code;
+      errorMessage = error.message;
+    } else {
+      errorCode = "UNEXPECTED_AUTHOR_SYNC_ERROR";
+      errorMessage = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    await disconnectChrome(session);
+  }
+
+  const payload: Record<string, unknown> = result
+    ? {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+        outcome: result.outcome,
+        items: result.items,
+        has_more: result.has_more,
+        ...(result.profile ? { profile: result.profile } : {}),
+        ...(result.cursor ? { cursor: result.cursor } : {}),
+      }
+    : {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+        outcome: "FAILED",
+        error_code: errorCode,
+        error_message: errorMessage,
+      };
+
+  try {
+    const completed = await client.completeAuthorSync(token, job.id, payload);
+    emit(options, {
+      event: "author_sync.completed",
+      authorSyncJobId: job.id,
+      state: typeof completed.state === "string" ? completed.state : undefined,
+    });
+    return {
+      claimed: true,
+      authorSyncJobId: job.id,
+      outcome: result ? "SUCCEEDED" : "FAILED",
+      ...(typeof completed.state === "string" ? { state: completed.state } : {}),
+    };
+  } catch (error) {
+    if (error instanceof AgentApiError && error.status === 409) {
+      emit(options, { event: "author_sync.lease_lost", authorSyncJobId: job.id });
+      return { claimed: true, authorSyncJobId: job.id, leaseLost: true };
+    }
+    throw error;
+  }
+}
+
 export async function runWorkerOnce(options: WorkerRunOptions = {}): Promise<WorkerRunResult> {
   const paired = await loadPairedDevice(options.profilesRoot);
   if (!paired) {
@@ -352,6 +474,10 @@ export async function runWorkerOnce(options: WorkerRunOptions = {}): Promise<Wor
   const collection = await client.claimCollection(paired.token);
   if (collection) {
     return executeCollectionJob(collection, paired.token, client, options);
+  }
+  const authorSync = await client.claimAuthorSync(paired.token);
+  if (authorSync) {
+    return executeAuthorSyncJob(authorSync, paired.token, client, options);
   }
   return { claimed: false };
 }
@@ -387,6 +513,11 @@ export async function runWorkerLoop(options: WorkerRunOptions = {}): Promise<voi
       const collection = await client.claimCollection(paired.token);
       if (collection) {
         await executeCollectionJob(collection, paired.token, client, options);
+        continue;
+      }
+      const authorSync = await client.claimAuthorSync(paired.token);
+      if (authorSync) {
+        await executeAuthorSyncJob(authorSync, paired.token, client, options);
         continue;
       }
     } catch (error) {

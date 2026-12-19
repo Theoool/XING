@@ -1,0 +1,48 @@
+{
+  "status_code": 0,
+  "aweme_list": [
+    {
+      "aweme_id": "7718419648505398651",
+      "desc": "双休我来了",
+      "create_time": 1765553415,
+      "aweme_type": 0,
+      "duration": 9078,
+      "is_top": 0,
+      "statistics": {
+        "digg_count": 3230,
+        "comment_count": 35,
+        "share_count": 107,
+        "collect_count": 183,
+        "play_count": 0
+      },
+      "video": {
+        "play_addr": {
+          "url_list": [
+            "https://v9-dy.example/video.mp4",
+            "https://v5-dy.example/video.mp4"
+          ]
+        },
+        "cover": { "url_list": ["https://p3.douyinpic.example/cover.jpeg"] },
+        "duration": 9078
+      },
+      "text_extra": [{ "hashtag_name": "双休" }, { "hashtag_name": "打工人" }]
+    },
+    {
+      "aweme_id": "7718419648505398652",
+      "desc": "置顶图文",
+      "create_time": 1765553000,
+      "aweme_type": 68,
+      "is_top": 1,
+      "statistics": {
+        "digg_count": 10,
+        "comment_count": 1,
+        "share_count": 2,
+        "collect_count": 0
+      },
+      "images": [{ "url_list": ["https://p3.douyinpic.example/img1.jpeg"] }],
+      "video": {}
+    }
+  ],
+  "has_more": 1,
+  "max_cursor": 1787133604000
+}

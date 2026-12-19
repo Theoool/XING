@@ -15,7 +15,7 @@ import {
   type AuthorWork,
   type AuthorWorkSnapshot,
 } from '@/api/authors'
-import { errorMessage } from '@/api/client'
+import { describeError } from '@/api/client'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -124,7 +124,7 @@ async function loadAuthor() {
     works.value = page.items
     nextCursor.value = page.next_cursor
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     loading.value = false
   }
@@ -138,7 +138,7 @@ async function loadMore() {
     works.value = [...works.value, ...page.items]
     nextCursor.value = page.next_cursor
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     loadingMore.value = false
   }
@@ -153,7 +153,7 @@ async function syncNow() {
     app.toast('已排入同步队列，等本机浏览器 worker 来取', 'ok')
     await loadAuthor()
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     syncing.value = false
   }
@@ -166,7 +166,7 @@ async function togglePause() {
     const next = author.value.status === 'PAUSED' ? 'ACTIVE' : 'PAUSED'
     author.value = await updateAuthor(wsId.value, author.value.id, { status: next })
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     toggling.value = false
   }
@@ -180,7 +180,7 @@ async function toggleAutoChase() {
       auto_chase: !author.value.auto_chase,
     })
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     toggling.value = false
   }
@@ -195,7 +195,7 @@ async function chase(work: AuthorWork) {
     app.toast('已提交追爆款，正在分析…', 'ok')
     void router.push({ path: '/viral', query: { report: result.report_id } })
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     chasingId.value = ''
   }
@@ -214,7 +214,7 @@ async function toggleSnapshots(work: AuthorWork) {
   try {
     snapshots.value = await listAuthorWorkSnapshots(wsId.value, authorId.value, work.id)
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     snapshotLoading.value = false
   }

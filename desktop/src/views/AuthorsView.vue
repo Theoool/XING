@@ -5,7 +5,7 @@ import { NButton, NInput } from 'naive-ui'
 import { RefreshCw, UserPlus } from 'lucide-vue-next'
 
 import { createAuthor, listAuthors, syncAuthor, type Author } from '@/api/authors'
-import { errorMessage } from '@/api/client'
+import { describeError } from '@/api/client'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -51,7 +51,7 @@ async function load() {
   try {
     authors.value = await listAuthors(wsId.value)
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     loading.value = false
   }
@@ -68,7 +68,7 @@ async function add() {
     app.toast(`已添加 ${authorName(created)}，稍后由本机浏览器同步作品`, 'ok')
     await load()
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     adding.value = false
   }
@@ -83,7 +83,7 @@ async function syncNow(author: Author) {
     app.toast('已排入同步队列，等本机浏览器 worker 来取', 'ok')
     await load()
   } catch (error) {
-    errorText.value = errorMessage(error)
+    errorText.value = describeError(error)
   } finally {
     syncingId.value = ''
   }

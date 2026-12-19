@@ -95,6 +95,29 @@ export function errorMessage(error: unknown): string {
   return '未知错误'
 }
 
+/** 422 校验错误的逐字段说明（`details.fields[].message`）。 */
+export function errorFieldMessages(error: unknown): string[] {
+  if (!(error instanceof ApiError)) return []
+  const details = error.details as { fields?: unknown } | null | undefined
+  const fields = details?.fields
+  if (!Array.isArray(fields)) return []
+  const out: string[] = []
+  for (const entry of fields) {
+    if (entry && typeof entry === 'object') {
+      const message = (entry as { message?: unknown }).message
+      if (typeof message === 'string' && message.trim()) out.push(message.trim())
+    }
+  }
+  return out
+}
+
+/** 给人看的错误文案：message + 422 的逐字段说明。 */
+export function describeError(error: unknown): string {
+  const base = errorMessage(error)
+  const fields = errorFieldMessages(error)
+  return fields.length ? `${base}：${fields.join('；')}` : base
+}
+
 
 /** 读取文本响应（公众号 HTML 预览）。错误仍按 problem+json 解析。 */
 async function requestText(path: string): Promise<string> {

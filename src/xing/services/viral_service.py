@@ -466,9 +466,26 @@ async def create_report_from_author_work(
     title = (work.title or work.description or f"作品 {work.platform_work_id}").strip()[:300]
     if not title:
         title = f"作品 {work.platform_work_id}"
-    body = (work.description or work.title or "（视频待转写）").strip()[:30000]
+    body = (work.description or work.title or "").strip()
+    author_name = author.nickname or None
+
+    if not has_video and work.url:
+        # 文本型作品（公众号文章等）列表里只有标题 / 摘要 → 用既有链接解析补全文。
+        # 解析失败不阻塞：退回摘要 / 标题，让 analyze_viral 照常跑。
+        try:
+            fetched = await fetch_viral_link(work.url)
+        except ViralLinkError:
+            fetched = None
+        if fetched is not None:
+            if fetched.title.strip():
+                title = fetched.title.strip()[:300]
+            if fetched.body.strip():
+                body = fetched.body.strip()
+            if not author_name and fetched.author:
+                author_name = fetched.author
     if not body:
-        body = "（视频待转写）"
+        body = "（视频待转写）" if has_video else title
+    body = body[:30000]
 
     report = ViralReport(
         workspace_id=workspace_id,
@@ -479,7 +496,7 @@ async def create_report_from_author_work(
         source_url=work.url,
         title=title,
         body=body,
-        author=author.nickname or None,
+        author=author_name,
         metrics=metrics,
         auto_generate=True,
         author_work_id=work.id,

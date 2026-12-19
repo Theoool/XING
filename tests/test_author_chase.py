@@ -59,14 +59,22 @@ async def _pair(client: AsyncClient, workspace_id: str) -> tuple[str, str]:
     return body["device_id"], body["token"]
 
 
-async def _account(client: AsyncClient, workspace_id: str, device_id: str) -> str:
+async def _account(
+    client: AsyncClient,
+    workspace_id: str,
+    device_id: str,
+    *,
+    platform: str = "DOUYIN",
+    profile_key: str = "douyin-main",
+    display_name: str = "抖音主号",
+) -> str:
     response = await client.post(
         f"{API}/workspaces/{workspace_id}/platform-accounts",
         json={
             "device_id": device_id,
-            "platform": "DOUYIN",
-            "profile_key": "douyin-main",
-            "display_name": "抖音主号",
+            "platform": platform,
+            "profile_key": profile_key,
+            "display_name": display_name,
         },
     )
     assert response.status_code == 201, response.text
@@ -175,3 +183,107 @@ async def test_chase_author_work_ingests_video_and_queues_transcribe(
 
     next_task = await _load_task(result["video_task_id"])
     assert next_task.task_type == "transcribe_viral_video"
+
+
+async def _complete_wechat_sync(workspace_id: str, device_id: str) -> None:
+    device = BrowserDeviceContext(
+        device_id=UUID(device_id), workspace_id=UUID(workspace_id), name="chase-test"
+    )
+    async with SessionLocal() as session:
+        await bind_browser_agent_rls(
+            session, device_id=UUID(device_id), workspace_id=UUID(workspace_id)
+        )
+        claimed = await author_service.claim_next_author_sync(session, device)
+        assert claimed is not None
+        payload = AuthorSyncCompleteIn(
+            lease_id=claimed.lease_id,
+            fencing_token=claimed.fencing_token,
+            outcome="SUCCEEDED",
+            items=[
+                AuthorWorkItem(
+                    work_id="2247483647",
+                    url=(
+                        "https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ=="
+                        "&mid=2247483647&idx=1&sn=abc"
+                    ),
+                    title="公众号标题",
+                    description="摘要只有一句",
+                    media_kind="article",
+                )
+            ],
+            has_more=False,
+        )
+        await author_service.complete_author_sync(
+            session, device, job_id=claimed.id, payload=payload
+        )
+
+
+async def test_wechat_article_chase_uses_full_text(
+    client: AsyncClient, workspace: dict, monkeypatch
+) -> None:
+    """T2.2：公众号文章（无视频）→ 用 fetch_viral_link 补全文 → TEXT 报告 → analyze_viral。"""
+    from xing.viral.fetcher import FetchedViralLink
+
+    ws = workspace["id"]
+    device_id, _ = await _pair(client, ws)
+    await _account(
+        client,
+        ws,
+        device_id,
+        platform="WECHAT",
+        profile_key="wechat-main",
+        display_name="测试公众号",
+    )
+
+    created = await client.post(
+        f"{API}/workspaces/{ws}/authors",
+        json={
+            "url": (
+                "https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ=="
+                "&mid=2247483647&idx=1&sn=abc"
+            )
+        },
+    )
+    assert created.status_code == 201, created.text
+    author = created.json()
+    assert author["platform"] == "wechat_mp"
+    assert author["platform_author_id"] == "MzA3NDk1NjY4NQ=="
+    author_id = author["id"]
+
+    await _complete_wechat_sync(ws, device_id)
+    works = await client.get(f"{API}/workspaces/{ws}/authors/{author_id}/works")
+    assert works.status_code == 200, works.text
+    work = works.json()["items"][0]
+    assert work["media_kind"] == "article"
+
+    async def fake_fetch(url: str) -> FetchedViralLink:
+        return FetchedViralLink(
+            platform="wechat",
+            source_url=url,
+            final_url=url,
+            title="公众号爆款标题",
+            body="这是公众号文章全文，很长很长……",
+            author="某公众号",
+            metrics={},
+            published_at="2026-12-12T00:00:00+00:00",
+            confidence="MEDIUM",
+            warnings=(),
+            adapter="wechat",
+        )
+
+    monkeypatch.setattr("xing.services.viral_service.fetch_viral_link", fake_fetch)
+
+    chase = await client.post(
+        f"{API}/workspaces/{ws}/authors/{author_id}/works/{work['id']}/chase"
+    )
+    assert chase.status_code == 202, chase.text
+    task = await _load_task(chase.json()["task_id"])
+    assert task.task_type == "analyze_viral"
+
+    report_id = chase.json()["report_id"]
+    report = (await client.get(f"{API}/workspaces/{ws}/viral-reports/{report_id}")).json()
+    assert report["media_kind"] == "TEXT"
+    assert report["title"] == "公众号爆款标题"
+    assert "这是公众号文章全文" in report["body"]
+    assert report["author"] == "某公众号"
+    assert report["status"] == "QUEUED"

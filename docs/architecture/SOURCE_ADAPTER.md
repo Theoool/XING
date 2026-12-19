@@ -227,6 +227,8 @@ POST /workspaces/{ws}/authors/{author_id}/works/{work_id}/chase  → 202 {report
   fakeid = 文章链接里的 `__biz`，贴该号任意一篇文章即可）→ 每页 5 条 `app_msg_list` 归一化成 `media_kind=article` 的
   `AuthorWorkItem`。**未做**：按名称搜号（`searchbiz`）、作者资料快照（profile 暂缺，UI 显示 `__biz`）、
   阅读数/点赞数（公众号无公开接口，`stats` 留空）。
+- **公众号文章补全文（T2.2）**：无视频的文本型作品在 chase 时用 `fetch_viral_link`（`_parse_wechat`）
+  补正文 / 作者，解析失败退回摘要，再走既有 `analyze_viral` 文本链。
 - **开放平台走 HTTP 面（Phase 3）**：B 站 WBI、YouTube yt-dlp。
 - 视频直链为抖音 CDN 短时效签名 URL；`ingest_author_work` 失败重试时若已过期需重新同步作品。
 - 前端快照曲线（仅列表文字）尚未画图。

@@ -171,7 +171,7 @@ export function createPlatformAccount(
   workspaceId: string,
   payload: {
     device_id: string
-    platform: 'WECHAT' | 'XIAOHONGSHU'
+    platform: 'WECHAT' | 'XIAOHONGSHU' | 'DOUYIN'
     profile_key: string
     display_name: string
   },

@@ -38,13 +38,13 @@ const pairName = ref('办公室电脑')
 const pairing = ref<PairingCodeResult | null>(null)
 const showPairing = ref(false)
 const selectedDeviceId = ref('')
-const platform = ref<'WECHAT' | 'XIAOHONGSHU'>('WECHAT')
+const platform = ref<'WECHAT' | 'XIAOHONGSHU' | 'DOUYIN'>('WECHAT')
 const profileKey = ref('wechat-p0')
 const accountName = ref('我的公众号')
-const platformLabel: Record<string, string> = { WECHAT: '公众号', XIAOHONGSHU: '小红书' }
+const platformLabel: Record<string, string> = { WECHAT: '公众号', XIAOHONGSHU: '小红书', DOUYIN: '抖音' }
 const deviceStatusLabel: Record<string, string> = { PENDING: '待配对', ACTIVE: '已激活', REVOKED: '已撤销' }
 const accountStatusLabel: Record<string, string> = { UNKNOWN: '未验证', READY: '正常', AUTH_REQUIRED: '需登录', LAYOUT_CHANGED: '需更新适配', DISABLED: '已停用' }
-const profileDefaults: Record<string, string> = { WECHAT: 'wechat-p0', XIAOHONGSHU: 'xiaohongshu-main' }
+const profileDefaults: Record<string, string> = { WECHAT: 'wechat-p0', XIAOHONGSHU: 'xiaohongshu-main', DOUYIN: 'douyin-main' }
 
 const activeDevices = computed(() => props.devices.filter((row) => row.status === 'ACTIVE'))
 const enabledAccounts = computed(() => props.accounts.filter((row) => row.status !== 'DISABLED'))
@@ -310,6 +310,7 @@ async function copyPairing() {
         <select v-model="platform" class="input">
           <option value="WECHAT">公众号</option>
           <option value="XIAOHONGSHU">小红书</option>
+          <option value="DOUYIN">抖音</option>
         </select>
         <input v-model="profileKey" class="input mono" placeholder="profile key" />
         <input v-model="accountName" class="input" placeholder="账号显示名" />

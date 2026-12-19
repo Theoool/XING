@@ -73,6 +73,26 @@ function formatDuration(ms: number | null): string {
   const total = Math.round(ms / 1000)
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
+/** 快照里 likes 序列的迷你折线（SVG polyline points；少于 2 个点不画）。 */
+function sparkPoints(snaps: AuthorWorkSnapshot[]): string {
+  const values: number[] = []
+  for (const snap of snaps) {
+    const value = snap.stats.likes
+    if (typeof value === 'number') values.push(value)
+  }
+  if (values.length < 2) return ''
+  const max = Math.max(...values)
+  const min = Math.min(...values)
+  const span = max - min || 1
+  return values
+    .map((value, index) => {
+      const x = (index / (values.length - 1)) * 100
+      const y = 27 - ((value - min) / span) * 24
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+}
+
 function statsLine(stats: Record<string, unknown>): string {
   const pairs: [string, string][] = [
     ['likes', '赞'],
@@ -286,6 +306,15 @@ watch(authorId, () => void loadAuthor())
               <div v-if="snapshotWorkId === work.id" class="snap-list">
                 <span v-if="snapshotLoading" class="snap-empty">正在读取快照…</span>
                 <span v-else-if="!snapshots.length" class="snap-empty">还没有快照</span>
+                <svg
+                  v-if="snapshots.length > 1 && sparkPoints(snapshots)"
+                  class="snap-spark"
+                  viewBox="0 0 100 30"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <polyline :points="sparkPoints(snapshots)" fill="none" stroke="currentColor" stroke-width="1.5" />
+                </svg>
                 <div v-for="snap in snapshots" :key="snap.captured_at" class="snap-row">
                   <span class="snap-time">{{ relativeTime(snap.captured_at) }}</span>
                   <span>{{ statsLine(snap.stats) }}</span>
@@ -471,6 +500,11 @@ watch(authorId, () => void loadAuthor())
 }
 .snap-empty {
   color: var(--muted);
+}
+.snap-spark {
+  width: 100%;
+  height: 28px;
+  color: var(--accent);
 }
 .load-more {
   margin-top: var(--s4);

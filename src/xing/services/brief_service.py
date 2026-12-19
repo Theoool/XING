@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.agents.provider import get_provider
 from xing.core.config import settings
 from xing.creative import diversity
+from xing.creative.strategy_config import StrategyContract, strategy_contract
 from xing.models.content import Content
 from xing.models.core import Workspace
 from xing.models.lead import WorkspaceBrief
@@ -100,10 +101,14 @@ def _rule_pillar(raw: dict[str, Any], index: int) -> dict[str, Any]:
 
 
 def _compose_prompt(
-    *, config: dict[str, Any], profile: IpProfile | None, assets: list[str], topics: list[str]
+    *,
+    config: dict[str, Any],
+    profile: IpProfile | None,
+    assets: list[str],
+    topics: list[str],
 ) -> str:
-    pillars = [p for p in (config.get("pillars") or []) if isinstance(p, dict)]
-    lines = ["## 账号", f"栏目体裁：{(config.get('account') or {}).get('genre') or '未知'}"]
+    contract: StrategyContract = strategy_contract(config)
+    lines = ["## 账号", f"栏目体裁：{contract.account_genre or '未知'}"]
 
     if profile is not None:
         lines += [
@@ -116,48 +121,60 @@ def _compose_prompt(
             lines.append("读者痛点：")
             lines.extend(f"- {ln}" for ln in pains)
 
-    voice = config.get("voice") or {}
-    if voice:
-        normalized_do, ending = diversity.normalize_voice_rules(voice)
+    if contract.tone or contract.voice_do or contract.voice_dont:
         lines.append("## 口吻与写法")
-        lines.extend(f"- 要：{x}" for x in normalized_do)
-        lines.extend(f"- 不要：{x}" for x in voice.get("dont") or [])
-        for key in ("syntax", "diction", "stance"):
-            if voice.get(key):
-                lines.append(f"- {key}：{voice[key]}")
+        normalized_do, ending = diversity.normalize_voice_rules(
+            {"do": list(contract.voice_do), "ending": contract.ending}
+        )
+        lines.extend(f"- 要：{item}" for item in normalized_do)
+        lines.extend(f"- 不要：{item}" for item in contract.voice_dont)
+        for key, value in (
+            ("句法", contract.syntax),
+            ("用词", contract.diction),
+            ("态度", contract.stance),
+            ("幽默", contract.humor),
+        ):
+            if value:
+                lines.append(f"- {key}：{value}")
         if ending:
             lines.append(f"- ending：{ending}")
 
-    rhythm = config.get("rhythm") or {}
-    titles = config.get("titles") or {}
     lines.append("## 形态")
-    if rhythm.get("length"):
-        lines.append(f"- 篇幅：{rhythm['length']}")
-    if titles:
-        lines.append(f"- 标题：≤{titles.get('max_chars', 12)} 字，允许 {titles.get('forms')}")
-        lines.append(f"- 标题禁止：{titles.get('forbid')}")
+    if contract.length:
+        lines.append(f"- 篇幅：{contract.length}")
+    if contract.cadence:
+        lines.append(f"- 更新节奏：{contract.cadence}")
+    if contract.structure:
+        lines.append(f"- 叙事结构：{contract.structure}")
+    if contract.titles_max_chars or contract.titles_forms:
+        lines.append(
+            f"- 标题：不超 {contract.titles_max_chars or 12} 字，"
+            f"允许 {list(contract.titles_forms)}"
+        )
+    if contract.titles_forbid:
+        lines.append(f"- 标题禁止：{list(contract.titles_forbid)}")
 
     lines.append("## 栏目（份额与名称原样保留，只补充可核对的条件）")
     lines.append(
         _dumps(
             [
                 {
-                    "id": f"p{i + 1}",
-                    "name": p.get("name"),
-                    "share": p.get("share"),
-                    "rule": p.get("rule"),
+                    "id": pillar.id or f"p{index + 1}",
+                    "name": pillar.name,
+                    "share": pillar.share,
+                    "rule": pillar.rule,
                 }
-                for i, p in enumerate(pillars)
+                for index, pillar in enumerate(contract.pillars)
             ]
         )
     )
 
     if assets:
         lines.append("## 他最近写过的资产标题（用来校准什么叫「他会写」）")
-        lines.extend(f"- {t}" for t in assets)
+        lines.extend(f"- {title}" for title in assets)
     if topics:
         lines.append("## 他亲自选中的选题（最强的口味样本）")
-        lines.extend(f"- {t}" for t in topics)
+        lines.extend(f"- {title}" for title in topics)
 
     lines.append("## 输出")
     lines.append("只输出 JSON，不要解释。结构如下：")
@@ -365,11 +382,12 @@ async def _compile(
     allow_model: bool = True,
     persist: bool = True,
 ) -> WorkspaceBrief:
-    config_pillars = [p for p in (config.get("pillars") or []) if isinstance(p, dict)]
+    contract = strategy_contract(config)
+    config_pillars = [pillar.as_dict() for pillar in contract.pillars]
     compiled_by = "rule"
     model_name: str | None = None
-    identity = _fallback_identity(profile)
-    guards = [str(x) for x in (config.get("risks") or {}).get("content") or []]
+    identity = _fallback_identity(profile, contract)
+    guards = list(contract.risk_content)
     pillars = [_rule_pillar(p, i) for i, p in enumerate(config_pillars)]
 
     # 没有生效战略时不去问模型：它只会编一份没有依据的判据。
@@ -383,7 +401,6 @@ async def _compile(
             extra = [str(g).strip() for g in parsed.get("guards") or [] if str(g).strip()]
             guards = list(dict.fromkeys([*guards, *extra]))
 
-    titles = config.get("titles") or {}
     brief = WorkspaceBrief(
         workspace_id=workspace_id,
         version=version,
@@ -391,10 +408,10 @@ async def _compile(
         pillars=pillars,
         guards=guards,
         title_rules={
-            "max_chars": titles.get("max_chars", 12),
-            "forms": titles.get("forms") or [],
-            "forbid": titles.get("forbid") or [],
-            "samples": titles.get("samples") or [],
+            "max_chars": contract.titles_max_chars or 12,
+            "forms": list(contract.titles_forms),
+            "forbid": list(contract.titles_forbid),
+            "samples": list(contract.titles_samples),
         },
         source_snapshot={
             "pillars": len(config_pillars),
@@ -437,10 +454,16 @@ async def _compile(
     return brief
 
 
-def _fallback_identity(profile: IpProfile | None) -> str:
-    if profile is None:
-        return "第一人称，写具体的事，落到一个不讨好的判断。"
-    parts = [p for p in (profile.positioning, profile.differentiation) if p]
+def _fallback_identity(
+    profile: IpProfile | None, contract: StrategyContract | None = None
+) -> str:
+    parts: list[str] = []
+    if profile is not None:
+        parts.extend(p for p in (profile.positioning, profile.differentiation) if p)
+    if contract is not None:
+        if contract.positioning and contract.positioning not in parts:
+            parts.append(contract.positioning)
+        parts.extend(item for item in contract.differentiation[:1] if item not in parts)
     return ("；".join(parts) or "第一人称，写具体的事，落到一个不讨好的判断。")[:200]
 
 

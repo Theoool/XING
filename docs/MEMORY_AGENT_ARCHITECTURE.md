@@ -6,7 +6,7 @@
 - 新增 3 张表：`activity_events`、`daily_digests`、`memory_items`。
 - 复用：`conversations`（新增 `kind=AGENT`）、`conversation_messages`、`tool_calls`、`agent_runs`、`tasks`、`approvals`。
 - 写工具 = 投任务，不同步写业务表。
-- Graphiti 只作为 P7 可选投影，不进入核心依赖。
+- 不引入 Graphiti/图数据库；图谱只是 PostgreSQL 记忆的只读投影。
 
 ## 2. 分层
 
@@ -181,11 +181,8 @@ Get-Content scripts/worker_role.sql -Raw | docker compose exec -T db psql -U xin
 DIGEST_SCHEDULER_ENABLED=true
 DIGEST_SCHEDULER_INTERVAL_SECONDS=600
 DIGEST_TIMEZONE=Asia/Shanghai
-MEMORY_SCHEDULER_ENABLED=true
 MEMORY_EXTRACT_BATCH=40
 MEMORY_MIN_IMPORTANCE=2
-GRAPHITI_ENABLED=false
-GRAPHITI_URL=
 ```
 
 ## 9. 运维注意
@@ -200,15 +197,10 @@ GRAPHITI_URL=
 `GET /memories/graph` 输出：
 
 ```json
-{"nodes": [...], "edges": [...], "graphiti_enabled": false}
+{"nodes": [...], "edges": [...]}
 ```
 
-`services/memory_graph_service.to_graphiti_episodes()` 可把记忆节点转成 episode。接 Graphiti 的前提：
-
-- 关系/时间线类查询占比 > 20%
-- 愿意运维 Neo4j 5.x 或 FalkorDB
-
-在此之前，图只是只读投影，不是事实源。
+本阶段只提供只读投影，不接入外部图数据库，也不保留 Graphiti 占位配置。只有关系/时间线类查询成为真实需求，并且其占比与运维收益经过验证后，才重新评估 Graphiti/Neo4j。
 
 ## 11. 任务归属
 

@@ -548,6 +548,98 @@ async def voice_detail(
     }
 
 
+VOICE_RULE_FIELDS = ("tone", "habits", "banned", "avoid_patterns")
+
+
+def _clean_rule_value(key: str, value: Any) -> Any:
+    if key == "tone":
+        return str(value).strip() if isinstance(value, str) else ""
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return []
+
+
+async def update_rules(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    kind: str = "BODY",
+    content_type: str = GENERAL,
+    rule_changes: dict[str, Any] | None = None,
+    locked_fields: list[str] | None = None,
+) -> dict[str, Any]:
+    """手动修正规则并更新锁定字段。
+
+    规则改动会产生新版本；只改锁不制造一个内容完全相同的新版。自动重算仍会读取
+    ``locked_fields``，把用户锁住的键从统计/LLM 归纳结果里冻结为当前值。
+    """
+    voice = await get_voice(
+        session, workspace_id=workspace_id, kind=kind, content_type=content_type
+    )
+    if voice is None or voice.current_version_number <= 0:
+        raise ApiError(409, "VOICE_NOT_READY", "还没有可编辑的风格档案，请先导入正文并重算")
+    locked_voice = await session.scalar(
+        select(CreatorVoice).where(CreatorVoice.id == voice.id).with_for_update()
+    )
+    if locked_voice is not None:
+        voice = locked_voice
+    version = await session.scalar(
+        select(CreatorVoiceVersion).where(
+            CreatorVoiceVersion.voice_id == voice.id,
+            CreatorVoiceVersion.version_number == voice.current_version_number,
+        )
+    )
+    if version is None:
+        raise ApiError(409, "VOICE_NOT_READY", "当前风格版本不存在，请先重新学习")
+
+    previous_rules = dict(version.rules or {})
+    merged = dict(previous_rules)
+    changed_fields: list[str] = []
+    for key, raw in (rule_changes or {}).items():
+        if key not in VOICE_RULE_FIELDS:
+            continue
+        cleaned = _clean_rule_value(key, raw)
+        if cleaned:
+            merged[key] = cleaned
+        else:
+            merged.pop(key, None)
+        if merged.get(key) != previous_rules.get(key):
+            changed_fields.append(key)
+
+    locks_changed = False
+    if locked_fields is not None:
+        normalized_locks = [key for key in VOICE_RULE_FIELDS if key in set(locked_fields)]
+        locks_changed = normalized_locks != list(voice.locked_fields or [])
+        voice.locked_fields = normalized_locks
+
+    if changed_fields:
+        next_version = voice.current_version_number + 1
+        session.add(
+            CreatorVoiceVersion(
+                workspace_id=workspace_id,
+                voice_id=voice.id,
+                version_number=next_version,
+                fingerprint=dict(version.fingerprint or {}),
+                rules=merged,
+                confidence=version.confidence,
+                sample_count=version.sample_count,
+                derived_from={
+                    "builder": "manual_rules",
+                    "base_version": version.version_number,
+                    "changed_fields": sorted(changed_fields),
+                },
+            )
+        )
+        voice.current_version_number = next_version
+
+    if changed_fields or locks_changed:
+        voice.lock_version = CreatorVoice.lock_version + 1
+        await session.commit()
+    return await voice_detail(
+        session, workspace_id=workspace_id, kind=kind, content_type=content_type
+    )
+
+
 async def evaluation_body(
     session: AsyncSession,
     *,
@@ -741,7 +833,11 @@ async def evaluate_text(
             if version is not None:
                 break
 
-    samples = await _samples(session, workspace_id=workspace_id, content_type=content_type)
+    samples: list[tuple[UUID, str]] = []
+    for candidate in _candidates(content_type):
+        samples = await _samples(session, workspace_id=workspace_id, content_type=candidate)
+        if samples:
+            break
     fingerprints = [measure.analyze(body) for _, body in samples]
     envelope = style_evaluate.envelope(fingerprints)
     result = style_evaluate.evaluate(
@@ -876,6 +972,7 @@ __all__ = [
     "enqueue_capture",
     "enqueue_rebuild",
     "evaluate_text",
+    "update_rules",
     "evaluation_body",
     "get_voice",
     "list_feedback",

@@ -786,3 +786,71 @@ async def test_collection_job_crud(client: AsyncClient, workspace: dict) -> None
     assert deleted.status_code == 204
     gone = await client.get(f"{API}/workspaces/{workspace_id}/collection-jobs/{collection_id}")
     assert gone.status_code == 404
+
+async def test_publish_job_rich_html_snapshot_roundtrip(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    content_id = await _create_content(client, workspace_id)
+    device_id, _token = await _pair_device(client, workspace_id, "排版快照电脑")
+    account_id = await _create_account(client, workspace_id, device_id, "wechat-rich-html")
+    rich_html = (
+        '<section style="font-size:16px;line-height:1.8">'
+        '<h2 style="color:#b33f26">小标题</h2>'
+        "<p><strong>加粗</strong>与<em>斜体</em></p>"
+        "</section>"
+    )
+    created = await client.post(
+        f"{API}/workspaces/{workspace_id}/contents/{content_id}/publish-jobs",
+        json={
+            "platform_account_id": account_id,
+            "title": "保留排版的发布任务",
+            "body": "## 小标题\n\n**加粗**与*斜体*",
+            "html": rich_html,
+        },
+    )
+    assert created.status_code == 201, created.text
+    job = created.json()
+    assert job["payload"]["html"] == rich_html
+    job_id = job["id"]
+
+    listed = await client.get(
+        f"{API}/workspaces/{workspace_id}/publish-jobs", params={"content_id": content_id}
+    )
+    assert listed.status_code == 200, listed.text
+    assert "html" not in listed.json()[0]["payload"]
+    detail = await client.get(f"{API}/workspaces/{workspace_id}/publish-jobs/{job_id}")
+    assert detail.status_code == 200, detail.text
+    assert "html" not in detail.json()["payload"]
+
+    # 仅调整执行参数时，排版快照应原样保留。
+    kept = await client.patch(
+        f"{API}/workspaces/{workspace_id}/publish-jobs/{job_id}",
+        json={"max_attempts": 4},
+    )
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["payload"]["html"] == rich_html
+
+    # 不安全的排版标签被拒绝。
+    unsafe = await client.patch(
+        f"{API}/workspaces/{workspace_id}/publish-jobs/{job_id}",
+        json={"html": "<section><script>alert(1)</script></section>"},
+    )
+    assert unsafe.status_code == 422
+    assert unsafe.json()["code"] == "PUBLISH_HTML_UNSAFE"
+
+    # 修改正文却未提供新排版时，不能让旧排版继续冒充新内容。
+    dropped = await client.patch(
+        f"{API}/workspaces/{workspace_id}/publish-jobs/{job_id}",
+        json={"title": "改了标题"},
+    )
+    assert dropped.status_code == 200, dropped.text
+    assert "html" not in dropped.json()["payload"]
+
+    replacement = '<section style="font-size:16px"><p><em>新排版</em></p></section>'
+    updated = await client.patch(
+        f"{API}/workspaces/{workspace_id}/publish-jobs/{job_id}",
+        json={"body": "*新排版*", "html": replacement},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payload"]["html"] == replacement

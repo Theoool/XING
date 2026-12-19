@@ -16,6 +16,7 @@ import {
 import BaseModal from '@/components/BaseModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { fullDate } from '@/lib/format'
+import { mergeStrategyForm, summarizeStrategy, type StrategyConfig } from '@/lib/strategyConfig'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
@@ -29,29 +30,31 @@ const createOpen = ref(false)
 const versionOpen = ref(false)
 const renameOpen = ref(false)
 const form = ref({ name: '', positioning: '', directions: '', audience: '', raw: '', summary: '' })
+const editingBase = ref<StrategyConfig | null>(null)
 const renameValue = ref('')
 
 const canWrite = computed(() => app.currentWorkspace?.permissions?.includes('strategy:write') || app.currentWorkspace?.role === 'OWNER')
+const selectedSummary = computed(() => {
+  const config = selected.value?.current_version?.strategy_config
+  return config ? summarizeStrategy(config as StrategyConfig) : { positioning: '', directions: [], audience: [] }
+})
 
-function configFromForm() {
+function configFromForm(base: StrategyConfig | null) {
   if (form.value.raw.trim()) {
     const parsed = JSON.parse(form.value.raw)
     if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) throw new Error('战略配置必须是 JSON 对象')
-    return parsed as Record<string, unknown>
+    return parsed as StrategyConfig
   }
-  return {
-    positioning: form.value.positioning.trim(),
-    content_directions: form.value.directions.split(/[，,]/).map((s) => s.trim()).filter(Boolean),
-    target_audience: form.value.audience.split(/[，,]/).map((s) => s.trim()).filter(Boolean),
-  }
+  return mergeStrategyForm(base, form.value)
 }
 
-function fillForm(config: Record<string, unknown>) {
+function fillForm(config: StrategyConfig) {
+  const summary = summarizeStrategy(config)
   form.value = {
     name: '',
-    positioning: String(config.positioning ?? ''),
-    directions: Array.isArray(config.content_directions) ? config.content_directions.join('，') : '',
-    audience: Array.isArray(config.target_audience) ? config.target_audience.join('，') : '',
+    positioning: summary.positioning,
+    directions: summary.directions.join('，'),
+    audience: summary.audience.join('，'),
     raw: '',
     summary: '',
   }
@@ -75,13 +78,13 @@ async function pick(s: Strategy) {
   versions.value = await listStrategyVersions(app.currentWorkspaceId, s.id).catch(() => [])
 }
 
-function openCreate() { fillForm({}); form.value.name = ''; createOpen.value = true }
+function openCreate() { editingBase.value = null; fillForm({}); form.value.name = ''; createOpen.value = true }
 
 async function create() {
   if (!form.value.name.trim()) return
   busy.value = 'create'
   try {
-    const s = await createStrategy(app.currentWorkspaceId, { name: form.value.name.trim(), strategy_config: configFromForm(), change_summary: '创建战略' })
+    const s = await createStrategy(app.currentWorkspaceId, { name: form.value.name.trim(), strategy_config: configFromForm(null), change_summary: '创建战略' })
     createOpen.value = false
     await load(); selected.value = s
     app.toast('战略已创建', 'ok')
@@ -91,7 +94,8 @@ async function create() {
 
 function openVersion() {
   if (!selected.value) return
-  fillForm((selected.value.current_version?.strategy_config ?? {}) as Record<string, unknown>)
+  editingBase.value = (selected.value.current_version?.strategy_config ?? {}) as StrategyConfig
+  fillForm(editingBase.value)
   versionOpen.value = true
 }
 
@@ -99,7 +103,7 @@ async function addVersion() {
   if (!selected.value) return
   busy.value = 'version'
   try {
-    selected.value = await addStrategyVersion(app.currentWorkspaceId, selected.value.id, { strategy_config: configFromForm(), change_summary: form.value.summary || undefined })
+    selected.value = await addStrategyVersion(app.currentWorkspaceId, selected.value.id, { strategy_config: configFromForm(editingBase.value), change_summary: form.value.summary || undefined })
     versionOpen.value = false
     await load()
     app.toast('新版本已创建', 'ok')
@@ -152,9 +156,9 @@ onMounted(load)
           <button class="btn btn--sm btn--primary" :disabled="!canWrite || selected.status === 'ACTIVE' || busy === 'activate'" @click="activate"><Loader2 v-if="busy === 'activate'" :size="13" class="spin" /><Check v-else :size="13" />激活</button>
         </div>
         <div class="config-grid">
-          <div><span class="config-k">定位</span><span class="config-v">{{ selected.current_version?.strategy_config?.positioning || '—' }}</span></div>
-          <div><span class="config-k">内容方向</span><span class="config-v">{{ Array.isArray(selected.current_version?.strategy_config?.content_directions) ? selected.current_version.strategy_config.content_directions.join(' · ') : '—' }}</span></div>
-          <div><span class="config-k">目标受众</span><span class="config-v">{{ Array.isArray(selected.current_version?.strategy_config?.target_audience) ? selected.current_version.strategy_config.target_audience.join(' · ') : '—' }}</span></div>
+          <div><span class="config-k">定位</span><span class="config-v">{{ selectedSummary.positioning || '—' }}</span></div>
+          <div><span class="config-k">内容方向</span><span class="config-v">{{ selectedSummary.directions.length ? selectedSummary.directions.join(' · ') : '—' }}</span></div>
+          <div><span class="config-k">目标受众</span><span class="config-v">{{ selectedSummary.audience.length ? selectedSummary.audience.join(' · ') : '—' }}</span></div>
         </div>
         <div class="section" style="margin-top: var(--s5)">
           <div class="section__head"><span class="section__title">版本历史</span><span class="mono muted">{{ versions.length }}</span></div>

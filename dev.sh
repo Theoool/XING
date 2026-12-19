@@ -330,7 +330,7 @@ case "$cmd" in
     "$(host_python)" scripts/dev/check_migration_safety.py --base origin/main
     ;;
   reset)
-    echo "即将删除数据卷 xing-pgdata / xing-redisdata，数据不可恢复。"
+    echo "即将删除数据卷 xing-pgdata / xing-miniodata，数据不可恢复。"
     read -r -p "输入 yes 继续: " ans
     if [ "$ans" != "yes" ]; then echo "已取消"; exit 1; fi
     "${COMPOSE[@]}" down -v

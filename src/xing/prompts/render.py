@@ -80,9 +80,7 @@ def numbered_evidence(evidence: Sequence[CitableEvidence]) -> str:
     return "\n".join(lines)
 
 
-def sectioned_evidence(
-    sections: Sequence, evidence: Sequence[CitableEvidence]
-) -> str:
+def sectioned_evidence(sections: Sequence, evidence: Sequence[CitableEvidence]) -> str:
     """按小节列证据：写第 N 节时该用哪几条，直接写明。
 
     以前只给一个全局编号块，writer 要自己决定「这一节用第 3 条还是第 7 条」。
@@ -100,9 +98,7 @@ def sectioned_evidence(
         lines.append(f"【{section.heading}】")
         for index in refs:
             item = by_index[index]
-            lines.append(
-                f"  [{item.index}] {item.role}《{item.title[:60]}》{item.body[:200]}"
-            )
+            lines.append(f"  [{item.index}] {item.role}《{item.title[:60]}》{item.body[:200]}")
     if not lines:
         return ""
     header = "按节证据（写对应小节时优先用这些编号；编号仍指同一份材料）："
@@ -184,7 +180,8 @@ def format_brief(brief: BriefDoc) -> str:
     if brief.keywords:
         lines.append("关键词：" + "、".join(brief.keywords))
     lines.append(f"风格：{brief.style}")
-    lines.append(f"行动引导：{brief.cta}")
+    if brief.cta.strip():
+        lines.append(f"行动引导：{brief.cta.strip()}")
     if brief.hook:
         lines.append(f"开头钩子：{brief.hook}")
     if brief.story_beats:

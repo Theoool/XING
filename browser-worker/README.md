@@ -48,7 +48,7 @@ P1 新增：
 
 - 一次性配对码兑换与设备 token 保存在本机 `.device-auth.json`；\n- 本机安装 ID 保存在 `.device-identity.json`，同一台电脑重复配对会复用原设备记录与绑定账号；
 - 设备心跳、任务领取、任务续租、fencing token 与结果回写；
-- `WECHAT_DRAFT` 通用公众号草稿 Adapter（按任务 payload 填标题/正文，不再只写 P0 固定文案）；
+- `WECHAT_DRAFT` 通用公众号草稿 Adapter：把任务 payload 中已内联排版的 HTML 快照粘贴进公众号编辑器，保留小标题、加粗、列表、引用、表格和内嵌图片（data URL 会由公众号自动上传）；旧任务没有快照时由 Worker 本地降级生成基础排版 HTML；
 - Electron 主进程自动启动/停止本地 Worker；
 - 桌面端内容发布面板中的设备配对、Profile 绑定、任务排队和状态展示。
 

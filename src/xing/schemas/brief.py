@@ -45,9 +45,9 @@ class BriefDoc(BaseModel):
     outline: list[BriefSection] = Field(min_length=3, max_length=6)
     story_beats: list[str] = Field(default_factory=list)
     style: str = Field(min_length=1, max_length=300)
-    #: 站内行动引导（关注 / 评论 / 收藏 / 读系列）。不写「点链接」——
-    #: 1.0 不做发布，任何外部链接都是空头承诺。
-    cta: str = Field(min_length=1, max_length=300)
+    #: 站内行动引导。空串表示本篇不设行动引导——不给答案的随笔、叙事文不需要
+    #: 被模板强行塞一句「评论区聊聊」。
+    cta: str = Field(default="", max_length=300)
     #: 风险自陈：哪里可能夸大、哪里触及敏感类目、哪里缺授权。
     risks: list[str] = Field(default_factory=list)
     #: 材料缺口。见模块文档 —— 这是防编造最有效的一条。

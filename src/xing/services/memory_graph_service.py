@@ -1,8 +1,8 @@
 """Memory graph projection.
 
-PostgreSQL remains the source of truth. This module produces a small,
-Neo4j-free graph view (nodes + edges) that can be rendered in the UI or fed to
-Graphiti later. No Graphiti/Neo4j dependency is imported at runtime.
+PostgreSQL remains the source of truth. This module produces a small graph
+projection (nodes + edges) that clients can render without a separate graph
+database.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.core.config import settings
 from xing.models.memory import MemoryItem
 
 
@@ -76,12 +75,7 @@ async def export_graph(
                 "type": "SUPERSEDED_BY",
             }
 
-    return {
-        "nodes": list(nodes.values()),
-        "edges": list(edges.values()),
-        "graphiti_enabled": bool(settings.graphiti_enabled),
-        "graphiti_url": settings.graphiti_url or None,
-    }
+    return {"nodes": list(nodes.values()), "edges": list(edges.values())}
 
 
 __all__ = ["export_graph"]

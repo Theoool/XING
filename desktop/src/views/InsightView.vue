@@ -32,6 +32,7 @@ import type { HotTopic, OpinionAnalysis, OpinionPoint, Profile } from '@/api/typ
 import type { StyleProfile } from '@/api'
 import { archivePillar, createPillar, createProfile, listPillars, listProfileVersions, patchProfile, type Pillar, type ProfileVersion } from '@/api/profile-advanced'
 import BaseModal from '@/components/BaseModal.vue'
+import VoiceGovernanceModal from '@/components/VoiceGovernanceModal.vue'
 import MeterBar from '@/components/MeterBar.vue'
 import PageHead from '@/components/PageHead.vue'
 import { fullDate, relativeTime, shortDate } from '@/lib/format'
@@ -52,6 +53,7 @@ const loading = ref(true)
 const refreshing = ref(false)
 const onlySuitable = ref(true)
 const profileEditOpen = ref(false)
+const voiceOpen = ref(false)
 const pillarsOpen = ref(false)
 const versionsOpen = ref(false)
 const profileBusy = ref('')
@@ -584,6 +586,7 @@ const changeLabel: Record<string, string> = {
               <button class="btn btn--primary btn--sm" @click="openProfileEdit"><BadgeCheck :size="13" />{{ profile ? '编辑画像' : '新建画像' }}</button>
               <button class="btn btn--sm" :disabled="!profile" @click="openVersions"><History :size="13" />版本历史</button>
               <button class="btn btn--sm" :disabled="!profile" @click="openPillars"><Layers :size="13" />内容支柱 {{ pillars.filter((p) => p.status === 'ACTIVE').length }}</button>
+              <button class="btn btn--sm" @click="voiceOpen = true">作者声音</button>
               <span class="spacer" />
               <span class="mono muted">更新于 {{ relativeTime(profile?.updated_at) }}</span>
             </div>
@@ -755,6 +758,8 @@ const changeLabel: Record<string, string> = {
       </div>
     </div>
   </div>
+  <VoiceGovernanceModal :open="voiceOpen" :workspace-id="app.currentWorkspaceId ?? ''" @close="voiceOpen = false" @updated="load" />
+
   <BaseModal :open="profileEditOpen" :title="profile ? '编辑画像' : '新建画像'" subtitle="保存会生成一个新版本，旧版保留。" :width="680" @close="profileEditOpen = false">
     <div class="col gap-4">
       <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">

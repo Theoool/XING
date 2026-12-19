@@ -30,6 +30,14 @@ const loading = ref(false)
 const busy = ref(false)
 const planning = ref(false)
 const error = ref('')
+const styleKey = ref('editorial_film')
+const STYLE_OPTIONS = [
+  { value: 'editorial_film', label: '纪实胶片' },
+  { value: 'documentary', label: '纪实摄影' },
+  { value: 'illustration', label: '编辑插画' },
+  { value: 'minimal_graphic', label: '极简图形' },
+  { value: 'warm_life', label: '温暖生活' },
+] as const
 let pollTimer: number | null = null
 let pollUntil = 0
 
@@ -64,6 +72,8 @@ async function load() {
   error.value = ''
   try {
     data.value = await fetchIllustrations(props.workspaceId, props.contentId, props.versionNumber)
+    const existingStyle = data.value.slots[0]?.style_key
+    if (existingStyle && STYLE_OPTIONS.some((item) => item.value === existingStyle)) styleKey.value = existingStyle
     if (data.value.slots.length) planning.value = false
     else if (Date.now() > pollUntil) planning.value = false
   } catch (err) {
@@ -84,6 +94,7 @@ async function runPlan() {
     await runIllustrations(props.workspaceId, props.contentId, {
       max_inline: 3,
       auto_attach: true,
+      style_key: styleKey.value,
       force: Boolean(data.value?.slots.length),
     })
     await load()
@@ -245,6 +256,9 @@ onBeforeUnmount(stopPoll)
         <h3>先搜素材库，再搜网络，最后才用 AI</h3>
       </div>
       <div class="row gap-2">
+        <select v-model="styleKey" class="input style-select" :disabled="busy || planning" aria-label="配图风格">
+          <option v-for="item in STYLE_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
+        </select>
         <NButton size="small" secondary :loading="loading" @click="load">刷新</NButton>
         <NButton size="small" secondary :loading="busy" @click="downloadZip">导出 ZIP</NButton>
         <NButton v-if="pendingCount" size="small" secondary :loading="busy" @click="acceptAll">采用全部候选</NButton>
@@ -338,6 +352,7 @@ onBeforeUnmount(stopPoll)
 </template>
 
 <style scoped>
+.style-select { width: 112px; height: 28px; padding: 0 8px; font-size: var(--text-xs); }
 .illustration-panel { display: flex; flex-direction: column; gap: 16px; }
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .panel-head h3 { margin: 4px 0 0; font-size: 18px; font-weight: 600; }

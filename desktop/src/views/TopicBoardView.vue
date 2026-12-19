@@ -503,8 +503,6 @@ function statusType(topic: Topic) {
         </template>
       </PageHead>
 
-     
-
       <template v-if="!route.params.id">
         <section class="ledger-strip">
           <div class="ledger-stat">

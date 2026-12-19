@@ -51,7 +51,7 @@ const body = computed(() => String(props.job?.payload.body ?? ''))
         <div v-else class="approval__body">这篇成稿还没有正文。</div>
       </div>
       <p class="approval__notice">
-        批准后内容 payload 固定，本机 Worker 将按此版本准备草稿；修改内容需要重新创建任务。
+        批准后内容 payload 固定，本机 Worker 会按当前排版与配图准备公众号草稿；修改内容需要重新创建任务。
       </p>
     </div>
     <template #footer>

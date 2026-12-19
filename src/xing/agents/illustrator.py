@@ -32,6 +32,7 @@ from xing.media.base import FetchedImage, ImageSearchResult, MediaError
 from xing.media.fetch import fetch_remote_image
 from xing.media.generate import generate_image
 from xing.media.pexels import PexelsClient
+from xing.media.style_presets import style_prompt, with_style_prompt
 from xing.media.tavily import TavilyImageClient
 from xing.media.vision import VisionResult, inspect_image
 from xing.media.vision import match_score as _vision_score
@@ -114,7 +115,7 @@ async def illustrate_content(task: TaskContext) -> dict[str, Any]:
     if settings.llm_provider == "stub":
         plan = _fallback_plan(segments, max_inline)
     else:
-        plan = await _ask_plan(task, content, version, segments, max_inline)
+        plan = await _ask_plan(task, content, version, segments, max_inline, style_key)
     plan = _ensure_plan_shape(plan, segments, max_inline)
 
     async with WorkerSession() as session:
@@ -404,6 +405,7 @@ async def _ask_plan(
     version: ContentVersion,
     segments: list[segment_tools.Segment],
     max_inline: int,
+    style_key: str = "editorial_film",
 ) -> IllustrationPlan:
     run_id = await runtime.start_run(
         runtime.RunSpec(
@@ -422,7 +424,7 @@ async def _ask_plan(
             purpose=LlmPurpose.GENERATE,
             step_no=step_no,
             system=PLAN_SYSTEM_PROMPT,
-            prompt=_plan_prompt(content, version, segments, max_inline),
+            prompt=_plan_prompt(content, version, segments, max_inline, style_key),
             schema=IllustrationPlan,
             shape=ILLUSTRATION_PLAN_SHAPE,
             max_output_tokens=1600,
@@ -947,7 +949,7 @@ async def _save_web_result(
 async def _generate(
     task: TaskContext, slot: IllustrationSlot, decision: SlotDecision, reason: str
 ) -> tuple[MediaAsset, str, VisionResult | None]:
-    prompt = (decision.generation_prompt or slot.visual_brief).strip()
+    prompt = with_style_prompt(slot.style_key, decision.generation_prompt or slot.visual_brief)
     try:
         fetched = await generate_image(prompt, aspect_ratio=slot.aspect_ratio)
     except MediaError as exc:
@@ -1103,11 +1105,13 @@ def _plan_prompt(
     version: ContentVersion,
     segments: list[segment_tools.Segment],
     max_inline: int,
+    style_key: str = "editorial_film",
 ) -> str:
     lines = [
         f"标题：{content.title}",
         f"版本：v{version.version_number}",
         f"内文槽位数量：{max_inline}",
+        f"画面风格要求：{style_prompt(style_key)}",
         "段落（index / hash / 前 160 字）：",
     ]
     for segment in segments:
@@ -1117,7 +1121,8 @@ def _plan_prompt(
     lines.append(
         "请按 JSON 输出 slots。封面 anchor_segment_index 和 anchor_segment_hash 必须是 null；"
         "内文必须抄写对应段的 index 与 hash。"
-        "每个槽位都要有 search_brief（单主体）和 visual_brief（完整画面）。"
+        "每个槽位都要有 search_brief（单主体）和 visual_brief（完整画面）；"
+        "visual_brief 必须服从上面的统一画面风格。"
     )
     return "\n".join(lines)
 
@@ -1133,6 +1138,7 @@ def _decision_prompt(
         f"文章：{content.title}（v{version.version_number}）",
         f"槽位：{slot.role} / {slot.aspect_ratio}",
         f"用途：{slot.purpose}",
+        f"画面风格：{style_prompt(slot.style_key)}",
         f"搜图要求（视觉复核用）：{slot.search_brief or slot.visual_brief}",
         f"理想画面（AI 生图用）：{slot.visual_brief}",
         "素材库候选：",

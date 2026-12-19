@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -39,6 +38,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.agents import runtime, schemas
 from xing.core.errors import NonRetryableError
+from xing.creative.strategy_config import strategy_contract
 from xing.db.worker import WorkerSession
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.runtime import LlmPurpose
@@ -1135,7 +1135,6 @@ async def _enqueue_opinion_check(task: TaskContext) -> UUID | None:
         created = await create_task(
             session,
             workspace_id=task.workspace_id,
-
             created_by=task.created_by,
             payload=TaskCreate(
                 task_type="check_opinion",
@@ -1262,10 +1261,20 @@ def _candidate_prompt(
     lines.append("")
     lines.append(f"请给出 {count} 个候选选题，每个必须引用上面的立场序号。")
     if strategy:
-        lines.append(
-            "账号定位（战略配置，写出符合这个定位的受众与调性）：\n"
-            + json.dumps(strategy, ensure_ascii=False)[:1500]
-        )
+        contract = strategy_contract(strategy)
+        summary = [
+            f"定位：{contract.positioning}" if contract.positioning else "",
+            f"读者：{contract.audience_primary}" if contract.audience_primary else "",
+            "内容方向：" + "、".join(contract.content_directions)
+            if contract.content_directions
+            else "",
+            f"语气：{contract.tone}" if contract.tone else "",
+        ]
+        if summary:
+            lines.append(
+                "账号定位（写出符合这个定位的受众与调性）：\n"
+                + "\n".join(item for item in summary if item)
+            )
     return "\n".join(lines)
 
 

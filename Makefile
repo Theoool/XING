@@ -105,7 +105,7 @@ health: ## 检查就绪状态
 	@curl -sS http://localhost:$${API_PORT:-8000}/readyz
 
 reset: ## 清空数据库与缓存（危险，需输入 yes 确认）
-	@echo "即将删除数据卷 xing-pgdata / xing-redisdata，数据不可恢复。"
+	@echo "即将删除数据卷 xing-pgdata / xing-miniodata，数据不可恢复。"
 	@read -r -p "输入 yes 继续: " ans; [ "$$ans" = "yes" ] || { echo "已取消"; exit 1; }
 	$(COMPOSE) down -v
 	@echo "已清空。下次 make up 会重新初始化。"

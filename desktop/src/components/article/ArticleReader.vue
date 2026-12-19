@@ -5,10 +5,13 @@ import { dataMode } from '@/api'
 import {
   fetchIllustrations,
   type IllustrationList,
-  type IllustrationSlot,
 } from '@/api/illustrations'
 import MarkdownBlocks from '@/components/article/MarkdownBlocks.vue'
 import SocialCardCanvas from '@/components/SocialCardCanvas.vue'
+import {
+  resolveArticleIllustrations,
+  type ArticleIllustration,
+} from '@/lib/articleIllustrations'
 import {
   articleStats,
   parseArticle,
@@ -51,17 +54,6 @@ const props = withDefaults(
     density: 'reader',
   },
 )
-
-interface ArticleIllustration {
-  id: string
-  imageUrl: string
-  caption: string
-  alt: string
-  aiGenerated: boolean
-  attribution: string
-  width: number | null
-  height: number | null
-}
 
 interface VisualEntry {
   card: ArticleVisualCard
@@ -137,69 +129,12 @@ watch(
   { immediate: true },
 )
 
-function selectedCandidate(slot: IllustrationSlot | null) {
-  if (!slot?.selected_candidate_id) return null
-  return slot.candidates.find((candidate) => candidate.id === slot.selected_candidate_id) ?? null
-}
-
-function toIllustration(slot: IllustrationSlot | null): ArticleIllustration | null {
-  const candidate = selectedCandidate(slot)
-  if (!candidate) return null
-  const imageUrl = candidate.media.url || candidate.media.thumb_url || ''
-  if (!imageUrl) return null
-  return {
-    id: candidate.id,
-    imageUrl,
-    caption: candidate.media.caption || '',
-    alt: candidate.media.alt_text || candidate.media.caption || props.title || '文章配图',
-    aiGenerated: Boolean(candidate.media.ai_generated),
-    attribution: candidate.media.attribution_text || '',
-    width: candidate.media.width || null,
-    height: candidate.media.height || null,
-  }
-}
-
 const slots = computed(() => illustrationData.value?.slots ?? [])
-
-const coverVisual = computed<ArticleIllustration | null>(() => {
-  const coverSlot = slots.value.find((slot) => slot.role === 'COVER') ?? null
-  return toIllustration(coverSlot)
-})
-
-function resolveAnchor(slot: IllustrationSlot): number | null {
-  const segments = parsed.value
-  if (!segments.length) return null
-  const last = segments.length - 1
-  const indexed = slot.anchor_segment_index
-  if (indexed != null && Number.isFinite(indexed)) {
-    const pos = Math.min(last, Math.max(0, Math.trunc(indexed)))
-    return segments[pos]?.index ?? null
-  }
-  const rawAnchor = stripMarkdown(slot.anchor_text ?? '').replace(/\s+/g, ' ').trim()
-  const needle = rawAnchor.slice(0, 24)
-  if (needle) {
-    const found = segments.findIndex((segment) =>
-      stripMarkdown(segment.text).replace(/\s+/g, ' ').includes(needle),
-    )
-    if (found >= 0) return segments[found].index
-  }
-  return null
-}
-
-const inlineMap = computed(() => {
-  const map = new Map<number, ArticleIllustration[]>()
-  for (const slot of slots.value) {
-    if (slot.role !== 'INLINE') continue
-    const visual = toIllustration(slot)
-    if (!visual) continue
-    const anchor = resolveAnchor(slot)
-    if (anchor === null) continue
-    const rows = map.get(anchor) ?? []
-    rows.push(visual)
-    map.set(anchor, rows)
-  }
-  return map
-})
+const illustrationLayout = computed(() =>
+  resolveArticleIllustrations(slots.value, parsedAll.value, props.title || '文章配图'),
+)
+const coverVisual = computed<ArticleIllustration | null>(() => illustrationLayout.value.cover)
+const inlineMap = computed(() => illustrationLayout.value.inline)
 
 function renderData(card: ArticleVisualCard): CardRenderData {
   return {

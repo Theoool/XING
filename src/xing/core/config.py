@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     realtime_heartbeat_seconds: float = Field(default=15.0, gt=0)
     #: 通知丢失时的兜底重算周期；正常情况下完全由 Redis 通知驱动。
     realtime_resync_seconds: float = Field(default=60.0, gt=0)
-    realtime_redis_max_connections: int = Field(default=1000, ge=1)
+    #: 单进程 SSE 订阅池上限。早期规模取 128，按实际并发和多实例数量再调高。
+    realtime_redis_max_connections: int = Field(default=128, ge=1)
 
     # ---------------- 认证 ----------------
     #
@@ -269,12 +270,6 @@ class Settings(BaseSettings):
     #: 工作区兴趣向量落 Redis 的时长，避免每个进程/重启后重复调用 embedding。
     embedding_vector_cache_ttl_seconds: int = 86400
 
-    # ---------------- 线索聚合 ----------------
-    #: worker 维护协程是否周期性重建 event_clusters。
-    cluster_scheduler_enabled: bool = True
-    cluster_scheduler_interval_seconds: float = 600.0
-    #: 只对最近多少小时的外部事件做同题聚合。
-    cluster_window_hours: int = 72
     # 思考型模型（qwen3 系等）的思维链计入 completion_tokens，既花钱又占
     # max_output_tokens —— 给 800 上限时正文会被思考挤到截断。
     # None = 不发送该字段（OpenAI 等不支持此参数，发了会 400）；
@@ -287,8 +282,6 @@ class Settings(BaseSettings):
     # 不要出现「配置写 600、代码按 60 跑」这种配置骗人的情况。
     digest_scheduler_interval_seconds: float = 60.0
     digest_timezone: str = "Asia/Shanghai"
-    graphiti_enabled: bool = False
-    graphiti_url: str = ""
     memory_extract_batch: int = 40
     memory_min_importance: int = 2
 
@@ -324,8 +317,6 @@ class Settings(BaseSettings):
     tavily_image_max_results: int = 6
     #: 允许授权不明(UNKNOWN)的图片自动挂载；显式 ALL_RIGHTS_RESERVED 仍阻止。
     illustration_allow_unknown_license: bool = True
-    #: 素材库只写本地存储（MinIO），不做云同步/外部图床。
-    media_local_only: bool = True
     media_max_download_bytes: int = 10 * 1024 * 1024
     media_thumb_max_px: int = 480
     illustration_auto_attach_score: float = 0.72

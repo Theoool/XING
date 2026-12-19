@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.core import realtime
 from xing.core.config import settings
 from xing.core.errors import ApiError
+from xing.creative.strategy_config import StrategyGates, strategy_gates
 from xing.editorial import control
 from xing.editorial.registry import FIRST_STAGE, STAGES
 from xing.editorial.state import EditorialState, GateFinding, GateResult, TaskView
@@ -28,6 +29,7 @@ from xing.models.content import Approval, ApprovalStage, ApprovalStatus, Content
 from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent
 from xing.models.runtime import AgentRun
+from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.task import Task
 from xing.models.topic import Topic
 from xing.schemas.task import TaskCreate
@@ -447,6 +449,21 @@ async def _evaluate_gate(session: AsyncSession, run: EditorialRun, gate_name: st
     return GateResult.ok(gate_name)
 
 
+async def _active_strategy_gates(session: AsyncSession, workspace_id: UUID) -> StrategyGates:
+    """读取当前生效战略的编辑门禁参数；没有战略时沿用历史默认值。"""
+    config = await session.scalar(
+        select(StrategyVersion.strategy_config)
+        .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+        .where(
+            Strategy.workspace_id == workspace_id,
+            Strategy.status == StrategyStatus.ACTIVE,
+            StrategyVersion.version_number == Strategy.current_version_number,
+        )
+        .limit(1)
+    )
+    return strategy_gates(dict(config or {}))
+
+
 async def _gate_research(session: AsyncSession, run: EditorialRun) -> GateResult:
     if run.topic_id is None:
         return GateResult.ok("G3", "非选题流程，跳过研究门禁")
@@ -454,14 +471,22 @@ async def _gate_research(session: AsyncSession, run: EditorialRun) -> GateResult
         select(Topic.brief).where(Topic.id == run.topic_id, Topic.workspace_id == run.workspace_id)
     )
     brief = brief or {}
+    gates = await _active_strategy_gates(session, run.workspace_id)
     findings: list[GateFinding] = []
-    if not brief.get("thesis"):
+    if gates.require_thesis and not brief.get("thesis"):
         findings.append(GateFinding("NO_THESIS", "BLOCKING", "没有可被反驳的核心论点"))
-    if len(brief.get("outline") or []) < 3:
-        findings.append(GateFinding("OUTLINE_THIN", "BLOCKING", "提纲少于 3 节"))
-    if not brief.get("evidence_refs"):
+    outline_count = len(brief.get("outline") or [])
+    if gates.min_outline_sections and outline_count < gates.min_outline_sections:
+        findings.append(
+            GateFinding(
+                "OUTLINE_THIN",
+                "BLOCKING",
+                f"提纲少于 {gates.min_outline_sections} 节",
+            )
+        )
+    if gates.require_evidence and not brief.get("evidence_refs"):
         findings.append(GateFinding("NO_EVIDENCE", "BLOCKING", "没有任何带编号的证据"))
-    if not brief.get("counterpoints"):
+    if gates.require_counterpoints and not brief.get("counterpoints"):
         findings.append(GateFinding("NO_COUNTER", "BLOCKING", "没有记录反例"))
     if not findings:
         return GateResult.ok("G3", "论点、提纲、证据、反例齐备")
@@ -498,6 +523,7 @@ async def _gate_draft(session: AsyncSession, run: EditorialRun) -> GateResult:
         )
     )
     data = dict(grounding or {})
+    gates = await _active_strategy_gates(session, run.workspace_id)
     blocking: list[GateFinding] = []
     warnings: list[GateFinding] = []
     if not data:
@@ -507,20 +533,25 @@ async def _gate_draft(session: AsyncSession, run: EditorialRun) -> GateResult:
             blocking.append(
                 GateFinding("CITATION_RANGE", "BLOCKING", "引用了不存在的编号")
             )
-        if int(data.get("evidence_count") or 0) == 0:
+        evidence_count = int(data.get("evidence_count") or 0)
+        anchors = int(data.get("anchors") or 0)
+        bandwidth = float(data.get("bandwidth") or 0.0)
+        if gates.require_evidence and evidence_count == 0:
             blocking.append(
                 GateFinding("NO_EVIDENCE", "BLOCKING", "没有可引用的调研证据")
             )
-        if int(data.get("anchors") or 0) == 0:
+        if anchors == 0 and evidence_count > 0 and (
+            gates.require_evidence or gates.require_anchors_for_factual_claims
+        ):
             warnings.append(
                 GateFinding("ZERO_ANCHORS", "WARN", "正文没有引用锚点，建议补充")
             )
-        if float(data.get("bandwidth") or 0.0) < MIN_BANDWIDTH:
+        if gates.min_bandwidth > 0 and bandwidth < gates.min_bandwidth:
             warnings.append(
                 GateFinding(
                     "LOW_BANDWIDTH",
                     "WARN",
-                    f"证据带宽 {float(data.get('bandwidth') or 0.0):.1%} 低于 {MIN_BANDWIDTH:.0%}",
+                    f"证据带宽 {bandwidth:.1%} 低于 {gates.min_bandwidth:.0%}",
                 )
             )
     if blocking:

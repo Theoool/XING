@@ -59,7 +59,7 @@ const researchMutation = useMutation({
     researchHint.value = '正在创建调研任务…'
 
     const queue = await getQueueStatus(workspaceId).catch(() => null)
-    if (queue?.workers_online === 0) throw new Error('暂时无法开始调研，请稍后再试')
+    if (queue?.workers_online === 0) throw new Error('没有 worker 在线，调研任务不会被领取')
 
     const ref = await researchHotlistItem(workspaceId, item.id)
     researchHint.value = '正在检索材料、抽取立场…'
@@ -69,7 +69,7 @@ const researchMutation = useMutation({
       (status) => {
         researchHint.value =
           status.status === 'RETRYING'
-            ? '网络不稳定，正在重试…'
+            ? '模型调用失败，正在自动重试…'
             : status.status === 'RUNNING'
               ? '正在检索材料、抽取立场…'
               : '正在收尾…'
@@ -120,11 +120,12 @@ const statusText = computed(() => {
   return '正常'
 })
 </script>
-
+  
 <template>
   <div class="page">
-    <div class="page-inner">
-      <PageHead title="热榜" sub="每 15 分钟更新">
+    <div class="page-inner"
+    >
+      <PageHead title="热榜" sub="各平台实时热搜。公共数据，每 15 分钟采集一次">
         <template #actions>
           <NButton size="small" quaternary :loading="platformsQuery.isFetching.value" @click="refresh">
             <template #icon><RefreshCw :size="14" /></template>
@@ -166,7 +167,7 @@ const statusText = computed(() => {
           <div v-else-if="boardQuery.isError.value" class="hot-board__state">
             <NEmpty description="这个平台暂时取不到数据">
               <template #extra>
-                <span class="hot-board__hint">{{ current?.last_error ?? '稍后刷新重试。' }}</span>
+                <span class="hot-board__hint">{{ current?.last_error ?? '等一下再刷新，或检查 newsnow 是否在线。' }}</span>
               </template>
             </NEmpty>
           </div>

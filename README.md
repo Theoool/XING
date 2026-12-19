@@ -10,7 +10,7 @@ XING 创作平台：以个人内容资产为燃料的创作系统。Python 后�
 | Web | FastAPI + Uvicorn | 开发态热重载，生产多 worker |
 | 前端 | Vue 3 + Vite + TypeScript（Electron） | Pinia + Vue Router，见 `desktop/README.md` |
 | 数据 | PostgreSQL 18 + pgvector 0.8 | 原生 `uuidv7()`，无需 uuid-ossp |
-| 缓存 | Redis 7.4 | AOF 持久化 + LRU 淘汰，可兼做队列 |
+| 缓存 | Redis 7.4 | 缓存、限流、SSE 与心跳；非任务队列，不做持久化 |
 | ORM | SQLAlchemy 2.x (async) + asyncpg | 全异步链路 |
 | 迁移 | Alembic | 独立 migrate Job，advisory lock 串行 upgrade |
 | 日志 | structlog | 开发彩色，生产 JSON |

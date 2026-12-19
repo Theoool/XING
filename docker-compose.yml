@@ -26,7 +26,7 @@ x-app-env: &app-env
   TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
   REALTIME_HEARTBEAT_SECONDS: ${REALTIME_HEARTBEAT_SECONDS:-15}
   REALTIME_RESYNC_SECONDS: ${REALTIME_RESYNC_SECONDS:-60}
-  REALTIME_REDIS_MAX_CONNECTIONS: ${REALTIME_REDIS_MAX_CONNECTIONS:-1000}
+  REALTIME_REDIS_MAX_CONNECTIONS: ${REALTIME_REDIS_MAX_CONNECTIONS:-128}
   MAIL_PROVIDER: ${MAIL_PROVIDER:-console}
   MAIL_FROM: "${MAIL_FROM:-XING <no-reply@xing.local>}"
   SMTP_HOST: ${SMTP_HOST:-localhost}
@@ -109,7 +109,6 @@ x-app-env: &app-env
   PEXELS_TIMEOUT: ${PEXELS_TIMEOUT:-25}
   PEXELS_PER_PAGE: ${PEXELS_PER_PAGE:-12}
   ILLUSTRATION_ALLOW_UNKNOWN_LICENSE: ${ILLUSTRATION_ALLOW_UNKNOWN_LICENSE:-true}
-  MEDIA_LOCAL_ONLY: ${MEDIA_LOCAL_ONLY:-true}
   # 对象存储。容器内走服务名 minio:9000；预签名 URL 里的 Host 也来自这里，
   # 所以浏览器直传时这个地址必须能从宿主机访问 —— 本地开发要映射 9000 端口。
   S3_ENDPOINT: ${S3_ENDPOINT:-minio:9000}
@@ -183,14 +182,10 @@ services:
     restart: unless-stopped
     ports:
       - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redisdata:/data
+    # Redis 只存缓存、限流、SSE 心跳和短期 OAuth state，不是任务队列或数据真相源；
+    # 因此不挂数据卷，也不启用 AOF/RDB 持久化。
     command:
       - redis-server
-      - --appendonly
-      - "yes"
-      - --appendfsync
-      - everysec
       - --maxmemory
       - 512mb
       - --maxmemory-policy
@@ -331,7 +326,5 @@ services:
 volumes:
   pgdata:
     name: xing-pgdata
-  redisdata:
-    name: xing-redisdata
   miniodata:
     name: xing-miniodata

@@ -1,8 +1,9 @@
 """创作者风格档案接口。
 
-五个端点各管一件事，职责不重叠：
+六个端点各管一件事，职责不重叠：
 
     GET  /voice            现在学到的样子（指纹 + 规则 + 范文 + 置信度）
+    PATCH /voice           手动修正规则 / 锁定字段（自动学习不覆盖）
     GET  /voice/preview    它会以什么形式进提示词（这是用户唯一能审的东西）
     POST /voice/rebuild    重新学一遍（异步：要算指纹、要问模型）
     POST /voice/evaluate   拿一篇正文跟作者自己的分布比（自包络）
@@ -31,6 +32,7 @@ from xing.schemas.voice import (
     VoiceOut,
     VoicePreviewOut,
     VoiceRebuildIn,
+    VoiceRulesPatch,
 )
 from xing.services import voice_service
 from xing.style import diff as style_diff
@@ -48,6 +50,35 @@ async def get_voice(
 ) -> VoiceOut:
     detail = await voice_service.voice_detail(
         session, workspace_id=workspace_id, kind=kind, content_type=content_type
+    )
+    return VoiceOut.model_validate(detail)
+
+
+@router.patch("", response_model=VoiceOut, summary="手动修正风格规则")
+async def patch_voice(
+    workspace_id: UUID,
+    payload: VoiceRulesPatch,
+    session: WorkspaceDb,
+    _perm: ProfileWrite,
+) -> VoiceOut:
+    """手动编辑可执行规则，并显式锁定不想被自动学习覆盖的字段。"""
+    if not payload.has_changes():
+        raise ApiError(422, "VOICE_PATCH_EMPTY", "至少提交一个规则字段或 locked_fields")
+    changes = payload.model_dump(exclude_unset=True)
+    kind = str(changes.pop("kind", "BODY"))
+    content_type = str(changes.pop("content_type", "GENERAL"))
+    locked_fields = (
+        changes.pop("locked_fields", None)
+        if "locked_fields" in payload.model_fields_set
+        else None
+    )
+    detail = await voice_service.update_rules(
+        session,
+        workspace_id=workspace_id,
+        kind=kind,
+        content_type=content_type,
+        rule_changes=changes,
+        locked_fields=locked_fields,
     )
     return VoiceOut.model_validate(detail)
 

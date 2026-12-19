@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
+from xing.creative.strategy_config import strategy_contract
 from xing.models.content import Content
 from xing.models.creative import (
     CreativeSession,
@@ -190,18 +191,9 @@ async def _strategy_config(session: AsyncSession, workspace_id: UUID) -> dict[st
 
 
 def _audience_from_strategy(config: dict[str, Any]) -> str:
-    """从战略里取一个受众描述。
-
-    取 ``strategy_config_for_system.target_audience`` 优先：那是喂给模型的那一份，
-    与提示词里实际生效的措辞一致；完整版的 ``audience`` 往往是长段分析，不适合
-    直接写进创意提示词。
-    """
-    compact = config.get("strategy_config_for_system")
-    if isinstance(compact, dict):
-        target = compact.get("target_audience")
-        if isinstance(target, str) and target.strip():
-            return target.strip()
-    return ""
+    """从战略里取受众；完整版、精简版、桌面扁平版走同一套归一化。"""
+    contract = strategy_contract(config)
+    return contract.audience_short or contract.audience_primary
 
 
 async def _resolve_audience(

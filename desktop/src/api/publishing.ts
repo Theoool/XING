@@ -64,7 +64,7 @@ export interface PublishJob {
   platform: string
   job_kind: string
   state: string
-  payload: { title?: string; body?: string; [key: string]: unknown }
+  payload: { title?: string; body?: string; html?: string; [key: string]: unknown }
   payload_hash: string
   idempotency_key: string
   submit_policy: string
@@ -213,7 +213,7 @@ export function listPublishJobs(workspaceId: string, contentId?: string): Promis
 export function createPublishJob(
   workspaceId: string,
   contentId: string,
-  payload: { platform_account_id: string; title?: string; body?: string },
+  payload: { platform_account_id: string; title?: string; body?: string; html?: string },
 ): Promise<PublishJob> {
   return withDemo(
     () =>
@@ -229,7 +229,11 @@ export function createPublishJob(
         platform: 'WECHAT',
         job_kind: 'WECHAT_DRAFT',
         state: 'DRAFT',
-        payload: { title: payload.title ?? '演示发布任务' },
+        payload: {
+          title: payload.title ?? '演示发布任务',
+          ...(payload.body !== undefined ? { body: payload.body } : {}),
+          ...(payload.html ? { html: payload.html } : {}),
+        },
         payload_hash: 'demo',
         idempotency_key: `demo-${Date.now()}`,
         submit_policy: 'MANUAL_FINAL',
@@ -269,6 +273,7 @@ export function approvePublishJob(workspaceId: string, jobId: string): Promise<P
 export interface PublishJobUpdateInput {
   title?: string
   body?: string
+  html?: string | null
   platform_account_id?: string
   max_attempts?: number
   scheduled_at?: string | null
@@ -286,6 +291,10 @@ export function updatePublishJob(
       if (!job) throw new Error('发布任务不存在')
       if (payload.title !== undefined) job.payload.title = payload.title
       if (payload.body !== undefined) job.payload.body = payload.body
+      if (payload.html !== undefined) {
+        if (payload.html) job.payload.html = payload.html
+        else delete job.payload.html
+      }
       return job
     },
   )

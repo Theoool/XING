@@ -20,6 +20,8 @@ from typing import Any
 
 #: 相似度阈值：8 字窗口的字符包含率。精确重复为 1.0。
 SIMILARITY_THRESHOLD = 0.4
+#: 与最近文章的结构签名相似度达到此值时，整篇重排一次（只改结构，不改事实）。
+STRUCTURE_REWRITE_THRESHOLD = 0.78
 _NGRAM = 8
 
 
@@ -192,6 +194,7 @@ def normalize_guard(text: str) -> str:
 __all__ = [
     "RecentWork",
     "SIMILARITY_THRESHOLD",
+    "STRUCTURE_REWRITE_THRESHOLD",
     "first_paragraph",
     "last_paragraph",
     "most_similar",

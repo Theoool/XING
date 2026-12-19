@@ -18,7 +18,6 @@ from xing.models.auth import (
     UserStatus,
     WorkspaceInvite,
 )
-from xing.models.browser_collection import BrowserCollectionJob, CollectionJobState, CollectionKind
 from xing.models.browser import (
     BrowserDevice,
     BrowserDeviceStatus,
@@ -27,12 +26,19 @@ from xing.models.browser import (
     PlatformAccountStatus,
     PublishAttempt,
     PublishAttemptStatus,
+    PublishFailureCategory,
     PublishJob,
     PublishJobKind,
     PublishJobState,
-    PublishFailureCategory,
     PublishOutcome,
     PublishSubmitPolicy,
+)
+from xing.models.browser_collection import (
+    BrowserCollectionJob,
+    CollectionJobState,
+)
+from xing.models.browser_collection import (
+    CollectionKind as BrowserCollectionKind,
 )
 from xing.models.capability import (
     Recipe,
@@ -211,7 +217,7 @@ __all__ = [
     "PublishJobState",
     "BrowserCollectionJob",
     "CollectionJobState",
-    "CollectionKind",
+    "BrowserCollectionKind",
     "PublishFailureCategory",
     "PublishOutcome",
     "PublishSubmitPolicy",

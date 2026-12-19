@@ -35,6 +35,30 @@ class VoiceOut(BaseModel):
     pending_feedback: int = 0
 
 
+class VoiceRulesPatch(BaseModel):
+    """用户手动修正可执行规则，并可锁定字段防止自动重算覆盖。"""
+
+    kind: str = Field(default="BODY", pattern="^(BODY|TITLE)$")
+    content_type: str = Field(default="GENERAL", max_length=32)
+    tone: str | None = Field(default=None, max_length=300)
+    habits: list[str] | None = Field(default=None, max_length=12)
+    banned: list[str] | None = Field(default=None, max_length=100)
+    avoid_patterns: list[str] | None = Field(default=None, max_length=30)
+    locked_fields: list[Literal["tone", "habits", "banned", "avoid_patterns"]] | None = None
+
+    def has_changes(self) -> bool:
+        return bool(
+            {
+                "tone",
+                "habits",
+                "banned",
+                "avoid_patterns",
+                "locked_fields",
+            }
+            & set(self.model_fields_set)
+        )
+
+
 class VoiceRebuildIn(BaseModel):
     kind: str = Field(default="BODY", pattern="^(BODY|TITLE)$")
     content_type: str = Field(default="GENERAL", max_length=32)

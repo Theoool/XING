@@ -23,6 +23,7 @@ import jieba
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.creative.strategy_config import strategy_contract
 from xing.models.content import Content
 from xing.models.lead import WorkspaceBrief
 from xing.models.profile import IpContentPillar, IpProfile, PillarStatus
@@ -303,17 +304,15 @@ def _semantic_query_text(
             )
         )
     if strategy is not None and strategy.current_version is not None:
-        config = strategy.current_version.strategy_config or {}
-        system = config.get("strategy_config_for_system") or {}
-        parts.append(str(system.get("content_directions") or ""))
-        parts.append(str(system.get("positioning") or ""))
-        parts.append(str(config.get("content_directions") or ""))
-        parts.append(str(config.get("target_audience") or ""))
-        if isinstance(config.get("positioning"), str):
-            parts.append(config["positioning"])
-        audience = config.get("audience")
-        if isinstance(audience, dict):
-            parts.append(str(audience.get("primary") or ""))
+        contract = strategy_contract(strategy.current_version.strategy_config or {})
+        parts.extend(
+            [
+                contract.positioning,
+                " ".join(contract.content_directions),
+                contract.audience_primary,
+                contract.audience_state,
+            ]
+        )
     text = " ".join(part.strip() for part in parts if part and part.strip())
     return text[:1500] or None
 
@@ -377,30 +376,19 @@ async def load_context(
     )
     if strategy is not None and strategy.current_version is not None:
         ctx.has_strategy = True
-        config = strategy.current_version.strategy_config or {}
-        # 只取方向性字段。整包 config 会把标题规则、数字、风险说明、
-        # 口吻示例全塞进词表，任何新闻都能命中两个泛词。
-        system = config.get("strategy_config_for_system") or {}
-        positioning = config.get("positioning")
-        selected: list[Any] = [
-            system.get("content_directions"),
-            system.get("positioning"),
-            (
-                config.get("audience", {}).get("primary")
-                if isinstance(config.get("audience"), dict)
-                else None
-            ),
-            # 早期版本（以及 API 直接写入）的战略是扁平结构：
-            # {"positioning": str, "content_directions": [...], "target_audience": [...]}。
-            # 少了这三项，旧工作区的 relevance 会恒为 0。
-            positioning if isinstance(positioning, str) else None,
-            config.get("content_directions"),
-            config.get("target_audience"),
-        ]
-        for cfg_pillar in config.get("pillars") or []:
-            if isinstance(cfg_pillar, dict):
-                selected.append(cfg_pillar.get("name"))
-        ctx.strategy_terms |= _terms_from_any(selected)
+        contract = strategy_contract(strategy.current_version.strategy_config or {})
+        # 归一化后再取方向性字段：完整版、精简版、桌面扁平版口径一致。
+        ctx.strategy_terms |= _terms_from_any(
+            [
+                contract.positioning,
+                contract.audience_primary,
+                contract.audience_state,
+                contract.content_directions,
+                [pillar.name for pillar in contract.pillars],
+            ]
+        )
+        ctx.style_terms |= _terms_from_any(contract.tone)
+        ctx.banned_terms |= _terms_from_any(contract.voice_dont)
 
     brief = await session.scalar(
         select(WorkspaceBrief).where(

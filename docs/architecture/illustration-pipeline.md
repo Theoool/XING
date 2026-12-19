@@ -744,7 +744,7 @@ Agent 搜网顺序：**A → B**。A 没有结果才用 B。
 - Pexels/Tavily 的 `source_url` 只作溯源字段，前端不直接加载，导出也不引用。
 - 前端预览用 `presign_get` 生成的本地对象 URL。
 - 导出 ZIP 从 MinIO 读字节，写入 `images/`；公众号上传也从本地文件走。
-- `MEDIA_LOCAL_ONLY=true` 作为硬开关：为 true 时，任何 provider 返回的远程 URL 都必须先下载入库，禁止把远程 URL 直接写进 `illustration_candidates`。
+- 素材始终先下载入库：任何 provider 返回的远程 URL 都禁止直接写进 `illustration_candidates`，不提供关闭开关。
 - 对象 key 采用内容寻址，天然去重：
 
 ```text
@@ -1133,7 +1133,7 @@ ILLUSTRATION_EXPORTED
 
 1. **图片搜索 provider**：Pexels 已配置 key 并实测可用，作为网络图主来源；Tavily 作为通用补充；Openverse/Wikimedia 部署侧再验。
 2. **授权策略**：允许 `UNKNOWN` 自动挂载（`ILLUSTRATION_ALLOW_UNKNOWN_LICENSE=true`）；`ALL_RIGHTS_RESERVED` 仍阻止。
-3. **存储策略**：素材库只存本地 MinIO，`MEDIA_LOCAL_ONLY=true`。
+3. **存储策略**：素材库只存本地存储；远程 URL 必须先下载入库，不设置环境开关。
 4. **视觉模型**：`qwen3.8-max` 已确认可读图；`VISION_MODEL=qwen3.8-max`。
 
 还需确认：

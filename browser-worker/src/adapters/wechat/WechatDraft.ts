@@ -11,8 +11,38 @@ import type {
   PublishAdapterContext,
   PublishAdapterResult,
 } from "../contract.js";
+import {
+  countHtmlFormatting,
+  countHtmlImages,
+  fallbackWechatHtml,
+  formattingSatisfied,
+  htmlToComparableText,
+  inlineRemoteImages,
+  normalizeComparableText,
+  type EditorFormatting,
+} from "./richHtml.js";
 
-export const WECHAT_DRAFT_ADAPTER_VERSION = "p1.0.0";
+export const WECHAT_DRAFT_ADAPTER_VERSION = "p1.1.0";
+
+export interface WechatDraftInput {
+  title: string;
+  body: string;
+  html: string;
+  expectedText: string;
+  expectedImages: number;
+  expectedFormatting: EditorFormatting;
+}
+
+export interface EditorSnapshot {
+  title: string;
+  rawText: string;
+  comparableText: string;
+  imageCount: number;
+  imagesReady: boolean;
+  pendingImages: number;
+  imageErrors: string[];
+  formatting: EditorFormatting;
+}
 
 function isWechatUrl(page: Page): boolean {
   try {
@@ -123,21 +153,182 @@ function normalizedEditorText(value: string, placeholder: string): string {
   return trimmed === placeholder ? "" : trimmed;
 }
 
-async function readEditor(page: Page): Promise<{ title: string; body: string }> {
-  const locators = editorLocators(page);
+export async function prepareWechatDraftInput(
+  payload: Record<string, unknown>,
+): Promise<WechatDraftInput> {
+  const title = typeof payload.title === "string" ? payload.title.trim() : "";
+  const body =
+    typeof payload.body === "string" ? normalizeMultilineText(payload.body) : "";
+  if (!title || !body) {
+    throw new WorkerError("WECHAT_PAYLOAD_INVALID", "公众号任务缺少标题或正文。");
+  }
+  const providedHtml = typeof payload.html === "string" ? payload.html.trim() : "";
+  if (providedHtml && /<\s*script\b/i.test(providedHtml)) {
+    throw new WorkerError("WECHAT_HTML_UNSAFE", "公众号排版包含不支持的脚本。");
+  }
+  const sourceHtml = providedHtml || fallbackWechatHtml(body);
+  const html = await inlineRemoteImages(sourceHtml);
+  const expectedText = htmlToComparableText(html) || normalizeComparableText(body);
   return {
-    title: normalizedEditorText(await locators.title.innerText(), "请在这里输入标题"),
-    body: normalizeMultilineText(
-      normalizedEditorText(await locators.body.innerText(), "从这里开始写正文"),
-    ),
+    title,
+    body,
+    html,
+    expectedText,
+    expectedImages: countHtmlImages(html),
+    expectedFormatting: countHtmlFormatting(html),
   };
 }
 
-function matchesInput(value: { title: string; body: string }, input: { title: string; body: string }) {
-  return (
-    (value.title === "" || value.title === input.title) &&
-    (value.body === "" || value.body === input.body)
+async function readEditor(page: Page): Promise<EditorSnapshot> {
+  const locators = editorLocators(page);
+  const title = normalizedEditorText(await locators.title.innerText(), "请在这里输入标题");
+  const body = await locators.body.evaluate((element) => {
+    const root = element as HTMLElement;
+    const rawText = root.innerText || "";
+    const images = Array.from(
+      root.querySelectorAll('img:not(.ProseMirror-separator)'),
+    ) as HTMLImageElement[];
+    const imageErrors: string[] = [];
+    let pendingImages = 0;
+    for (const image of images) {
+      const error = image.getAttribute("data-mp-transfer-error");
+      if (error) {
+        let reason = error;
+        try {
+          const parsed = JSON.parse(decodeURIComponent(error)) as {
+            reason?: string;
+            responseCode?: number;
+          };
+          reason = parsed.reason || (parsed.responseCode !== undefined ? `code ${parsed.responseCode}` : error);
+        } catch {
+          // 保留原始错误信息
+        }
+        imageErrors.push(reason);
+        continue;
+      }
+      const src = image.getAttribute("src") || "";
+      if (
+        !src ||
+        src.startsWith("data:") ||
+        image.naturalWidth <= 0 ||
+        image.naturalHeight <= 0
+      ) {
+        pendingImages += 1;
+      }
+    }
+    return {
+      rawText,
+      imageCount: images.length,
+      pendingImages,
+      imageErrors,
+      formatting: {
+        headings: root.querySelectorAll("h1,h2,h3,h4,h5,h6").length,
+        strong: root.querySelectorAll("strong,b").length,
+        em: root.querySelectorAll("em,i").length,
+        table: root.querySelectorAll("table").length,
+        rule: root.querySelectorAll("hr").length,
+      },
+    };
+  });
+  const cleaned = normalizedEditorText(body.rawText, "从这里开始写正文");
+  return {
+    title,
+    rawText: cleaned,
+    comparableText: normalizeComparableText(cleaned),
+    imageCount: body.imageCount,
+    imagesReady: body.imageErrors.length === 0 && body.pendingImages === 0,
+    pendingImages: body.pendingImages,
+    imageErrors: body.imageErrors,
+    formatting: body.formatting,
+  };
+}
+
+function matchesInput(editor: EditorSnapshot, input: WechatDraftInput): boolean {
+  const titleOk = editor.title === "" || editor.title === input.title;
+  const bodyOk =
+    editor.comparableText === "" ||
+    editor.comparableText === input.expectedText ||
+    editor.comparableText === normalizeComparableText(input.body);
+  return titleOk && bodyOk;
+}
+
+function richContentComplete(editor: EditorSnapshot, input: WechatDraftInput): boolean {
+  if (editor.comparableText !== input.expectedText) return false;
+  if (editor.imageCount !== input.expectedImages) return false;
+  if (input.expectedImages > 0 && (!editor.imagesReady || editor.imageErrors.length > 0)) {
+    return false;
+  }
+  return formattingSatisfied(editor.formatting, input.expectedFormatting);
+}
+
+async function waitForRichBody(
+  page: Page,
+  input: WechatDraftInput,
+  timeoutMs = 90_000,
+): Promise<EditorSnapshot> {
+  const deadline = Date.now() + timeoutMs;
+  let latest: EditorSnapshot | null = null;
+  let firstErrorAt: number | null = null;
+  while (Date.now() < deadline) {
+    latest = await readEditor(page);
+    if (latest.imageErrors.length > 0) {
+      firstErrorAt ??= Date.now();
+      if (Date.now() - firstErrorAt >= 3_000) {
+        throw new WorkerError(
+          "WECHAT_IMAGE_UPLOAD_FAILED",
+          `公众号图片上传失败：${latest.imageErrors[0]}`,
+        );
+      }
+      await page.waitForTimeout(500);
+      continue;
+    }
+    firstErrorAt = null;
+    if (richContentComplete(latest, input)) return latest;
+    await page.waitForTimeout(500);
+  }
+  const detail = latest
+    ? `正文${latest.comparableText === input.expectedText ? "已写入" : "未写入"}，图片 ${latest.imageCount}/${input.expectedImages}，待上传 ${latest.pendingImages} 张`
+    : "未读取到编辑区";
+  throw new WorkerError(
+    "WECHAT_FILL_READBACK_FAILED",
+    `公众号排版内容未通过回读校验：${detail}。`,
   );
+}
+
+async function pasteRichBody(page: Page, input: WechatDraftInput): Promise<EditorSnapshot> {
+  const locators = editorLocators(page);
+  await locators.body.fill("");
+  await page.waitForTimeout(150);
+  const accepted = await locators.body.evaluate(
+    (element, args) => {
+      const root = element as HTMLElement;
+      root.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(root);
+      range.collapse(false);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const clipboard = new DataTransfer();
+      clipboard.setData("text/html", args.html);
+      clipboard.setData("text/plain", args.plain);
+      const event = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: clipboard,
+      });
+      root.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    { html: input.html, plain: input.expectedText || input.body },
+  );
+  if (!accepted) {
+    throw new WorkerError(
+      "WECHAT_RICH_PASTE_FAILED",
+      "公众号编辑器未接受富文本粘贴事件。",
+    );
+  }
+  return await waitForRichBody(page, input);
 }
 
 async function refreshHomeUntilTitleCount(
@@ -177,7 +368,7 @@ async function tryTrackedPage(session: DedicatedChromeSession, taskId: string): 
 async function adoptMatchingEditor(
   session: DedicatedChromeSession,
   taskId: string,
-  input: { title: string; body: string },
+  input: WechatDraftInput,
 ): Promise<TaskPageLease | null> {
   const matches: Page[] = [];
   for (const page of findEditorPages(session.context)) {
@@ -208,16 +399,7 @@ class WechatDraftAdapter implements PublishAdapter {
     session: DedicatedChromeSession,
     context: PublishAdapterContext,
   ): Promise<PublishAdapterResult> {
-    const input = {
-      title: typeof context.payload.title === "string" ? context.payload.title.trim() : "",
-      body:
-        typeof context.payload.body === "string"
-          ? normalizeMultilineText(context.payload.body)
-          : "",
-    };
-    if (!input.title || !input.body) {
-      throw new WorkerError("WECHAT_PAYLOAD_INVALID", "公众号任务缺少标题或正文。");
-    }
+    const input = await prepareWechatDraftInput(context.payload);
     const taskId = `publish-${context.jobId}`;
     const home = await ensureHomePage(session);
     await assertLoggedIn(home);
@@ -267,16 +449,22 @@ class WechatDraftAdapter implements PublishAdapter {
       );
     }
     const locators = editorLocators(lease.page);
-    await context.onProgress({ phase: "FILLING", message: "正在填写标题与正文" });
+    await context.onProgress({
+      phase: "FILLING",
+      message: input.expectedImages > 0 ? "正在写入公众号排版与配图" : "正在填写标题与排版正文",
+    });
     if (current.title !== input.title) {
       await locators.title.fill(input.title);
     }
-    if (current.body !== input.body) {
-      await locators.body.fill(input.body);
+    if (!richContentComplete(current, input)) {
+      await pasteRichBody(lease.page, input);
     }
     const readback = await readEditor(lease.page);
-    if (readback.title !== input.title || readback.body !== input.body) {
-      throw new WorkerError("WECHAT_FILL_READBACK_FAILED", "公众号编辑器字段回读不一致。");
+    if (readback.title !== input.title || !richContentComplete(readback, input)) {
+      throw new WorkerError(
+        "WECHAT_FILL_READBACK_FAILED",
+        `公众号编辑器字段回读不一致：标题${readback.title === input.title ? "一致" : "不一致"}，正文${readback.comparableText === input.expectedText ? "一致" : "不一致"}，图片 ${readback.imageCount}/${input.expectedImages}。`,
+      );
     }
 
     if ((await locators.saveDraft.count()) !== 1 || !(await locators.saveDraft.isVisible())) {
@@ -324,6 +512,10 @@ class WechatDraftAdapter implements PublishAdapter {
         draft_count_on_home: draftCount,
         title_length: input.title.length,
         body_length: input.body.length,
+        rich_content: true,
+        image_count: readback.imageCount,
+        heading_count: readback.formatting.headings,
+        strong_count: readback.formatting.strong,
       },
     };
   }

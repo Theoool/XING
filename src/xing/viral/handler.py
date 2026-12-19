@@ -19,13 +19,15 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 
+from xing.creative.handoff import render_strategy
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
+from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.viral import ViralReport
 from xing.recipes.runtime import run_recipe
 from xing.schemas.viral import ViralAnglesDoc, ViralDraftDoc, ViralGeneCard
-from xing.services import viral_service
+from xing.services import viral_service, voice_service
 from xing.viral.angles import normalize_angles, pick_angle
 from xing.viral.scoring import content_signals, score_viral
 from xing.worker.context import TaskContext
@@ -40,6 +42,35 @@ def _report_id(task: TaskContext) -> UUID:
         return UUID(str(raw))
     except (TypeError, ValueError) as exc:
         raise ValueError("viral 任务缺少合法的 report_id") from exc
+
+
+async def _creator_inputs(session: Any, workspace_id: UUID) -> tuple[str, str]:
+    """取生效战略与作者声音；缺失都不阻断追爆款，只是不带人格约束。"""
+    config = await session.scalar(
+        select(StrategyVersion.strategy_config)
+        .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+        .where(
+            Strategy.workspace_id == workspace_id,
+            Strategy.status == StrategyStatus.ACTIVE,
+            StrategyVersion.version_number == Strategy.current_version_number,
+        )
+        .limit(1)
+    )
+    strategy_text = render_strategy(dict(config or {}))[:3000].strip() if config else ""
+    voice = await voice_service.style_section(
+        session, workspace_id=workspace_id, content_type="ARTICLE"
+    )
+    return strategy_text, (voice or "")[:6000].strip()
+
+
+def _attach_creator_context(
+    input_data: dict[str, Any], strategy_text: str, voice_text: str
+) -> dict[str, Any]:
+    if strategy_text:
+        input_data["strategy"] = strategy_text
+    if voice_text:
+        input_data["voice"] = voice_text
+    return input_data
 
 
 async def _load_report(session: Any, task: TaskContext, report_id: UUID) -> ViralReport:
@@ -136,6 +167,7 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
         instruction = report.instruction
         auto_generate = bool(report.auto_generate)
         created_by = report.created_by
+        strategy_text, voice_text = await _creator_inputs(session, task.workspace_id)
 
     angle_input: dict[str, Any] = {
         "platform": platform,
@@ -144,6 +176,7 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
     }
     if instruction:
         angle_input["instruction"] = instruction
+    _attach_creator_context(angle_input, strategy_text, voice_text)
 
     angle_run = await run_recipe(
         workspace_id=task.workspace_id,
@@ -251,6 +284,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
         created_by = report.created_by
         viral_score = report.viral_score
         angle_snapshot = dict(angle)
+        strategy_text, voice_text = await _creator_inputs(session, task.workspace_id)
 
     draft_input: dict[str, Any] = {
         "platform": platform,
@@ -263,6 +297,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
         draft_input["target_chars"] = target_chars
     if instruction:
         draft_input["instruction"] = instruction
+    _attach_creator_context(draft_input, strategy_text, voice_text)
 
     result = await run_recipe(
         workspace_id=task.workspace_id,

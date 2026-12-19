@@ -62,7 +62,7 @@ PREFLIGHT → OPENING_EDITOR → FILLING → SAVING_DRAFT → VERIFYING
 
 安全约束：
 
-- 编辑器里填写的是任务 payload 的标题/正文，不使用 P0 固定文案；
+- 编辑器里填写的是任务 payload 的标题与公众号 HTML 排版快照，不使用 P0 固定文案；正文通过富文本粘贴写入，保留小标题、强调、列表、引用、表格和内嵌配图；
 - 新编辑标签页必须 `bringToFront()` 后等待 ProseMirror 真正可见；
 - 只允许点击唯一且文案严格等于“保存为草稿”的按钮；
 - 保存前检查空白编辑页或内容完全匹配的任务页，拒绝覆盖其他文章；

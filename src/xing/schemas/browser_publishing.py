@@ -71,12 +71,16 @@ class PublishJobCreateIn(BaseModel):
     platform_account_id: UUID
     title: str | None = Field(default=None, max_length=64)
     body: str | None = Field(default=None, max_length=200_000)
+    #: 已按平台内联样式渲染的 HTML 快照（可含 data:image 图片）。
+    #: 为空时 Worker 退回本地降级排版。
+    html: str | None = Field(default=None, max_length=8_000_000)
     idempotency_key: str | None = Field(default=None, min_length=8, max_length=160)
 
 
 class PublishJobUpdateIn(BaseModel):
     title: str | None = Field(default=None, max_length=100)
     body: str | None = Field(default=None, max_length=200_000)
+    html: str | None = Field(default=None, max_length=8_000_000)
     platform_account_id: UUID | None = None
     max_attempts: int | None = Field(default=None, ge=1, le=10)
     scheduled_at: datetime | None = None

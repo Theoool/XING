@@ -6,6 +6,7 @@ import { createPublishJob, type PlatformAccount, type PublishJob } from '@/api/p
 import { getAsset } from '@/api'
 import type { Asset } from '@/api/types'
 import { errorMessage } from '@/api/client'
+import { buildWechatSnapshot } from '@/lib/wechatSnapshot'
 
 const props = defineProps<{
   open: boolean
@@ -79,10 +80,25 @@ async function submit() {
   saving.value = true
   error.value = null
   try {
+    const nextTitle = title.value.trim()
+    const nextBody = body.value.trim()
+    let html: string | undefined
+    if (selectedAccount.value.platform === 'WECHAT') {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: props.workspaceId,
+        contentId: assetId.value,
+        versionNumber: assetVersion.value,
+        title: nextTitle,
+        summary: selectedAsset.value?.summary ?? null,
+        body: nextBody,
+      })
+      html = snapshot.html
+    }
     const job = await createPublishJob(props.workspaceId, assetId.value, {
       platform_account_id: accountId.value,
-      title: title.value.trim(),
-      body: body.value.trim(),
+      title: nextTitle,
+      body: nextBody,
+      ...(html ? { html } : {}),
     })
     emit('created', job)
     emit('close')

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowUpRight, Bot, CheckCircle2, FilePlus2, RotateCcw, X } from 'lucide-vue-next'
 
+import { getAsset } from '@/api'
 import {
   approvePublishJob,
   cancelPublishJob,
@@ -16,6 +17,7 @@ import {
   type PublishJob,
 } from '@/api/publishing'
 import { errorMessage } from '@/api/client'
+import { buildWechatSnapshot } from '@/lib/wechatSnapshot'
 import PublishApprovalModal from '@/components/publication/PublishApprovalModal.vue'
 
 interface WorkerStatus {
@@ -88,12 +90,31 @@ async function load() {
 }
 
 async function createTask() {
-  if (!accountId.value) return
+  if (!accountId.value || !selectedAccount.value) return
   busy.value = true
   error.value = null
   try {
+    const account = selectedAccount.value
+    const detail = await getAsset(props.workspaceId, props.contentId)
+    const title = detail.title
+    const body = (detail.current_version?.body ?? detail.summary ?? '').trim()
+    let html: string | undefined
+    if (account.platform === 'WECHAT' && body) {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: props.workspaceId,
+        contentId: props.contentId,
+        versionNumber: detail.current_version_number || 1,
+        title,
+        summary: detail.summary,
+        body,
+      })
+      html = snapshot.html
+    }
     const job = await createPublishJob(props.workspaceId, props.contentId, {
-      platform_account_id: accountId.value,
+      platform_account_id: account.id,
+      ...(title ? { title } : {}),
+      ...(body ? { body } : {}),
+      ...(html ? { html } : {}),
     })
     approvalJob.value = job
     jobs.value = [job, ...jobs.value.filter((row) => row.id !== job.id)]

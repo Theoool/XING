@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.creative import diversity
 from xing.creative.handoff import load_strategy_text
-from xing.editorial.tokens import estimate_tokens
+from xing.editorial.tokens import estimate_tokens, truncate
 from xing.knowledge import usage
 from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent, SourceType
@@ -51,7 +51,7 @@ from xing.style import shape as shape_tools
 log = structlog.get_logger(__name__)
 
 #: 各段的默认上限。数字来源：profile 是一屏身份描述（约 400 字），知识是
-#: 2~4 块的切片，证据是 5~8 条标题+摘要。加起来约 4600 token，在主流模型的
+#: 2~4 块的切片，证据是 5~8 条标题+摘要。加起来约 4900 token，在主流模型的
 #: 有效上下文里占比很小，但足够让模型「知道在为谁写、手里有什么」。
 PROFILE_TOKENS = 800
 #: 风格段。约等于两段范文 + 十行判断；它排在 profile 之后、知识之前 ——
@@ -59,7 +59,8 @@ PROFILE_TOKENS = 800
 STYLE_TOKENS = 900
 #: 战略段（定位 / 读者 / 语气 / 标题规则）。它是「怎么写」的硬约束，
 #: 排在风格之前：风格来自范文统计，战略来自用户的明确选择，后者优先。
-STRATEGY_TOKENS = 600
+#: 完整战略归一化后约 700~800 token；给 900 才不会截掉内容线。
+STRATEGY_TOKENS = 900
 #: 最近文章负样例：只用来告诉模型「不要复用这些进入方式」，不是结构库。
 DIVERSITY_TOKENS = 900
 PILLAR_TOKENS = 300
@@ -346,9 +347,9 @@ async def _strategy_section(workspace_id: UUID, *, cap: int) -> str:
             "context.strategy_unavailable", workspace_id=str(workspace_id), error=str(exc)[:200]
         )
         return ""
-    if estimate_tokens(text) <= cap:
+    trimmed, was_truncated = truncate(text, cap)
+    if not was_truncated:
         return text
-    trimmed = text[: cap * 2]
     return trimmed + "\n（战略过长，已截断）"
 
 

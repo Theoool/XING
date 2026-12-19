@@ -357,18 +357,15 @@ async def _load_title_candidates(task: TaskContext, content_id: UUID) -> str:
 
 
 async def _style_gate(task: TaskContext, snapshot: Snapshot) -> dict[str, Any] | None:
-    """拿当前稿跟作者自己的包络比。没有档案时直接返回 None，不做无意义的计算。"""
+    """拿当前稿跟作者自己的包络比。没有可比较档案时返回 None。
+
+    这里不先做精确 content_type 的 ``get_voice``：写作链与其他消费方都会在缺少
+    文体专属档案时回退 GENERAL，评测也必须走同一套回退，否则常见情况是正文用
+    GENERAL 学出来的声音在写，审核却因为 ARTICLE 档不存在而直接跳过。
+    """
     try:
         async with WorkerSession() as session:
-            voice = await voice_service.get_voice(
-                session,
-                workspace_id=task.workspace_id,
-                kind="BODY",
-                content_type=snapshot.content_type,
-            )
-            if voice is None:
-                return None
-            return await voice_service.evaluate_text(
+            report = await voice_service.evaluate_text(
                 session,
                 workspace_id=task.workspace_id,
                 text=snapshot.body,
@@ -381,6 +378,9 @@ async def _style_gate(task: TaskContext, snapshot: Snapshot) -> dict[str, Any] |
             error=str(exc)[:200],
         )
         return None
+    if report.get("verdict") == "UNKNOWN" and not report.get("version_number"):
+        return None
+    return report
 
 
 def _style_note(

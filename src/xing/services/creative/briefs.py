@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.creative.handoff import TitleRule, title_rule_of
+from xing.creative.strategy_config import strategy_contract, strategy_structure_beats
 from xing.models.conversation import ConversationMessage
 from xing.models.creative import (
     CreativeBrief,
@@ -34,39 +35,20 @@ from xing.services import conversation_service
 from xing.services.creative.ideas import _ensure_topic_for_idea, _get_idea_row, _link_idea_evidence
 from xing.services.creative.scope import _strategy_config
 from xing.services.creative.sessions import _get_row
-from xing.services.creative.shared import _BRIEF_CTA_FALLBACK, _BRIEF_STYLE_FALLBACK
+from xing.services.creative.shared import _BRIEF_STYLE_FALLBACK
 
 
 def _style_from_strategy(config: dict[str, Any]) -> str:
-    """从战略里取一句语气描述，取不到返回空串。
-
-    顺序是「喂给模型的那份 tone → 完整版 voice 的句法/用词规则」。这两处都是
-    用户亲手写的，比模板里写死一句「冷静、具体、以判断为主」更接近这个号本身。
-    """
-    compact = config.get("strategy_config_for_system")
-    if isinstance(compact, dict):
-        tone = compact.get("tone")
-        if isinstance(tone, str) and tone.strip():
-            return tone.strip()
-    voice = config.get("voice")
-    if isinstance(voice, dict):
-        parts = [
-            voice[key].strip()
-            for key in ("syntax", "diction")
-            if isinstance(voice.get(key), str) and voice[key].strip()
-        ]
-        if parts:
-            return "；".join(parts)
-    return ""
+    """从战略里取一句可执行的语气描述，取不到返回空串。"""
+    contract = strategy_contract(config)
+    if contract.tone:
+        return contract.tone
+    return "；".join(part for part in (contract.syntax, contract.diction) if part)
 
 
 def _cta_from_strategy(config: dict[str, Any]) -> str:
-    compact = config.get("strategy_config_for_system")
-    if isinstance(compact, dict):
-        cta = compact.get("cta")
-        if isinstance(cta, str) and cta.strip():
-            return cta.strip()
-    return ""
+    """只有战略明确写了 CTA 才生成；空串表示本篇不设行动引导。"""
+    return strategy_contract(config).cta
 
 
 def _split_head(text: str, cap: int) -> str:
@@ -233,7 +215,7 @@ def _brief_from_idea(
         ),
         story_beats=[],
         style=style or _BRIEF_STYLE_FALLBACK,
-        cta=cta or _BRIEF_CTA_FALLBACK,
+        cta=cta,
         risks=[idea.risk],
         evidence_gaps=[gap] if gap else [],
     )
@@ -466,6 +448,7 @@ async def create_brief(
         style=_style_from_strategy(strategy_config),
         cta=_cta_from_strategy(strategy_config),
         topic_brief=topic_brief,
+        structure=strategy_structure_beats(strategy_config),
         rule=title_rule_of(strategy_config),
     )
     conversation = await conversation_service.create(

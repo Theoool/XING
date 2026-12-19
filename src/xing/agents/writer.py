@@ -691,10 +691,10 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
 async def _reduce_repetition(
     *, run_id: UUID, body: str, context: WritingContext | None
 ) -> tuple[str, dict[str, Any]]:
-    """开头/结尾与最近文章太像时，只重写那一小段。
+    """开头/结尾字面过像时局部重写；整篇结构过像时再重排一次。
 
-    不要求结构化输出，也不预先规定结构；模型先自由写，系统只做后验的字面
-    相似度检查。没有最近文章、或相似度低于阈值时，正文一个字节都不动。
+    先做便宜的段落级修正；修完重新计算结构签名，仍像同模子才做整篇修复。
+    所有修复都保留原事实与引用，失败或结果更差时保留原稿。
     """
     if context is None or not context.recent_works:
         return body, {}
@@ -708,40 +708,136 @@ async def _reduce_repetition(
         closing, [(work.title, work.closing) for work in context.recent_works]
     )
     shape_score, shape_match = diversity.shape_similarity(body, context.recent_works)
-    info: dict[str, Any] = {"opening_score": open_score, "closing_score": close_score}
-    info.update(structure_score=shape_score, structure_match=shape_match, rewritten=False)
-    threshold = diversity.SIMILARITY_THRESHOLD
-    if max(open_score, close_score) < threshold:
-        return body, info
+    info: dict[str, Any] = {
+        "opening_score": open_score,
+        "closing_score": close_score,
+        "structure_score": shape_score,
+        "structure_match": shape_match,
+        "rewritten": False,
+        "structure_rewritten": False,
+    }
+    edge_written = False
+    if max(open_score, close_score) >= diversity.SIMILARITY_THRESHOLD:
+        if open_score >= close_score:
+            part = "opening"
+            target = opening
+            match_title = open_match
+            score = open_score
+            instruction = (
+                "这个开头与最近一篇文章太像。保留原意和事实，换一个进入方式；"
+                "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原开头。"
+                "不要新增事实、数字或引语。只输出改写后的开头这一段，不要解释。"
+            )
+        else:
+            part = "closing"
+            target = closing
+            match_title = close_match
+            score = close_score
+            instruction = (
+                "这个结尾与最近一篇文章太像。保留原意和事实，换一个收束方式；"
+                "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原结尾。"
+                "不要新增事实、数字或引语。只输出改写后的结尾这一段，不要解释。"
+            )
 
-    if open_score >= close_score:
-        part = "opening"
-        target = opening
-        match_title = open_match
-        score = open_score
-        instruction = (
-            "这个开头与最近一篇文章太像。保留原意和事实，换一个进入方式；"
-            "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原开头。"
-            "不要新增事实、数字或引语。只输出改写后的开头这一段，不要解释。"
+        system, prompt = compose.compose_segment(
+            position=0,
+            total=1,
+            target_text=target,
+            instruction=instruction,
+            profile=context.style or context.profile_text,
         )
-    else:
-        part = "closing"
-        target = closing
-        match_title = close_match
-        score = close_score
-        instruction = (
-            "这个结尾与最近一篇文章太像。保留原意和事实，换一个收束方式；"
-            "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原结尾。"
-            "不要新增事实、数字或引语。只输出改写后的结尾这一段，不要解释。"
-        )
+        try:
+            step_no = await runtime.begin_step(run_id)
+            rewritten = await runtime.call_model(
+                run_id,
+                purpose=LlmPurpose.REPAIR,
+                step_no=step_no,
+                system=system,
+                prompt=prompt,
+                max_output_tokens=600,
+            )
+            rewritten_parts = [
+                item.strip()
+                for item in re.split(r"\n\s*\n", rewritten.text.strip())
+                if item.strip()
+            ]
+            if rewritten_parts:
+                new_text = rewritten_parts[0] if part == "opening" else rewritten_parts[-1]
+                if part == "opening":
+                    body = diversity.replace_first_paragraph(body, new_text)
+                else:
+                    body = diversity.replace_last_paragraph(body, new_text)
+                edge_written = True
+                info.update(
+                    {
+                        "rewritten": True,
+                        "part": part,
+                        "score": score,
+                        "matched_title": match_title,
+                        "new_text": new_text[:200],
+                    }
+                )
+                log.info(
+                    "agent.repetition_rewritten",
+                    run_id=str(run_id),
+                    part=part,
+                    score=score,
+                    matched_title=match_title,
+                )
+        except Exception as exc:  # noqa: BLE001 —— 重写失败不该丢掉整篇稿子
+            log.warning(
+                "agent.repetition_rewrite_failed",
+                run_id=str(run_id),
+                part=part,
+                error=str(exc)[:200],
+            )
+            info["rewrite_error"] = str(exc)[:200]
 
-    system, prompt = compose.compose_segment(
-        position=0,
-        total=1,
-        target_text=target,
+    if edge_written:
+        shape_score, shape_match = diversity.shape_similarity(body, context.recent_works)
+        info.update(structure_score=shape_score, structure_match=shape_match)
+
+    if (
+        len(body.strip()) >= 250
+        and shape_score >= diversity.STRUCTURE_REWRITE_THRESHOLD
+    ):
+        body, structure_info = await _rewrite_structure(
+            run_id=run_id,
+            body=body,
+            context=context,
+            shape_score=shape_score,
+            match_title=shape_match,
+        )
+        info.update(structure_info)
+    return body, info
+
+
+async def _rewrite_structure(
+    *,
+    run_id: UUID,
+    body: str,
+    context: WritingContext,
+    shape_score: float,
+    match_title: str,
+) -> tuple[str, dict[str, Any]]:
+    """整篇结构像最近文章时重排；候选更短或结构仍像就保留原稿。"""
+    instruction = (
+        f"这篇正文与最近文章《{match_title}》的结构太像（小标题 / 段落节律 / 首尾功能）。"
+        "保留核心判断、既有事实和全部 [n] 引用，重排整篇：换一个进入方式，"
+        "至少改变两类结构维度（小标题、段落功能、叙事视角或时间线）；"
+        "不要复用那篇文章的具体场景、物件、人物、动作、句式，也不要新增事实或引语。"
+        "只输出改写后的完整正文 Markdown，不要标题，不要解释。"
+    )
+    system, prompt = compose.compose_revise(
+        body=body,
         instruction=instruction,
         profile=context.style or context.profile_text,
     )
+    info: dict[str, Any] = {
+        "structure_rewritten": False,
+        "structure_before": shape_score,
+        "structure_matched_title": match_title,
+    }
     try:
         step_no = await runtime.begin_step(run_id)
         rewritten = await runtime.call_model(
@@ -750,43 +846,41 @@ async def _reduce_repetition(
             step_no=step_no,
             system=system,
             prompt=prompt,
-            max_output_tokens=600,
+            max_output_tokens=min(6000, max(1200, int(len(body) * 1.7))),
         )
-        rewritten_parts = [
-            item.strip() for item in re.split(r"\n\s*\n", rewritten.text.strip()) if item.strip()
-        ]
-        if not rewritten_parts:
+        candidate = rewritten.text.strip()
+        if len(candidate) < max(200, int(len(body.strip()) * 0.55)):
+            info["structure_rewrite_error"] = "rewritten body too short"
             return body, info
-        new_text = rewritten_parts[0] if part == "opening" else rewritten_parts[-1]
-        if part == "opening":
-            body = diversity.replace_first_paragraph(body, new_text)
-        else:
-            body = diversity.replace_last_paragraph(body, new_text)
+        new_score, new_match = diversity.shape_similarity(candidate, context.recent_works)
+        info["structure_after"] = new_score
+        if new_score >= shape_score:
+            info["structure_rewrite_error"] = "structure did not improve"
+            return body, info
         info.update(
             {
                 "rewritten": True,
-                "part": part,
-                "score": score,
-                "matched_title": match_title,
-                "new_text": new_text[:200],
+                "part": "structure",
+                "structure_rewritten": True,
+                "structure_match": new_match,
             }
         )
         log.info(
-            "agent.repetition_rewritten",
+            "agent.structure_rewritten",
             run_id=str(run_id),
-            part=part,
-            score=score,
+            before=shape_score,
+            after=new_score,
             matched_title=match_title,
         )
-    except Exception as exc:  # noqa: BLE001 —— 重写失败不该丢掉整篇稿子
+        return candidate, info
+    except Exception as exc:  # noqa: BLE001 —— 修复失败保留原稿
         log.warning(
-            "agent.repetition_rewrite_failed",
+            "agent.structure_rewrite_failed",
             run_id=str(run_id),
-            part=part,
             error=str(exc)[:200],
         )
-        info["rewrite_error"] = str(exc)[:200]
-    return body, info
+        info["structure_rewrite_error"] = str(exc)[:200]
+        return body, info
 
 
 async def _attribute_paragraphs(

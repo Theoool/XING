@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -17,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from xing.creative import diversity
+from xing.creative.strategy_config import strategy_contract
 from xing.db.worker import WorkerSession
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.topic import Topic
@@ -65,101 +65,75 @@ def _as_list(value: Any) -> list[str]:
 
 
 def render_strategy(config: dict[str, Any]) -> str:
-    """把战略配置压成一段给模型看的写作纪律。支持两种配置形状：
+    """把战略配置压成一段给模型看的写作纪律。
 
-    1. 完整版（voice/rhythm/titles/audience/pillars）；
-    2. 旧的 ``strategy_config_for_system`` 精简版（tone/voice_do/...）。
-
-    两种都读，是因为库里同时存在；只认一种会让一半工作区的战略静默失效。
+    兼容完整版、``strategy_config_for_system`` 精简版和桌面端扁平版。所有形状先
+    归一到 :mod:`xing.creative.strategy_config`，避免某个入口保存的战略在写作时静默失效。
     """
-    compact_raw = config.get("strategy_config_for_system")
-    compact: dict[str, Any] = compact_raw if isinstance(compact_raw, dict) else {}
-    account_raw = config.get("account")
-    account: dict[str, Any] = account_raw if isinstance(account_raw, dict) else {}
-    audience_raw = config.get("audience")
-    audience: dict[str, Any] = audience_raw if isinstance(audience_raw, dict) else {}
-    voice_raw = config.get("voice")
-    voice: dict[str, Any] = voice_raw if isinstance(voice_raw, dict) else {}
-    rhythm_raw = config.get("rhythm")
-    rhythm: dict[str, Any] = rhythm_raw if isinstance(rhythm_raw, dict) else {}
-    titles_raw = config.get("titles")
-    titles: dict[str, Any] = titles_raw if isinstance(titles_raw, dict) else {}
-    risks_raw = config.get("risks")
-    risks: dict[str, Any] = risks_raw if isinstance(risks_raw, dict) else {}
-
+    contract = strategy_contract(config)
     lines: list[str] = []
 
-    name = str(account.get("name") or "").strip()
-    genre = str(account.get("genre") or "").strip()
-    if name or genre:
-        lines.append(f"账号：{name}{(' · ' + genre) if genre else ''}")
+    if contract.account_name or contract.account_genre:
+        account = contract.account_name
+        if contract.account_genre:
+            account += (" · " + contract.account_genre) if account else contract.account_genre
+        lines.append(f"账号：{account}")
 
-    positioning = str(config.get("positioning") or compact.get("positioning") or "").strip()
-    if positioning:
-        lines.append(f"定位：{positioning}")
+    if contract.positioning:
+        lines.append(f"定位：{contract.positioning}")
+    if contract.promise and contract.promise not in contract.positioning:
+        lines.append(f"承诺：{contract.promise}")
 
-    audience_bits = [
-        str(audience.get("primary") or compact.get("target_audience") or "").strip(),
-        str(audience.get("state") or "").strip(),
-    ]
-    audience_bits = [item for item in audience_bits if item]
+    audience_bits = [item for item in (contract.audience_primary, contract.audience_state) if item]
     if audience_bits:
         lines.append("读者：" + "；".join(audience_bits))
-    allergy = _as_list(audience.get("allergy"))
-    if allergy:
-        lines.append("读者反感：" + "、".join(allergy))
+    if contract.audience_allergy:
+        lines.append("读者反感：" + "、".join(contract.audience_allergy))
 
-    tone = str(compact.get("tone") or "").strip()
-    if tone:
-        lines.append(f"语气：{tone}")
-    for key, label in (("syntax", "句法"), ("diction", "用词"), ("stance", "态度")):
-        value = str(voice.get(key) or "").strip()
+    if contract.tone:
+        lines.append(f"语气：{contract.tone}")
+    for label, value in (
+        ("句法", contract.syntax),
+        ("用词", contract.diction),
+        ("态度", contract.stance),
+        ("幽默", contract.humor),
+    ):
         if value:
             lines.append(f"{label}：{value}")
 
-    voice_rules = dict(voice)
-    if not voice_rules.get("do"):
-        voice_rules["do"] = _as_list(compact.get("voice_do"))
+    voice_rules = {"do": list(contract.voice_do), "ending": contract.ending}
     must, ending = diversity.normalize_voice_rules(voice_rules)
     if must:
         lines.append("必须：\n" + "\n".join(f"- {item}" for item in must))
-
-    forbid = _as_list(voice.get("dont")) or _as_list(compact.get("voice_dont"))
-    if forbid:
-        lines.append("禁止：\n" + "\n".join(f"- {item}" for item in forbid))
-
+    if contract.voice_dont:
+        lines.append("禁止：\n" + "\n".join(f"- {item}" for item in contract.voice_dont))
     if ending:
         lines.append(f"结尾：{ending}")
-    length = str(rhythm.get("length") or compact.get("length") or "").strip()
-    if length:
-        lines.append(f"篇幅：{length}")
 
-    forms = _as_list(titles.get("forms"))
-    title_forbid = _as_list(titles.get("forbid"))
-    max_chars = titles.get("max_chars")
+    if contract.length:
+        lines.append(f"篇幅：{contract.length}")
+    if contract.cadence:
+        lines.append(f"更新节奏：{contract.cadence}")
+
     title_bits: list[str] = []
-    if isinstance(max_chars, int) and max_chars > 0:
-        title_bits.append(f"不超过 {max_chars} 字")
-    if forms:
-        title_bits.append("形式：" + "、".join(forms))
-    if title_forbid:
-        title_bits.append("禁止：" + "、".join(title_forbid))
+    if contract.titles_max_chars:
+        title_bits.append(f"不超过 {contract.titles_max_chars} 字")
+    if contract.titles_forms:
+        title_bits.append("形式：" + "、".join(contract.titles_forms))
+    if contract.titles_forbid:
+        title_bits.append("禁止：" + "、".join(contract.titles_forbid))
     if title_bits:
         lines.append("标题：" + "；".join(title_bits))
 
-    pillars = config.get("pillars")
-    if isinstance(pillars, list):
-        items = [
-            f"- {str(item.get('name') or '').strip()}：{str(item.get('rule') or '').strip()}"
-            for item in pillars
-            if isinstance(item, dict) and str(item.get("name") or "").strip()
-        ]
-        if items:
-            lines.append("常写的内容线：\n" + "\n".join(items))
+    pillar_lines = [
+        f"- {pillar.name}：{pillar.rule}" if pillar.rule else f"- {pillar.name}"
+        for pillar in contract.pillars
+    ]
+    if pillar_lines:
+        lines.append("常写的内容线：\n" + "\n".join(pillar_lines))
 
-    style_risks = _as_list(risks.get("style"))
-    if style_risks:
-        lines.append("风格风险：" + "；".join(style_risks))
+    if contract.risk_style:
+        lines.append("风格风险：" + "；".join(contract.risk_style))
 
     if not lines:
         return ""
@@ -168,20 +142,10 @@ def render_strategy(config: dict[str, Any]) -> str:
 
 
 def title_rule_of(config: dict[str, Any]) -> TitleRule:
-    titles_raw = config.get("titles")
-    titles: dict[str, Any] = titles_raw if isinstance(titles_raw, dict) else {}
-    compact_raw = config.get("strategy_config_for_system")
-    compact: dict[str, Any] = compact_raw if isinstance(compact_raw, dict) else {}
-    max_chars = titles.get("max_chars")
-    if not isinstance(max_chars, int) or max_chars <= 0:
-        max_chars = None
-        # 兼容精简版里「标题不超过 12 字」这种自然语言。
-        match = re.search(r"标题[^0-9]{0,6}(\d{1,3})\s*字", str(compact.get("length") or ""))
-        if match:
-            max_chars = int(match.group(1))
+    contract = strategy_contract(config)
+    max_chars = contract.titles_max_chars
     forbid: list[str] = []
-    for item in _as_list(titles.get("forbid")):
-        # 「感叹号」这类是描述，不是字面量；只取能直接匹配的符号与词。
+    for item in contract.titles_forbid:
         if item == "感叹号":
             forbid.append("！")
         elif item == "问号":

@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import ContentApprove, ContentPublish, WorkspaceDb
+from xing.models.browser import PublishJob
 from xing.schemas.browser_publishing import (
     BrowserDeviceOut,
     CollectionJobCreateIn,
@@ -27,6 +28,15 @@ from xing.schemas.browser_publishing import (
 from xing.services import browser_device_service, publish_collection_service, publish_job_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["publishing"])
+
+
+def _publish_job_out(job: PublishJob, *, omit_html: bool = False) -> PublishJobOut:
+    out = PublishJobOut.model_validate(job)
+    if not omit_html or "html" not in out.payload:
+        return out
+    return out.model_copy(
+        update={"payload": {key: value for key, value in out.payload.items() if key != "html"}}
+    )
 
 
 @router.get("/browser-devices", response_model=list[BrowserDeviceOut], summary="浏览器设备列表")
@@ -132,7 +142,9 @@ async def list_publish_jobs(
     rows = await publish_job_service.list_publish_jobs(
         session, workspace_id=workspace_id, content_id=content_id, state=state, limit=limit
     )
-    return [PublishJobOut.model_validate(row) for row in rows]
+    # 列表不返回内嵌图片的整份 HTML 快照，避免几十条任务把响应撑到几十 MB；
+    # Worker 领取任务时仍从 claim 接口拿到完整 payload。
+    return [_publish_job_out(row, omit_html=True) for row in rows]
 
 
 @router.post(
@@ -251,7 +263,7 @@ async def get_publish_job(
     job, attempts = await publish_job_service.get_publish_job_detail(
         session, workspace_id=workspace_id, job_id=job_id
     )
-    base = PublishJobOut.model_validate(job).model_dump()
+    base = _publish_job_out(job, omit_html=True).model_dump()
     return PublishJobDetailOut(
         **base, attempts=[PublishAttemptOut.model_validate(attempt) for attempt in attempts]
     )

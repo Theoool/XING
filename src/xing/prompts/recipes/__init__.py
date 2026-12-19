@@ -23,6 +23,8 @@ _BUILDERS: dict[str, str] = {
     "variant.post": "xing.prompts.recipes.variant_post",
     "variant.script": "xing.prompts.recipes.variant_script",
     "variant.summary": "xing.prompts.recipes.variant_summary",
+    "viral.angle": "xing.prompts.recipes.viral_angle",
+    "viral.draft": "xing.prompts.recipes.viral_draft",
 }
 
 

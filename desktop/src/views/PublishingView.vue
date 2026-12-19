@@ -35,6 +35,7 @@ import PublishApprovalModal from '@/components/publication/PublishApprovalModal.
 import PublishJobDetailModal from '@/components/publication/PublishJobDetailModal.vue'
 import PublishingQueue from '@/components/publication/PublishingQueue.vue'
 import PublishingSetupPanel from '@/components/publication/PublishingSetupPanel.vue'
+import { buildWechatSnapshot } from '@/lib/wechatSnapshot'
 import { useAppStore } from '@/stores/app'
 
 type QueueFilter = 'all' | 'active' | 'awaiting' | 'published' | 'issues'
@@ -265,10 +266,25 @@ async function recreateJob(job: PublishJob) {
   busy.value = true
   error.value = null
   try {
+    const title = String(job.payload.title ?? '')
+    const body = String(job.payload.body ?? '')
+    let html: string | undefined
+    if (job.platform === 'WECHAT' && workspaceId.value) {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: workspaceId.value,
+        contentId: job.content_id,
+        versionNumber: job.content_version_number,
+        title,
+        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
+        body,
+      })
+      html = snapshot.html
+    }
     const created = await createPublishJob(workspaceId.value, job.content_id, {
       platform_account_id: job.platform_account_id,
-      title: String(job.payload.title ?? ''),
-      body: String(job.payload.body ?? ''),
+      title,
+      body,
+      ...(html ? { html } : {}),
     })
     approvalJob.value = created
     notice.value = '已根据原任务重新创建，请再次审核内容'
@@ -299,7 +315,24 @@ async function saveEditedJob(payload: PublishJobUpdateInput) {
   editError.value = null
   error.value = null
   try {
-    await updatePublishJob(workspaceId.value, editJob.value.id, payload)
+    const job = editJob.value
+    const accountId = payload.platform_account_id ?? job.platform_account_id
+    const targetPlatform = accounts.value.find((row) => row.id === accountId)?.platform ?? job.platform
+    const nextPayload: PublishJobUpdateInput = { ...payload }
+    if (targetPlatform === 'WECHAT') {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: workspaceId.value,
+        contentId: job.content_id,
+        versionNumber: job.content_version_number,
+        title: payload.title ?? String(job.payload.title ?? ''),
+        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
+        body: payload.body ?? String(job.payload.body ?? ''),
+      })
+      nextPayload.html = snapshot.html
+    } else {
+      nextPayload.html = null
+    }
+    await updatePublishJob(workspaceId.value, job.id, nextPayload)
     editJob.value = null
     notice.value = '发布任务已更新，请重新审核内容'
     await refreshJobs()

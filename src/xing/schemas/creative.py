@@ -260,7 +260,7 @@ class CreativeBriefUpdate(BaseModel):
     outline: list[BriefSection] | None = None
     story_beats: list[str] | None = None
     style: str | None = Field(default=None, min_length=1, max_length=300)
-    cta: str | None = Field(default=None, min_length=1, max_length=300)
+    cta: str | None = Field(default=None, max_length=300)
     risks: list[str] | None = None
     evidence_gaps: list[str] | None = None
     change_summary: str | None = Field(default=None, max_length=200)

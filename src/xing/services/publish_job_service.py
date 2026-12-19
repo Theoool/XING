@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -41,7 +42,7 @@ from xing.services.browser_device_service import BrowserDeviceContext
 
 LEASE_SECONDS = 60
 MAX_RESULT_BYTES = 32 * 1024
-WECHAT_DRAFT_ADAPTER_VERSION = "p1.0.0"
+WECHAT_DRAFT_ADAPTER_VERSION = "p1.1.0"
 _ALLOWED_PHASES = {
     "CLAIMED",
     "PREFLIGHT",
@@ -85,6 +86,23 @@ _SAFE_RETRY_CATEGORIES = {
 def _canonical_hash(payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
+
+
+_UNSAFE_HTML_RE = re.compile(
+    r"<\s*(script|iframe|object|embed|style|link|meta|form)\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*[\"']?\s*javascript:",
+    re.IGNORECASE,
+)
+
+
+def _validated_rich_html(value: str | None) -> str | None:
+    if value is None:
+        return None
+    html = value.strip()
+    if not html:
+        return None
+    if _UNSAFE_HTML_RE.search(html):
+        raise ApiError(422, "PUBLISH_HTML_UNSAFE", "发布排版包含不支持的脚本或样式标签")
+    return html
 
 
 def _validate_phase(phase: str | None) -> str | None:
@@ -153,8 +171,11 @@ async def create_publish_job(
     if len(body) > body_limit:
         raise ApiError(422, "PUBLISH_BODY_TOO_LONG", f"该平台正文最多 {body_limit} 个字符")
 
-    job_payload = {"title": title, "body": body}
-    payload_hash = _canonical_hash(job_payload)
+    rich_html = _validated_rich_html(payload.html)
+    job_payload: dict[str, Any] = {"title": title, "body": body}
+    if rich_html:
+        job_payload["html"] = rich_html
+    payload_hash = _canonical_hash({"title": title, "body": body})
     idempotency_key = (
         payload.idempotency_key.strip()
         if payload.idempotency_key
@@ -438,8 +459,18 @@ async def update_publish_job(
         raise ApiError(422, "PUBLISH_TITLE_TOO_LONG", f"该平台标题最多 {title_limit} 个字符")
     if len(body) > body_limit:
         raise ApiError(422, "PUBLISH_BODY_TOO_LONG", f"该平台正文最多 {body_limit} 个字符")
-    new_payload = {"title": title, "body": body}
-    new_hash = _canonical_hash(new_payload)
+    html_provided = "html" in fields
+    rich_html = _validated_rich_html(payload.html) if html_provided else None
+    content_changed = any(key in fields for key in ("title", "body", "platform_account_id"))
+    existing_html = job.payload.get("html") if isinstance(job.payload, dict) else None
+    new_payload: dict[str, Any] = {"title": title, "body": body}
+    if html_provided:
+        if rich_html:
+            new_payload["html"] = rich_html
+    elif not content_changed and isinstance(existing_html, str) and existing_html.strip():
+        # 仅调整重试次数/计划时间时保留已生成的排版快照。
+        new_payload["html"] = existing_html
+    new_hash = _canonical_hash({"title": title, "body": body})
     active_same = await session.scalar(
         select(PublishJob.id).where(
             PublishJob.platform_account_id == job.platform_account_id,

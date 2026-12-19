@@ -299,6 +299,16 @@ async def test_voice_feedback_and_evaluate(client: AsyncClient, workspace: dict)
     assert result["version_number"] >= 1
     assert isinstance(result["issues"], list)
 
+    # 没有 VIDEO_SCRIPT 专属样本时，评测与写作一样回退 GENERAL，不能把空集合当结论。
+    fallback = await client.post(
+        f"{API}/workspaces/{workspace_id}/voice/evaluate",
+        json={"text": body, "content_type": "VIDEO_SCRIPT"},
+    )
+    assert fallback.status_code == 200, fallback.text
+    fallback_body = fallback.json()
+    assert fallback_body["version_number"] >= 1
+    assert fallback_body["reference_docs"] >= 1
+
     empty = await client.post(
         f"{API}/workspaces/{workspace_id}/voice/evaluate", json={}
     )
@@ -393,3 +403,63 @@ async def test_machine_written_ready_draft_never_becomes_a_voice_sample(
     assert detail["sample_count"] == 3
     preview = await client.get(f"{API}/workspaces/{workspace_id}/voice/preview")
     assert "模型补上的结尾" not in (preview.json()["text"] or "")
+
+async def test_manual_voice_rules_are_versioned_and_locked(
+    client: AsyncClient, workspace: dict
+) -> None:
+    workspace_id = workspace["id"]
+    for index in range(5):
+        imported = await client.post(
+            f"{API}/workspaces/{workspace_id}/assets/import",
+            json={
+                "title": f"规则来源 {index}",
+                "text": _article(index),
+                "asset_type": "ARTICLE",
+                "asset_kind": "SOURCE",
+                "source_type": "PASTE",
+            },
+        )
+        assert imported.status_code == 201, imported.text
+    await _drain(workspace_id)
+
+    before = (await client.get(f"{API}/workspaces/{workspace_id}/voice")).json()
+    assert before["exists"] is True
+    assert before["version_number"] == 1
+
+    patched = await client.patch(
+        f"{API}/workspaces/{workspace_id}/voice",
+        json={
+            "tone": "克制、短句、只写亲身经历",
+            "habits": ["一段只讲一件事"],
+            "banned": ["赋能", "闭环"],
+            "avoid_patterns": ["不是 A 而是 B"],
+            "locked_fields": ["tone", "habits", "banned", "avoid_patterns"],
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    detail = patched.json()
+    assert detail["version_number"] == 2
+    assert detail["rules"]["tone"] == "克制、短句、只写亲身经历"
+    assert detail["rules"]["habits"] == ["一段只讲一件事"]
+    assert detail["locked_fields"] == ["tone", "habits", "banned", "avoid_patterns"]
+
+    preview = (await client.get(f"{API}/workspaces/{workspace_id}/voice/preview")).json()
+    text_block = preview["text"] or ""
+    assert "语气：克制、短句、只写亲身经历" in text_block
+    assert "禁用这些词：赋能、闭环" in text_block
+    assert "少用这些句式：不是 A 而是 B" in text_block
+    assert "一段只讲一件事" in text_block
+
+    rebuilt = await client.post(f"{API}/workspaces/{workspace_id}/voice/rebuild", json={})
+    assert rebuilt.status_code == 202, rebuilt.text
+    await _drain(workspace_id)
+    after = (await client.get(f"{API}/workspaces/{workspace_id}/voice")).json()
+    assert after["version_number"] == 3
+    assert after["rules"]["tone"] == "克制、短句、只写亲身经历"
+    assert after["rules"]["banned"] == ["赋能", "闭环"]
+    assert after["locked_fields"] == ["tone", "habits", "banned", "avoid_patterns"]
+
+    empty = await client.patch(f"{API}/workspaces/{workspace_id}/voice", json={})
+    assert empty.status_code == 422
+    assert empty.json()["code"] == "VOICE_PATCH_EMPTY"
+

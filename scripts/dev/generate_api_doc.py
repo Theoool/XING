@@ -108,8 +108,8 @@ DOMAINS = [
     {
         "key": "creative",
         "title": "创作工作台",
-        "tags": ["creative", "conversations", "ask", "article-briefs", "article-drafts", "recommendations", "viral"],
-        "intro": "先谈清楚写什么，再写：创作会话挖信号/出创意/写简报，对话接口产出简报与初稿，ASK 负责基于内容的问答，推荐接口聚合发现页数据，viral 提供一键追爆款报告。",
+        "tags": ["creative", "conversations", "ask", "article-briefs", "article-drafts", "recommendations", "viral", "authors"],
+        "intro": "先谈清楚写什么，再写：创作会话挖信号/出创意/写简报，对话接口产出简报与初稿，ASK 负责基于内容的问答，推荐接口聚合发现页数据，viral 提供一键追爆款报告，authors 提供作者追踪（作者 / 作品 / 指标快照）。",
     },
     {
         "key": "knowledge",

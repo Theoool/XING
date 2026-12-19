@@ -19,3 +19,5 @@ export { listBrowserDevices, createPairingCode, revokeBrowserDevice, listPlatfor
 export type { BrowserDevice, PairingCodeResult, PlatformAccount, PublishAttempt, PublishJob, PublishJobDetail } from './publishing'
 export { createViralReport, fetchViralLink, uploadViralVideo, listViralReports, getViralReport, generateViralDraft } from './viral'
 export type { ViralAngle, ViralGeneCard, ViralLinkPreview, ViralMetrics, ViralReport, ViralReportCreate, ViralReportSummary, ViralStatus, ViralTranscript, ViralVideoStructure } from './viral'
+export { listAuthors, createAuthor, getAuthor, updateAuthor, deleteAuthor, syncAuthor, listAuthorWorks, listAuthorWorkSnapshots, chaseAuthorWork } from './authors'
+export type { Author, AuthorPlatform, TrackedAuthorStatus, AuthorWork, AuthorWorkMediaKind, AuthorWorkSnapshot, AuthorWorksPage, AuthorCreateInput, AuthorUpdateInput, AuthorSyncQueued, AuthorChaseResult } from './authors'

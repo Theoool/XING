@@ -18,6 +18,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Users,
 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -35,6 +36,7 @@ const primaryItems = [
   { to: '/discover', icon: Radar, label: '发现', hint: '线索与写作资格' },
   { to: '/hotlist', icon: Flame, label: '热榜', hint: '各平台实时热搜' },
   { to: '/viral', icon: Sparkles, label: '追爆款', hint: '拆解爆款，一键出稿' },
+  { to: '/authors', icon: Users, label: '作者追踪', hint: '拉作品、看快照、追爆款' },
   { to: '/topics', icon: Lightbulb, label: '选题', hint: '判断写不写' },
   { to: '/work', icon: PenLine, label: '创作', hint: '研究、写作、终审' },
   { to: '/library', icon: LibraryBig, label: '资产', hint: '素材、成稿、知识' },

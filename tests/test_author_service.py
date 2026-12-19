@@ -17,6 +17,7 @@ from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_browser_agent_rls, bind_rls
 from xing.models.activity import ActivityEvent
 from xing.models.author import AuthorSyncJob, AuthorWork, AuthorWorkSnapshot, TrackedAuthor
+from xing.models.viral import ViralReport
 from xing.schemas.author import AuthorCreateIn, AuthorUpdateIn
 from xing.schemas.browser_author_sync import (
     AuthorProfileSnapshot,
@@ -540,3 +541,66 @@ async def test_wechat_link_without_biz_is_rejected(env: AuthorEnv) -> None:
                 payload=AuthorCreateIn(url="https://mp.weixin.qq.com/s/AbCdEf"),
             )
         assert exc.value.code == "AUTHOR_URL_UNRECOGNIZED"
+
+
+async def test_auto_chase_creates_reports_for_new_works(env: AuthorEnv) -> None:
+    """auto_chase=True：本次新出现的作品各建一份追爆款报告（VIDEO → 排 ingest）。"""
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        author = await author_service.create_tracked_author(
+            session,
+            workspace_id=env.workspace_id,
+            user_id=env.user_id,
+            payload=AuthorCreateIn(url=HOME_URL, auto_chase=True),
+        )
+        author_id = author.id
+
+    claimed = await _claim(env)
+    assert claimed is not None
+    payload = AuthorSyncCompleteIn(
+        lease_id=claimed.lease_id,
+        fencing_token=claimed.fencing_token,
+        outcome="SUCCEEDED",
+        items=[
+            AuthorWorkItem(
+                work_id="w-auto-1",
+                url="https://www.douyin.com/video/w-auto-1",
+                title="自动追1",
+                description="自动追1",
+                stats=AuthorWorkStats(likes=10),
+                media={"video_url": "https://v9-dy-o.zjcdn.com/v1.mp4"},
+            ),
+            AuthorWorkItem(
+                work_id="w-auto-2",
+                url="https://www.douyin.com/video/w-auto-2",
+                title="自动追2",
+                description="自动追2",
+                stats=AuthorWorkStats(likes=20),
+                media={"video_url": "https://v9-dy-o.zjcdn.com/v2.mp4"},
+            ),
+        ],
+        has_more=False,
+    )
+    await _complete(env, claimed, payload)
+
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        works = list(
+            (
+                await session.execute(
+                    select(AuthorWork).where(AuthorWork.author_id == author_id)
+                )
+            ).scalars()
+        )
+        assert len(works) == 2
+        work_ids = {work.id for work in works}
+        reports = list(
+            (
+                await session.execute(
+                    select(ViralReport).where(ViralReport.author_work_id.in_(work_ids))
+                )
+            ).scalars()
+        )
+    assert len(reports) == 2
+    assert {report.media_kind for report in reports} == {"VIDEO"}
+    assert {report.status for report in reports} == {"QUEUED"}

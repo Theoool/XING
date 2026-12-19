@@ -222,7 +222,9 @@ POST /workspaces/{ws}/authors/{author_id}/works/{work_id}/chase  → 202 {report
 ## 10. 已知限制与后续
 
 - **抖音游客只给作者作品第 1 页**：翻页（`has_more`）需要已登录的专用 Chrome；`AUTH_REQUIRED` 时前端横幅提示重新登录。
-- **`auto_chase` 字段已落表（默认 false）但尚未消费**：新作品自动追爆款留给后续（`complete_author_sync` 里已写 `author.new_work` 事件可作触发点）。
+- **`auto_chase`（T2.3）**：`complete_author_sync` 提交后若 `author.auto_chase` 为真，对本次新作品逐个建追爆款报告
+  （每次最多 `AUTO_CHASE_MAX_PER_SYNC=3` 条），走 `WorkerSession`（browser-agent 的 RLS 上下文写不了 `viral_reports`）；
+  失败只记 `author.auto_chase_failed` 日志，不影响同步提交。
 - **公众号（Phase 2，初版已落）**：`wechat_mp` 能力 + `WechatAuthorSync.ts`（mp 后台 `appmsg?action=list_ex`；
   fakeid = 文章链接里的 `__biz`，贴该号任意一篇文章即可）→ 每页 5 条 `app_msg_list` 归一化成 `media_kind=article` 的
   `AuthorWorkItem`。**未做**：按名称搜号（`searchbiz`）、作者资料快照（profile 暂缺，UI 显示 `__biz`）、

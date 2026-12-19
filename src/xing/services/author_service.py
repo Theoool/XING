@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,12 +44,17 @@ from xing.sources.registry import get_capability
 
 #: 一个同步任务最多被领取几次（租约过期 / 失败重试的上限）。
 MAX_SYNC_ATTEMPTS = 3
+#: auto_chase 开时，单次同步最多自动追几条新作品（防一次 20 条全新把队列打爆）。
+AUTO_CHASE_MAX_PER_SYNC = 3
 #: 连续失败退避的封顶（秒）：8 小时。
 BACKOFF_CAP_SECONDS = 8 * 3600
 #: tracked_authors.platform → platform_accounts.platform（大写枚举）
 _ACCOUNT_PLATFORM = {"douyin": "DOUYIN", "wechat_mp": "WECHAT"}
 _DOUYIN_AUTHOR_URL = re.compile(r"douyin\.com/user/([A-Za-z0-9_-]+)")
 _OPEN_JOB_STATES = (AuthorSyncJobState.SCHEDULED, AuthorSyncJobState.COLLECTING)
+
+
+log = structlog.get_logger(__name__)
 
 
 def _now() -> datetime:
@@ -580,6 +586,39 @@ async def _upsert_works(
     return new_works
 
 
+async def _auto_chase_new_works(author: TrackedAuthor, new_works: list[AuthorWork]) -> int:
+    """auto_chase 开：给本次新作品各建一份追爆款报告。
+
+    走 ``WorkerSession``（xing_worker，BYPASSRLS）——browser-agent 的 RLS 上下文里
+    ``viral_reports`` 没有 agent policy，直接在本会话写会被拒。失败只记日志，不影响同步提交。
+    """
+    if author.created_by is None or not new_works:
+        return 0
+    # 延迟 import：避免模块级循环（viral_service 也引用 author 模型）
+    from xing.db.worker import WorkerSession
+    from xing.services import viral_service
+
+    created = 0
+    async with WorkerSession() as wsession:
+        for work in new_works[:AUTO_CHASE_MAX_PER_SYNC]:
+            try:
+                await viral_service.create_report_from_author_work(
+                    wsession,
+                    workspace_id=author.workspace_id,
+                    user_id=author.created_by,
+                    author=author,
+                    work=work,
+                )
+                created += 1
+            except Exception:  # noqa: BLE001 - 自动追爆款失败不能影响同步提交
+                log.warning(
+                    "author.auto_chase_failed",
+                    author_id=str(author.id),
+                    work_id=str(work.id),
+                )
+    return created
+
+
 async def complete_author_sync(
     session: AsyncSession,
     device: BrowserDeviceContext,
@@ -685,6 +724,11 @@ async def complete_author_sync(
         )
     await session.commit()
     await session.refresh(row)
+
+    # auto_chase：本次新出现的作品 → 自动各建一份「追爆款」报告。
+    if author.auto_chase and new_works:
+        await _auto_chase_new_works(author, new_works)
+
     return row
 
 

@@ -99,6 +99,15 @@ class ViralReport(Base):
         Uuid,
         ForeignKey("tasks.id", ondelete="SET NULL", name="viral_reports_draft_task_id_fkey"),
     )
+    #: 从作者作品「追爆款」时的回链（author tracking）
+    author_work_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "author_works.id",
+            ondelete="SET NULL",
+            name="viral_reports_author_work_id_fkey",
+        ),
+    )
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     # ---------------- 视频专属（media_kind=VIDEO） ----------------
@@ -144,6 +153,11 @@ class ViralReport(Base):
         ),
         Index("idx_viral_reports_workspace_created", "workspace_id", text("created_at DESC")),
         Index("idx_viral_reports_workspace_status", "workspace_id", "status"),
+        Index(
+            "idx_viral_reports_author_work",
+            "author_work_id",
+            postgresql_where=text("author_work_id IS NOT NULL"),
+        ),
     )
 
 

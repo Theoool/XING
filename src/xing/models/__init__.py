@@ -18,6 +18,17 @@ from xing.models.auth import (
     UserStatus,
     WorkspaceInvite,
 )
+from xing.models.author import (
+    AuthorPlatform,
+    AuthorSyncJob,
+    AuthorSyncJobState,
+    AuthorSyncReason,
+    AuthorWork,
+    AuthorWorkMediaKind,
+    AuthorWorkSnapshot,
+    TrackedAuthor,
+    TrackedAuthorStatus,
+)
 from xing.models.browser import (
     BrowserDevice,
     BrowserDeviceStatus,
@@ -187,6 +198,15 @@ __all__ = [
     "ToolCallStatus",
     "ToolVersion",
     "ActivityEvent",
+    "AuthorPlatform",
+    "AuthorSyncJob",
+    "AuthorSyncJobState",
+    "AuthorSyncReason",
+    "AuthorWork",
+    "AuthorWorkMediaKind",
+    "AuthorWorkSnapshot",
+    "TrackedAuthor",
+    "TrackedAuthorStatus",
     "ApprovalStage",
     "DailyDigest",
     "Claim",

@@ -357,6 +357,21 @@ class Settings(BaseSettings):
     viral_video_max_mb: int = 200
     viral_video_max_seconds: int = 900
 
+    # ---------------- 作者追踪（author tracking） ----------------
+    #: 总开关：定时调度是否把到期的 tracked author 排成 browser-worker 任务。
+    #: 默认关，等 author tracking 的 T1.x 全部合完再打开。
+    author_sync_enabled: bool = False
+    #: 每轮调度最多排几个到期作者（其余留到下一轮）。
+    author_sync_batch_size: int = 10
+    #: 新追踪作者的默认同步间隔（秒）与允许的最短间隔（秒）。
+    author_sync_default_interval_seconds: int = 21600
+    author_sync_min_interval_seconds: int = 900
+    #: 单次 backfill 的最大页数与每页条数（抖音一页 20 条）。
+    author_sync_max_pages: int = 10
+    author_sync_page_size: int = 20
+    #: 同步任务的租约时长（秒）：heartbeat 续租，过期可被回收。
+    author_sync_lease_seconds: int = 300
+
     @field_validator("trusted_proxy_cidrs")
     @classmethod
     def _validate_trusted_proxies(cls, value: str) -> str:

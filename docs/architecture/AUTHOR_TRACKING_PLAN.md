@@ -53,7 +53,7 @@
 | platform | transport | 作者作品 | 作品详情 | 媒体 | 指标 | 登录 | 备注 |
 |---|---|---|---|---|---|---|---|
 | `douyin` | browser | ✅（游客第 1 页；登录后翻页） | ✅ | ✅ | likes/comments/shares/saves | 抖音登录 | 实测：第二页起 `IDENTITY_LOGIN_REQUIRED` |
-| `wechat_mp` | browser（mp 后台） | ✅（`searchbiz` → `appmsg list_ex`） | ✅ | 文章内视频 | ⚠️ 弱（阅读数拿不到） | 公众号管理员登录 | Phase 2 |
+| `wechat_mp` | browser（mp 后台） | ✅（`searchbiz` → `appmsg list_ex`） | ✅ | —（视频暂不做） | ⚠️ 弱（阅读数拿不到） | 公众号管理员登录 | Phase 2 |
 | `xiaohongshu` | browser | — | — | — | — | 小红书登录 | 暂缓 |
 | `bilibili` / `youtube` | http | ✅ | ✅ | ✅ | ✅ | 可选 | Phase 3 |
 

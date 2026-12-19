@@ -378,3 +378,72 @@ async def test_insight_recipes_reference_registered_tools():
                 if step.get("type") == "tool"
             }
             assert step_tools <= tools, f"{key} steps 指向不存在的 Tool: {step_tools - tools}"
+
+async def test_profile_derivation_preserves_existing_identity_by_default(
+    client, temp_workspace, monkeypatch
+):
+    workspace_id = temp_workspace["id"]
+    content_id = await _content(
+        client, workspace_id, "参考文章", "我长期关注 AI 工具。这只是我研究的一种写法。"
+    )
+    existing = await client.post(
+        f"{API}/workspaces/{workspace_id}/ip-profiles",
+        json={
+            "display_name": "我的原创号",
+            "positioning": "写自己的观察",
+            "voice": {},
+        },
+    )
+    assert existing.status_code == 201, existing.text
+
+    async def fake_run_recipe(**kwargs):
+        return SimpleNamespace(
+            id=uuid4(),
+            output={
+                "display_name": "槽边往事",
+                "headline": "模仿对象的名字不该覆盖我",
+                "domain": "随笔",
+                "positioning": "研究样本的定位",
+                "voice": {"tone": "冷静"},
+                "evidence": {},
+            },
+        )
+
+    async def fake_style(*args, **kwargs):
+        return {
+            "sample_count": 1,
+            "confidence": 0.2,
+            "metrics": {},
+            "top_terms": [],
+            "traits": [],
+        }
+
+    monkeypatch.setattr(insight_handler, "run_recipe", fake_run_recipe)
+    monkeypatch.setattr(insight_handler, "measure_style", fake_style)
+
+    queued = await client.post(
+        f"{API}/workspaces/{workspace_id}/ip-profiles/derive-evidence",
+        json={"asset_ids": [content_id]},
+    )
+    assert queued.status_code == 202, queued.text
+    task = await _task(client, workspace_id, queued.json()["task_id"])
+    result = await insight_handler.derive_profile_evidence(TaskContext.from_task(task))
+    assert result["identity_preserved"] is True
+    assert result["derived_display_name"] == "槽边往事"
+
+    current = (await client.get(f"{API}/workspaces/{workspace_id}/ip-profiles/current")).json()
+    assert current["display_name"] == "我的原创号"
+    assert current["positioning"] == "研究样本的定位"
+
+    # 只有显式允许时才让资产反推改账号名。
+    queued2 = await client.post(
+        f"{API}/workspaces/{workspace_id}/ip-profiles/derive-evidence",
+        json={"asset_ids": [content_id], "preserve_identity": False},
+    )
+    assert queued2.status_code == 202, queued2.text
+    task2 = await _task(client, workspace_id, queued2.json()["task_id"])
+    result2 = await insight_handler.derive_profile_evidence(TaskContext.from_task(task2))
+    assert result2["identity_preserved"] is False
+    renamed = (await client.get(f"{API}/workspaces/{workspace_id}/ip-profiles/current")).json()
+    assert renamed["display_name"] == "槽边往事"
+

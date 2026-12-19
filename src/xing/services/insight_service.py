@@ -43,6 +43,7 @@ async def enqueue_profile_evidence(
                 ),
                 "instruction": payload.instruction,
                 "change_summary": payload.change_summary,
+                "preserve_identity": payload.preserve_identity,
             },
         ),
     )

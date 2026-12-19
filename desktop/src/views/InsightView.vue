@@ -158,11 +158,13 @@ async function rerunProfile() {
     const gaps = Array.isArray(task.output?.evidence_gaps)
       ? (task.output?.evidence_gaps as string[])
       : []
+    const preserved = task.output?.identity_preserved === true
+    const suffix = preserved ? '；已保留现有账号名，避免把研究样本作者当成自己' : ''
     app.toast(
       gaps.length
-        ? `画像已更新；${gaps.length} 个字段证据不足，已在画像中标注`
-        : '画像已更新：每个字段都有至少 2 条可回指原文的证据',
-      gaps.length ? 'plain' : 'ok',
+        ? `画像已更新；${gaps.length} 个字段证据不足，已在画像中标注${suffix}`
+        : `画像已更新：每个字段都有至少 2 条可回指原文的证据${suffix}`,
+      preserved ? 'plain' : gaps.length ? 'plain' : 'ok',
     )
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '画像反推失败', 'bad')

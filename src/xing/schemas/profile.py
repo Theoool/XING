@@ -200,6 +200,8 @@ class ProfileDeriveRequest(BaseModel):
     asset_ids: list[UUID] | None = Field(default=None, max_length=20)
     instruction: str | None = Field(default=None, max_length=2000)
     change_summary: str = Field(default="从资产反推的草稿", min_length=1, max_length=200)
+    #: 已存在档案时，反推资产不能静默替换账号名（例如把研究样本的作者当成自己）。
+    preserve_identity: bool = True
 
 
 __all__ = [

@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-19 20:34 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-19 20:38 中国标准时间
 > **覆盖范围** 292 条路径 · 362 个操作 · 340 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -1849,6 +1849,7 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | `asset_ids` | string[] \| null | 否 | — | — |
 | `instruction` | string \| null | 否 | — | — |
 | `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
+| `preserve_identity` | boolean | 否 | `true` | — |
 
 **响应**
 
@@ -1877,6 +1878,7 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | `asset_ids` | string[] \| null | 否 | — | — |
 | `instruction` | string \| null | 否 | — | — |
 | `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
+| `preserve_identity` | boolean | 否 | `true` | — |
 
 **响应**
 
@@ -1905,6 +1907,7 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | `asset_ids` | string[] \| null | 否 | — | — |
 | `instruction` | string \| null | 否 | — | — |
 | `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
+| `preserve_identity` | boolean | 否 | `true` | — |
 
 **响应**
 
@@ -12873,6 +12876,7 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | `asset_ids` | string[] \| null | 否 | — | — |
 | `instruction` | string \| null | 否 | — | — |
 | `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
+| `preserve_identity` | boolean | 否 | `true` | — |
 
 <a id="schema-ProfileDetailOut"></a>
 ### ProfileDetailOut

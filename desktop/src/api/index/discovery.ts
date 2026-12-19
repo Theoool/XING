@@ -254,13 +254,14 @@ export interface TaskRef {
 export async function deriveProfileEvidence(
   workspaceId: string,
   assetIds: string[],
-  options: { instruction?: string; changeSummary?: string } = {},
+  options: { instruction?: string; changeSummary?: string; preserveIdentity?: boolean } = {},
 ): Promise<TaskRef> {
   return withDemo(
     () => http.post<TaskRef>(`${ws(workspaceId)}/ip-profiles/derive-evidence`, {
       asset_ids: assetIds.length ? assetIds : null,
       instruction: options.instruction || null,
       change_summary: options.changeSummary || '从资产反推带证据的画像草案',
+      preserve_identity: options.preserveIdentity ?? true,
     }),
     () => ({ task_id: `demo-profile-${Date.now()}`, dedup_key: null }),
   )

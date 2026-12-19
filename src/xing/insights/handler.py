@@ -224,10 +224,28 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
         "confidence": style.get("confidence", 0),
     }
     change_summary = str(task.input.get("change_summary") or "从资产反推带证据的画像草案")
+    identity_preserved = False
+    derived_name = fields.display_name.strip()
     async with WorkerSession() as session:
-        existing = await session.scalar(
-            select(IpProfile.id).where(IpProfile.workspace_id == task.workspace_id)
+        existing_profile = await session.scalar(
+            select(IpProfile).where(IpProfile.workspace_id == task.workspace_id)
         )
+        existing = existing_profile.id if existing_profile is not None else None
+        if (
+            existing_profile is not None
+            and bool(task.input.get("preserve_identity", True))
+            and existing_profile.display_name.strip()
+            and derived_name != existing_profile.display_name.strip()
+        ):
+            # 资产反推经常把研究/模仿对象当成作者本人；已有档案默认保留账号名。
+            fields = fields.model_copy(update={"display_name": existing_profile.display_name})
+            identity_preserved = True
+            log.info(
+                "insights.profile_identity_preserved",
+                workspace_id=str(task.workspace_id),
+                existing=existing_profile.display_name,
+                derived=derived_name,
+            )
         if existing is None:
             profile = await ip_profile_service.create_profile(
                 session,
@@ -258,6 +276,8 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
         "profile_id": str(profile.id),
         "version": profile.current_version_number,
         "evidence_gaps": gaps,
+        "identity_preserved": identity_preserved,
+        "derived_display_name": derived_name,
         "recipe_run_id": str(result.id) if result.id else None,
     }
 

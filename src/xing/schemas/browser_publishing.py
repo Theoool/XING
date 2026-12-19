@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-BrowserPlatformName = Literal["WECHAT", "XIAOHONGSHU"]
+BrowserPlatformName = Literal["WECHAT", "XIAOHONGSHU", "DOUYIN"]
 PublishOutcomeName = Literal[
     "PREPARED", "AUTH_REQUIRED", "LAYOUT_CHANGED", "FAILED", "NEEDS_REVIEW"
 ]

@@ -7,6 +7,13 @@ from uuid import UUID
 from fastapi import APIRouter
 
 from xing.api.deps import BrowserAgentCtx, BrowserAgentDb
+from xing.schemas.browser_author_sync import (
+    AuthorSyncCompleteIn,
+    AuthorSyncCompleteOut,
+    AuthorSyncHeartbeatIn,
+    AuthorSyncHeartbeatOut,
+    ClaimedAuthorSyncJobOut,
+)
 from xing.schemas.browser_publishing import (
     BrowserAgentHeartbeatIn,
     BrowserAgentHeartbeatOut,
@@ -23,7 +30,12 @@ from xing.schemas.browser_publishing import (
     PublishJobHeartbeatIn,
     PublishJobHeartbeatOut,
 )
-from xing.services import browser_device_service, publish_collection_service, publish_job_service
+from xing.services import (
+    author_service,
+    browser_device_service,
+    publish_collection_service,
+    publish_job_service,
+)
 
 router = APIRouter(prefix="/browser-agent", tags=["browser-agent"])
 
@@ -53,6 +65,54 @@ async def claim_job(
     session: BrowserAgentDb,
 ) -> ClaimedPublishJobOut | None:
     return await publish_job_service.claim_next_publish_job(session, device)
+
+
+@router.post(
+    "/author-sync/claim",
+    response_model=ClaimedAuthorSyncJobOut | None,
+    summary="领取一个到期的作者同步任务",
+)
+async def claim_author_sync(
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> ClaimedAuthorSyncJobOut | None:
+    return await author_service.claim_next_author_sync(session, device)
+
+
+@router.post(
+    "/author-sync/{job_id}/heartbeat",
+    response_model=AuthorSyncHeartbeatOut,
+    summary="续租作者同步任务",
+)
+async def heartbeat_author_sync(
+    job_id: UUID,
+    payload: AuthorSyncHeartbeatIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> AuthorSyncHeartbeatOut:
+    expires_at = await author_service.heartbeat_author_sync(
+        session, device, job_id=job_id, payload=payload
+    )
+    return AuthorSyncHeartbeatOut(lease_expires_at=expires_at)
+
+
+@router.post(
+    "/author-sync/{job_id}/complete",
+    response_model=AuthorSyncCompleteOut,
+    summary="提交作者同步结果或失败",
+)
+async def complete_author_sync(
+    job_id: UUID,
+    payload: AuthorSyncCompleteIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> AuthorSyncCompleteOut:
+    row = await author_service.complete_author_sync(
+        session, device, job_id=job_id, payload=payload
+    )
+    return AuthorSyncCompleteOut(
+        job_id=row.id, state=row.state, attempt_count=row.attempt_count
+    )
 
 
 @router.post(

@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -48,6 +49,8 @@ class ViralReport(Base):
         nullable=False,
     )
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'QUEUED'"))
+    #: 输入形态：TEXT（粘贴/链接正文）或 VIDEO（上传的视频，先转写字幕再做结构卡）
+    media_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'TEXT'"))
     platform: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'generic'"))
     source_url: Mapped[str | None] = mapped_column(Text)
     title: Mapped[str] = mapped_column(Text, nullable=False)
@@ -76,6 +79,14 @@ class ViralReport(Base):
         Uuid,
         ForeignKey("contents.id", ondelete="SET NULL", name="viral_reports_content_id_fkey"),
     )
+    video_task_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("tasks.id", ondelete="SET NULL", name="viral_reports_video_task_id_fkey"),
+    )
+    structure_task_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("tasks.id", ondelete="SET NULL", name="viral_reports_structure_task_id_fkey"),
+    )
     analyze_task_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("tasks.id", ondelete="SET NULL", name="viral_reports_analyze_task_id_fkey"),
@@ -90,6 +101,18 @@ class ViralReport(Base):
     )
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
+    # ---------------- 视频专属（media_kind=VIDEO） ----------------
+    media_key: Mapped[str | None] = mapped_column(Text)
+    media_mime: Mapped[str | None] = mapped_column(Text)
+    media_size: Mapped[int | None] = mapped_column(BigInteger)
+    media_duration_ms: Mapped[int | None] = mapped_column(Integer)
+    #: {language, provider, duration_ms, text, segments:[{start_ms,end_ms,text}]}
+    transcript: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: 确定性统计（时长/字数/语速/最长停顿/首句…）
+    video_stats: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: viral.video_deconstruct 的结构卡输出
+    video_structure: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -99,9 +122,13 @@ class ViralReport(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('QUEUED','ANALYZING','ANGLING','ANGLES_READY',"
-            "'GENERATING','DRAFT_READY','FAILED')",
+            "status IN ('QUEUED','TRANSCRIBING','STRUCTURING','ANALYZING',"
+            "'ANGLING','ANGLES_READY','GENERATING','DRAFT_READY','FAILED')",
             name="viral_reports_status_check",
+        ),
+        CheckConstraint(
+            "media_kind IN ('TEXT','VIDEO')",
+            name="viral_reports_media_kind_check",
         ),
         CheckConstraint(
             "viral_score IS NULL OR (viral_score >= 0 AND viral_score <= 100)",

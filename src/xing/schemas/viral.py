@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 ViralStatus = Literal[
     "QUEUED",
+    "TRANSCRIBING",
+    "STRUCTURING",
     "ANALYZING",
     "ANGLING",
     "ANGLES_READY",
@@ -26,6 +28,7 @@ ViralStatus = Literal[
     "FAILED",
 ]
 RiskLevel = Literal["LOW", "MEDIUM", "HIGH"]
+MediaKind = Literal["TEXT", "VIDEO"]
 
 
 class ViralMetrics(BaseModel):
@@ -175,12 +178,46 @@ class ViralDraftDoc(BaseModel):
     originality_check: ViralOriginalityCheck
 
 
+class ViralVideoHook(BaseModel):
+    """视频前 3 秒的钩子。"""
+
+    type: str = Field(min_length=1, max_length=60)
+    first_sentence: str = Field(min_length=1, max_length=200)
+    why_it_works: str = Field(min_length=1, max_length=300)
+
+
+class ViralVideoBeat(BaseModel):
+    """视频结构卡里的一个节拍（带时间范围）。"""
+
+    start_s: float = Field(ge=0)
+    end_s: float = Field(ge=0)
+    role: str = Field(min_length=1, max_length=40)
+    summary: str = Field(min_length=1, max_length=200)
+    quote: str = Field(default="", max_length=200)
+
+
+class ViralVideoStructure(BaseModel):
+    """``viral.video_deconstruct`` 的结构化输出（视频结构卡）。"""
+
+    thesis: str = Field(min_length=1, max_length=200)
+    hook: ViralVideoHook
+    beats: list[ViralVideoBeat] = Field(min_length=3, max_length=10)
+    pacing_note: str = Field(min_length=1, max_length=300)
+    emotion_arc: list[str] = Field(default_factory=list, max_length=6)
+    retention_devices: list[str] = Field(min_length=3, max_length=6)
+    transferable_templates: list[str] = Field(min_length=3, max_length=6)
+    cta: str = Field(default="", max_length=200)
+    non_replicable_factors: list[str] = Field(default_factory=list, max_length=5)
+    risks: list[str] = Field(default_factory=list, max_length=5)
+
+
 class ViralReportOut(BaseModel):
-    """详情：状态 + 算分 + 基因卡 + 3 个角度 + 成稿指针。"""
+    """详情：状态 + 算分 + 基因卡 + 3 个角度 + 成稿指针（+ 可选视频字幕/结构）。"""
 
     id: UUID
     workspace_id: UUID
     status: ViralStatus
+    media_kind: MediaKind = "TEXT"
     platform: str
     source_url: str | None = None
     title: str
@@ -197,10 +234,18 @@ class ViralReportOut(BaseModel):
     selected_angle_id: str | None = None
     auto_generate: bool = True
     content_id: UUID | None = None
+    video_task_id: UUID | None = None
+    structure_task_id: UUID | None = None
     analyze_task_id: UUID | None = None
     angles_task_id: UUID | None = None
     draft_task_id: UUID | None = None
     error: dict[str, Any] | None = None
+    media_mime: str | None = None
+    media_size: int | None = None
+    media_duration_ms: int | None = None
+    transcript: dict[str, Any] | None = None
+    video_stats: dict[str, Any] | None = None
+    video_structure: ViralVideoStructure | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -210,6 +255,7 @@ class ViralReportSummary(BaseModel):
 
     id: UUID
     status: ViralStatus
+    media_kind: MediaKind = "TEXT"
     platform: str
     title: str
     author: str | None = None
@@ -222,6 +268,7 @@ class ViralReportSummary(BaseModel):
 
 
 __all__ = [
+    "MediaKind",
     "RiskLevel",
     "ViralLinkFetchOut",
     "ViralLinkFetchRequest",
@@ -238,4 +285,7 @@ __all__ = [
     "ViralReportSummary",
     "ViralStatus",
     "ViralStructurePart",
+    "ViralVideoBeat",
+    "ViralVideoHook",
+    "ViralVideoStructure",
 ]

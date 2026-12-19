@@ -4,9 +4,12 @@ import { ArrowRight, RefreshCw } from 'lucide-vue-next'
 
 import type { ViralAngle, ViralReport, ViralReportSummary, ViralRisk } from '@/api/viral'
 import { relativeTime } from '@/lib/format'
+import ViralVideoPanel from './ViralVideoPanel.vue'
 
 const STATUS_TEXT: Record<string, string> = {
   QUEUED: '排队中',
+  TRANSCRIBING: '正在提取视频字幕',
+  STRUCTURING: '正在分析视频结构',
   ANALYZING: '正在拆解爆款',
   ANGLING: '正在生成追法角度',
   ANGLES_READY: '角度已就绪，正在出稿',
@@ -67,7 +70,8 @@ function relativeTimeOrDash(value: string | null | undefined): string {
             </div>
             <h2 class="viral-head__title">{{ current.title }}</h2>
             <p class="viral-head__meta">
-              {{ platformLabel(current.platform) }} · {{ relativeTimeOrDash(current.updated_at) }}
+              {{ current.media_kind === 'VIDEO' ? '视频 · ' : '' }}{{ platformLabel(current.platform) }} ·
+              {{ relativeTimeOrDash(current.updated_at) }}
             </p>
           </div>
           <NButton v-if="current.content_id" type="primary" size="small" @click="emit('open-draft')">
@@ -81,6 +85,8 @@ function relativeTimeOrDash(value: string | null | undefined): string {
         <div v-if="current.status === 'FAILED'" class="viral-error">{{ failureText }}</div>
         <div v-if="errorText" class="viral-error">{{ errorText }}</div>
       </div>
+
+      <ViralVideoPanel v-if="current.media_kind === 'VIDEO'" :current="current" />
 
       <div v-if="current.gene_card" class="viral-card">
         <h3 class="viral-card__title">爆款基因卡</h3>

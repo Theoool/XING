@@ -65,13 +65,44 @@ contents(DRAFT) + content_versions(v1)   ← 进入现有资产库 / 编辑流 /
 `VIRAL_FETCH_EMPTY` → 前端保留「手动粘贴正文」的路径；公众号阅读量、作者粉丝数不在
 静态 HTML 里（指标缺省 → 爆款分 `UNSCORED`，仍可正常拆解与出稿）。
 
+## 2.2 视频第一步：本地上传 + 字幕提取 + 视频结构卡（`xing/viral/transcribe.py`）
+
+本地视频不依赖平台抓取：上传 mp4/mov/webm（或 mp3/m4a/wav）→ 字幕 → 结构卡 → 汇入原有链。
+
+```text
+POST /viral-reports/videos (multipart file + title?/platform?/instruction?)
+  → MinIO 存原文件（viral-video/{ws}/{uuid}.{ext}）
+  → [transcribe_viral_video]  PyAV 解 16k mono → faster-whisper → transcript + video_stats
+  → [viral_video_structure]   viral.video_deconstruct → 视频结构卡（beats 带时间）
+  → [analyze_viral]           viral.deconstruct v2（带 transcript + video_structure）→ …
+```
+
+- **字幕**：`xing/viral/transcribe.py` 用 PyAV 解码（不依赖系统 ffmpeg；绕开 faster-whisper
+  内置 `decode_audio` 与 PyAV 19 的参数不兼容），`faster-whisper` 本地推理，进程内按
+  (model, device, compute_type) 缓存模型；`settings.viral_asr_provider=stub` 给无模型环境
+  固定字幕。默认 `viral_asr_model=small`、`viral_asr_device=cpu`、`viral_asr_compute_type=int8`、
+  `viral_asr_language=auto`；国内可设 `VIRAL_ASR_HF_ENDPOINT=https://hf-mirror.com`。
+  ASR 失败码：`VIRAL_ASR_UNAVAILABLE` / `VIRAL_ASR_NO_AUDIO` / `VIRAL_ASR_EMPTY` / `VIRAL_ASR_FAILED`。
+- **统计**：`compute_video_stats` 给时长、段数、字数、语速（字/秒）、最长停顿、首句——确定性、免费。
+- **结构卡**：新内置配方 `viral.video_deconstruct`，输入逐行转写稿 `[0.0-2.5s] 台词` + stats，
+  输出 `thesis / hook{type,first_sentence,why_it_works} / beats[3..10]{start_s,end_s,role,summary,quote} /
+  pacing_note / emotion_arc / retention_devices / transferable_templates / cta /
+  non_replicable_factors / risks`。
+- **接回主链**：`viral.deconstruct` 升到 v2（input schema 增加可选 `transcript` 与 `video_structure`），
+  `analyze_viral` 对 VIDEO 报告自动带上它们；后续 angles/draft 不变。
+- **限制**：上传上限 `viral_video_max_mb=200`；转写最长 `viral_video_max_seconds=900`（截断）；
+  转写成功后删除 MinIO 原文件（保留 `media_key` 记录但对象不再存在；重跑靠 `transcript` 已存在短路）。
+- **不在本步**：平台链接下载（yt-dlp / browser-worker）、画面字幕 OCR、关键帧 VLM、说话人分离。
+
 ## 3. 状态机
 
 `viral_reports.status` 的持久值（handler 推进）：
 
 | 值 | 含义 | 谁写入 |
 | --- | --- | --- |
-| `QUEUED` | 已创建，等待分析任务 | 创建接口 |
+| `QUEUED` | 已创建，等待首个任务（文本=analyze；视频=transcribe） | 创建/上传接口 |
+| `TRANSCRIBING` | `transcribe_viral_video` 正在跑；完成后结构任务在排队 | transcribe handler |
+| `STRUCTURING` | `viral_video_structure` 正在跑；完成后 analyze 任务在排队 | structure handler |
 | `ANALYZING` | `analyze_viral` 正在跑（算分 + `viral.deconstruct`）；拆解完成后角度任务在排队 | analyze handler |
 | `ANGLING` | `viral_angles` 正在跑（`viral.angle`） | angles handler 开始 |
 | `ANGLES_READY` | 基因卡与 3 个角度已就绪；auto_generate 时草稿任务已排队 | angles handler 成功 |
@@ -79,10 +110,10 @@ contents(DRAFT) + content_versions(v1)   ← 进入现有资产库 / 编辑流 /
 | `DRAFT_READY` | 成稿已写入 `contents` | draft handler 成功 |
 | `FAILED` | 读模型派生：关联任务终态为 FAILED/CANCELLED | 不落库，读取时由任务态推导 |
 
-读模型 `_effective_status()` 按阶段检查关联任务（`analyze_task_id` / `angles_task_id` /
-`draft_task_id`）：任一当前阶段任务为 FAILED/CANCELLED → 对外返回 `FAILED`，`error`
-取任务错误并标注 `stage=analyze|angles|draft`。重试通过 `POST .../generate`
-或既有 `POST /tasks/{id}/retry` 进行。
+读模型 `_effective_status()` 按阶段检查关联任务（`video_task_id` / `structure_task_id` /
+`analyze_task_id` / `angles_task_id` / `draft_task_id`）：任一当前阶段任务为 FAILED/CANCELLED →
+对外返回 `FAILED`，`error` 取任务错误并标注 `stage=transcribe|structure|analyze|angles|draft`。
+重试通过 `POST .../generate` 或既有 `POST /tasks/{id}/retry` 进行。
 
 ## 4. 数据表 `viral_reports`
 
@@ -104,6 +135,12 @@ contents(DRAFT) + content_versions(v1)   ← 进入现有资产库 / 编辑流 /
 | `instruction` / `target_chars` | text? / int? | 透传给生成配方 |
 | `content_id` | uuid? | 最新成稿（FK contents, SET NULL） |
 | `analyze_task_id` / `angles_task_id` / `draft_task_id` | uuid? | 三段关联任务（FK tasks, SET NULL） |
+| `video_task_id` / `structure_task_id` | uuid? | 视频前两段任务（FK tasks, SET NULL） |
+| `media_kind` | text | `TEXT`（默认）/ `VIDEO` |
+| `media_key` / `media_mime` / `media_size` / `media_duration_ms` | text? / text? / bigint? / int? | 上传原文件与时长（转写成功后对象被删除） |
+| `transcript` | jsonb? | `{language, provider, duration_ms, text, segments:[{start_ms,end_ms,text}]}` |
+| `video_stats` | jsonb? | 时长/段数/字数/语速/最长停顿/首句等确定性统计 |
+| `video_structure` | jsonb? | `viral.video_deconstruct` 的视频结构卡 |
 | `error` | jsonb? | handler 级错误（可选） |
 | `created_at` / `updated_at` | timestamptz | `set_updated_at` 触发器维护 |
 
@@ -147,6 +184,7 @@ id 去重、`recommended` 与 `recommended_angle_id` 对齐、缺失推荐时回
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `POST` | `/api/v1/workspaces/{ws}/viral-reports/fetch-link` | 读取爆款链接（不落库）：返回可编辑的标题/正文/作者/指标/置信度/warnings |
+| `POST` | `/api/v1/workspaces/{ws}/viral-reports/videos` | 上传本地视频（multipart：`file` + 可选 `title`/`platform`/`instruction`）→ 201 `ViralReportOut`；排 `transcribe_viral_video` |
 | `POST` | `/api/v1/workspaces/{ws}/viral-reports` | 一键追爆款：`title+body` 或 `source_url` 至少给一组（只给链接时先抓取）；创建报告 + 排 `analyze_viral` → 201 `ViralReportOut` |
 | `GET` | `/api/v1/workspaces/{ws}/viral-reports` | 最近 50 条摘要（`ViralReportSummary[]`） |
 | `GET` | `/api/v1/workspaces/{ws}/viral-reports/{id}` | 详情：状态、算分、基因卡、3 个角度、成稿 id、任务 id |
@@ -159,9 +197,10 @@ id 去重、`recommended` 与 `recommended_angle_id` 对齐、缺失推荐时回
 - 路由 `/viral`（`desktop/src/views/ViralView.vue`），侧栏「追爆款」；
 - `desktop/src/api/viral.ts`：`fetchViralLink` / `createViralReport` / `listViralReports` /
   `getViralReport` / `generateViralDraft`，演示模式返回内置样例；
-- 页面左侧粘贴爆款链接 →「读取链接」自动填充标题/正文/作者/平台/指标（可改），
-  也可直接贴标题与正文；只填链接直接点「一键追爆款」时由后端先抓取；
-  下方展示读取提示（置信度 + warnings）；
+- 页面左侧有两种输入方式：**链接 / 文本**（粘贴链接 →「读取链接」自动填充，或直接贴标题正文）
+  与 **上传视频**（选择本地 mp4/mov/webm/音频 + 可选标题/平台 →「上传并追爆款」）；
+- 视频报告在结果区多出两块（`components/viral/ViralVideoPanel.vue`）：**视频字幕时间轴**
+  （每段起止时间 + 文本）与**视频结构卡**（钩子 / 节拍时间轴 / 节奏 / 留人手法 / 可迁移模板 / 风险）；
   右侧展示状态、爆款分与 tier、爆款基因卡、3 个角度（推荐角标 / 风险 / 同质 / 需要的材料）与
   「最近追过」；轮询 `GET /viral-reports/{id}`（1.8s 一次，6 分钟上限），
   `DRAFT_READY` 时给「打开成稿」跳 `/library/{content_id}`；
@@ -170,7 +209,10 @@ id 去重、`recommended` 与 `recommended_angle_id` 对齐、缺失推荐时回
 ## 9. 幂等、重试与失败
 
 - 分析任务 `dedup_key = viral:{report_id}:analyze`；角度任务 `viral:{report_id}:angles`；
-  草稿任务 `viral:{report_id}:draft:{angle_id}`；失败后重新排队追加 `:{旧任务id}` 避免撞旧键。
+  草稿任务 `viral:{report_id}:draft:{angle_id}`；视频字幕 `viral:{report_id}:video`；
+  视频结构 `viral:{report_id}:structure`；失败后重新排队追加 `:{旧任务id}` 避免撞旧键。
+- 视频转写已完成（`transcript` 存在且有 `structure_task_id`）时重跑 `transcribe_viral_video` 直接复用，
+  不再下载/转写（原对象此时已删除）。
 - 草稿 handler 先按 `contents.source_task_id == task.id` 查已落库成稿，命中直接返回（租约回收重跑不会出两篇）。
 - `content_versions.source_task_id` 唯一索引与 `contents_source_task` 唯一索引提供数据库级兜底。
 - 模型输出不合 schema 时由 Recipe runtime 做一次 repair，仍失败则 RecipeOutputInvalid（NonRetryable）。
@@ -180,4 +222,7 @@ id 去重、`recommended` 与 `recommended_angle_id` 对齐、缺失推荐时回
 - 功能：stub 与假模型两条链路都能从创建走到 `DRAFT_READY`，`contents` 出现对应 `ARTICLE` 草稿。
 - 质量：`viral.deconstruct` 基因卡字段齐全；3 个角度与源文角度相似度人工抽检；成稿原文连续重合 ≤ 12 字。
 - 效率：单次创建到成稿的模型调用 = 3 次（拆解 / 角度 / 成稿）；用户点击 = 1 次。
-- 安全：跨租户读 `viral_reports` 返回空；非 EDITOR 写接口 403。
+- 视频：上传 mp4 → `TRANSCRIBING` → `STRUCTURING` → `ANALYZING` → … → `DRAFT_READY`；
+  transcript 至少 1 段、`video_stats.duration_s > 0`、video_structure 至少 3 个 beats（测试用假 ASR + 假模型覆盖）。
+- 安全：跨租户读 `viral_reports` 返回空；非 EDITOR 写接口 403；上传仅接受音视频扩展名/MIME 且受
+  `viral_video_max_mb` 限制。

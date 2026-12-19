@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
+from xing.models.author import AuthorWork, TrackedAuthor
 from xing.models.task import Task
 from xing.models.viral import ViralReport
 from xing.schemas.task import TaskCreate, TaskOut
@@ -405,6 +408,113 @@ async def create_video_report(
     await session.commit()
     await session.refresh(report)
     return _out(report, {})
+
+
+async def queue_video_transcribe(
+    session: AsyncSession, *, report: ViralReport, user_id: UUID
+) -> TaskOut:
+    """作者作品视频入库后：排队 ``transcribe_viral_video``（与上传路径同一 dedup_key）。"""
+    return await task_service.create_task(
+        session,
+        workspace_id=report.workspace_id,
+        created_by=user_id,
+        action_kind="transcribe_viral_video",
+        payload=TaskCreate(
+            task_type="transcribe_viral_video",
+            input={"report_id": str(report.id)},
+            dedup_key=f"viral:{report.id}:video",
+        ),
+    )
+
+
+_AUTHOR_WORK_METRIC_KEYS = ("likes", "comments", "shares", "saves", "views")
+
+
+async def create_report_from_author_work(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    author: TrackedAuthor,
+    work: AuthorWork,
+    stats: dict[str, Any] | None = None,
+) -> tuple[ViralReport, UUID | None]:
+    """从作者作品「追爆款」：落一份 viral_report，再排 ingest_author_work（有视频）
+    或 analyze_viral（纯文本）。同一作品重复追 → 返回已存在的那份（幂等）。
+    """
+    existing = await session.scalar(
+        select(ViralReport)
+        .where(ViralReport.workspace_id == workspace_id, ViralReport.author_work_id == work.id)
+        .order_by(ViralReport.created_at.desc())
+        .limit(1)
+    )
+    if existing is not None and existing.status != "FAILED":
+        return existing, existing.video_task_id or existing.analyze_task_id
+
+    media = dict(work.media_urls or {})
+    has_video = bool(media.get("video_url") or media.get("video_urls"))
+    metrics: dict[str, Any] = {
+        key: int(value)
+        for key, value in (stats or {}).items()
+        if key in _AUTHOR_WORK_METRIC_KEYS and isinstance(value, (int, float))
+    }
+    if work.published_at is not None:
+        age_hours = (datetime.now(UTC) - work.published_at).total_seconds() / 3600.0
+        if age_hours > 0:
+            metrics["age_hours"] = round(min(age_hours, 24.0 * 365), 2)
+
+    title = (work.title or work.description or f"作品 {work.platform_work_id}").strip()[:300]
+    if not title:
+        title = f"作品 {work.platform_work_id}"
+    body = (work.description or work.title or "（视频待转写）").strip()[:30000]
+    if not body:
+        body = "（视频待转写）"
+
+    report = ViralReport(
+        workspace_id=workspace_id,
+        created_by=user_id,
+        status="QUEUED",
+        media_kind="VIDEO" if has_video else "TEXT",
+        platform=(author.platform or "generic")[:40],
+        source_url=work.url,
+        title=title,
+        body=body,
+        author=author.nickname or None,
+        metrics=metrics,
+        auto_generate=True,
+        author_work_id=work.id,
+    )
+    session.add(report)
+    await session.flush()
+    if has_video:
+        task = await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            action_kind="ingest_author_work",
+            payload=TaskCreate(
+                task_type="ingest_author_work",
+                input={"report_id": str(report.id)},
+                dedup_key=f"viral:{report.id}:ingest",
+            ),
+        )
+        report.video_task_id = task.id
+    else:
+        task = await task_service.create_task(
+            session,
+            workspace_id=workspace_id,
+            created_by=user_id,
+            action_kind="analyze_viral",
+            payload=TaskCreate(
+                task_type="analyze_viral",
+                input={"report_id": str(report.id)},
+                dedup_key=f"viral:{report.id}:analyze",
+            ),
+        )
+        report.analyze_task_id = task.id
+    await session.commit()
+    await session.refresh(report)
+    return report, task.id
 
 
 async def queue_structure(

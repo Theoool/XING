@@ -23,7 +23,7 @@ import contextlib
 import tempfile
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from sqlalchemy import select
@@ -32,6 +32,7 @@ from xing.core.errors import NonRetryableError
 from xing.creative.handoff import render_strategy
 from xing.db.worker import WorkerSession
 from xing.models.asset import AssetEvent
+from xing.models.author import AuthorWork
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.viral import ViralReport
@@ -47,6 +48,7 @@ from xing.storage import ObjectNotFound, get_storage
 from xing.style.reuse import reuse_report
 from xing.style.slop import scan as scan_slop
 from xing.viral.angles import normalize_angles, pick_angle
+from xing.viral.media import MediaDownloadError, download_author_work_video
 from xing.viral.scoring import content_signals, score_viral
 from xing.viral.transcribe import (
     ViralAsrError,
@@ -138,6 +140,73 @@ def _transcript_lines(transcript: dict[str, Any]) -> str:
         end = float(seg.get("end_ms") or 0) / 1000.0
         lines.append(f"[{start:.1f}-{end:.1f}s] {text}")
     return "\n".join(lines)
+
+
+@handler("ingest_author_work")
+async def ingest_author_work(task: TaskContext) -> dict[str, Any]:
+    """作者作品追爆款第一步：下载作品视频 → MinIO → 排 ``transcribe_viral_video``。"""
+    report_id = _report_id(task)
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        if report.media_kind != "VIDEO":
+            raise ValueError("ingest_author_work 只能处理 VIDEO 报告")
+        # 幂等：已经下载过并排了转写（重试/重放）→ 直接复用
+        if report.media_key and report.video_task_id and report.video_task_id != task.id:
+            return {
+                "report_id": str(report_id),
+                "reused": True,
+                "video_task_id": str(report.video_task_id),
+            }
+        work_id = report.author_work_id
+        if work_id is None:
+            raise NonRetryableError("作者作品报告缺少 author_work_id", code="AUTHOR_WORK_MISSING")
+        work = await session.get(AuthorWork, work_id)
+        if work is None:
+            raise NonRetryableError("作者作品不存在（可能已被删除）", code="AUTHOR_WORK_MISSING")
+        media = dict(work.media_urls or {})
+        urls: list[str] = []
+        raw_urls = [media.get("video_url"), *(media.get("video_urls") or [])]
+        for candidate in raw_urls:
+            if isinstance(candidate, str) and candidate and candidate not in urls:
+                urls.append(candidate)
+        workspace_id = report.workspace_id
+        created_by = report.created_by
+
+    if not urls:
+        raise NonRetryableError("作者作品没有可下载的视频直链", code="AUTHOR_WORK_MEDIA_MISSING")
+    try:
+        data, mime = await download_author_work_video(urls)
+    except MediaDownloadError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+    key = f"viral-video/{workspace_id}/{uuid4().hex}.mp4"
+    await get_storage().put(key, data, content_type=mime)
+
+    async with WorkerSession() as session:
+        report = await _load_report(session, task, report_id)
+        report.media_key = key
+        report.media_mime = mime
+        report.media_size = len(data)
+        report.status = "QUEUED"
+        report.error = None
+        transcribe_task = await viral_service.queue_video_transcribe(
+            session, report=report, user_id=created_by
+        )
+        report.video_task_id = transcribe_task.id
+        await session.commit()
+        transcribe_task_id = str(transcribe_task.id)
+
+    log.info(
+        "viral.author_work_ingested",
+        report_id=str(report_id),
+        media_size=len(data),
+        video_task_id=transcribe_task_id,
+    )
+    return {
+        "report_id": str(report_id),
+        "video_task_id": transcribe_task_id,
+        "media_size": len(data),
+    }
 
 
 @handler("transcribe_viral_video")

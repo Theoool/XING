@@ -474,3 +474,37 @@ async def test_list_author_works_paginates(env: AuthorEnv) -> None:
         )
         assert [w.platform_work_id for w in page2] == ["w-1"]
         assert cursor2 is None
+
+async def test_worker_maintenance_schedules_due_author(env: AuthorEnv) -> None:
+    """T1.5：worker 的 _maintenance 调度入口把到期作者排成 SCHEDULE 任务。"""
+    from xing.worker import main as worker_main
+
+    author_id = await _create_author(env)
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        author = await session.get(TrackedAuthor, author_id)
+        assert author is not None
+        job = await session.scalar(
+            select(AuthorSyncJob).where(AuthorSyncJob.author_id == author_id)
+        )
+        assert job is not None
+        job.state = "SUCCEEDED"  # 关掉 create 时排的 MANUAL，腾出「未完成任务」的唯一槽
+        author.next_sync_at = datetime.now(UTC) - timedelta(seconds=5)
+        await session.commit()
+
+    await worker_main._schedule_author_sync()
+
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+        jobs = list(
+            (
+                await session.execute(
+                    select(AuthorSyncJob).where(
+                        AuthorSyncJob.author_id == author_id,
+                        AuthorSyncJob.state == "SCHEDULED",
+                    )
+                )
+            ).scalars()
+        )
+        assert len(jobs) == 1
+        assert jobs[0].reason == "SCHEDULE"

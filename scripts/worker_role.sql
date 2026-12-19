@@ -253,6 +253,23 @@ BEGIN
 END
 $$;
 
+-- 作者追踪（0106）：调度协程扫 tracked_authors / platform_accounts 并排 author_sync_jobs；
+-- 租户内的 ingest_author_work handler 读写作品与快照。
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'tracked_authors'
+    ) THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON tracked_authors         TO xing_worker;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON author_works            TO xing_worker;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON author_work_snapshots   TO xing_worker;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON author_sync_jobs        TO xing_worker;
+        GRANT SELECT                         ON platform_accounts       TO xing_worker;
+    END IF;
+END
+$$;
+
 -- 只在 xing_worker 已获准的运行期表集合内，补 xing_app 的 SELECT/INSERT/UPDATE：
 -- 例如 creative_briefs UPDATE，但不把 users / feedback 等非运行期表带进来，
 -- 也不继承 app 的 DELETE（删除边界仍以 worker 显式授权为准）。每次重跑先清空

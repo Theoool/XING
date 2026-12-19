@@ -43,6 +43,7 @@ from xing.core.logging import setup_logging
 from xing.hotlist import service as hotlist_service
 from xing.rss import maintenance
 from xing.services import (
+    author_service,
     digest_service,
     editorial_service,
     import_service,
@@ -63,6 +64,7 @@ REAP_INTERVAL = 120.0
 ADVANCE_RECOVERY_INTERVAL = 30.0
 TRASH_PURGE_INTERVAL = 3600.0
 RSS_STALE_RUN_INTERVAL = 600.0
+AUTHOR_SYNC_INTERVAL = 60.0
 MAINTENANCE_TICK = 1.0
 
 
@@ -145,6 +147,16 @@ async def _schedule_rss() -> None:
         )
 
 
+async def _schedule_author_sync() -> None:
+    """作者追踪：把到期（next_sync_at <= now）的 ACTIVE 作者排成 browser-worker 同步任务。"""
+    async with WorkerSession() as session:
+        scheduled = await author_service.enqueue_due_author_sync(
+            session, limit=settings.author_sync_batch_size
+        )
+    if scheduled:
+        log.info("worker.author_sync_scheduled", enqueued=scheduled)
+
+
 async def _fail_stale_rss_runs() -> None:
     async with WorkerSession() as session:
         stale = await rss_service.fail_stale_runs(session)
@@ -225,6 +237,7 @@ async def _maintenance(stop: asyncio.Event) -> None:
     next_digest = 0.0
     next_rss = 0.0
     next_rss_stale = 0.0
+    next_author_sync = 0.0
     next_purge = 0.0
 
     while not stop.is_set():
@@ -259,6 +272,11 @@ async def _maintenance(stop: asyncio.Event) -> None:
             ok = await _run_maintenance_job("rss_schedule", _schedule_rss)
             delay = settings.rss_scheduler_interval_seconds if ok else MAINTENANCE_RETRY_INTERVAL
             next_rss = now + delay
+
+        if settings.author_sync_enabled and now >= next_author_sync:
+            ok = await _run_maintenance_job("author_sync_schedule", _schedule_author_sync)
+            delay = AUTHOR_SYNC_INTERVAL if ok else MAINTENANCE_RETRY_INTERVAL
+            next_author_sync = now + delay
 
         if now >= next_rss_stale:
             ok = await _run_maintenance_job("rss_fail_stale_runs", _fail_stale_rss_runs)

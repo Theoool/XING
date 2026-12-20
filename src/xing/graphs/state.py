@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
@@ -70,8 +70,14 @@ class GraphContext:
     agent_name: str
     user_id: UUID | None = None
     task_id: UUID | None = None
+    conversation_id: UUID | None = None
     model_spec: ModelSpec | None = None
+    #: 工具桥（规范 §7）。对话图用它拿工具清单与执行；没有就是纯对话。
+    tools: Any = None
     session_factory: async_sessionmaker[AsyncSession] = WorkerSession
+    #: 多步图的可选服务适配器（例如检索/落库）。单发图不使用它；节点只通过
+    #: 这个对象访问 IO，从而保持「节点不直接开会话」的边界。
+    service: object | None = None
 
     def session(self) -> AsyncSession:
         """开一个属于当前租户的会话：``async with context.session() as session:``。"""

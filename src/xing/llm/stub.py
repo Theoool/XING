@@ -202,7 +202,14 @@ class StubChatModel(BaseChatModel):
         tools = kwargs.get("tools")
         json_schema = kwargs.get("json_schema")
         if tools:
-            message = self._tool_message(tools)
+            # 已经看过工具结果就收尾（直接给文本），否则调第一个工具：
+            # 这样 stub 下的 agent↔tools 循环一定在两步内收敛，测试可断言。
+            seen_result = any(item.type == "tool" for item in messages)
+            message = (
+                AIMessage(content=self._reply_text(messages))
+                if seen_result
+                else self._tool_message(tools)
+            )
         elif isinstance(json_schema, dict):
             payload = synthesize(json_schema, json_schema.get("$defs") or {})
             message = AIMessage(content=json.dumps(payload, ensure_ascii=False))

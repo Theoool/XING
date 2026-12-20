@@ -14,7 +14,7 @@ handler 只写三行：取输入 → ``invoke_graph`` → 用 service 落结果�
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from xing.core.config import settings
 from xing.db.worker import WorkerSession, reset_worker_tenant, set_worker_tenant
+from xing.graphs.events import RunEvent
 from xing.graphs.state import GraphContext, GraphTask, reset_context, set_context
 from xing.llm.factory import resolve_model
 from xing.llm.ledger import LedgerCallback, RunSpec, close_run_safely, finish_run, open_run
@@ -66,6 +67,8 @@ async def invoke_graph(
     thread_id: str | None = None,
     tags: Sequence[str] = (),
     metadata: Mapping[str, object] | None = None,
+    service: object | None = None,
+    tools: Any = None,
 ) -> dict[str, Any]:
     """跑一张图，返回最终的 state（dict）。异常原样抛出，但 run 一定收尾。"""
     ws = task.workspace_id if task is not None else workspace_id
@@ -111,7 +114,10 @@ async def invoke_graph(
             agent_name=agent_name,
             user_id=actor,
             task_id=task_id,
+            conversation_id=conversation_id,
             model_spec=spec,
+            tools=tools,
+            service=service,
         )
         config = build_config(
             ctx,
@@ -131,10 +137,155 @@ async def invoke_graph(
         finally:
             reset_context(ctx_token)
         result = _as_dict(out)
+        # 业务 handler 需要 run_id 把落库记录回指审计行；作为结果元数据返回，
+        # 不改变图自己的 state 契约。
+        result.setdefault("run_id", str(run_id))
+        if result.get("__interrupt__"):
+            # 图在 interrupt() 处挂起（等人审批）：这不是终态，run 保持 RUNNING，
+            # 等 resume 之后由 resume_chat 收尾。现在收尾会让恢复时的账本回调
+            # 撞上“run 已终结”。
+            return result
         await finish_run(run_id, output=result)
         return result
     finally:
         reset_worker_tenant(tenant_token)
+
+
+async def stream_graph(
+    graph: Any,
+    task: GraphTask | None = None,
+    *,
+    agent_name: str,
+    input: Mapping[str, object],
+    workspace_id: UUID | None = None,
+    user_id: UUID | None = None,
+    goal: str | None = None,
+    max_steps: int | None = None,
+    max_cost: Decimal | None = None,
+    max_tokens: int | None = None,
+    conversation_id: UUID | None = None,
+    model_connection_id: UUID | None = None,
+    thread_id: str | None = None,
+    tags: Sequence[str] = (),
+    metadata: Mapping[str, object] | None = None,
+    tools: Any = None,
+) -> AsyncIterator[RunEvent]:
+    """跑一张图并把过程翻成 :class:`RunEvent`（规范 §11 / E3）。
+
+    ``graph.astream(..., stream_mode=["custom", "updates", "messages"])`` 的三路事件：
+
+    - ``custom``：节点用 ``runtime.stream_writer`` 写的事件（tool / tool_result / answer）
+    - ``messages``：``agent`` 节点流出的文本增量 → ``delta``（**决策步骤不发**，
+      因为结构化决策节点不产文本增量）
+    - ``updates``：节点状态更新（用来结尾的 done 与错误收尾）
+
+    与 :func:`invoke_graph` 同一套账：开始开 ``agent_runs``、挂 ``LedgerCallback``、
+    结尾 ``finish_run``；异常时产出 ``error`` 事件并收尾，**不把异常抛给 SSE**。
+    """
+    ws = task.workspace_id if task is not None else workspace_id
+    actor = task.created_by if task is not None else user_id
+    if ws is None:
+        raise ValueError("stream_graph 需要 workspace_id：传 task，或显式给 workspace_id")
+    steps = max(1, max_steps if max_steps is not None else settings.agent_max_steps)
+    cost = max_cost if max_cost is not None else Decimal(str(settings.agent_max_cost_usd))
+    tokens = max_tokens if max_tokens is not None else settings.agent_max_tokens
+
+    tenant_token = set_worker_tenant(workspace_id=ws, user_id=actor)
+    try:
+        async with WorkerSession() as session:
+            spec = await resolve_model(
+                session,
+                workspace_id=ws,
+                user_id=actor,
+                connection_id=model_connection_id,
+            )
+        run_id = await open_run(
+            RunSpec(
+                workspace_id=ws,
+                agent_name=agent_name,
+                goal=goal or f"{agent_name}：对话",
+                attempt=task.attempt if task is not None else 1,
+                max_steps=steps,
+                max_tokens=tokens,
+                max_cost=cost,
+                conversation_id=conversation_id,
+                created_by=actor,
+                model_connection_id=model_connection_id,
+            )
+        )
+        ctx = GraphContext(
+            workspace_id=ws,
+            run_id=run_id,
+            agent_name=agent_name,
+            user_id=actor,
+            conversation_id=conversation_id,
+            model_spec=spec,
+            tools=tools,
+        )
+        config = build_config(
+            ctx, task_type=None, max_steps=steps, thread_id=thread_id, tags=tags, metadata=metadata
+        )
+        configure_langsmith()
+        rid = str(run_id)
+        final: dict[str, Any] = {"run_id": rid}
+        ctx_token = set_context(ctx)
+        try:
+            async for mode, chunk in graph.astream(
+                dict(input),
+                config=config,
+                context=ctx,
+                stream_mode=["custom", "updates", "messages"],
+            ):
+                event = _to_event(mode, chunk, rid)
+                if event is not None:
+                    yield event
+                if mode == "updates" and isinstance(chunk, dict):
+                    answer = chunk.get("answer")
+                    if isinstance(answer, dict):
+                        final["answer"] = answer.get("answer")
+                        final["citations"] = answer.get("citations") or []
+        except BaseException as exc:  # noqa: BLE001 - 流里错误也是数据
+            await close_run_safely(run_id, exc)
+            code = str(getattr(exc, "code", None) or type(exc).__name__)
+            yield RunEvent.for_error(code, str(exc)[:500], run_id=rid)
+            return
+        finally:
+            reset_context(ctx_token)
+        await finish_run(run_id, output=final)
+        yield RunEvent.for_done(run_id=rid, **{"has_answer": bool(final.get("answer"))})
+    finally:
+        reset_worker_tenant(tenant_token)
+
+
+def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
+    """把一路 astream 输出翻成 RunEvent（或 None = 这条不对外）。"""
+    if mode == "custom":
+        if not isinstance(chunk, dict):
+            return None
+        kind = chunk.get("type")
+        if kind == "tool":
+            return RunEvent.for_tool(str(chunk.get("tool") or ""), run_id=run_id)
+        if kind == "tool_result":
+            return RunEvent.for_tool_result(
+                str(chunk.get("tool") or ""),
+                {"ok": bool(chunk.get("ok")), "citations": int(chunk.get("citations") or 0)},
+                run_id=run_id,
+            )
+        if kind == "answer":
+            return RunEvent.for_answer(str(chunk.get("text") or ""), run_id=run_id)
+        return None
+    if mode == "messages":
+        # chunk = (message_chunk, metadata)
+        try:
+            message_chunk, meta = chunk
+        except (TypeError, ValueError):
+            return None
+        if str((meta or {}).get("langgraph_node") or "") != "agent":
+            return None
+        text = getattr(message_chunk, "content", "")
+        if isinstance(text, str) and text:
+            return RunEvent.for_delta(text, run_id=run_id)
+    return None
 
 
 def build_config(
@@ -187,4 +338,4 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-__all__ = ["RECURSION_SLACK", "build_config", "invoke_graph", "use_langgraph"]
+__all__ = ["RECURSION_SLACK", "build_config", "invoke_graph", "stream_graph", "use_langgraph"]

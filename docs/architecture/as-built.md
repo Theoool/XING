@@ -322,7 +322,31 @@ handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
   `SYSTEM_PROMPT` 仍留在 `agents/*.py` 里由旧路径使用。它们随 C1/C2/C3 的每个图**一起迁**
   —— 规范 §6.4 要求改提示词先跑对应 Dataset 对比，脱离该 Agent 的图单独搬没有验收口径。
   Hub 推送同样需要 LangSmith 凭据（`LANGSMITH_API_KEY`），本仓库当前没有。
-- **C/D/E**：`opinion` / `scorer` / `expander` / `writer` / `orchestrator` 等业务图尚未迁移。
+- **C（多步/助手）已落地 E1–E3**（见 §13.5）；**D3（writer 图）/ D4（illustrator 图）尚未迁移**：
+  这两个 Agent 的主体是 900–1200 行「事务 + ORM + 领域逻辑」混写（`agents/writer.py` /
+  `illustrator.py`），要把 context/draft/rewrite/persist 拆成节点，得先把落库那半段搬进
+  `services/`（图节点不许写 SQL）。半途而止的图只会是一个「节点里调旧 handler」的空壳。
 - **G1 删除旧运行时**：`agents/runtime.py` `provider.py` `recipes/runtime.py` `tools/registry.py`
   要等 C/D/E 全绿才能删；现在删会把整条产线停掉。
-- **E2**：`AsyncPostgresSaver` 中断/恢复（`langgraph-checkpoint-postgres` + `psycopg[binary]` 依赖已就位）。
+- **E2 的 HTTP 入口**：`Command(resume=...)` 的恢复路径（`graphs.orchestrator.resume_chat`）
+  已通并有用例；对外的 `POST /agent/runs/{id}/resume` 端点还没开（会改 `docs/API.md` 与
+  前端契约，留到 E3 收尾一起做）。
+
+### 13.5 助手图（E1/E2/E3，`graphs/orchestrator.py`）
+
+```
+START → prepare → agent ─┬─(tool_calls)─→ tools ─→ agent     （循环，MAX_STEPS 封顶）
+                         ├─(写工具未批)─→ approve ─┬─→ tools
+                         │                        └─→ answer
+                         └─(直接回答)──→ answer → END
+```
+
+| 包 | 落地 |
+|---|---|
+| E1 | `graphs/orchestrator.py` 双节点图；`graphs/tools/` 把 16 个工具（12 只读 + 4 写）经 `ToolBridge` 适配成 `StructuredTool`（`args_schema` 由工具声明的 JSON Schema 生成），模型用原生 `bind_tools` 选工具；`services/agent_notes_service.py` 提供 run 笔记的 prompt 渲染 |
+| E2 | `graphs/checkpointer.py` 的 `AsyncPostgresSaver`（`psycopg` 连接池）+ 迁移 `0108`（四张 checkpoint 表按 langgraph 的 DDL 建好并预置版本行；`thread_id` → 会话所属工作区的 RLS）；`agent_approvals` 表 + `agent_approval_service`（幂等建单/结单）；`request_approval` 节点 `interrupt()` ↔ 审批单；`resume_chat(Command(resume=...))` 恢复 |
+| E3 | `graphs/runtime.stream_graph()`：`astream(stream_mode=["custom","updates","messages"])` → `RunEvent`；`agent_service.stream_message` 在 `AGENT_BACKEND={"agent_chat":"langgraph"}` 时走图并发 SSE；`agent.delegate` 工具（写工具，走审批）投子任务并把 `parent_run_id` 写进任务输入 |
+
+开关：`AGENT_BACKEND='{"agent_chat": "langgraph"}'`（缺省 legacy；关掉即回到旧 orchestrator）。
+挂起（interrupt）的 run **保持 RUNNING**，由 `resume_chat` 走完后收尾 —— 恢复时的账本回调
+不会撞「run 已终结」。

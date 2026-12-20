@@ -84,6 +84,12 @@ $$;
 GRANT SELECT, INSERT, UPDATE, DELETE   ON tasks              TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON agent_runs         TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON llm_calls          TO xing_worker;
+GRANT SELECT, INSERT, UPDATE           ON agent_approvals     TO xing_worker;
+-- LangGraph chat checkpointer（0108）：对话图的状态与待写（thread_id = conversation_id）
+GRANT SELECT, INSERT, UPDATE, DELETE   ON checkpoints          TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON checkpoint_blobs     TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON checkpoint_writes    TO xing_worker;
+GRANT SELECT, INSERT, UPDATE, DELETE   ON checkpoint_migrations TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON productions        TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON contents           TO xing_worker;
 GRANT SELECT, INSERT, UPDATE           ON content_versions   TO xing_worker;

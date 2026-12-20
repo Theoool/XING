@@ -268,9 +268,7 @@ class LlmCall(Base):
             ondelete="CASCADE",
         ),
         Index("llm_calls_call_seq", "run_id", "call_seq", unique=True),
-        CheckConstraint(
-            "billing_mode IN ('PLATFORM','BYOK')", name="llm_calls_billing_mode_check"
-        ),
+        CheckConstraint("billing_mode IN ('PLATFORM','BYOK')", name="llm_calls_billing_mode_check"),
         CheckConstraint(
             "output_mode IS NULL OR output_mode IN "
             "('json_schema','function_calling','json_mode','text')",
@@ -371,6 +369,63 @@ class LlmPurpose:
     #: 单独一类是为了让「钱花在向量化上」在成本明细里可被单独看见。
     EMBED = "embed"
 
+
+class AgentApproval(Base):
+    """一次「写操作要人确认」的审批单（规范 §12 的 ``approvals(PENDING)``）。
+
+    与 ``approvals`` 表不是一回事：那张表是**内容审批**（按 ``content_id`` + stage
+    走状态机，绑死文章生命周期）。这张表绑的是**一次图执行里被 ``interrupt()``
+    挂起的工具调用**：``payload`` 就是 interrupt 的载荷，人批准/拒绝后图从同一点
+    恢复（``Command(resume=...)``）。
+
+    一个 run 同时只能有一张 PENDING：图在中断点恢复时会重放该节点，
+    所以「建单」必须幂等 —— 靠这个部分唯一索引兜住。
+    """
+
+    __tablename__ = "agent_approvals"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="agent_approvals_workspace_id_fkey"),
+        nullable=False,
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("agent_runs.id", ondelete="CASCADE", name="agent_approvals_run_id_fkey"),
+        nullable=False,
+    )
+    #: 图的 thread_id（= str(conversation_id)），恢复时按它找 checkpoint。
+    thread_id: Mapped[str] = mapped_column(Text, nullable=False)
+    #: ``interrupt()`` 的原样载荷（可 JSON 序列化）。
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # PENDING / APPROVED / REJECTED / CANCELLED
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'PENDING'"))
+    decided_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="agent_approvals_decided_by_fkey"),
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        Index(
+            "agent_approvals_one_pending_per_run",
+            "run_id",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','REJECTED','CANCELLED')",
+            name="agent_approvals_status_check",
+        ),
+        Index("idx_agent_approvals_workspace_status", "workspace_id", "status"),
+        {"comment": "Human approval for an interrupted write-tool call in a graph run."},
+    )
+
+
 class AgentRunNote(Base):
     """一次 run 的工作记忆。
 
@@ -399,9 +454,7 @@ class AgentRunNote(Base):
     #: 「当时记过这条」仍然是需要保留的事实。
     ref_id: Mapped[UUID | None] = mapped_column(Uuid)
     #: 钉住的笔记优先回喂。人的 INSTRUCTION 与关键 DECISION 应钉住。
-    pinned: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
+    pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_by: Mapped[UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")

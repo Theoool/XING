@@ -20,6 +20,25 @@ config.set_main_option(
 
 target_metadata = Base.metadata
 
+#: LangGraph checkpointer 自带的四张表：由 0108 迁移按 langgraph 的 DDL 建出来，
+#: 但**不归我们的 ORM 管**（结构随 langgraph 依赖版本走）。``alembic check`` 与
+#: autogenerate 必须忽略它们，否则每次都会提议「删表」。
+_EXTERNAL_TABLES = frozenset(
+    {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"}
+)
+
+
+def _include_object(obj: object, name: str | None, type_: str, reflected: bool, compare_to: object) -> bool:
+    """让 autogenerate 跳过外部 schema（见 ``_EXTERNAL_TABLES``）。"""
+    if type_ == "table":
+        return name not in _EXTERNAL_TABLES
+    table = getattr(obj, "table", None)
+    if table is not None and getattr(table, "name", None) in _EXTERNAL_TABLES:
+        return False
+    if type_ in {"index", "unique_constraint", "foreign_key_constraint"}:
+        return name not in _EXTERNAL_TABLES
+    return True
+
 #: PostgreSQL advisory lock 的固定键：同库同时只允许一个迁移进程进入。
 MIGRATION_LOCK_KEY = 0x58494E47
 
@@ -33,6 +52,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         compare_server_default=True,
+        include_object=_include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -45,6 +65,7 @@ def do_run_migrations(connection) -> None:
         compare_type=True,
         compare_server_default=True,
         include_schemas=False,
+        include_object=_include_object,
     )
     with context.begin_transaction():
         context.run_migrations()

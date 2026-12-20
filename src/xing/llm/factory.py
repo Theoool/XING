@@ -16,9 +16,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import cast
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.runnables import RunnableConfig
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -129,9 +131,10 @@ class ChatModel:
             meta.update(extra)
         return meta
 
-    def config(self, extra: Mapping[str, object] | None = None) -> dict[str, object]:
+    def config(self, extra: Mapping[str, object] | None = None) -> RunnableConfig:
         """直接调 ``chat.llm.ainvoke(...)`` 时传给 config（非结构化路径用）。"""
-        return {"metadata": self.metadata(extra), "tags": [self.purpose]}
+        config: dict[str, object] = {"metadata": self.metadata(extra), "tags": [self.purpose]}
+        return cast(RunnableConfig, config)
 
 
 async def resolve_model(

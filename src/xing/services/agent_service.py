@@ -12,6 +12,7 @@ import contextlib
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -21,6 +22,10 @@ from xing.agents import orchestrator, router, run_notes
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
 from xing.db.worker import WorkerSession
+from xing.graphs import orchestrator as orchestrator_graph
+from xing.graphs.runtime import invoke_graph, stream_graph, use_langgraph
+from xing.graphs.tools.delegate import DelegatingToolBridge
+from xing.graphs.tools.legacy_bridge import LegacyToolBridge
 from xing.models.conversation import (
     AGENT,
     ASSISTANT,
@@ -42,6 +47,195 @@ from xing.schemas.agent import (
 )
 from xing.schemas.conversation import ConversationDetail, ConversationOut, MessageOut
 from xing.services import activity_service, query_record_service
+
+#: 对话在 ``agent_backend`` 开关里的 task_type 名字。
+CHAT_TASK_TYPE = "agent_chat"
+
+#: 对话图的工具桥：16 个旧注册表工具 + agent.delegate（E3）。
+_TOOL_BRIDGE = DelegatingToolBridge(LegacyToolBridge())
+
+
+def _graph_enabled() -> bool:
+    """迁移期双轨：``AGENT_BACKEND='{"agent_chat": "langgraph"}'`` 才走图。"""
+    return use_langgraph(CHAT_TASK_TYPE)
+
+
+async def _graph_reply(
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    conversation_id: UUID,
+    query: str,
+    intent: str,
+    allow_write: bool,
+) -> orchestrator.AgentReply:
+    """一次对话轮次走 LangGraph：``invoke_graph`` 负责账本与租户，图负责流程。"""
+    out = await invoke_graph(
+        await orchestrator_graph.chat_graph(),
+        agent_name=orchestrator_graph.AGENT_NAME,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        input={"query": query, "intent": intent, "allow_write": allow_write},
+        goal=query[:300],
+        conversation_id=conversation_id,
+        thread_id=str(conversation_id),
+        max_steps=orchestrator_graph.MAX_STEPS,
+        max_cost=Decimal("0.5"),
+        tools=_TOOL_BRIDGE,
+    )
+    return orchestrator.AgentReply(
+        answer=str(out.get("answer") or ""),
+        citations=list(out.get("citations") or []),
+        run_id=UUID(str(out["run_id"])) if out.get("run_id") else None,
+        intent=intent,
+        steps=int(out.get("steps") or 0),
+        tools=list(out.get("tools_used") or []),
+    )
+
+
+async def _stream_graph_message(
+    *,
+    workspace_id: UUID,
+    conversation_id: UUID,
+    user_id: UUID,
+    payload: AgentMessageCreate,
+) -> AsyncIterator[dict]:
+    """SSE 版的图路径：``stream_graph`` 把节点事件翻成 ``RunEvent``，这里再翻成 SSE dict。"""
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+        conversation = await _load(
+            session, workspace_id=workspace_id, conversation_id=conversation_id
+        )
+        intent = router.classify(payload.content)
+        user_message = ConversationMessage(
+            workspace_id=workspace_id,
+            conversation_id=conversation_id,
+            role=USER,
+            kind=TEXT,
+            content=payload.content,
+            extra_metadata={"intent": intent.intent, "confidence": intent.confidence},
+            created_by=user_id,
+        )
+        session.add(user_message)
+        await session.flush()
+        yield {"type": "intent", "intent": intent.intent, "confidence": intent.confidence}
+
+        started = time.perf_counter()
+        answer = ""
+        citations: list[dict] = []
+        run_id: str | None = None
+        failed = False
+        async for run_event in stream_graph(
+            await orchestrator_graph.chat_graph(),
+            agent_name=orchestrator_graph.AGENT_NAME,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            thread_id=str(conversation_id),
+            input={
+                "query": payload.content,
+                "intent": intent.intent,
+                "allow_write": payload.mode == "act",
+            },
+            goal=payload.content[:300],
+            max_steps=orchestrator_graph.MAX_STEPS,
+            max_cost=Decimal("0.5"),
+            tools=_TOOL_BRIDGE,
+        ):
+            data = run_event.model_dump(exclude_none=True)
+            if data.get("run_id"):
+                run_id = str(data["run_id"])
+            if run_event.type == "answer":
+                answer = run_event.content or ""
+                raw = (run_event.payload or {}).get("citations")
+                citations = []
+                if isinstance(raw, list):
+                    citations = [item for item in raw if isinstance(item, dict)]
+            elif run_event.type == "error":
+                failed = True
+            yield data
+        if failed:
+            return
+        assistant = ConversationMessage(
+            workspace_id=workspace_id,
+            conversation_id=conversation_id,
+            role=ASSISTANT,
+            kind=TEXT,
+            content=answer,
+            extra_metadata={
+                "citations": citations,
+                "intent": intent.intent,
+                "run_id": run_id,
+                "backend": "langgraph",
+            },
+            created_by=user_id,
+            run_id=UUID(run_id) if run_id else None,
+        )
+        session.add(assistant)
+        conversation.updated_at = datetime.now(UTC)
+        if not conversation.title:
+            conversation.title = payload.content[:30]
+        await session.commit()
+        await session.refresh(assistant)
+        await queue_record_agent(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            content=payload.content,
+            intent=intent.intent,
+            citations=citations,
+            user_message_id=user_message.id,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            run_id=run_id,
+        )
+        yield {
+            "type": "done",
+            "run_id": run_id,
+            "intent": intent.intent,
+            "message": _message_out(assistant).model_dump(mode="json"),
+        }
+
+
+async def queue_record_agent(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    conversation_id: UUID,
+    content: str,
+    intent: str,
+    citations: list[dict],
+    user_message_id: UUID,
+    latency_ms: int,
+    run_id: str | None,
+) -> None:
+    """消息落库后的两笔旁路记录：活动账本 + 查询记录（与旧路径同口径）。"""
+    await activity_service.record(
+        session,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        source="AGENT",
+        event_type="agent.asked",
+        importance=2,
+        entity_type="conversation_message",
+        entity_id=user_message_id,
+        agent_run_id=UUID(run_id) if run_id else None,
+        payload={"intent": intent, "backend": "langgraph"},
+        dedupe_key=f"agent:{user_message_id}",
+    )
+    await query_record_service.record(
+        session,
+        workspace_id=workspace_id,
+        origin_type="AGENT",
+        origin_id=conversation_id,
+        actor_id=user_id,
+        intent_text=content,
+        scope={"type": "WORKSPACE", "ids": []},
+        plan={"intent": intent},
+        hits=[{"type": c.get("type"), "id": c.get("id")} for c in citations],
+        latency_ms=latency_ms,
+    )
 
 
 def _message_out(message: ConversationMessage) -> MessageOut:
@@ -92,9 +286,7 @@ async def list_conversations(
 async def get_conversation(
     session: AsyncSession, *, workspace_id: UUID, conversation_id: UUID
 ) -> ConversationDetail:
-    conversation = await _load(
-        session, workspace_id=workspace_id, conversation_id=conversation_id
-    )
+    conversation = await _load(session, workspace_id=workspace_id, conversation_id=conversation_id)
     messages = (
         (
             await session.execute(
@@ -142,9 +334,7 @@ async def send_message(
     user_id: UUID,
     payload: AgentMessageCreate,
 ) -> AgentSendOut:
-    conversation = await _load(
-        session, workspace_id=workspace_id, conversation_id=conversation_id
-    )
+    conversation = await _load(session, workspace_id=workspace_id, conversation_id=conversation_id)
     intent = router.classify(payload.content)
 
     user_message = ConversationMessage(
@@ -160,15 +350,25 @@ async def send_message(
     await session.flush()
 
     started = time.perf_counter()
-    reply = await orchestrator.run_agent(
-        session,
-        workspace_id=workspace_id,
-        user_id=user_id,
-        conversation_id=conversation_id,
-        query=payload.content,
-        intent=intent.intent,
-        allow_write=payload.mode == "act",
-    )
+    if _graph_enabled():
+        reply = await _graph_reply(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            query=payload.content,
+            intent=intent.intent,
+            allow_write=payload.mode == "act",
+        )
+    else:
+        reply = await orchestrator.run_agent(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            query=payload.content,
+            intent=intent.intent,
+            allow_write=payload.mode == "act",
+        )
 
     assistant_message = ConversationMessage(
         workspace_id=workspace_id,
@@ -217,8 +417,7 @@ async def send_message(
         scope={"type": "WORKSPACE", "ids": []},
         plan={"intent": reply.intent, "tools": reply.tools},
         hits=[
-            {"type": citation.get("type"), "id": citation.get("id")}
-            for citation in reply.citations
+            {"type": citation.get("type"), "id": citation.get("id")} for citation in reply.citations
         ],
         latency_ms=int((time.perf_counter() - started) * 1000),
     )
@@ -253,8 +452,6 @@ async def get_run(*, workspace_id: UUID, run_id: UUID) -> AgentRunOut:
             started_at=run.started_at,
             completed_at=run.completed_at,
         )
-
-
 
 
 async def list_run_notes(
@@ -304,9 +501,7 @@ async def interrupt_run(
         workspace_id=workspace_id,
         run_id=run_id,
         user_id=user_id,
-        payload=AgentRunNoteCreate(
-            kind="INSTRUCTION", content=payload.instruction, pinned=True
-        ),
+        payload=AgentRunNoteCreate(kind="INSTRUCTION", content=payload.instruction, pinned=True),
     )
 
 
@@ -321,11 +516,18 @@ async def stream_message(
 
     Events: intent -> tool/tool_result* -> answer -> done / error.
     """
+    if _graph_enabled():
+        async for graph_event in _stream_graph_message(
+            workspace_id=workspace_id,
+            conversation_id=conversation_id,
+            user_id=user_id,
+            payload=payload,
+        ):
+            yield graph_event
+        return
     async with SessionLocal() as session:
         await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
-        await _load(
-            session, workspace_id=workspace_id, conversation_id=conversation_id
-        )
+        await _load(session, workspace_id=workspace_id, conversation_id=conversation_id)
         intent = router.classify(payload.content)
         user_message = ConversationMessage(
             workspace_id=workspace_id,

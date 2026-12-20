@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XING · 四种不「AI」的界面气质 — v5 风格提案</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#07080A;color:#D5D8DD;font-family:'Schibsted Grotesk','Noto Sans SC',sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 100px}
+.board{max-width:1320px;margin:0 auto}
+.b-kick{font:500 11.5px/1 'JetBrains Mono',monospace;letter-spacing:.16em;color:#6E747D;text-transform:uppercase}
+.b-h1{font:700 34px/1.18 'Schibsted Grotesk','Noto Sans SC',sans-serif;letter-spacing:-.02em;color:#F1F2F4;margin:16px 0 12px}
+.b-lead{margin:0;max-width:760px;font-size:14px;line-height:1.8;color:#989EA7}
+.b-lead b{color:#DDE0E5;font-weight:500}
+
+.dir{margin-top:60px;border-top:1px solid #1C1F24;padding-top:30px}
+.dir-head{display:grid;grid-template-columns:56px minmax(0,1fr) 236px;gap:20px;align-items:start;margin-bottom:4px}
+.dir-id{font:500 26px/1 'JetBrains Mono',monospace;color:#5C626C;letter-spacing:-.04em;padding-top:1px}
+.dir-info h2{font:700 20px/1.2 'Schibsted Grotesk','Noto Sans SC',sans-serif;margin:0 0 9px;color:#F0F1F3;letter-spacing:-.01em}
+.dir-info h2 em{font:500 11px 'JetBrains Mono',monospace;color:#6D737C;font-style:normal;letter-spacing:.12em;margin-left:10px;text-transform:uppercase}
+.dir-info p{margin:0;font-size:13.5px;line-height:1.75;color:#9CA2AB;max-width:800px}
+.dir-info p b{color:#DDE0E5;font-weight:500}
+.dir-meta{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.dir-meta span{font:500 10.5px/1 'JetBrains Mono',monospace;color:#9AA0A9;border:1px solid #23262B;border-radius:4px;padding:5px 8px;background:#0C0E11;white-space:nowrap}
+
+/* ============ mock shared ============ */
+.mock{border:1px solid #23262B;border-radius:14px;overflow:hidden;margin-top:22px;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:13.5px;line-height:1.5}
+.mk{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:566px}
+.mk-rail{background:var(--rail);color:var(--rail-ink);padding:20px 12px 16px;display:flex;flex-direction:column;gap:24px;border-right:1px solid var(--rail-rule)}
+.mk-brand{display:flex;align-items:center;gap:9px;padding:0 8px;font:800 15px/1 var(--f-display);letter-spacing:.06em}
+.mk-brand i{display:grid;place-items:center;width:22px;height:22px;background:var(--sig);color:var(--sig-ink);font-style:normal;font:800 12px/1 var(--f-display);border-radius:var(--rb)}
+.mk-rail nav{display:flex;flex-direction:column;gap:1px}
+.mk-rail a{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;font-size:13px;color:var(--rail-dim);text-decoration:none;border-radius:var(--r);position:relative}
+.mk-rail a.on{color:var(--rail-on);background:var(--rail-on-bg);font-weight:600}
+.mk-rail a.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;background:var(--rail-bar);border-radius:1px}
+.mk-rail kbd{font:500 10px var(--f-mono);opacity:.55}
+.mk-ask{margin-top:auto;display:flex;justify-content:space-between;align-items:center;padding:9px 10px;border:1px solid var(--rail-rule);border-radius:var(--r);font-size:12.5px;color:var(--rail-dim)}
+.mk-ask kbd{font:500 10.5px var(--f-mono)}
+
+.mk-main{display:flex;flex-direction:column;min-width:0}
+.mk-top{display:flex;justify-content:space-between;align-items:center;height:46px;padding:0 30px;border-bottom:1px solid var(--rule);font:500 11.5px var(--f-mono);color:var(--sub);letter-spacing:.02em}
+.mk-top i{font-style:normal;opacity:.4;margin:0 6px}
+.mk-body{padding:28px 32px 34px;max-width:1060px;width:100%}
+.mk-kick{font:500 11px var(--f-mono);letter-spacing:.14em;color:var(--kick-c);text-transform:uppercase}
+.mk-h1{font-family:var(--f-display);font-weight:var(--h1-w,700);font-stretch:var(--h1-st,100%);font-size:var(--h1-s,46px);letter-spacing:var(--h1-ls,-.025em);line-height:1.04;margin:15px 0 12px;color:var(--ink)}
+.mk-deck{margin:0;color:var(--sub);font-size:14px;max-width:640px;line-height:1.7}
+
+.mk-focus{display:grid;grid-template-columns:minmax(0,1fr) 228px;margin-top:24px;border:var(--focus-bw,1px) solid var(--focus-bd,var(--rule));border-radius:var(--focus-r,var(--r));background:var(--surf);overflow:hidden}
+.mk-focus-main{padding:20px 22px}
+.mk-fk{font:500 11px var(--f-mono);letter-spacing:.06em;color:var(--kick-c,var(--sig))}
+.mk-ft{font-family:var(--f-display);font-weight:var(--ft-w,700);font-size:var(--ft-s,22px);line-height:1.3;letter-spacing:var(--ft-ls,-.01em);margin:10px 0 8px;color:var(--ink)}
+.mk-fr{font-size:13px;color:var(--sub);line-height:1.65;max-width:520px}
+.mk-fa{display:flex;gap:10px;margin-top:18px;align-items:center}
+.mk-btn{display:inline-flex;align-items:center;height:34px;padding:0 15px;border-radius:var(--btn-r,var(--r));font:600 12.5px var(--f-body);border:var(--btn-bw,1px) solid var(--btn-bd,transparent);background:transparent;color:var(--ink);white-space:nowrap}
+.mk-btn.pri{background:var(--sig);color:var(--sig-ink);border-color:var(--sig-bd,transparent)}
+.mk-focus-side{border-left:1px solid var(--focus-side-bd,var(--rule));background:var(--side-bg,transparent);padding:20px 18px;display:flex;flex-direction:column;gap:13px;justify-content:center}
+.mk-focus-side div{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.mk-focus-side b{font-weight:500;color:var(--sub)}
+.mk-focus-side span{font-family:var(--f-mono);font-size:11.5px;color:var(--ink)}
+
+.mk-ledger{margin-top:24px;border-top:var(--lg-bw,1px) solid var(--lg-bd,var(--rule))}
+.mk-lh,.mk-row{display:grid;grid-template-columns:96px minmax(0,1fr) 176px 54px 86px;align-items:center;gap:14px}
+.mk-lh{height:34px;font:500 10.5px var(--f-mono);letter-spacing:.1em;color:var(--sub);text-transform:uppercase;border-bottom:var(--lg-bw,1px) solid var(--lg-bd,var(--rule))}
+.mk-row{height:50px;border-bottom:1px solid var(--rule);font-size:13px}
+.mk-sm{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--sub);white-space:nowrap}
+.mk-sm i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.mk-sm.s1{color:var(--sig-dot,var(--sig))}
+.mk-ti{font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-src{color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-tm{font-family:var(--f-mono);font-size:11.5px;color:var(--sub)}
+.mk-act{font:500 12px var(--f-mono);color:var(--ink);text-align:right;white-space:nowrap}
+
+/* ============ A · 信号印刷 ============ */
+.mock[data-dir="a"]{
+  --bg:#FFFFFF;--surf:#FFFFFF;--ink:#0A0A0A;--sub:#6B6B6B;--rule:#E4E4E4;
+  --rail:#0A0A0A;--rail-ink:#FFFFFF;--rail-dim:#8C8C8C;--rail-on:#FFFFFF;--rail-on-bg:transparent;--rail-bar:#FF3D00;--rail-rule:#1E1E1E;
+  --sig:#FF3D00;--sig-ink:#FFFFFF;--sig-dot:#FF3D00;
+  --r:0px;--rb:0px;
+  --f-display:'Archivo','Noto Sans SC',sans-serif;--f-body:'Archivo','Noto Sans SC',sans-serif;--f-mono:'JetBrains Mono','Noto Sans SC',monospace;
+  --h1-s:52px;--h1-w:800;--h1-st:125%;--h1-ls:-.025em;
+  --ft-s:23px;--ft-w:800;--ft-ls:-.015em;
+  --focus-bd:#0A0A0A;--focus-bw:2px;--focus-r:0px;--kick-c:#FF3D00;
+  --side-bg:#FAFAFA;--lg-bd:#0A0A0A;
+}
+.mock[data-dir="a"] .mk-lh{color:#0A0A0A}
+.mock[data-dir="a"] .mk-row.on{background:#0A0A0A;color:#FFFFFF;border-bottom-color:#0A0A0A}
+.mock[data-dir="a"] .mk-row.on .mk-ti{color:#FFFFFF;font-weight:600}
+.mock[data-dir="a"] .mk-row.on .mk-src,.mock[data-dir="a"] .mk-row.on .mk-tm{color:#A6A6A6}
+.mock[data-dir="a"] .mk-row.on .mk-act{color:#FF5A1F}
+.mock[data-dir="a"] .mk-deck{color:#4E4E4E}
+
+/* ============ B · 仪表工业 ============ */
+.mock[data-dir="b"]{
+  --bg:#E7E8EA;--surf:#F8F9FA;--ink:#101112;--sub:#5C6066;--rule:#C7CBD1;
+  --rail:#101112;--rail-ink:#FFFFFF;--rail-dim:#9599A0;--rail-on:#101112;--rail-on-bg:#FFD400;--rail-bar:transparent;--rail-rule:#26282C;
+  --sig:#FFD400;--sig-ink:#101112;--sig-bd:#101112;--sig-dot:#101112;
+  --r:2px;--rb:0px;
+  --f-display:'Familjen Grotesk','Noto Sans SC',sans-serif;--f-body:'Familjen Grotesk','Noto Sans SC',sans-serif;--f-mono:'DM Mono','Noto Sans SC',monospace;
+  --h1-s:46px;--h1-w:700;--h1-ls:-.028em;
+  --ft-s:22px;--ft-w:600;
+  --focus-bd:#101112;--focus-bw:1px;--focus-r:2px;--kick-c:#101112;
+  --side-bg:#101112;--focus-side-bd:#101112;
+  --btn-bw:1px;--btn-bd:#101112;--lg-bd:#101112;
+}
+.mock[data-dir="b"] .mk-kick{display:inline-block;background:#FFD400;color:#101112;padding:4px 8px;font-weight:500}
+.mock[data-dir="b"] .mk-focus-side b{color:#A3A7AD}
+.mock[data-dir="b"] .mk-focus-side span{color:#FFD400}
+.mock[data-dir="b"] .mk-lh{background:#101112;color:#FFD400;padding:0 10px}
+.mock[data-dir="b"] .mk-row{padding:0 10px;background:#F8F9FA}
+.mock[data-dir="b"] .mk-row.on{background:#FFF3BF;box-shadow:inset 3px 0 0 #101112}
+.mock[data-dir="b"] .mk-btn.pri{font-weight:700}
+.mock[data-dir="b"] .mk-btn:not(.pri){background:#F8F9FA}
+.mock[data-dir="b"] .mk-rail a.on::before{display:none}
+.mock[data-dir="b"] .mk-rail a.on{padding:8px 10px}
+.mock[data-dir="b"] .mk-top{border-bottom:1px solid #101112}
+
+/* ============ C · 墨阶极简 ============ */
+.mock[data-dir="c"]{
+  --bg:#FAFAFA;--surf:#FFFFFF;--ink:#0E0F11;--sub:#6A6E75;--rule:#E7E8EA;
+  --rail:#FFFFFF;--rail-ink:#0E0F11;--rail-dim:#8B8F96;--rail-on:#0E0F11;--rail-on-bg:transparent;--rail-bar:#0E0F11;--rail-rule:#E7E8EA;
+  --sig:#111214;--sig-ink:#FFFFFF;--sig-dot:#00A870;
+  --r:8px;--rb:6px;
+  --f-display:'Bricolage Grotesque','Schibsted Grotesk','Noto Sans SC',sans-serif;--f-body:'Schibsted Grotesk','Noto Sans SC',sans-serif;--f-mono:'JetBrains Mono','Noto Sans SC',monospace;
+  --h1-s:46px;--h1-w:700;--h1-ls:-.035em;
+  --ft-s:23px;--ft-w:600;--ft-ls:-.02em;
+  --focus-bd:#E5E6E9;--focus-r:14px;--kick-c:#0E0F11;
+  --btn-r:9px;--btn-bd:#DFE0E3;--lg-bd:#E7E8EA;
+}
+.mock[data-dir="c"] .mk-body{padding:32px 36px 38px}
+.mock[data-dir="c"] .mk-focus{box-shadow:0 1px 2px rgba(14,15,17,.04)}
+.mock[data-dir="c"] .mk-row.on{background:#F2F3F4}
+.mock[data-dir="c"] .mk-sm.s1{color:#0E0F11}
+.mock[data-dir="c"] .mk-sm.s1 i{background:#00A870}
+.mock[data-dir="c"] .mk-sm.s3{color:#0E0F11}
+.mock[data-dir="c"] .mk-row.on{border-bottom-color:#E0E1E4}
+.mock[data-dir="c"] .mk-act{color:#3A3D42}
+
+/* ============ D · 暗房工具 ============ */
+.mock[data-dir="d"]{
+  --bg:#0E0F11;--surf:#16181B;--ink:#ECEDEF;--sub:#8C9198;--rule:#23262B;
+  --rail:#08090A;--rail-ink:#FFFFFF;--rail-dim:#70757D;--rail-on:#D8FF3E;--rail-on-bg:transparent;--rail-bar:#D8FF3E;--rail-rule:#15171A;
+  --sig:#D8FF3E;--sig-ink:#0E0F11;--sig-dot:#D8FF3E;
+  --r:6px;--rb:4px;
+  --f-display:'Schibsted Grotesk','Noto Sans SC',sans-serif;--f-body:'Familjen Grotesk','Noto Sans SC',sans-serif;--f-mono:'DM Mono','Noto Sans SC',monospace;
+  --h1-s:46px;--h1-w:700;--h1-ls:-.028em;
+  --ft-s:22px;--ft-w:600;
+  --focus-bd:#2A2D33;--kick-c:#D8FF3E;
+  --btn-bd:#2E3238;--lg-bd:#23262B;
+}
+.mock[data-dir="d"] .mk-row.on{background:#171A1E;box-shadow:inset 2px 0 0 #D8FF3E;border-bottom-color:#171A1E}
+.mock[data-dir="d"] .mk-row.on .mk-act{color:#D8FF3E}
+.mock[data-dir="d"] .mk-sm.s1{color:#ECEDEF}
+.mock[data-dir="d"] .mk-rail a.on{background:#111316}
+
+.b-foot{margin-top:64px;border-top:1px solid #1C1F24;padding-top:20px;font:500 11.5px 'JetBrains Mono','Noto Sans SC',monospace;color:#666C75;letter-spacing:.04em;line-height:1.9}
+
+@media (max-width:1100px){
+  .dir-head{grid-template-columns:40px minmax(0,1fr)}
+  .dir-meta{grid-column:2;justify-content:flex-start;margin-top:2px}
+}
+@media (max-width:900px){
+  body{padding:32px 16px 72px}
+  .mk{grid-template-columns:1fr}
+  .mk-rail{display:none}
+  .mk-lh,.mk-row{grid-template-columns:86px minmax(0,1fr) 54px 74px}
+  .mk-lh span:nth-child(3),.mk-src{display:none}
+  .mk-focus{grid-template-columns:1fr}
+  .mk-focus-side{border-left:0;border-top:1px solid var(--focus-side-bd,var(--rule))}
+  .b-h1{font-size:26px}
+  :root{--h1-s:36px}
+  .mk-h1{font-size:36px}
+  .mk-body{padding:24px 20px 28px}
+}
+</style>
+</head>
+<body>
+<div class="board">
+
+  <div class="b-kick">XING · Style Directions v5 — 2026.12.20</div>
+  <h1 class="b-h1">四种不「AI」的界面气质</h1>
+  <p class="b-lead">同一个「今天」页、同一组数据、同一副布局骨架，只换视觉系统。上一版被说「AI 感重」，根源不是颜色本身，而是 <b>渐变主卡 + 毛玻璃 + 胶囊标签 + 蓝紫主色 + Inter</b> 这五件事叠在一起，正好是当下 AI 产品模板的通用长相。下面四个方向各自拆掉其中几样，换成有出处、有纪律的审美体系。</p>
+
+  <!-- A -->
+  <section class="dir" id="dir-a">
+    <header class="dir-head">
+      <div class="dir-id">A</div>
+      <div class="dir-info">
+        <h2>信号印刷 <em>Signal Print</em></h2>
+        <p>国际主义海报 × 财经周刊的骨架：<b>纯白、墨黑、单一信号橙</b>，零圆角、零阴影，靠 125% 扩展超粗标题和发丝线建立秩序，选中行整行反白。高饱和色只有一个，只给主操作、状态点和激活条——极其克制，但一眼有立场。</p>
+      </div>
+      <div class="dir-meta"><span>Archivo 125% · 800</span><span>#FFFFFF / #0A0A0A</span><span>#FF3D00</span><span>radius 0</span></div>
+    </header>
+    <div class="mock" data-dir="a">
+      <div class="mk">
+        <aside class="mk-rail">
+          <div class="mk-brand"><i>X</i><span>XING</span></div>
+          <nav>
+            <a class="on"><span>今天</span><kbd>1</kbd></a>
+            <a><span>发现</span><kbd>2</kbd></a>
+            <a><span>选题</span><kbd>3</kbd></a>
+            <a><span>创作</span><kbd>4</kbd></a>
+            <a><span>资产</span><kbd>5</kbd></a>
+          </nav>
+          <div class="mk-ask"><span>问资产</span><kbd>⌘ /</kbd></div>
+        </aside>
+        <div class="mk-main">
+          <div class="mk-top"><span>工作台<i>/</i>今天</span><span>⌘K 命令　·　3 项待处理</span></div>
+          <div class="mk-body">
+            <div class="mk-kick">今天 · 12 月 20 日 周六 · 第 51 周</div>
+            <h1 class="mk-h1">今天，先判断这三件事</h1>
+            <p class="mk-deck">3 个选题等你判断，2 篇草稿等终审。先看证据，再决定去留。</p>
+            <div class="mk-focus">
+              <div class="mk-focus-main">
+                <div class="mk-fk">焦点 · 第 1 / 6 件 · 还剩 12 分钟</div>
+                <div class="mk-ft">把「可撤销」做进产品：AI 功能采用率的隐藏杠杆</div>
+                <div class="mk-fr">可撤销让采用率从 68% 升到 88%，但大多数团队只做了「重试」。</div>
+                <div class="mk-fa"><span class="mk-btn pri">去判断 →</span><span class="mk-btn">换一个</span></div>
+              </div>
+              <div class="mk-focus-side">
+                <div><b>证据</b><span>2 条</span></div>
+                <div><b>可信度</b><span>高 · 双源</span></div>
+                <div><b>上次调研</b><span>昨天 22:10</span></div>
+              </div>
+            </div>
+            <div class="mk-ledger">
+              <div class="mk-lh"><span>状态</span><span>选题</span><span>来源</span><span>时间</span><span></span></div>
+              <div class="mk-row on"><span class="mk-sm s1"><i></i>待判断</span><span class="mk-ti">AI 功能为什么没人用：三个被忽略的采用成本</span><span class="mk-src">36Kr · 12 条讨论</span><span class="mk-tm">10:24</span><span class="mk-act">去调研 →</span></div>
+              <div class="mk-row"><span class="mk-sm s2"><i></i>调研中</span><span class="mk-ti">用户不是不信任模型，是不信任自己无法挽回</span><span class="mk-src">Stratechery · 原始数据</span><span class="mk-tm">09:50</span><span class="mk-act">看进度 →</span></div>
+              <div class="mk-row"><span class="mk-sm s3"><i></i>待终审</span><span class="mk-ti">撤销权设计：从支付到生成的信任机制</span><span class="mk-src">内部草稿 · v3</span><span class="mk-tm">昨天</span><span class="mk-act">去终审 →</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section class="dir" id="dir-b">
+    <header class="dir-head">
+      <div class="dir-id">B</div>
+      <div class="dir-info">
+        <h2>仪表工业 <em>Instrument</em></h2>
+        <p>博朗测控面板 × 北欧工业目录：<b>冷灰机身、纯黑描边、安全黄作唯一高亮</b>，2px 小圆角，表头和选中行像仪器刻度一样直白。它读起来像一件专业工具而不是一个 AI 网站——适合你们这种选题、调研、排期密集的工作台。</p>
+      </div>
+      <div class="dir-meta"><span>Familjen Grotesk · 700</span><span>#E7E8EA / #101112</span><span>#FFD400</span><span>radius 2</span></div>
+    </header>
+    <div class="mock" data-dir="b">
+      <div class="mk">
+        <aside class="mk-rail">
+          <div class="mk-brand"><i>X</i><span>XING</span></div>
+          <nav>
+            <a class="on"><span>今天</span><kbd>1</kbd></a>
+            <a><span>发现</span><kbd>2</kbd></a>
+            <a><span>选题</span><kbd>3</kbd></a>
+            <a><span>创作</span><kbd>4</kbd></a>
+            <a><span>资产</span><kbd>5</kbd></a>
+          </nav>
+          <div class="mk-ask"><span>问资产</span><kbd>⌘ /</kbd></div>
+        </aside>
+        <div class="mk-main">
+          <div class="mk-top"><span>工作台<i>/</i>今天</span><span>⌘K 命令　·　3 项待处理</span></div>
+          <div class="mk-body">
+            <div class="mk-kick">今天 · 12 月 20 日 周六 · 第 51 周</div>
+            <h1 class="mk-h1">今天，先判断这三件事</h1>
+            <p class="mk-deck">3 个选题等你判断，2 篇草稿等终审。先看证据，再决定去留。</p>
+            <div class="mk-focus">
+              <div class="mk-focus-main">
+                <div class="mk-fk">焦点 · 第 1 / 6 件 · 还剩 12 分钟</div>
+                <div class="mk-ft">把「可撤销」做进产品：AI 功能采用率的隐藏杠杆</div>
+                <div class="mk-fr">可撤销让采用率从 68% 升到 88%，但大多数团队只做了「重试」。</div>
+                <div class="mk-fa"><span class="mk-btn pri">去判断 →</span><span class="mk-btn">换一个</span></div>
+              </div>
+              <div class="mk-focus-side">
+                <div><b>证据</b><span>2 条</span></div>
+                <div><b>可信度</b><span>高 · 双源</span></div>
+                <div><b>上次调研</b><span>昨天 22:10</span></div>
+              </div>
+            </div>
+            <div class="mk-ledger">
+              <div class="mk-lh"><span>状态</span><span>选题</span><span>来源</span><span>时间</span><span></span></div>
+              <div class="mk-row on"><span class="mk-sm s1"><i></i>待判断</span><span class="mk-ti">AI 功能为什么没人用：三个被忽略的采用成本</span><span class="mk-src">36Kr · 12 条讨论</span><span class="mk-tm">10:24</span><span class="mk-act">去调研 →</span></div>
+              <div class="mk-row"><span class="mk-sm s2"><i></i>调研中</span><span class="mk-ti">用户不是不信任模型，是不信任自己无法挽回</span><span class="mk-src">Stratechery · 原始数据</span><span class="mk-tm">09:50</span><span class="mk-act">看进度 →</span></div>
+              <div class="mk-row"><span class="mk-sm s3"><i></i>待终审</span><span class="mk-ti">撤销权设计：从支付到生成的信任机制</span><span class="mk-src">内部草稿 · v3</span><span class="mk-tm">昨天</span><span class="mk-act">去终审 →</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section class="dir" id="dir-c">
+    <header class="dir-head">
+      <div class="dir-id">C</div>
+      <div class="dir-info">
+        <h2>墨阶极简 <em>Monochrome</em></h2>
+        <p>瑞士平面设计的当代版：<b>几乎全黑白，唯一颜色是一粒信号绿</b>，只点在「待判断」的墨点上。主按钮纯黑、轻圆角、发丝描边、大留白，Bricolage 的紧收字形带一点怪脾气，避免滑向 Apple 式的干净但无趣。最安静、最耐看，也最不像生成物。</p>
+      </div>
+      <div class="dir-meta"><span>Bricolage Grotesque · 700</span><span>#FAFAFA / #0E0F11</span><span>#00A870</span><span>radius 8–14</span></div>
+    </header>
+    <div class="mock" data-dir="c">
+      <div class="mk">
+        <aside class="mk-rail">
+          <div class="mk-brand"><i>X</i><span>XING</span></div>
+          <nav>
+            <a class="on"><span>今天</span><kbd>1</kbd></a>
+            <a><span>发现</span><kbd>2</kbd></a>
+            <a><span>选题</span><kbd>3</kbd></a>
+            <a><span>创作</span><kbd>4</kbd></a>
+            <a><span>资产</span><kbd>5</kbd></a>
+          </nav>
+          <div class="mk-ask"><span>问资产</span><kbd>⌘ /</kbd></div>
+        </aside>
+        <div class="mk-main">
+          <div class="mk-top"><span>工作台<i>/</i>今天</span><span>⌘K 命令　·　3 项待处理</span></div>
+          <div class="mk-body">
+            <div class="mk-kick">今天 · 12 月 20 日 周六 · 第 51 周</div>
+            <h1 class="mk-h1">今天，先判断这三件事</h1>
+            <p class="mk-deck">3 个选题等你判断，2 篇草稿等终审。先看证据，再决定去留。</p>
+            <div class="mk-focus">
+              <div class="mk-focus-main">
+                <div class="mk-fk">焦点 · 第 1 / 6 件 · 还剩 12 分钟</div>
+                <div class="mk-ft">把「可撤销」做进产品：AI 功能采用率的隐藏杠杆</div>
+                <div class="mk-fr">可撤销让采用率从 68% 升到 88%，但大多数团队只做了「重试」。</div>
+                <div class="mk-fa"><span class="mk-btn pri">去判断 →</span><span class="mk-btn">换一个</span></div>
+              </div>
+              <div class="mk-focus-side">
+                <div><b>证据</b><span>2 条</span></div>
+                <div><b>可信度</b><span>高 · 双源</span></div>
+                <div><b>上次调研</b><span>昨天 22:10</span></div>
+              </div>
+            </div>
+            <div class="mk-ledger">
+              <div class="mk-lh"><span>状态</span><span>选题</span><span>来源</span><span>时间</span><span></span></div>
+              <div class="mk-row on"><span class="mk-sm s1"><i></i>待判断</span><span class="mk-ti">AI 功能为什么没人用：三个被忽略的采用成本</span><span class="mk-src">36Kr · 12 条讨论</span><span class="mk-tm">10:24</span><span class="mk-act">去调研 →</span></div>
+              <div class="mk-row"><span class="mk-sm s2"><i></i>调研中</span><span class="mk-ti">用户不是不信任模型，是不信任自己无法挽回</span><span class="mk-src">Stratechery · 原始数据</span><span class="mk-tm">09:50</span><span class="mk-act">看进度 →</span></div>
+              <div class="mk-row"><span class="mk-sm s3"><i></i>待终审</span><span class="mk-ti">撤销权设计：从支付到生成的信任机制</span><span class="mk-src">内部草稿 · v3</span><span class="mk-tm">昨天</span><span class="mk-act">去终审 →</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- D -->
+  <section class="dir" id="dir-d">
+    <header class="dir-head">
+      <div class="dir-id">D</div>
+      <div class="dir-info">
+        <h2>暗房工具 <em>Darkroom</em></h2>
+        <p>把上一版的深色模式立为主角：<b>近黑石墨面、柔和高对比字、酸性青柠作唯一信号</b>，没有一丁点渐变和发光，像 Teenage Engineering 的硬件面板或音频工作站。专业工具的「沉」压住了 AI 味，长时间写作和审稿的眼睛负担也最小。</p>
+      </div>
+      <div class="dir-meta"><span>Schibsted Grotesk · 700</span><span>#0E0F11 / #ECEDEF</span><span>#D8FF3E</span><span>radius 6</span></div>
+    </header>
+    <div class="mock" data-dir="d">
+      <div class="mk">
+        <aside class="mk-rail">
+          <div class="mk-brand"><i>X</i><span>XING</span></div>
+          <nav>
+            <a class="on"><span>今天</span><kbd>1</kbd></a>
+            <a><span>发现</span><kbd>2</kbd></a>
+            <a><span>选题</span><kbd>3</kbd></a>
+            <a><span>创作</span><kbd>4</kbd></a>
+            <a><span>资产</span><kbd>5</kbd></a>
+          </nav>
+          <div class="mk-ask"><span>问资产</span><kbd>⌘ /</kbd></div>
+        </aside>
+        <div class="mk-main">
+          <div class="mk-top"><span>工作台<i>/</i>今天</span><span>⌘K 命令　·　3 项待处理</span></div>
+          <div class="mk-body">
+            <div class="mk-kick">今天 · 12 月 20 日 周六 · 第 51 周</div>
+            <h1 class="mk-h1">今天，先判断这三件事</h1>
+            <p class="mk-deck">3 个选题等你判断，2 篇草稿等终审。先看证据，再决定去留。</p>
+            <div class="mk-focus">
+              <div class="mk-focus-main">
+                <div class="mk-fk">焦点 · 第 1 / 6 件 · 还剩 12 分钟</div>
+                <div class="mk-ft">把「可撤销」做进产品：AI 功能采用率的隐藏杠杆</div>
+                <div class="mk-fr">可撤销让采用率从 68% 升到 88%，但大多数团队只做了「重试」。</div>
+                <div class="mk-fa"><span class="mk-btn pri">去判断 →</span><span class="mk-btn">换一个</span></div>
+              </div>
+              <div class="mk-focus-side">
+                <div><b>证据</b><span>2 条</span></div>
+                <div><b>可信度</b><span>高 · 双源</span></div>
+                <div><b>上次调研</b><span>昨天 22:10</span></div>
+              </div>
+            </div>
+            <div class="mk-ledger">
+              <div class="mk-lh"><span>状态</span><span>选题</span><span>来源</span><span>时间</span><span></span></div>
+              <div class="mk-row on"><span class="mk-sm s1"><i></i>待判断</span><span class="mk-ti">AI 功能为什么没人用：三个被忽略的采用成本</span><span class="mk-src">36Kr · 12 条讨论</span><span class="mk-tm">10:24</span><span class="mk-act">去调研 →</span></div>
+              <div class="mk-row"><span class="mk-sm s2"><i></i>调研中</span><span class="mk-ti">用户不是不信任模型，是不信任自己无法挽回</span><span class="mk-src">Stratechery · 原始数据</span><span class="mk-tm">09:50</span><span class="mk-act">看进度 →</span></div>
+              <div class="mk-row"><span class="mk-sm s3"><i></i>待终审</span><span class="mk-ti">撤销权设计：从支付到生成的信任机制</span><span class="mk-src">内部草稿 · v3</span><span class="mk-tm">昨天</span><span class="mk-act">去终审 →</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="b-foot">
+    同一 DOM · 同一文案 · 同一布局骨架　—　只换视觉令牌与少量版式规则<br>
+    图中数据为演示样例；字体经 Google Fonts 在线加载，离线时回退系统无衬线
+  </div>
+</div>
+</body>
+</html>

@@ -6,7 +6,7 @@
 > **本文不是什么**：不是 as-built 的替代品（那仍以 `as-built.md` 为准），也不是 PRD。
 > 它只回答一个问题——**要让这套库从"存得住、查得到"变成"调得动、可复盘"，结构上要改什么。**
 >
-> 配套阅读：`docs/architecture/as-built.md`（现状全貌）、`docs/DESIGN.md`（界面）、
+> 配套阅读：`docs/architecture/as-built.md`（现状全貌）、`design.md`（桌面端界面规范）、
 > `docs/TOPIC_PIPELINE.md`（七环）、`docs/QUERY_LAYER_DESIGN.md`（检索）。
 
 ---

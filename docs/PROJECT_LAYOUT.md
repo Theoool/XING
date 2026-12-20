@@ -36,6 +36,8 @@ api  ──▶  schemas
 | 可脱离数据库单测的算法 | `src/xing/<domain>/` | 按职责命名，如 `content/segments.py` |
 | 后台任务处理器 | `src/xing/worker/` 或 `<domain>/handler.py` | 与任务名一致 |
 | LLM 调用 / Agent | `src/xing/agents/` | 角色名 |
+| 模型网关（工厂/账本/结构化输出） | `src/xing/llm/` | 见 LANGGRAPH_AGENT_SPEC.md §3 |
+| Agent 图（LangGraph） | `src/xing/graphs/` | `<agent_name>.py`，见 LANGGRAPH_AGENT_SPEC.md §3 |
 | 一次性回填、修复 | `scripts/db/` | 动词开头：`backfill_*`、`repair_*` |
 | 离线评测、实验 | `scripts/eval/` | `eval_*`、`audit_*` |
 | 本地联调、冒烟、文档生成 | `scripts/dev/` | `check_*`、`smoke_*`、`generate_*` |

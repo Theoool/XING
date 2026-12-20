@@ -2,7 +2,7 @@
 
 > 生成日期：2026-12-03
 > 需求基线：`docs/PRD.md` v2.2
-> 技术设计：`docs/QUERY_LAYER_DESIGN.md`（查询层）、`docs/DESIGN.md`（前端）、`docs/AUTH_DESIGN.md`（认证）
+> 技术设计：`docs/QUERY_LAYER_DESIGN.md`（查询层）、`design.md`（桌面端前端规范）、`docs/AUTH_DESIGN.md`（认证）
 > 用法：按 §1 → §2 → §3 顺序推进。每条都写了验收方式，**做不了的验收就不是需求**。
 
 ---

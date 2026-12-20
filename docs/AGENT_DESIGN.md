@@ -1,5 +1,8 @@
 # Agent 层设计（冻结稿 v1）
 
+> ⚠️ **部分已被取代（2026-12）**：§4 运行时、§9 代码结构、§13 任务图中与「自研 runtime」相关的实现约定，由 [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md)（开发规范）与 [architecture/LANGGRAPH_REFACTOR_PLAN.md](architecture/LANGGRAPH_REFACTOR_PLAN.md)（重构计划）取代；本文其余部分（表设计、状态机、预算语义）仍然有效。
+
+
 > 状态：**决策已冻结**，`0005` 迁移按本文执行。
 > 适用范围：`src/xing/agents/`、`src/xing/worker/`、`tasks` / `agent_runs` / `llm_calls` 三张表。
 > 基线：19 张表全 ORM 映射、服务层零手写 SQL、24 个测试全绿、六道防线（pytest / ruff+mypy / ormcheck / rlscheck / dbsmoke / agent_check）齐备。

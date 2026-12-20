@@ -44,6 +44,7 @@ scratch/
 .design-directions/
 
 # 前端构建与截图
+.shots/
 desktop/.shots/
 desktop/.shots-v3/
 desktop/.tmp-shot/

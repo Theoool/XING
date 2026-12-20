@@ -328,9 +328,11 @@ handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
   （迁移期桥，G1 把落库半段搬进 `services/` 后删掉这一层即可）。
 - **G1 删除旧运行时**：`agents/runtime.py` `provider.py` `recipes/runtime.py` `tools/registry.py`
   要等 C/D/E 全绿才能删；现在删会把整条产线停掉。
-- **E2 的 HTTP 入口**：`Command(resume=...)` 的恢复路径（`graphs.orchestrator.resume_chat`）
-  已通并有用例；对外的 `POST /agent/runs/{id}/resume` 端点还没开（会改 `docs/API.md` 与
-  前端契约，留到 E3 收尾一起做）。
+- **E2 的 HTTP 入口**：已开 —— `POST /workspaces/{ws}/agent/runs/{run_id}/resume`
+  （`AgentResumeCreate{approved}` → `AgentResumeOut{status: COMPLETED|PENDING}`），
+  底层是 `graphs.orchestrator.resume_chat` 的 `Command(resume=...)`。
+- **C3（Recipe 类 15 key）**：仍未迁（`run_recipe` / `humanize_content` / `write_variant` /
+  `write_article_brief` / `write_article_draft` / viral 几条仍是 legacy `@handler`）。
 
 ### 13.5 助手图（E1/E2/E3，`graphs/orchestrator.py`）
 
@@ -379,3 +381,13 @@ START → open → search → inspect → decide ─┬(USE_LIBRARY)→ use_libr
 
 `route_after_decide` 是显式条件边（不认识的 action 一律跳过，绝不误生图）；
 `generate` 失败退回 `best_existing_fallback`，无素材则 `finish` 把槽位标 SKIPPED/FAILED。
+
+**D5 planner（`graphs/planner.py`，`graph_handler("plan_content")`）**
+
+```
+START → plan ─(Send ×3)→ dispatch[research|write|review] → finish → END
+```
+
+三步链路是代码常量，模型只填四段计划（`ContentPlan`）。三张子任务**并行派发**：
+每个 dispatch 自己补齐依赖前缀（`create_task` 的 `dedup_key` 幂等），
+所以三条分支任意顺序跑完都是同一套任务。

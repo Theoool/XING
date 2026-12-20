@@ -193,6 +193,7 @@ async def agent_smoke(task: TaskContext) -> dict[str, Any]:
 from xing.worker import graph_creative as _graph_creative  # noqa: E402,F401
 from xing.worker import graph_illustrator as _graph_illustrator  # noqa: E402,F401
 from xing.worker import graph_insights as _graph_insights  # noqa: E402,F401
+from xing.worker import graph_planner as _graph_planner  # noqa: E402,F401
 from xing.worker import graph_production as _graph_production  # noqa: E402,F401
 from xing.worker import graph_topics as _graph_topics  # noqa: E402,F401
 

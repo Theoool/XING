@@ -15,11 +15,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Iterable, Mapping
+from typing import Any
 from uuid import UUID
 
+import structlog
+
 from xing.core.config import settings
+
+log = structlog.get_logger(__name__)
 
 
 def configure_langsmith() -> None:
@@ -80,4 +86,52 @@ def trace_metadata(
     return meta
 
 
-__all__ = ["configure_langsmith", "trace_metadata", "trace_tags", "tracing_enabled"]
+__all__ = [
+    "configure_langsmith",
+    "feedback_enabled",
+    "send_feedback",
+    "trace_metadata",
+    "trace_tags",
+    "tracing_enabled",
+]
+
+
+def feedback_enabled() -> bool:
+    """只有显式开启 tracing 且配置了 API Key 时才回写用户反馈。"""
+    return bool(settings.langsmith_tracing and settings.langsmith_api_key.get_secret_value())
+
+
+async def send_feedback(
+    langsmith_run_id: str,
+    *,
+    key: str,
+    score: float | None = None,
+    comment: str | None = None,
+    source_info: Mapping[str, Any] | None = None,
+) -> bool:
+    """把用户拒绝/改判/选标题等线上反馈写回 LangSmith。
+
+    默认关闭时直接返回 False，绝不引入额外网络依赖。回写失败也只记日志：
+    线上业务动作已经完成，不能因为观测后端抖动让用户请求失败。
+    """
+    if not feedback_enabled() or not langsmith_run_id:
+        return False
+    try:
+        from langsmith import Client
+
+        client = Client(
+            api_key=settings.langsmith_api_key.get_secret_value(),
+            api_url=settings.langsmith_endpoint or None,
+        )
+        await asyncio.to_thread(
+            client.create_feedback,
+            langsmith_run_id,
+            key=key,
+            score=score,
+            comment=comment,
+            source_info=dict(source_info or {}),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 观测失败不能影响业务
+        log.warning("langsmith.feedback_failed", run_id=langsmith_run_id, error=str(exc)[:200])
+        return False

@@ -128,3 +128,34 @@ XING_ALLOW_PAID_EVALS=1 python scripts/eval/eval_gate.py --run-live
 ```
 
 离线门禁守“评测资产没有腐化”；报告门禁守“发布结果达到阈值”。两者都不通过，不算 AI 产品质量达标。
+
+## LangSmith Datasets 与 Experiment（LangGraph）
+
+- 本地 dataset catalog 在 `src/xing/evals/datasets.py`：15 个 LangGraph agent 各有
+  `xing/<agent>/golden@v1`（20 条），另有 4 个既有评测套件映射到同名 dataset；
+  `evals/gate.json` 校验命名、数量与 experiment 阈值（`invalid_output_rate <= 0.02`、
+  `schema_fallback_rate <= 0.05`、`pass_rate >= 0.8`）。
+- 列出/同步 dataset（默认 dry-run；真正上传必须显式 `--apply` 并提供 LangSmith Key）：
+
+```bash
+python scripts/eval/sync_langsmith_datasets.py
+python scripts/eval/sync_langsmith_datasets.py --only opinion,scorer
+LANGSMITH_API_KEY=... python scripts/eval/sync_langsmith_datasets.py --apply
+```
+
+- 把评测结果行 JSONL 聚合成 experiment 报告并过门禁：
+
+```bash
+python scripts/eval/eval_experiment.py \
+  --agent opinion --prompt-version v1 --rows evals/.runs/opinion/rows.jsonl --gate
+
+# 已有 LangSmith 导出报告也可以直接检查
+python scripts/eval/eval_gate.py --experiment evals/.runs/opinion/experiment.json
+```
+
+- Trace 默认只送元数据（`LANGSMITH_HIDE_INPUTS/OUTPUTS=true`）；线上用户拒绝/改判
+  通过 `xing/llm/observability.py:send_feedback` 回写 LangSmith，未开启 tracing
+  时是 no-op。
+- 工作区质量看板新增 Agent 口径：无效输出率、结构化输出降级率、LLM P95 延迟与
+  调用失败率（`analytics_service.quality_stats`）。
+

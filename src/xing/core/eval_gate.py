@@ -18,6 +18,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from xing.evals.datasets import validate_catalog
+from xing.evals.metrics import check_experiment_payload, summarize_calls
 from xing.services.ranking_eval import evaluate_ranking
 
 DIMENSIONS = (
@@ -68,6 +70,20 @@ def check_config(root: Path) -> list[str]:
             issues.append(f"gate.json: live.{key} 必须是数字")
         elif not 0.0 <= float(value) <= 1.0:
             issues.append(f"gate.json: live.{key} 必须在 0~1 之间")
+    langgraph = cfg.get("langgraph")
+    if not isinstance(langgraph, dict):
+        issues.append("gate.json: langgraph 必须是对象")
+    else:
+        for key in (
+            "max_invalid_output_rate",
+            "max_schema_fallback_rate",
+            "min_pass_rate",
+        ):
+            value = langgraph.get(key)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                issues.append(f"gate.json: langgraph.{key} 必须是数字")
+            elif not 0.0 <= float(value) <= 1.0:
+                issues.append(f"gate.json: langgraph.{key} 必须在 0~1 之间")
     return issues
 
 
@@ -204,8 +220,7 @@ def check_report(report_path: Path, root: Path) -> list[str]:
     search_degraded = rate(ok, lambda item: item.get("search_degraded") is True)
     if search_degraded > float(live.get("max_search_degraded_rate", 1.0)):
         issues.append(
-            f"检索降级率 {search_degraded:.3f} 超过阈值 "
-            f"{live.get('max_search_degraded_rate')}"
+            f"检索降级率 {search_degraded:.3f} 超过阈值 {live.get('max_search_degraded_rate')}"
         )
     grounding_degraded = rate(ok, lambda item: item.get("grounding_degraded") is True)
     if grounding_degraded > float(live.get("max_grounding_degraded_rate", 1.0)):
@@ -227,6 +242,43 @@ def check_report(report_path: Path, root: Path) -> list[str]:
     return issues
 
 
+def check_metrics_contract() -> list[str]:
+    """用合成账本行校验指标口径，避免看板/门禁公式漂移。"""
+    rows = [
+        {"status": "SUCCEEDED", "output_mode": "json_schema", "latency_ms": 100, "cost": 0.01},
+        {"status": "SUCCEEDED", "output_mode": "function_calling", "latency_ms": 300, "cost": 0.02},
+        {
+            "status": "FAILED",
+            "output_mode": "json_schema",
+            "latency_ms": 200,
+            "error": {"code": "INVALID_OUTPUT"},
+        },
+    ]
+    report = summarize_calls(rows)
+    issues: list[str] = []
+    if report["invalid_output_rate"] != 0.333333:
+        issues.append("metrics: invalid_output_rate 口径错误")
+    if report["schema_fallback_rate"] != 0.5:
+        issues.append("metrics: schema_fallback_rate 口径错误")
+    if report["p95_latency_ms"] != 290.0:
+        issues.append(f"metrics: p95_latency_ms 口径错误（{report['p95_latency_ms']}）")
+    return issues
+
+
+def check_experiment_report(report_path: Path, root: Path) -> list[str]:
+    if not report_path.exists():
+        return [f"{report_path}: experiment 报告不存在"]
+    try:
+        payload = _load_json(report_path)
+    except (OSError, ValueError) as exc:
+        return [f"{report_path}: 无法解析 experiment 报告（{exc}）"]
+    cfg = _load_json(root / "evals" / "gate.json")
+    thresholds = cfg.get("langgraph")
+    if not isinstance(thresholds, dict):
+        return ["gate.json: 缺少 langgraph 阈值"]
+    return check_experiment_payload(payload, thresholds)
+
+
 def offline_gate(root: Path) -> list[str]:
     issues: list[str] = []
     issues.extend(check_config(root))
@@ -235,13 +287,17 @@ def offline_gate(root: Path) -> list[str]:
     issues.extend(check_golden(root))
     issues.extend(check_rubric(root))
     issues.extend(check_scoring_contract())
+    issues.extend(validate_catalog(root))
+    issues.extend(check_metrics_contract())
     return issues
 
 
 __all__ = [
     "DIMENSIONS",
     "check_config",
+    "check_experiment_report",
     "check_golden",
+    "check_metrics_contract",
     "check_report",
     "check_rubric",
     "check_scoring_contract",

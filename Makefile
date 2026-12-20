@@ -134,6 +134,12 @@ migration-check: ## 检查相对基线的迁移是否兼容滚动升级
 
 contract-check: apidoc-check frontend-api-check migration-check ## 文档、前端契约与迁移安全校验（CI 入口）
 
+eval-datasets: ## 列出本地 LangSmith dataset catalog（dry-run）
+	$(HOST_PY) scripts/eval/sync_langsmith_datasets.py
+
+eval-sync-datasets: ## 上传本地 datasets 到 LangSmith（需 API Key）
+	$(HOST_PY) scripts/eval/sync_langsmith_datasets.py --apply
+
 eval-gate: ## AI 质量离线门禁（不调模型；CI 必跑）
 	$(HOST_PY) scripts/eval/eval_gate.py
 

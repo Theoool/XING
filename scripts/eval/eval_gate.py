@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from xing.core.eval_gate import check_report, offline_gate
+from xing.core.eval_gate import check_experiment_report, check_report, offline_gate
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,6 +32,7 @@ def _latest_run() -> Path | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AI 质量发布门禁")
     parser.add_argument("--report", default="", help="检查已有 eval_run index.json")
+    parser.add_argument("--experiment", default="", help="检查 LangGraph experiment 报告 JSON")
     parser.add_argument("--run-live", action="store_true", help="显式触发真实模型跑分（花钱）")
     parser.add_argument("--only", default="", help="传给 eval_run 的 slug 过滤")
     parser.add_argument("--limit", type=int, default=None, help="传给 eval_run 的样本上限")
@@ -59,13 +60,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.report:
         issues.extend(check_report(Path(args.report).resolve(), ROOT))
+    if args.experiment:
+        issues.extend(check_experiment_report(Path(args.experiment).resolve(), ROOT))
 
     if issues:
         print("AI quality gate FAILED:", file=sys.stderr)
         for issue in issues:
             print(f"  - {issue}", file=sys.stderr)
         return 1
-    mode = "offline contract + report" if args.report else "offline contract"
+    mode = "offline contract"
+    if args.report:
+        mode += " + report"
+    if args.experiment:
+        mode += " + experiment"
     print(f"AI quality gate passed ({mode})")
     return 0
 

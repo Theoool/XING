@@ -145,7 +145,9 @@ class SessionCreate(BaseModel):
                     and self.source_scope
                     and self.source_scope.mode != "TOPIC"
                 )
-                else "TOPIC" if self.topic_id is not None else "ASSET"
+                else "TOPIC"
+                if self.topic_id is not None
+                else "ASSET"
             )
         return self
 
@@ -335,3 +337,59 @@ class IdeaOut(BaseModel):
     basis: dict[str, Any]
     status: str
     created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# LangGraph 图的结构化输出（规范 §5）
+# ---------------------------------------------------------------------------
+
+
+class SignalDraft(BaseModel):
+    """一条候选信号；quotes 待机检。"""
+
+    signal_type: str = Field(
+        description="信号类型：TENSION/GAP/EVOLUTION/POSITION/THEME/AUDIENCE_PAIN/QUESTION",
+        min_length=1,
+        max_length=40,
+    )
+    claim: str = Field(description="一句话说清这条线索是什么", min_length=1, max_length=240)
+    quotes: list[str] = Field(
+        description="逐字复制自材料的引文", default_factory=list, max_length=12
+    )
+
+
+class SignalBatch(BaseModel):
+    signals: list[SignalDraft] = Field(
+        description="候选信号列表", default_factory=list, max_length=20
+    )
+
+
+class IdeaEvidenceDraft(BaseModel):
+    signal_id: str = Field(description="提示词里的信号标签，如 S1", default="", max_length=20)
+    quote: str = Field(description="逐字复制自信号的引文", default="", max_length=1000)
+
+
+class IdeaDraft(BaseModel):
+    idea_type: str = Field(description="创意类型", default="", max_length=40)
+    title: str = Field(description="候选标题", default="", max_length=500)
+    one_liner: str = Field(description="一句话概括", default="", max_length=500)
+    thesis: str = Field(description="核心论点", default="", max_length=800)
+    angle: str = Field(description="切入角度", default="", max_length=500)
+    why_now: str = Field(description="为什么现在写", default="", max_length=500)
+    why_you: str = Field(description="为什么只有作者能写，须引原文", default="", max_length=800)
+    audience: str = Field(description="目标受众", default="", max_length=300)
+    format: str = Field(description="内容形式", default="", max_length=200)
+    evidence: list[IdeaEvidenceDraft] = Field(
+        description="信号引用", default_factory=list, max_length=12
+    )
+    asset_gap: str = Field(description="还缺什么材料", default="", max_length=500)
+    differentiation: str = Field(description="与旧作或同类内容的不同", default="", max_length=500)
+    risk: str = Field(description="写作风险", default="", max_length=500)
+    first_step: str = Field(description="明天能做的第一步", default="", max_length=500)
+    title_options: list[str] = Field(description="备选标题", default_factory=list, max_length=10)
+    risk_score: int = Field(description="风险分 0-100", default=50, ge=0, le=100)
+    effort_score: int = Field(description="投入分 0-100", default=50, ge=0, le=100)
+
+
+class IdeaBatch(BaseModel):
+    ideas: list[IdeaDraft] = Field(description="候选创意列表", default_factory=list, max_length=12)

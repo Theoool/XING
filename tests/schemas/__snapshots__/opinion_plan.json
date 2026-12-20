@@ -1,0 +1,52 @@
+{
+  "$defs": {
+    "OpinionQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "description": "用于检索公开讨论的查询词",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "target": {
+          "description": "这条查询要找的舆论切面",
+          "enum": [
+            "DISPUTE",
+            "OPPOSE",
+            "SUPPORT",
+            "VOICE",
+            "SEGMENT"
+          ],
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "target"
+      ],
+      "title": "OpinionQuery",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "queries": {
+      "description": "2 到 5 条舆论检索需求",
+      "items": {
+        "$ref": "#/$defs/OpinionQuery"
+      },
+      "maxItems": 5,
+      "minItems": 3,
+      "title": "Queries",
+      "type": "array"
+    }
+  },
+  "required": [
+    "queries"
+  ],
+  "title": "OpinionPlan",
+  "type": "object"
+}

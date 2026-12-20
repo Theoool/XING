@@ -1,0 +1,40 @@
+{
+  "properties": {
+    "avoid_patterns": {
+      "description": "句式禁令，写成不要……",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Avoid Patterns",
+      "type": "array"
+    },
+    "banned": {
+      "description": "禁用词",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Banned",
+      "type": "array"
+    },
+    "habits": {
+      "description": "作者习惯怎么写",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Habits",
+      "type": "array"
+    },
+    "tone": {
+      "default": "",
+      "description": "整体语气，一句话",
+      "maxLength": 60,
+      "title": "Tone",
+      "type": "string"
+    }
+  },
+  "title": "VoiceRules",
+  "type": "object"
+}

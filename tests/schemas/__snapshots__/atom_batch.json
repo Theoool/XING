@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "Atom": {
+      "description": "从正文抽出的最小判断单元。",
+      "properties": {
+        "kind": {
+          "description": "原子类型",
+          "enum": [
+            "OPINION",
+            "KNOWLEDGE",
+            "CASE",
+            "EXPERIENCE"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "quote": {
+          "description": "原文中逐字连续的一段引文",
+          "maxLength": 1000,
+          "minLength": 6,
+          "title": "Quote",
+          "type": "string"
+        },
+        "statement": {
+          "description": "压缩后的陈述，不引入原文没有的信息",
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "statement",
+        "quote"
+      ],
+      "title": "Atom",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "atoms": {
+      "description": "抽出的原子",
+      "items": {
+        "$ref": "#/$defs/Atom"
+      },
+      "maxItems": 20,
+      "title": "Atoms",
+      "type": "array"
+    }
+  },
+  "title": "AtomBatch",
+  "type": "object"
+}

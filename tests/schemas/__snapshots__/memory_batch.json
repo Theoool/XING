@@ -1,0 +1,71 @@
+{
+  "$defs": {
+    "MemoryDraft": {
+      "properties": {
+        "confidence": {
+          "description": "置信度 0-1",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "content": {
+          "description": "一句中文陈述",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        },
+        "importance": {
+          "description": "重要度 1-5",
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Importance",
+          "type": "integer"
+        },
+        "kind": {
+          "description": "长期记忆类型",
+          "enum": [
+            "FACT",
+            "PREFERENCE",
+            "DECISION",
+            "GOAL",
+            "ENTITY",
+            "RELATION"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "description": "短标题",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "content",
+        "importance",
+        "confidence"
+      ],
+      "title": "MemoryDraft",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "items": {
+      "description": "应写入的长期记忆",
+      "items": {
+        "$ref": "#/$defs/MemoryDraft"
+      },
+      "maxItems": 20,
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "title": "MemoryBatch",
+  "type": "object"
+}

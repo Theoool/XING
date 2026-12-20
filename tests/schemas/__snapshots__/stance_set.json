@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "StanceItem": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "description": "持有该立场的人群或场景",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Audience",
+          "type": "string"
+        },
+        "camp": {
+          "description": "立场阵营",
+          "enum": [
+            "SUPPORT",
+            "OPPOSE",
+            "CONDITIONAL",
+            "EXPERIENCE",
+            "OBSERVER"
+          ],
+          "title": "Camp",
+          "type": "string"
+        },
+        "claim": {
+          "description": "这条立场的核心主张",
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Claim",
+          "type": "string"
+        },
+        "doc_index": {
+          "description": "引用的材料序号，1 起始",
+          "minimum": 1,
+          "title": "Doc Index",
+          "type": "integer"
+        },
+        "event_id": {
+          "default": "",
+          "description": "系统回填的材料事件 id；模型可留空",
+          "maxLength": 64,
+          "title": "Event Id",
+          "type": "string"
+        },
+        "label": {
+          "description": "立场短标签",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "quote": {
+          "description": "材料中逐字连续的一段引文",
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_index",
+        "label",
+        "camp",
+        "claim",
+        "audience",
+        "quote"
+      ],
+      "title": "StanceItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "stances": {
+      "description": "从材料中抽出的立场",
+      "items": {
+        "$ref": "#/$defs/StanceItem"
+      },
+      "maxItems": 40,
+      "title": "Stances",
+      "type": "array"
+    }
+  },
+  "title": "StanceSet",
+  "type": "object"
+}

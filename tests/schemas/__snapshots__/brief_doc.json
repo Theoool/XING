@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "BriefSection": {
+      "description": "正文的一节。",
+      "properties": {
+        "est_chars": {
+          "default": 300,
+          "description": "预估字数",
+          "minimum": 0,
+          "title": "Est Chars",
+          "type": "integer"
+        },
+        "evidence_refs": {
+          "description": "可引用的证据编号",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "heading": {
+          "description": "小节标题",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Heading",
+          "type": "string"
+        },
+        "key_points": {
+          "description": "本节要点",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "title": "Key Points",
+          "type": "array"
+        },
+        "purpose": {
+          "description": "这一节要解决读者的什么疑问",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Purpose",
+          "type": "string"
+        }
+      },
+      "required": [
+        "heading",
+        "purpose",
+        "key_points"
+      ],
+      "title": "BriefSection",
+      "type": "object"
+    }
+  },
+  "description": "一份完整的文章简报。",
+  "properties": {
+    "angle": {
+      "description": "切入角度",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Angle",
+      "type": "string"
+    },
+    "audience": {
+      "description": "目标读者",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Audience",
+      "type": "string"
+    },
+    "audience_state": {
+      "description": "读者已知、卡点与可能的反驳",
+      "maxLength": 600,
+      "minLength": 1,
+      "title": "Audience State",
+      "type": "string"
+    },
+    "cta": {
+      "default": "",
+      "description": "行动引导，可为空",
+      "maxLength": 300,
+      "title": "Cta",
+      "type": "string"
+    },
+    "evidence_gaps": {
+      "description": "材料缺口",
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Gaps",
+      "type": "array"
+    },
+    "goal": {
+      "description": "文章要完成的任务",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Goal",
+      "type": "string"
+    },
+    "hook": {
+      "description": "开篇钩子",
+      "maxLength": 600,
+      "minLength": 1,
+      "title": "Hook",
+      "type": "string"
+    },
+    "keywords": {
+      "description": "关键词",
+      "items": {
+        "type": "string"
+      },
+      "title": "Keywords",
+      "type": "array"
+    },
+    "outline": {
+      "description": "正文结构",
+      "items": {
+        "$ref": "#/$defs/BriefSection"
+      },
+      "maxItems": 6,
+      "minItems": 3,
+      "title": "Outline",
+      "type": "array"
+    },
+    "risks": {
+      "description": "潜在风险",
+      "items": {
+        "type": "string"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "story_beats": {
+      "description": "叙事节拍",
+      "items": {
+        "type": "string"
+      },
+      "title": "Story Beats",
+      "type": "array"
+    },
+    "style": {
+      "description": "表达风格",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Style",
+      "type": "string"
+    },
+    "thesis": {
+      "description": "核心论点，一句话",
+      "maxLength": 400,
+      "minLength": 1,
+      "title": "Thesis",
+      "type": "string"
+    },
+    "title_options": {
+      "description": "候选标题",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Title Options",
+      "type": "array"
+    },
+    "working_title": {
+      "description": "工作标题",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Working Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "working_title",
+    "goal",
+    "audience",
+    "audience_state",
+    "angle",
+    "thesis",
+    "title_options",
+    "hook",
+    "outline",
+    "style"
+  ],
+  "title": "BriefDoc",
+  "type": "object"
+}

@@ -1,0 +1,168 @@
+{
+  "$defs": {
+    "IdeaDraft": {
+      "properties": {
+        "angle": {
+          "default": "",
+          "description": "切入角度",
+          "maxLength": 500,
+          "title": "Angle",
+          "type": "string"
+        },
+        "asset_gap": {
+          "default": "",
+          "description": "还缺什么材料",
+          "maxLength": 500,
+          "title": "Asset Gap",
+          "type": "string"
+        },
+        "audience": {
+          "default": "",
+          "description": "目标受众",
+          "maxLength": 300,
+          "title": "Audience",
+          "type": "string"
+        },
+        "differentiation": {
+          "default": "",
+          "description": "与旧作或同类内容的不同",
+          "maxLength": 500,
+          "title": "Differentiation",
+          "type": "string"
+        },
+        "effort_score": {
+          "default": 50,
+          "description": "投入分 0-100",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Effort Score",
+          "type": "integer"
+        },
+        "evidence": {
+          "description": "信号引用",
+          "items": {
+            "$ref": "#/$defs/IdeaEvidenceDraft"
+          },
+          "maxItems": 12,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "first_step": {
+          "default": "",
+          "description": "明天能做的第一步",
+          "maxLength": 500,
+          "title": "First Step",
+          "type": "string"
+        },
+        "format": {
+          "default": "",
+          "description": "内容形式",
+          "maxLength": 200,
+          "title": "Format",
+          "type": "string"
+        },
+        "idea_type": {
+          "default": "",
+          "description": "创意类型",
+          "maxLength": 40,
+          "title": "Idea Type",
+          "type": "string"
+        },
+        "one_liner": {
+          "default": "",
+          "description": "一句话概括",
+          "maxLength": 500,
+          "title": "One Liner",
+          "type": "string"
+        },
+        "risk": {
+          "default": "",
+          "description": "写作风险",
+          "maxLength": 500,
+          "title": "Risk",
+          "type": "string"
+        },
+        "risk_score": {
+          "default": 50,
+          "description": "风险分 0-100",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Risk Score",
+          "type": "integer"
+        },
+        "thesis": {
+          "default": "",
+          "description": "核心论点",
+          "maxLength": 800,
+          "title": "Thesis",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "description": "候选标题",
+          "maxLength": 500,
+          "title": "Title",
+          "type": "string"
+        },
+        "title_options": {
+          "description": "备选标题",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Title Options",
+          "type": "array"
+        },
+        "why_now": {
+          "default": "",
+          "description": "为什么现在写",
+          "maxLength": 500,
+          "title": "Why Now",
+          "type": "string"
+        },
+        "why_you": {
+          "default": "",
+          "description": "为什么只有作者能写，须引原文",
+          "maxLength": 800,
+          "title": "Why You",
+          "type": "string"
+        }
+      },
+      "title": "IdeaDraft",
+      "type": "object"
+    },
+    "IdeaEvidenceDraft": {
+      "properties": {
+        "quote": {
+          "default": "",
+          "description": "逐字复制自信号的引文",
+          "maxLength": 1000,
+          "title": "Quote",
+          "type": "string"
+        },
+        "signal_id": {
+          "default": "",
+          "description": "提示词里的信号标签，如 S1",
+          "maxLength": 20,
+          "title": "Signal Id",
+          "type": "string"
+        }
+      },
+      "title": "IdeaEvidenceDraft",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "ideas": {
+      "description": "候选创意列表",
+      "items": {
+        "$ref": "#/$defs/IdeaDraft"
+      },
+      "maxItems": 12,
+      "title": "Ideas",
+      "type": "array"
+    }
+  },
+  "title": "IdeaBatch",
+  "type": "object"
+}

@@ -75,9 +75,7 @@ def _hash(content: str) -> str:
     return hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
 
 
-async def _embed(
-    session: AsyncSession, workspace_id: UUID, text: str
-) -> list[float] | None:
+async def _embed(session: AsyncSession, workspace_id: UUID, text: str) -> list[float] | None:
     """记忆的语义向量；算不出来返回 ``None``，让召回退回全文。
 
     必须带 ``session`` + ``workspace_id``：向量模型是按空间配的，拿平台客户端
@@ -250,9 +248,7 @@ async def feedback(
     return MemoryOut.model_validate(item)
 
 
-async def _get(
-    session: AsyncSession, *, workspace_id: UUID, memory_id: UUID
-) -> MemoryItem:
+async def _get(session: AsyncSession, *, workspace_id: UUID, memory_id: UUID) -> MemoryItem:
     item = (
         await session.execute(
             select(MemoryItem).where(
@@ -350,10 +346,7 @@ async def recall(
         age_days = max(0.0, (now - item.updated_at).total_seconds() / 86400)
         recency = max(0.0, 0.01 - age_days * 0.0002)
         score = (
-            scores[memory_id]
-            + 0.004 * item.importance
-            + 0.01 * float(item.confidence)
-            + recency
+            scores[memory_id] + 0.004 * item.importance + 0.01 * float(item.confidence) + recency
         )
         ranked.append(
             MemoryHit(
@@ -393,9 +386,7 @@ async def list_memories(
     return [MemoryOut.model_validate(row) for row in rows]
 
 
-async def _rule_candidates(
-    events: list[ActivityEvent], user_id: UUID
-) -> list[MemoryCreate]:
+async def _rule_candidates(events: list[ActivityEvent], user_id: UUID) -> list[MemoryCreate]:
     candidates: list[MemoryCreate] = []
     for event in events:
         payload = event.payload or {}
@@ -430,9 +421,7 @@ async def _rule_candidates(
     return candidates
 
 
-async def _llm_candidates(
-    *, workspace_id: UUID, events: list[ActivityEvent]
-) -> list[MemoryCreate]:
+async def _llm_candidates(*, workspace_id: UUID, events: list[ActivityEvent]) -> list[MemoryCreate]:
     if settings.llm_provider == "stub" or not events:
         return []
     run_id = await runtime.start_run(
@@ -446,8 +435,7 @@ async def _llm_candidates(
     )
     try:
         lines = "\n".join(
-            f"- {event.event_type}: {(event.payload or {}).get('title', '')}"
-            for event in events
+            f"- {event.event_type}: {(event.payload or {}).get('title', '')}" for event in events
         )
         draft = await runtime.call_structured(
             run_id,
@@ -494,6 +482,37 @@ async def _llm_candidates(
         return []
 
 
+async def extraction_input(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    day,
+    tz_name: str = "Asia/Shanghai",
+) -> list[str]:
+    """返回当天可抽取记忆的活动行，供 LangGraph handler 与规则路径共用。"""
+    start, end = activity_service.day_bounds(day, tz_name)
+    events = (
+        (
+            await session.execute(
+                select(ActivityEvent)
+                .where(
+                    ActivityEvent.workspace_id == workspace_id,
+                    ActivityEvent.actor_id == user_id,
+                    ActivityEvent.occurred_at >= start,
+                    ActivityEvent.occurred_at < end,
+                    ActivityEvent.importance >= settings.memory_min_importance,
+                )
+                .order_by(ActivityEvent.occurred_at.asc())
+                .limit(settings.memory_extract_batch)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [f"- {event.event_type}: {(event.payload or {}).get('title', '')}" for event in events]
+
+
 async def extract_from_events(
     session: AsyncSession,
     *,
@@ -501,6 +520,7 @@ async def extract_from_events(
     user_id: UUID,
     day,
     tz_name: str = "Asia/Shanghai",
+    llm_items: list[MemoryCreate] | None = None,
 ) -> int:
     start, end = activity_service.day_bounds(day, tz_name)
     events = (
@@ -525,7 +545,10 @@ async def extract_from_events(
         return 0
 
     candidates = await _rule_candidates(list(events), user_id)
-    candidates.extend(await _llm_candidates(workspace_id=workspace_id, events=list(events)))
+    if llm_items is None:
+        candidates.extend(await _llm_candidates(workspace_id=workspace_id, events=list(events)))
+    else:
+        candidates.extend(llm_items)
 
     written = 0
     for candidate in candidates:
@@ -570,6 +593,7 @@ async def enqueue_extraction(
 __all__ = [
     "enqueue_extraction",
     "extract_from_events",
+    "extraction_input",
     "feedback",
     "forget",
     "list_memories",

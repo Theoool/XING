@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
+from xing.evals.metrics import summarize_calls
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
 from xing.models.creative import (
@@ -85,17 +86,10 @@ async def _quality_metrics(
 
     latest_version = ContentVersion.version_number == Content.current_version_number
     has_evidence = or_(
-        func.coalesce(
-            func.jsonb_array_length(ContentVersion.extra_metadata["facts_used"]), 0
-        )
+        func.coalesce(func.jsonb_array_length(ContentVersion.extra_metadata["facts_used"]), 0) > 0,
+        func.coalesce(func.jsonb_array_length(ContentVersion.extra_metadata["source_asset_ids"]), 0)
         > 0,
-        func.coalesce(
-            func.jsonb_array_length(ContentVersion.extra_metadata["source_asset_ids"]), 0
-        )
-        > 0,
-        func.coalesce(
-            func.jsonb_array_length(ContentVersion.extra_metadata["evidence_refs"]), 0
-        )
+        func.coalesce(func.jsonb_array_length(ContentVersion.extra_metadata["evidence_refs"]), 0)
         > 0,
         ContentVersion.extra_metadata.has_key("brief"),
     )
@@ -177,7 +171,9 @@ async def _quality_metrics(
 
     briefs_total = await _scalar_int(
         session,
-        select(func.count()).select_from(CreativeBrief).where(
+        select(func.count())
+        .select_from(CreativeBrief)
+        .where(
             CreativeBrief.workspace_id == workspace_id,
             CreativeBrief.created_at >= start,
             CreativeBrief.created_at < end,
@@ -185,7 +181,9 @@ async def _quality_metrics(
     )
     briefs_with_draft = await _scalar_int(
         session,
-        select(func.count()).select_from(CreativeBrief).where(
+        select(func.count())
+        .select_from(CreativeBrief)
+        .where(
             CreativeBrief.workspace_id == workspace_id,
             CreativeBrief.created_at >= start,
             CreativeBrief.created_at < end,
@@ -195,7 +193,9 @@ async def _quality_metrics(
 
     roots_total = await _scalar_int(
         session,
-        select(func.count()).select_from(Content).where(
+        select(func.count())
+        .select_from(Content)
+        .where(
             Content.workspace_id == workspace_id,
             Content.deleted_at.is_(None),
             Content.asset_kind != "DERIVED",
@@ -224,7 +224,9 @@ async def _quality_metrics(
                     Content.updated_at < end,
                 )
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
     active_users.update(
         actor
@@ -237,7 +239,9 @@ async def _quality_metrics(
                     AssetEvent.created_at < end,
                 )
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
         if actor is not None
     )
     export_users = set(
@@ -251,22 +255,28 @@ async def _quality_metrics(
                     AssetEvent.created_at < end,
                 )
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
 
     grounded_total = 0
     grounded_ok = 0
     signals = (
-        await session.execute(
-            select(CreativeSignal)
-            .where(
-                CreativeSignal.workspace_id == workspace_id,
-                CreativeSignal.created_at >= start,
-                CreativeSignal.created_at < end,
+        (
+            await session.execute(
+                select(CreativeSignal)
+                .where(
+                    CreativeSignal.workspace_id == workspace_id,
+                    CreativeSignal.created_at >= start,
+                    CreativeSignal.created_at < end,
+                )
+                .limit(2000)
             )
-            .limit(2000)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     asset_versions: dict[tuple[UUID, int], str] = {}
     for signal in signals:
         for evidence in signal.evidences or []:
@@ -316,7 +326,9 @@ async def _quality_metrics(
 
     ideas_total = await _scalar_int(
         session,
-        select(func.count()).select_from(CreativeIdea).where(
+        select(func.count())
+        .select_from(CreativeIdea)
+        .where(
             CreativeIdea.workspace_id == workspace_id,
             CreativeIdea.created_at >= start,
             CreativeIdea.created_at < end,
@@ -324,7 +336,9 @@ async def _quality_metrics(
     )
     ideas_grounded = await _scalar_int(
         session,
-        select(func.count()).select_from(CreativeIdea).where(
+        select(func.count())
+        .select_from(CreativeIdea)
+        .where(
             CreativeIdea.workspace_id == workspace_id,
             CreativeIdea.created_at >= start,
             CreativeIdea.created_at < end,
@@ -334,7 +348,9 @@ async def _quality_metrics(
 
     query_total = await _scalar_int(
         session,
-        select(func.count()).select_from(QueryRecord).where(
+        select(func.count())
+        .select_from(QueryRecord)
+        .where(
             QueryRecord.workspace_id == workspace_id,
             QueryRecord.created_at >= start,
             QueryRecord.created_at < end,
@@ -343,7 +359,9 @@ async def _quality_metrics(
     )
     query_reused = await _scalar_int(
         session,
-        select(func.count()).select_from(QueryRecord).where(
+        select(func.count())
+        .select_from(QueryRecord)
+        .where(
             QueryRecord.workspace_id == workspace_id,
             QueryRecord.created_at >= start,
             QueryRecord.created_at < end,
@@ -351,6 +369,62 @@ async def _quality_metrics(
         ),
     )
 
+    call_rows = (
+        await session.execute(
+            select(
+                LlmCall.status,
+                LlmCall.output_mode,
+                LlmCall.latency_ms,
+                LlmCall.cost,
+                LlmCall.input_tokens,
+                LlmCall.output_tokens,
+                LlmCall.error,
+            )
+            .where(
+                LlmCall.workspace_id == workspace_id,
+                LlmCall.started_at >= start,
+                LlmCall.started_at < end,
+            )
+            .limit(5000)
+        )
+    ).all()
+    call_summary = summarize_calls(
+        [
+            {
+                "status": row[0],
+                "output_mode": row[1],
+                "latency_ms": row[2],
+                "cost": float(row[3] or 0),
+                "input_tokens": row[4],
+                "output_tokens": row[5],
+                "error": row[6],
+            }
+            for row in call_rows
+        ]
+    )
+    agent_total = await _scalar_int(
+        session,
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.workspace_id == workspace_id,
+            AgentRun.started_at >= start,
+            AgentRun.started_at < end,
+        ),
+    )
+    agent_invalid = await _scalar_int(
+        session,
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.workspace_id == workspace_id,
+            AgentRun.started_at >= start,
+            AgentRun.started_at < end,
+            AgentRun.status == "FAILED",
+            AgentRun.error["code"].astext == "INVALID_OUTPUT",
+        ),
+    )
+    schema_calls = int(call_summary.get("schema_calls") or 0)
     metrics = [
         QualityMetricOut(
             key="wago",
@@ -436,6 +510,37 @@ async def _quality_metrics(
             numerator=query_reused,
             denominator=query_total,
             target=0.2,
+        ),
+        QualityMetricOut(
+            key="agent_invalid_output_rate",
+            label="Agent 无效输出率",
+            value=_rate(agent_invalid, agent_total),
+            numerator=agent_invalid,
+            denominator=agent_total,
+            target=0.02,
+        ),
+        QualityMetricOut(
+            key="schema_fallback_rate",
+            label="结构化输出降级率",
+            value=float(call_summary["schema_fallback_rate"]) if schema_calls else None,
+            numerator=round(float(call_summary["schema_fallback_rate"]) * schema_calls)
+            if schema_calls
+            else 0,
+            denominator=schema_calls,
+            target=0.05,
+        ),
+        QualityMetricOut(
+            key="llm_p95_latency_ms",
+            label="LLM P95 延迟（ms）",
+            value=call_summary.get("p95_latency_ms"),
+            denominator=int(call_summary.get("calls") or 0),
+        ),
+        QualityMetricOut(
+            key="llm_failure_rate",
+            label="LLM 调用失败率",
+            value=_rate(int(call_summary.get("failed") or 0), int(call_summary.get("calls") or 0)),
+            numerator=int(call_summary.get("failed") or 0),
+            denominator=int(call_summary.get("calls") or 0),
         ),
     ]
     return (
@@ -527,9 +632,7 @@ async def cost_stats(
     tokens_out = int(total[2] or 0)
     cost = Decimal(total[3] or 0)
 
-    day_expr = func.date_trunc(
-        "day", func.timezone("Asia/Shanghai", LlmCall.started_at)
-    )
+    day_expr = func.date_trunc("day", func.timezone("Asia/Shanghai", LlmCall.started_at))
     day_rows = (
         await session.execute(
             select(
@@ -573,9 +676,7 @@ async def cost_stats(
             for row in rows
         ]
 
-    by_model = await group(
-        LlmCall.model_provider.concat("/").concat(LlmCall.model_name)
-    )
+    by_model = await group(LlmCall.model_provider.concat("/").concat(LlmCall.model_name))
     by_purpose = await group(LlmCall.purpose)
     by_task_type = await group(
         func.coalesce(Task.task_type, "UNASSIGNED"),

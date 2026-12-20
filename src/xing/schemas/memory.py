@@ -77,4 +77,22 @@ __all__ = [
     "MemoryScope",
     "MemorySearchIn",
     "MemoryUpdate",
+    "MemoryBatch",
+    "MemoryDraft",
 ]
+
+
+class MemoryDraft(BaseModel):
+    kind: Literal["FACT", "PREFERENCE", "DECISION", "GOAL", "ENTITY", "RELATION"] = Field(
+        description="长期记忆类型"
+    )
+    title: str = Field(description="短标题", min_length=1, max_length=200)
+    content: str = Field(description="一句中文陈述", min_length=1, max_length=4000)
+    importance: int = Field(description="重要度 1-5", ge=1, le=5)
+    confidence: float = Field(description="置信度 0-1", ge=0, le=1)
+
+
+class MemoryBatch(BaseModel):
+    items: list[MemoryDraft] = Field(
+        description="应写入的长期记忆", default_factory=list, max_length=20
+    )

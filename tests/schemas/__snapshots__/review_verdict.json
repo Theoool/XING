@@ -1,0 +1,49 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "issues": {
+      "description": "需要修改的具体问题",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Issues",
+      "type": "array"
+    },
+    "score": {
+      "description": "综合分，0 到 100",
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Score",
+      "type": "integer"
+    },
+    "title_promise_note": {
+      "default": "",
+      "description": "标题承诺检查说明",
+      "maxLength": 300,
+      "title": "Title Promise Note",
+      "type": "string"
+    },
+    "title_promise_ok": {
+      "description": "标题承诺是否被正文兑现",
+      "title": "Title Promise Ok",
+      "type": "boolean"
+    },
+    "verdict": {
+      "description": "是否可进入人工终审",
+      "enum": [
+        "PASS",
+        "FAIL"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict",
+    "score",
+    "title_promise_ok"
+  ],
+  "title": "ReviewVerdict",
+  "type": "object"
+}

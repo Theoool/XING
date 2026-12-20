@@ -1,0 +1,102 @@
+{
+  "$defs": {
+    "EvidenceItem": {
+      "additionalProperties": false,
+      "properties": {
+        "claim": {
+          "description": "这条证据支持的判断",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Claim",
+          "type": "string"
+        },
+        "doc_index": {
+          "description": "引用的材料序号，1 起始",
+          "minimum": 1,
+          "title": "Doc Index",
+          "type": "integer"
+        },
+        "quote": {
+          "description": "材料中逐字连续的一段引文",
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Quote",
+          "type": "string"
+        },
+        "role": {
+          "description": "证据对核心论点的作用",
+          "enum": [
+            "PRIMARY",
+            "SUPPORTING",
+            "CONTRADICTING",
+            "BACKGROUND"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_index",
+        "role",
+        "quote",
+        "claim"
+      ],
+      "title": "EvidenceItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "counterpoints": {
+      "description": "必须回应的反例",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Counterpoints",
+      "type": "array"
+    },
+    "differentiator": {
+      "description": "与同类内容的不同之处",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Differentiator",
+      "type": "string"
+    },
+    "evidence": {
+      "description": "可用证据",
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Evidence",
+      "type": "array"
+    },
+    "outline": {
+      "description": "正文结构",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 3,
+      "title": "Outline",
+      "type": "array"
+    },
+    "thesis": {
+      "description": "核心论点，一句话",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Thesis",
+      "type": "string"
+    }
+  },
+  "required": [
+    "thesis",
+    "differentiator",
+    "outline",
+    "evidence"
+  ],
+  "title": "DeepenResult",
+  "type": "object"
+}

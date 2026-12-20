@@ -101,6 +101,38 @@ async def _llm_summary(
         return None
 
 
+async def summary_input(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    day: date,
+    tz_name: str | None = None,
+) -> list[str]:
+    """返回当天摘要输入的事件行；LangGraph handler 与 build_for_user 共用同一口径。"""
+    tz = tz_name or settings.digest_timezone
+    start, end = activity_service.day_bounds(day, tz)
+    events = (
+        (
+            await session.execute(
+                select(ActivityEvent)
+                .where(
+                    ActivityEvent.workspace_id == workspace_id,
+                    ActivityEvent.actor_id == user_id,
+                    ActivityEvent.occurred_at >= start,
+                    ActivityEvent.occurred_at < end,
+                    ActivityEvent.importance >= 2,
+                )
+                .order_by(ActivityEvent.occurred_at.asc())
+                .limit(MAX_EVENTS)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_event_line(event) for event in events]
+
+
 async def build_for_user(
     session: AsyncSession,
     *,
@@ -108,6 +140,8 @@ async def build_for_user(
     user_id: UUID,
     day: date,
     tz_name: str | None = None,
+    summary_override: str | None = None,
+    open_loops_override: list[str] | None = None,
 ) -> DigestOut:
     tz_name = tz_name or settings.digest_timezone
     start, end = activity_service.day_bounds(day, tz_name)
@@ -160,9 +194,7 @@ async def build_for_user(
         .scalars()
         .all()
     )
-    open_loops = [
-        f"{row.task_type} 仍处于 {row.status}" for row in open_task_rows
-    ]
+    open_loops = [f"{row.task_type} 仍处于 {row.status}" for row in open_task_rows]
 
     pending_approvals = await session.scalar(
         select(func.count())
@@ -172,7 +204,12 @@ async def build_for_user(
     if pending_approvals:
         open_loops.append(f"有 {pending_approvals} 条内容待审批")
 
-    summary = await _llm_summary(
+    if open_loops_override:
+        for item in open_loops_override:
+            if item and item not in open_loops:
+                open_loops.append(item)
+
+    summary = summary_override or await _llm_summary(
         workspace_id=workspace_id, user_id=user_id, digest_day=day, events=events
     )
     if not summary:
@@ -306,6 +343,7 @@ async def enqueue_due(
 __all__ = [
     "DigestDraft",
     "build_for_user",
+    "summary_input",
     "enqueue_due",
     "get_digest",
     "list_digests",

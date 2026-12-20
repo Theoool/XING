@@ -12,6 +12,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from xing.schemas.atom import Atom as Atom
+from xing.schemas.atom import AtomBatch as AtomBatch
+
 AssetStatus = Literal["PENDING", "PARSING", "READY", "FAILED"]
 ItemKind = Literal["EXPERIENCE", "KNOWLEDGE", "OPINION", "CASE", "PRODUCT", "BRAND"]
 ItemLibrary = Literal["INBOX", "OPINION", "MATERIAL", "FACT"]
@@ -277,7 +280,6 @@ class SearchHit(BaseModel):
     filename: str
 
 
-
 TopicKnowledgeRelation = Literal["SUPPORTS", "CONTRASTS", "CONTEXT", "SOURCE"]
 TopicKnowledgeState = Literal["PENDING", "CONFIRMED", "REJECTED"]
 
@@ -367,6 +369,7 @@ class KnowledgeTemplateOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+
 __all__ = [
     "AssetCommitOut",
     "AssetOut",
@@ -392,3 +395,6 @@ __all__ = [
     "TopicKnowledgeUpdate",
     "UrlImport",
 ]
+
+
+__all__.extend(["Atom", "AtomBatch"])

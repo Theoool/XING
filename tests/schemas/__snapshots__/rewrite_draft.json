@@ -1,0 +1,17 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "body": {
+      "description": "改写后的完整正文或目标段落，保持原有事实与引用",
+      "maxLength": 40000,
+      "minLength": 1,
+      "title": "Body",
+      "type": "string"
+    }
+  },
+  "required": [
+    "body"
+  ],
+  "title": "RewriteDraft",
+  "type": "object"
+}

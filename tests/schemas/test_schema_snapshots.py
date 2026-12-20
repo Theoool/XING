@@ -14,14 +14,53 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
 from xing.graphs.smoke import SmokeAnswer
+from xing.schemas.brief import BriefDoc
+from xing.schemas.creative import IdeaBatch, SignalBatch
+from xing.schemas.deepener import DeepenResult, SearchPlan
+from xing.schemas.digest import DigestDraft
+from xing.schemas.expander import (
+    GroundedCandidates,
+    OpinionPlan,
+    StanceSet,
+)
+from xing.schemas.knowledge import AtomBatch
+from xing.schemas.memory import MemoryBatch
+from xing.schemas.opinion import OpinionVerdicts
+from xing.schemas.research import ResearchResult
+from xing.schemas.review import ReviewVerdict
+from xing.schemas.rewrite import RewriteDraft
+from xing.schemas.scoring import TopicScores
+from xing.schemas.titles import TitleCandidates
+from xing.schemas.voice import VoiceRules
 
 SNAPSHOTS = Path(__file__).with_name("__snapshots__")
 
 #: schema 名 → (类, 快照文件)
-CONTRACTS: dict[str, type[BaseModel]] = {"smoke_answer": SmokeAnswer}
+CONTRACTS: dict[str, type[BaseModel]] = {
+    "atom_batch": AtomBatch,
+    "brief_doc": BriefDoc,
+    "deepen_result": DeepenResult,
+    "digest_draft": DigestDraft,
+    "grounded_candidates": GroundedCandidates,
+    "idea_batch": IdeaBatch,
+    "memory_batch": MemoryBatch,
+    "opinion_plan": OpinionPlan,
+    "opinion_verdicts": OpinionVerdicts,
+    "research_result": ResearchResult,
+    "review_verdict": ReviewVerdict,
+    "rewrite_draft": RewriteDraft,
+    "search_plan": SearchPlan,
+    "signal_batch": SignalBatch,
+    "smoke_answer": SmokeAnswer,
+    "stance_set": StanceSet,
+    "title_candidates": TitleCandidates,
+    "topic_scores": TopicScores,
+    "voice_rules": VoiceRules,
+}
 
 
 def _snapshot_path(name: str) -> Path:
@@ -45,5 +84,6 @@ def _check(name: str, model: type[BaseModel]) -> None:
     )
 
 
-def test_smoke_answer_schema_snapshot() -> None:
-    _check("smoke_answer", SmokeAnswer)
+@pytest.mark.parametrize(("name", "model"), sorted(CONTRACTS.items()))
+def test_schema_snapshot(name: str, model: type[BaseModel]) -> None:
+    _check(name, model)

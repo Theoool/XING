@@ -1,0 +1,51 @@
+{
+  "$defs": {
+    "SignalDraft": {
+      "description": "一条候选信号；quotes 待机检。",
+      "properties": {
+        "claim": {
+          "description": "一句话说清这条线索是什么",
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Claim",
+          "type": "string"
+        },
+        "quotes": {
+          "description": "逐字复制自材料的引文",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Quotes",
+          "type": "array"
+        },
+        "signal_type": {
+          "description": "信号类型：TENSION/GAP/EVOLUTION/POSITION/THEME/AUDIENCE_PAIN/QUESTION",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Signal Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "signal_type",
+        "claim"
+      ],
+      "title": "SignalDraft",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "signals": {
+      "description": "候选信号列表",
+      "items": {
+        "$ref": "#/$defs/SignalDraft"
+      },
+      "maxItems": 20,
+      "title": "Signals",
+      "type": "array"
+    }
+  },
+  "title": "SignalBatch",
+  "type": "object"
+}

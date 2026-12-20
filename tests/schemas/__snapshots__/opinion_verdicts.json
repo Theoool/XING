@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "OpinionVerdictItem": {
+      "additionalProperties": false,
+      "properties": {
+        "audience_identified": {
+          "description": "目标受众是否能在立场池中对应到具体人群",
+          "title": "Audience Identified",
+          "type": "boolean"
+        },
+        "candidate_index": {
+          "description": "对应候选的 1 起始序号",
+          "minimum": 1,
+          "title": "Candidate Index",
+          "type": "integer"
+        },
+        "overlap_with": {
+          "description": "与哪些候选重叠，填候选序号",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Overlap With",
+          "type": "array"
+        },
+        "reason": {
+          "description": "可复核的判定理由",
+          "maxLength": 600,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "verdict": {
+          "description": "Grounded 表示有真实舆论支撑；Weak 表示需要降权；Ungrounded 表示无支撑",
+          "enum": [
+            "GROUNDED",
+            "WEAK",
+            "UNGROUNDED"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidate_index",
+        "verdict",
+        "audience_identified",
+        "reason"
+      ],
+      "title": "OpinionVerdictItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "missing_camps": {
+      "description": "立场池里缺失的阵营",
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Camps",
+      "type": "array"
+    },
+    "note": {
+      "default": "",
+      "description": "补充说明",
+      "maxLength": 500,
+      "title": "Note",
+      "type": "string"
+    },
+    "verdicts": {
+      "description": "每个候选的舆论判定",
+      "items": {
+        "$ref": "#/$defs/OpinionVerdictItem"
+      },
+      "title": "Verdicts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "verdicts"
+  ],
+  "title": "OpinionVerdicts",
+  "type": "object"
+}

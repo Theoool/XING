@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "keywords": {
+      "description": "不超过 5 个检索关键词",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Keywords",
+      "type": "array"
+    },
+    "source_notes": {
+      "description": "brief 中提到的具体来源",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Source Notes",
+      "type": "array"
+    },
+    "summary": {
+      "description": "3-6 句可引用的事实摘要",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    }
+  },
+  "required": [
+    "summary"
+  ],
+  "title": "ResearchResult",
+  "type": "object"
+}

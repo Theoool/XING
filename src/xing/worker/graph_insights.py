@@ -1,0 +1,300 @@
+"""B 泳道洞察/知识/记忆单发图的 worker handler（C2）。
+
+统一模式：既有 helper 准备输入 → ``invoke_graph`` → 既有校验/落库 helper 应用。
+新路径只在 ``agent_backend[task_type] == "langgraph"`` 时被 get_handler 选中。
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import structlog
+
+from xing.agents import voice as legacy_voice
+from xing.core.errors import ApiError, NonRetryableError
+from xing.db.worker import WorkerSession
+from xing.graphs.atom_extractor import AGENT_NAME as ATOM_AGENT
+from xing.graphs.atom_extractor import GRAPH as ATOM_GRAPH
+from xing.graphs.daily_digest import AGENT_NAME as DIGEST_AGENT
+from xing.graphs.daily_digest import GRAPH as DIGEST_GRAPH
+from xing.graphs.memory_extractor import AGENT_NAME as MEMORY_AGENT
+from xing.graphs.memory_extractor import GRAPH as MEMORY_GRAPH
+from xing.graphs.runtime import invoke_graph
+from xing.graphs.voice import AGENT_NAME as VOICE_AGENT
+from xing.graphs.voice import GRAPH as VOICE_GRAPH
+from xing.knowledge import extractor as legacy_atoms
+from xing.schemas.digest import DigestDraft
+from xing.schemas.knowledge import AtomBatch
+from xing.schemas.memory import MemoryBatch, MemoryCreate
+from xing.schemas.voice import VoiceRules
+from xing.services import digest_service, memory_service, voice_service
+from xing.worker.context import TaskContext
+from xing.worker.handlers import graph_handler
+
+log = structlog.get_logger(__name__)
+
+
+@graph_handler("extract_atoms")
+async def handle_extract_atoms(task: TaskContext) -> dict[str, Any]:
+    raw_asset = task.input.get("asset_id")
+    if raw_asset:
+        try:
+            asset_id = UUID(str(raw_asset))
+        except ValueError as exc:
+            raise NonRetryableError("asset_id 不是 UUID", code="INVALID_INPUT") from exc
+        filename, title, body, source_grade = await legacy_atoms._load_asset_source(
+            asset_id, task.workspace_id
+        )
+        display = str(title or filename or asset_id)
+        truncated = len(body) > legacy_atoms.MAX_INPUT_CHARS
+        header = f"标题：{display}\n\n导入资料正文" + (
+            f"（前 {legacy_atoms.MAX_INPUT_CHARS} 字）" if truncated else ""
+        )
+        out = await invoke_graph(
+            ATOM_GRAPH,
+            task,
+            agent_name=ATOM_AGENT,
+            input={"header": header, "body": body[: legacy_atoms.MAX_INPUT_CHARS]},
+            goal=f"提取导入资料原子：{display[:80]}（asset）",
+            max_steps=2,
+            max_cost=legacy_atoms.MAX_COST,
+        )
+        batch = AtomBatch.model_validate(out["batch"])
+        legacy_batch = [
+            legacy_atoms.Atom(kind=item.kind, statement=item.statement, quote=item.quote)
+            for item in batch.atoms
+        ]
+        kept, discarded, over_cap = legacy_atoms.verify_atoms(
+            body, legacy_batch, max_atoms=legacy_atoms.MAX_ATOMS_PER_ASSET
+        )
+        await legacy_atoms._store_asset_atoms(
+            workspace_id=task.workspace_id,
+            asset_id=asset_id,
+            run_id=UUID(str(out["run_id"])),
+            atoms=kept,
+            discarded=discarded,
+            over_cap=over_cap,
+            truncated=truncated,
+            source_grade=source_grade,
+        )
+        return {
+            "asset_id": str(asset_id),
+            "count": len(kept),
+            "discarded": discarded,
+            "over_cap": over_cap,
+            "truncated": truncated,
+            "run_id": str(out["run_id"]),
+        }
+    raw_id = task.input.get("content_id")
+    if not raw_id:
+        raise NonRetryableError("extract_atoms 需要 input.content_id", code="INVALID_INPUT")
+    content_id = UUID(str(raw_id))
+    title, version, body = await legacy_atoms._load_source(content_id, task.workspace_id)
+    truncated = len(body) > legacy_atoms.MAX_INPUT_CHARS
+    header = f"标题：{title}\n\n正文（第 {version} 版" + (
+        f"，前 {legacy_atoms.MAX_INPUT_CHARS} 字）" if truncated else "）"
+    )
+    out = await invoke_graph(
+        ATOM_GRAPH,
+        task,
+        agent_name=ATOM_AGENT,
+        input={"header": header, "body": body[: legacy_atoms.MAX_INPUT_CHARS]},
+        goal=f"提取原子：{title[:80] or content_id}（v{version}）",
+        max_steps=2,
+        max_cost=legacy_atoms.MAX_COST,
+    )
+    batch = AtomBatch.model_validate(out["batch"])
+    legacy_batch = [
+        legacy_atoms.Atom(kind=item.kind, statement=item.statement, quote=item.quote)
+        for item in batch.atoms
+    ]
+    kept, discarded, over_cap = legacy_atoms.verify_atoms(body, legacy_batch)
+    await legacy_atoms._store(
+        workspace_id=task.workspace_id,
+        content_id=content_id,
+        version=version,
+        run_id=UUID(str(out["run_id"])),
+        atoms=kept,
+        discarded=discarded,
+        over_cap=over_cap,
+        truncated=truncated,
+    )
+    return {
+        "content_id": str(content_id),
+        "version": version,
+        "count": len(kept),
+        "discarded": discarded,
+        "over_cap": over_cap,
+        "truncated": truncated,
+        "run_id": str(out["run_id"]),
+    }
+
+
+@graph_handler("build_daily_digest")
+async def handle_build_daily_digest(task: TaskContext) -> dict[str, Any]:
+    raw_user, raw_day = task.input.get("user_id"), task.input.get("day")
+    if not raw_user or not raw_day:
+        raise NonRetryableError("缺少 user_id 或 day", code="INVALID_INPUT")
+    try:
+        user_id = UUID(str(raw_user))
+        day = date.fromisoformat(str(raw_day))
+    except ValueError as exc:
+        raise NonRetryableError(f"非法输入: {exc}", code="INVALID_INPUT") from exc
+    tz_name = str(task.input.get("timezone") or "Asia/Shanghai")
+    async with WorkerSession() as session:
+        lines = await digest_service.summary_input(
+            session, workspace_id=task.workspace_id, user_id=user_id, day=day, tz_name=tz_name
+        )
+    summary_override: str | None = None
+    loops_override: list[str] | None = None
+    if lines:
+        out = await invoke_graph(
+            DIGEST_GRAPH,
+            task,
+            agent_name=DIGEST_AGENT,
+            input={"events": "\n".join(lines)},
+            goal=f"生成 {day.isoformat()} 的工作摘要",
+            max_steps=1,
+            max_cost=Decimal("0.2"),
+        )
+        draft = DigestDraft.model_validate(out["draft"])
+        summary_override, loops_override = draft.summary_md, draft.open_loops
+    async with WorkerSession() as session:
+        digest = await digest_service.build_for_user(
+            session,
+            workspace_id=task.workspace_id,
+            user_id=user_id,
+            day=day,
+            tz_name=tz_name,
+            summary_override=summary_override,
+            open_loops_override=loops_override,
+        )
+    async with WorkerSession() as session:
+        await memory_service.enqueue_extraction(
+            session, workspace_id=task.workspace_id, user_id=user_id, day=day, tz_name=tz_name
+        )
+    return {
+        "digest_id": str(digest.id),
+        "day": digest.digest_date.isoformat(),
+        "event_count": digest.event_count,
+    }
+
+
+@graph_handler("extract_memories")
+async def handle_extract_memories(task: TaskContext) -> dict[str, Any]:
+    raw_user, raw_day = task.input.get("user_id"), task.input.get("day")
+    if not raw_user or not raw_day:
+        raise NonRetryableError("缺少 user_id 或 day", code="INVALID_INPUT")
+    try:
+        user_id = UUID(str(raw_user))
+        day = date.fromisoformat(str(raw_day))
+    except ValueError as exc:
+        raise NonRetryableError(f"非法输入: {exc}", code="INVALID_INPUT") from exc
+    tz_name = str(task.input.get("timezone") or "Asia/Shanghai")
+    async with WorkerSession() as session:
+        lines = await memory_service.extraction_input(
+            session, workspace_id=task.workspace_id, user_id=user_id, day=day, tz_name=tz_name
+        )
+    llm_items: list[MemoryCreate] = []
+    if lines:
+        out = await invoke_graph(
+            MEMORY_GRAPH,
+            task,
+            agent_name=MEMORY_AGENT,
+            input={"events": "\n".join(lines)},
+            goal="从活动账本抽取长期记忆",
+            max_steps=1,
+            max_cost=Decimal("0.2"),
+        )
+        batch = MemoryBatch.model_validate(out["batch"])
+        llm_items = [
+            MemoryCreate(
+                scope="USER",
+                kind=item.kind,
+                title=item.title[:200],
+                content=item.content[:4000],
+                importance=item.importance,
+                confidence=item.confidence,
+            )
+            for item in batch.items
+            if item.content.strip()
+        ]
+    async with WorkerSession() as session:
+        written = await memory_service.extract_from_events(
+            session,
+            workspace_id=task.workspace_id,
+            user_id=user_id,
+            day=day,
+            tz_name=tz_name,
+            llm_items=llm_items,
+        )
+    return {"written": written, "day": day.isoformat()}
+
+
+@graph_handler("derive_voice")
+async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
+    kind = str(task.input.get("kind") or "BODY")
+    content_type = str(task.input.get("content_type") or voice_service.GENERAL)
+    async with WorkerSession() as session:
+        learnable = await voice_service.pending_events(
+            session,
+            workspace_id=task.workspace_id,
+            origins=voice_service.LEARNABLE_ORIGINS,
+            edit_types=("VOICE", "TONE"),
+        )
+    rules: dict[str, Any] | None = None
+    if learnable:
+        lines = "\n".join(
+            f"{index}. [{item.signal}] {(item.before_text or '').strip()} → "
+            f"{(item.after_text or '').strip()}"
+            for index, item in enumerate(learnable[: legacy_voice.MAX_FEEDBACK_PAIRS], start=1)
+        )
+        try:
+            out = await invoke_graph(
+                VOICE_GRAPH,
+                task,
+                agent_name=VOICE_AGENT,
+                input={"fingerprint": "（由 voice_service.rebuild 计算）", "events": lines},
+                goal="归纳创作者表达规则",
+                max_steps=2,
+                max_cost=Decimal("0.2"),
+            )
+            voice_rules = VoiceRules.model_validate(out["rules"])
+            rules = {
+                "tone": voice_rules.tone.strip(),
+                "habits": [item.strip() for item in voice_rules.habits if item.strip()],
+                "banned": [item.strip() for item in voice_rules.banned if item.strip()],
+                "avoid_patterns": [
+                    item.strip() for item in voice_rules.avoid_patterns if item.strip()
+                ],
+            }
+        except Exception as exc:  # noqa: BLE001 - 归纳失败不挡档案重算
+            log.warning("graph.voice_rules_failed", error=str(exc)[:200])
+    async with WorkerSession() as session:
+        rebuilt = await voice_service.rebuild(
+            session,
+            workspace_id=task.workspace_id,
+            kind=kind,
+            content_type=content_type,
+            rules=rules,
+            consumed_event_ids=[item.id for item in learnable],
+        )
+    await legacy_voice._embed_exemplars(task, kind=kind, content_type=content_type)
+    if kind == "BODY":
+        try:
+            async with WorkerSession() as session:
+                await voice_service.rebuild(
+                    session,
+                    workspace_id=task.workspace_id,
+                    kind="TITLE",
+                    content_type=content_type,
+                )
+        except ApiError as exc:
+            if exc.code != "VOICE_NO_TITLE_SAMPLES":
+                log.warning("voice.title_rebuild_skipped", code=exc.code)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("voice.title_rebuild_failed", error=str(exc)[:200])
+    return {**rebuilt, "consumed_events": len(learnable)}

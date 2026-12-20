@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "TopicScore": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "description": "候选选题的 1 起始序号",
+          "minimum": 1,
+          "title": "Index",
+          "type": "integer"
+        },
+        "potential": {
+          "description": "做成内容的潜力，0 到 1",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Potential",
+          "type": "number"
+        },
+        "reason": {
+          "description": "一句话说明评分理由",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "relevance": {
+          "description": "与账号定位的相关度，0 到 1",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Relevance",
+          "type": "number"
+        }
+      },
+      "required": [
+        "index",
+        "relevance",
+        "potential",
+        "reason"
+      ],
+      "title": "TopicScore",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "scores": {
+      "description": "候选选题的评分列表",
+      "items": {
+        "$ref": "#/$defs/TopicScore"
+      },
+      "title": "Scores",
+      "type": "array"
+    }
+  },
+  "required": [
+    "scores"
+  ],
+  "title": "TopicScores",
+  "type": "object"
+}

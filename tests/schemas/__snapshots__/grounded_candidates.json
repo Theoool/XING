@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "GroundedCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "description": "切入角度",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Angle",
+          "type": "string"
+        },
+        "audience": {
+          "description": "具体目标受众",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Audience",
+          "type": "string"
+        },
+        "stance_indexes": {
+          "description": "引用的立场序号（1 起始）",
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Stance Indexes",
+          "type": "array"
+        },
+        "thesis": {
+          "description": "可被反驳的核心论点",
+          "maxLength": 800,
+          "minLength": 1,
+          "title": "Thesis",
+          "type": "string"
+        },
+        "title": {
+          "description": "候选选题标题",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "why_now": {
+          "description": "为什么是现在",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Why Now",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "angle",
+        "audience",
+        "thesis",
+        "why_now",
+        "stance_indexes"
+      ],
+      "title": "GroundedCandidate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "candidates": {
+      "description": "引用立场的候选选题",
+      "items": {
+        "$ref": "#/$defs/GroundedCandidate"
+      },
+      "maxItems": 10,
+      "minItems": 1,
+      "title": "Candidates",
+      "type": "array"
+    }
+  },
+  "required": [
+    "candidates"
+  ],
+  "title": "GroundedCandidates",
+  "type": "object"
+}

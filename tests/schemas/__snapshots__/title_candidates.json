@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "TitleCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "promise": {
+          "description": "正文必须兑现的阅读承诺",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Promise",
+          "type": "string"
+        },
+        "risk": {
+          "default": "",
+          "description": "最容易过度承诺的地方",
+          "maxLength": 300,
+          "title": "Risk",
+          "type": "string"
+        },
+        "style": {
+          "description": "标题风格",
+          "enum": [
+            "OPINION",
+            "NUMBER",
+            "CONTRAST",
+            "QUESTION",
+            "HOWTO"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "title": {
+          "description": "标题候选",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "style",
+        "promise"
+      ],
+      "title": "TitleCandidate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "cover_copy": {
+      "description": "封面或分享卡片文案",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Cover Copy",
+      "type": "string"
+    },
+    "recommended_index": {
+      "description": "推荐标题在列表中的 0 起始下标",
+      "minimum": 0,
+      "title": "Recommended Index",
+      "type": "integer"
+    },
+    "summary": {
+      "description": "正文核心判断的摘要",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "titles": {
+      "description": "标题候选列表",
+      "items": {
+        "$ref": "#/$defs/TitleCandidate"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Titles",
+      "type": "array"
+    }
+  },
+  "required": [
+    "titles",
+    "recommended_index",
+    "summary",
+    "cover_copy"
+  ],
+  "title": "TitleCandidates",
+  "type": "object"
+}

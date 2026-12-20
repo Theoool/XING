@@ -32,6 +32,9 @@ from xing.worker.context import TaskContext
 Handler = Callable[[TaskContext], Awaitable[dict[str, Any]]]
 
 _REGISTRY: dict[str, Handler] = {}
+#: 迁移期双轨注册表：同一 task_type 的 LangGraph handler 单独存放，不覆盖 legacy。
+#: get_handler() 每次按 settings.agent_backend 选择，测试可以在运行中切流。
+_GRAPH_REGISTRY: dict[str, Handler] = {}
 
 
 def handler(task_type: str) -> Callable[[Handler], Handler]:
@@ -55,12 +58,40 @@ def handler(task_type: str) -> Callable[[Handler], Handler]:
     return register
 
 
+def graph_handler(task_type: str) -> Callable[[Handler], Handler]:
+    """注册 LangGraph handler；与 legacy 的 handler() 分开存放。"""
+
+    def register(fn: Handler) -> Handler:
+        if task_type in _GRAPH_REGISTRY:
+            raise RuntimeError(f"graph_handler 已注册: {task_type}")
+
+        @functools.wraps(fn)
+        async def scoped(task: TaskContext) -> dict[str, Any]:
+            with bind_worker_tenant(
+                workspace_id=task.workspace_id,
+                user_id=task.created_by,
+            ):
+                return await fn(task)
+
+        _GRAPH_REGISTRY[task_type] = scoped
+        return scoped
+
+    return register
+
+
 def get_handler(task_type: str) -> Handler | None:
+    """按 agent_backend 选流：langgraph 且已注册时走图，否则回退 legacy。"""
+    from xing.core.config import settings
+
+    if settings.agent_backend_for(task_type) == "langgraph":
+        graph_fn = _GRAPH_REGISTRY.get(task_type)
+        if graph_fn is not None:
+            return graph_fn
     return _REGISTRY.get(task_type)
 
 
 def registered_types() -> list[str]:
-    return sorted(_REGISTRY)
+    return sorted(set(_REGISTRY) | set(_GRAPH_REGISTRY))
 
 
 @handler("echo")
@@ -156,3 +187,10 @@ async def agent_smoke(task: TaskContext) -> dict[str, Any]:
         goal="冒烟：验证 LangGraph 竖切（agent_runs + llm_calls）",
         max_steps=SMOKE_MAX_STEPS,
     )
+
+
+# B 泳道（产线/洞察/选题深挖）的 LangGraph handler 注册。
+from xing.worker import graph_creative as _graph_creative  # noqa: E402,F401
+from xing.worker import graph_insights as _graph_insights  # noqa: E402,F401
+from xing.worker import graph_production as _graph_production  # noqa: E402,F401
+from xing.worker import graph_topics as _graph_topics  # noqa: E402,F401

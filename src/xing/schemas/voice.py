@@ -132,3 +132,15 @@ class VoiceEvaluateOut(BaseModel):
     content_type: str = "GENERAL"
     version_number: int = 0
     reference_docs: int = 0
+
+
+class VoiceRules(BaseModel):
+    tone: str = Field(description="整体语气，一句话", default="", max_length=60)
+    habits: list[str] = Field(description="作者习惯怎么写", default_factory=list, max_length=6)
+    banned: list[str] = Field(description="禁用词", default_factory=list, max_length=30)
+    avoid_patterns: list[str] = Field(
+        description="句式禁令，写成不要……", default_factory=list, max_length=6
+    )
+
+
+__all__ = ["VoiceRules"]

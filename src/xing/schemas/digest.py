@@ -37,4 +37,11 @@ class DigestRebuildIn(BaseModel):
     timezone: str = Field(default="Asia/Shanghai", max_length=64)
 
 
-__all__ = ["DigestHighlightOut", "DigestOut", "DigestRebuildIn"]
+__all__ = ["DigestHighlightOut", "DigestOut", "DigestRebuildIn", "DigestDraft"]
+
+
+class DigestDraft(BaseModel):
+    summary_md: str = Field(description="3-6 句中文工作摘要", min_length=1, max_length=3000)
+    open_loops: list[str] = Field(
+        description="尚未完成的开放事项", default_factory=list, max_length=20
+    )

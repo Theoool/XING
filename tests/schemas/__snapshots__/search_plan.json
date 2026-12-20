@@ -1,0 +1,51 @@
+{
+  "$defs": {
+    "SearchQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "purpose": {
+          "description": "这条查询要验证的目的",
+          "enum": [
+            "FACT",
+            "COUNTER",
+            "DATA",
+            "BACKGROUND"
+          ],
+          "title": "Purpose",
+          "type": "string"
+        },
+        "query": {
+          "description": "事实检索查询词",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "purpose"
+      ],
+      "title": "SearchQuery",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "queries": {
+      "description": "2 到 5 条检索需求，必须包含反例与数据",
+      "items": {
+        "$ref": "#/$defs/SearchQuery"
+      },
+      "maxItems": 5,
+      "minItems": 2,
+      "title": "Queries",
+      "type": "array"
+    }
+  },
+  "required": [
+    "queries"
+  ],
+  "title": "SearchPlan",
+  "type": "object"
+}

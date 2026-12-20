@@ -1,0 +1,25 @@
+{
+  "properties": {
+    "open_loops": {
+      "description": "尚未完成的开放事项",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Open Loops",
+      "type": "array"
+    },
+    "summary_md": {
+      "description": "3-6 句中文工作摘要",
+      "maxLength": 3000,
+      "minLength": 1,
+      "title": "Summary Md",
+      "type": "string"
+    }
+  },
+  "required": [
+    "summary_md"
+  ],
+  "title": "DigestDraft",
+  "type": "object"
+}

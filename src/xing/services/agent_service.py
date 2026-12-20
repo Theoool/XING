@@ -40,6 +40,8 @@ from xing.schemas.agent import (
     AgentConversationCreate,
     AgentInterruptCreate,
     AgentMessageCreate,
+    AgentResumeCreate,
+    AgentResumeOut,
     AgentRunNoteCreate,
     AgentRunNoteOut,
     AgentRunOut,
@@ -435,6 +437,61 @@ async def send_message(
     )
 
 
+async def resume_run(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    run_id: UUID,
+    user_id: UUID,
+    payload: AgentResumeCreate,
+) -> AgentResumeOut:
+    """批准/拒绝一次挂起的写工具审批，并从 ``interrupt()`` 处恢复对话图（规范 §12）。
+
+    恢复走 ``Command(resume={"approved": ...})``；挂起时 run 没有被收尾（仍 RUNNING），
+    恢复跑完才由 ``resume_chat`` 收尾。再撞到下一个写工具就再次挂起 —— 返回 ``PENDING``。
+    """
+    run = await session.get(AgentRun, run_id)
+    if run is None or run.workspace_id != workspace_id:
+        raise ApiError(404, "AGENT_RUN_NOT_FOUND", "执行记录不存在")
+    if run.conversation_id is None:
+        raise ApiError(409, "RUN_NOT_PAUSED", "这条执行没有可恢复的对话线程")
+    out = await orchestrator_graph.resume_chat(
+        run_id=run_id,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        conversation_id=run.conversation_id,
+        approved=payload.approved,
+    )
+    pending = bool(out.get("__interrupt__"))
+    answer = str(out.get("answer") or "") or None
+    citations = list(out.get("citations") or [])
+    if not pending and answer:
+        message = ConversationMessage(
+            workspace_id=workspace_id,
+            conversation_id=run.conversation_id,
+            role=ASSISTANT,
+            kind=TEXT,
+            content=answer,
+            extra_metadata={
+                "citations": citations,
+                "resumed": True,
+                "approved": payload.approved,
+                "backend": "langgraph",
+                "run_id": str(run_id),
+            },
+            created_by=user_id,
+            run_id=run_id,
+        )
+        session.add(message)
+        await session.commit()
+    return AgentResumeOut(
+        run_id=run_id,
+        approved=payload.approved,
+        status="PENDING" if pending else "COMPLETED",
+        answer=answer,
+        citations=citations,
+    )
+
 async def get_run(*, workspace_id: UUID, run_id: UUID) -> AgentRunOut:
     async with WorkerSession() as session:
         run = await session.get(AgentRun, run_id)
@@ -657,6 +714,7 @@ __all__ = [
     "interrupt_run",
     "list_conversations",
     "list_run_notes",
+    "resume_run",
     "send_message",
     "stream_message",
 ]

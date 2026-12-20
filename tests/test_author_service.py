@@ -17,6 +17,7 @@ from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_browser_agent_rls, bind_rls
 from xing.models.activity import ActivityEvent
 from xing.models.author import AuthorSyncJob, AuthorWork, AuthorWorkSnapshot, TrackedAuthor
+from xing.models.browser import PlatformAccount
 from xing.models.viral import ViralReport
 from xing.schemas.author import AuthorCreateIn, AuthorUpdateIn
 from xing.schemas.browser_author_sync import (
@@ -238,6 +239,9 @@ async def test_claim_then_complete_creates_works_snapshots_and_events(env: Autho
         assert author.work_count == 937
         assert author.last_success_at is not None
         assert author.consecutive_failures == 0
+        account = await session.get(PlatformAccount, env.account_id)
+        assert account is not None
+        assert account.status == "READY"
 
         works = list(
             (
@@ -368,6 +372,9 @@ async def test_failed_auth_required_marks_author_and_backs_off(env: AuthorEnv) -
         assert author.last_error["code"] == "AUTH_REQUIRED"
         assert author.next_sync_at is not None
         assert author.next_sync_at > datetime.now(UTC)
+        account = await session.get(PlatformAccount, env.account_id)
+        assert account is not None
+        assert account.status == "AUTH_REQUIRED"
 
 
 async def test_enqueue_due_schedules_author_and_pushes_next_sync(env: AuthorEnv) -> None:

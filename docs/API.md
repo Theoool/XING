@@ -1,7 +1,7 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-20 00:48 中国标准时间
-> **覆盖范围** 301 条路径 · 374 个操作 · 358 个 Schema · 17 个业务域
+> **版本** `0.1.0` · **生成时间** 2026-12-21 04:22 中国标准时间
+> **覆盖范围** 303 条路径 · 376 个操作 · 362 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
 
@@ -15,7 +15,7 @@
 - [2. 业务域与端点](#sec-domains)
   - [2.1 系统与元信息（3）](#domain-system)
   - [2.2 认证与账号（18）](#domain-auth)
-  - [2.3 工作区与成员（15）](#domain-workspace)
+  - [2.3 工作区与成员（16）](#domain-workspace)
   - [2.4 模型连接（15）](#domain-model-connections)
   - [2.5 战略（8）](#domain-strategy)
   - [2.6 IP 档案（14）](#domain-profile)
@@ -27,7 +27,7 @@
   - [2.12 创作工作台（56）](#domain-creative)
   - [2.13 知识库与记忆（25）](#domain-knowledge)
   - [2.14 情报采集（22）](#domain-signal)
-  - [2.15 智能体与能力（14）](#domain-agent)
+  - [2.15 智能体与能力（15）](#domain-agent)
   - [2.16 任务与看板（14）](#domain-ops)
   - [2.17 开发辅助（2）](#domain-dev)
 - [3. 状态与枚举](#sec-enums)
@@ -171,7 +171,7 @@
 | 42501 | 403 | `WORKSPACE_FORBIDDEN` | RLS 拒绝写入 |
 | 其他 | 500 | `DATABASE_ERROR` | `details.sqlstate` 便于排查 |
 
-全部业务错误码（当前共 327 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
+全部业务错误码（当前共 329 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
 
 ### 1.6 分页
 
@@ -711,9 +711,9 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 ---
 
 <a id="domain-workspace"></a>
-### 2.3 工作区与成员（15 个操作）
+### 2.3 工作区与成员（16 个操作）
 
-工作区是租户边界；成员接口管理角色、邀请与所有权转让。只有 `POST /invites/{token}/accept` 不在工作区路径下，因为接受邀请时用户可能还不是成员。
+工作区是租户边界；成员接口管理角色、邀请与所有权转让；`/today` 聚合今天页需要的作品、选题与线索。只有 `POST /invites/{token}/accept` 不在工作区路径下，因为接受邀请时用户可能还不是成员。
 
 **本域错误码**
 
@@ -722,17 +722,86 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | 403 | `EMAIL_NOT_VERIFIED` | 请先验证邮箱后再创建新的工作区 / 请先验证邮箱后再邀请成员 |
 | 403 | `FORBIDDEN` | 只有 OWNER 能管理 OWNER / 只有 OWNER 能转让所有权 |
 | 403 | `INVITE_EMAIL_MISMATCH` | 这张邀请不是发给当前账号的 |
+| 404 | `ASSET_NOT_FOUND` | 资产不存在 |
+| 404 | `ASSET_VERSION_NOT_FOUND` | 资产还没有正文版本 |
+| 404 | `CANDIDATE_NOT_FOUND` | 候选图不存在 |
+| 404 | `COLLECTION_NOT_FOUND` | 集合不存在 / 集合不存在或已归档 |
+| 404 | `CONTENT_NOT_FOUND` | 内容不存在 |
+| 404 | `EVENT_NOT_FOUND` | 事件不存在 |
+| 404 | `IMPORT_JOB_NOT_FOUND` | 导入批次不存在 |
 | 404 | `INVITE_NOT_FOUND` | 邀请不存在或已被处理 / 邀请不存在或已被撤销 |
+| 404 | `MEDIA_NOT_FOUND` | 素材不存在 |
 | 404 | `MEMBER_NOT_FOUND` | 你不是这个工作区的成员 / 该用户不是这个工作区的成员 |
+| 404 | `OPINION_ANALYSIS_NOT_FOUND` | 还没有观点分析结果 |
+| 404 | `PARENT_ASSET_NOT_FOUND` | 父资产不存在 |
+| 404 | `PILLAR_NOT_FOUND` | 内容支柱不存在 |
+| 404 | `PROFILE_NOT_FOUND` | IP Profile 不存在 / 还没有建立 IP Profile |
+| 404 | `RESOURCE_NOT_FOUND` | 资源不存在或无权访问 |
+| 404 | `RSS_ITEM_NOT_FOUND` | 这条内容不存在或不属于 RSS 采集 / 部分 RSS 条目不存在或不属于当前工作区 |
+| 404 | `RSS_SOURCE_NOT_FOUND` | RSS 源不存在 |
+| 404 | `RUN_NOT_FOUND` | 流程不存在 |
+| 404 | `SLOT_NOT_FOUND` | 配图槽位不存在 |
+| 404 | `TASK_NOT_FOUND` | 任务不存在 |
+| 404 | `TOPIC_NOT_FOUND` | 选题不存在 |
 | 404 | `USER_NOT_FOUND` | 用户不存在 |
+| 404 | `VERDICT_NOT_FOUND` | 线索判定不存在 |
+| 404 | `VERSION_NOT_FOUND` | 正文版本不存在 |
+| 404 | `VIRAL_REPORT_NOT_FOUND` | 爆款报告不存在 |
+| 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
 | 404 | `WORKSPACE_NOT_FOUND` | 工作区不存在或无权访问 |
 | 409 | `ALREADY_MEMBER` | 这个邮箱已经是工作区成员了 |
+| 409 | `ASSET_ARCHIVED` | 已归档的资产不能修改 |
+| 409 | `ASSET_EMPTY` | 母资产还没有正文版本，不能生成变体 / 资产还没有正文版本，不能标记 READY |
+| 409 | `ASSET_NOT_ARCHIVED` | 资产未归档 |
+| 409 | `CANDIDATE_FAILED` | 这张候选图不可用 |
+| 409 | `IMPORT_JOB_CANCELLED` | 已取消的批次不能重试失败项 |
+| 409 | `IMPORT_JOB_NOT_CANCELLABLE` | 批次已经结束，无法取消 |
+| 409 | `IMPORT_JOB_NO_FAILED_ITEMS` | 没有失败项需要重试 |
+| 409 | `IMPORT_JOB_RUNNING` | 批次仍在进行中 |
 | 409 | `INVITE_ACCEPTED` | 这张邀请已经被使用过了 |
 | 409 | `INVITE_PENDING` | 这个邮箱已经有一张待接受的邀请了 |
 | 409 | `LAST_OWNER` | 工作区至少要有一个 OWNER / 工作区至少要有一个 OWNER；请先转让所有权或删除工作区 |
+| 409 | `NOT_A_BRIEF` | 这不是一份可编辑的 Brief 资产 |
+| 409 | `NO_ACTIVE_STRATEGY` | 没有生效中的战略（或其当前版本不存在），无法记录决策 / 没有生效中的战略，无法评估选题相关性；请先创建并激活一条战略 |
+| 409 | `PILLAR_EXISTS` | 已经有同名支柱了 |
+| 409 | `PROFILE_EXISTS` | 这个工作区已经有 IP Profile 了 |
+| 409 | `PROFILE_VERSION_MISSING` | 当前版本快照缺失，无法增量修改，请整体提交一次 |
+| 409 | `RSS_SOURCE_COOLDOWN` | 刚抓取过，请稍后再试 |
+| 409 | `RSS_SOURCE_EXISTS` | 这个 RSS 地址已经添加过了 |
+| 409 | `RUN_CANCELLED` | 作品已中断，请重新开始一条作品 |
+| 409 | `TASK_NOT_CANCELLABLE` | 任务已结束，无法取消 |
+| 409 | `TASK_NOT_DELETABLE` | 只有已结束的历史任务可以删除 |
+| 409 | `TASK_NOT_EDITABLE` | 只有尚未执行的排队/重试任务可以修改 |
+| 409 | `TASK_NOT_RETRYABLE` | 只有失败或已取消的任务可以重试；成功任务请新建任务 |
+| 409 | `TOPIC_IN_USE` | 这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产 |
+| 409 | `UPLOAD_MISSING` | 上传未完成或已过期 |
+| 409 | `VIRAL_NOT_READY` | 没有可用角度 / 爆款拆解尚未完成，暂时不能生成成稿 |
+| 409 | `VOICE_NOT_READY` | 当前风格版本不存在，请先重新学习 / 还没有可编辑的风格档案，请先导入正文并重算 |
 | 410 | `INVITE_EXPIRED` | 邀请已过期，请让管理员重新发送 |
 | 410 | `WORKSPACE_ARCHIVED` | 工作区已归档，无法加入 |
+| 422 | `ACL_DUPLICATE_GRANT` | 同一主体和权限不能重复授权 |
+| 422 | `ACL_GRANTS_REQUIRED` | 共享资源至少需要一条授权 / 共享集合至少需要一条授权 |
+| 422 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
+| 422 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
+| 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `CANNOT_REMOVE_SELF` | 不能移除自己 |
+| 422 | `EMPTY_IMPORT` | 没有可导入的文件 |
+| 422 | `EMPTY_TEXT` | 文本为空，无法建立索引 |
+| 422 | `EMPTY_ZIP` | ZIP 里没有可导入的文件 |
+| 422 | `FIELD_REQUIRED` | name 不能为空 |
+| 422 | `FILE_TOO_LARGE` | 图片超过大小上限 |
+| 422 | `INVALID_ANCHOR` | 内文配图不能落在相邻段落 / 锚点越界 |
+| 422 | `INVALID_PLAN` | 内文配图需要 2~4 个槽位 / 配图方案必须且只能有一个封面 |
+| 422 | `INVALID_ZIP` | ZIP 文件为空 / 不是有效的 ZIP 文件 |
+| 422 | `NOTHING_TO_CHANGE` | 没有提供任何要修改的字段 |
+| 422 | `OPML_EMPTY` | OPML 里没有可导入的订阅源 |
+| 422 | `RUN_SOURCE_REQUIRED` | 必须且只能指定 topic_id 或 content_id |
+| 422 | `TASK_INPUT_REQUIRED` | input 不能设为 null |
+| 422 | `VIRAL_CONTENT_REQUIRED` | 需要标题和正文，或者一个可以抓取的爆款链接 |
+| 422 | `VIRAL_VIDEO_EMPTY` | 上传的视频是空文件 |
+| 422 | `VIRAL_VIDEO_TYPE_INVALID` | 只支持 mp4 / mov / webm / mkv 视频，或 mp3 / m4a / wav 音频 |
+| 422 | `VOICE_NO_SAMPLES` | 还没有可用来学习风格的正文（导入或定稿后会自动学习） |
+| 422 | `ZIP_ENCRYPTED` | 不支持加密的 ZIP 文件 |
 | 502 | `MAIL_DELIVERY_FAILED` | 邮件发送失败，请稍后重试 |
 
 **端点索引**
@@ -754,6 +823,7 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | 34 | DELETE | [`/api/v1/workspaces/{workspace_id}/invites/{invite_id}`](#op-34) | 撤销邀请 | 登录 | `member:invite` |
 | 35 | POST | [`/api/v1/workspaces/{workspace_id}/leave`](#op-35) | 离开工作区 | 登录 | 成员 |
 | 36 | POST | [`/api/v1/invites/{token}/accept`](#op-36) | 接受邀请 | 登录 | — |
+| 37 | GET | [`/api/v1/workspaces/{workspace_id}/today`](#op-37) | 今天工作台聚合 | 登录 | 成员 |
 
 <a id="op-22"></a>
 #### 22. `GET /api/v1/workspaces` — 我参与的工作区
@@ -1080,6 +1150,26 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
+<a id="op-37"></a>
+#### 37. `GET /api/v1/workspaces/{workspace_id}/today` — 今天工作台聚合
+
+**认证** 需要登录 · 工作区成员
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [WorkspaceTodayOut](#schema-WorkspaceTodayOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
 ---
 
 <a id="domain-model-connections"></a>
@@ -1109,24 +1199,24 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 37 | GET | [`/api/v1/me/model-connections/providers`](#op-37) | 模型厂商预设 | 公开 | — |
-| 38 | GET | [`/api/v1/me/model-connections`](#op-38) | 我的模型连接 | 登录 | — |
-| 39 | POST | [`/api/v1/me/model-connections`](#op-39) | 新增模型连接 | 登录 | — |
-| 40 | PATCH | [`/api/v1/me/model-connections/{connection_id}`](#op-40) | 修改模型连接 | 登录 | — |
-| 41 | DELETE | [`/api/v1/me/model-connections/{connection_id}`](#op-41) | 删除模型连接 | 登录 | — |
-| 42 | POST | [`/api/v1/me/model-connections/{connection_id}/test`](#op-42) | 测试连接 | 登录 | — |
-| 43 | POST | [`/api/v1/me/model-connections/{connection_id}/default`](#op-43) | 设为默认 | 登录 | — |
-| 44 | GET | [`/api/v1/workspaces/{workspace_id}/model-connections`](#op-44) | 工作区模型连接 | 登录 | 成员 |
-| 45 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections`](#op-45) | 新增工作区模型连接 | 登录 | `workspace:update` |
-| 46 | PATCH | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}`](#op-46) | 修改工作区模型连接 | 登录 | `workspace:update` |
-| 47 | DELETE | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}`](#op-47) | 删除工作区模型连接 | 登录 | `workspace:update` |
-| 48 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/test`](#op-48) | 测试工作区连接 | 登录 | `workspace:update` |
-| 49 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/default`](#op-49) | 设为工作区默认 | 登录 | `workspace:update` |
-| 50 | GET | [`/api/v1/workspaces/{workspace_id}/model-settings`](#op-50) | 工作区模型设置 | 登录 | 成员 |
-| 51 | PUT | [`/api/v1/workspaces/{workspace_id}/model-settings`](#op-51) | 更新工作区向量模型 | 登录 | `workspace:update` |
+| 38 | GET | [`/api/v1/me/model-connections/providers`](#op-38) | 模型厂商预设 | 公开 | — |
+| 39 | GET | [`/api/v1/me/model-connections`](#op-39) | 我的模型连接 | 登录 | — |
+| 40 | POST | [`/api/v1/me/model-connections`](#op-40) | 新增模型连接 | 登录 | — |
+| 41 | PATCH | [`/api/v1/me/model-connections/{connection_id}`](#op-41) | 修改模型连接 | 登录 | — |
+| 42 | DELETE | [`/api/v1/me/model-connections/{connection_id}`](#op-42) | 删除模型连接 | 登录 | — |
+| 43 | POST | [`/api/v1/me/model-connections/{connection_id}/test`](#op-43) | 测试连接 | 登录 | — |
+| 44 | POST | [`/api/v1/me/model-connections/{connection_id}/default`](#op-44) | 设为默认 | 登录 | — |
+| 45 | GET | [`/api/v1/workspaces/{workspace_id}/model-connections`](#op-45) | 工作区模型连接 | 登录 | 成员 |
+| 46 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections`](#op-46) | 新增工作区模型连接 | 登录 | `workspace:update` |
+| 47 | PATCH | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}`](#op-47) | 修改工作区模型连接 | 登录 | `workspace:update` |
+| 48 | DELETE | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}`](#op-48) | 删除工作区模型连接 | 登录 | `workspace:update` |
+| 49 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/test`](#op-49) | 测试工作区连接 | 登录 | `workspace:update` |
+| 50 | POST | [`/api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/default`](#op-50) | 设为工作区默认 | 登录 | `workspace:update` |
+| 51 | GET | [`/api/v1/workspaces/{workspace_id}/model-settings`](#op-51) | 工作区模型设置 | 登录 | 成员 |
+| 52 | PUT | [`/api/v1/workspaces/{workspace_id}/model-settings`](#op-52) | 更新工作区向量模型 | 登录 | `workspace:update` |
 
-<a id="op-37"></a>
-#### 37. `GET /api/v1/me/model-connections/providers` — 模型厂商预设
+<a id="op-38"></a>
+#### 38. `GET /api/v1/me/model-connections/providers` — 模型厂商预设
 
 **认证** 公开
 
@@ -1138,8 +1228,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 无额外通用错误；本域专有错误见本节开头的错误表。
 
-<a id="op-38"></a>
-#### 38. `GET /api/v1/me/model-connections` — 我的模型连接
+<a id="op-39"></a>
+#### 39. `GET /api/v1/me/model-connections` — 我的模型连接
 
 **认证** 需要登录
 
@@ -1151,8 +1241,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`。本域专有错误见本节开头的错误表。
 
-<a id="op-39"></a>
-#### 39. `POST /api/v1/me/model-connections` — 新增模型连接
+<a id="op-40"></a>
+#### 40. `POST /api/v1/me/model-connections` — 新增模型连接
 
 **认证** 需要登录
 
@@ -1184,8 +1274,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-40"></a>
-#### 40. `PATCH /api/v1/me/model-connections/{connection_id}` — 修改模型连接
+<a id="op-41"></a>
+#### 41. `PATCH /api/v1/me/model-connections/{connection_id}` — 修改模型连接
 
 **认证** 需要登录
 
@@ -1224,8 +1314,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-41"></a>
-#### 41. `DELETE /api/v1/me/model-connections/{connection_id}` — 删除模型连接
+<a id="op-42"></a>
+#### 42. `DELETE /api/v1/me/model-connections/{connection_id}` — 删除模型连接
 
 **认证** 需要登录
 
@@ -1244,8 +1334,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-42"></a>
-#### 42. `POST /api/v1/me/model-connections/{connection_id}/test` — 测试连接
+<a id="op-43"></a>
+#### 43. `POST /api/v1/me/model-connections/{connection_id}/test` — 测试连接
 
 **认证** 需要登录
 
@@ -1271,8 +1361,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-43"></a>
-#### 43. `POST /api/v1/me/model-connections/{connection_id}/default` — 设为默认
+<a id="op-44"></a>
+#### 44. `POST /api/v1/me/model-connections/{connection_id}/default` — 设为默认
 
 **认证** 需要登录
 
@@ -1291,8 +1381,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-44"></a>
-#### 44. `GET /api/v1/workspaces/{workspace_id}/model-connections` — 工作区模型连接
+<a id="op-45"></a>
+#### 45. `GET /api/v1/workspaces/{workspace_id}/model-connections` — 工作区模型连接
 
 **认证** 需要登录 · 工作区成员
 
@@ -1311,8 +1401,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-45"></a>
-#### 45. `POST /api/v1/workspaces/{workspace_id}/model-connections` — 新增工作区模型连接
+<a id="op-46"></a>
+#### 46. `POST /api/v1/workspaces/{workspace_id}/model-connections` — 新增工作区模型连接
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1350,8 +1440,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-46"></a>
-#### 46. `PATCH /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}` — 修改工作区模型连接
+<a id="op-47"></a>
+#### 47. `PATCH /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}` — 修改工作区模型连接
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1391,8 +1481,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-47"></a>
-#### 47. `DELETE /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}` — 删除工作区模型连接
+<a id="op-48"></a>
+#### 48. `DELETE /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}` — 删除工作区模型连接
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1412,8 +1502,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-48"></a>
-#### 48. `POST /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/test` — 测试工作区连接
+<a id="op-49"></a>
+#### 49. `POST /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/test` — 测试工作区连接
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1440,8 +1530,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-49"></a>
-#### 49. `POST /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/default` — 设为工作区默认
+<a id="op-50"></a>
+#### 50. `POST /api/v1/workspaces/{workspace_id}/model-connections/{connection_id}/default` — 设为工作区默认
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1461,8 +1551,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-50"></a>
-#### 50. `GET /api/v1/workspaces/{workspace_id}/model-settings` — 工作区模型设置
+<a id="op-51"></a>
+#### 51. `GET /api/v1/workspaces/{workspace_id}/model-settings` — 工作区模型设置
 
 **认证** 需要登录 · 工作区成员
 
@@ -1481,8 +1571,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-51"></a>
-#### 51. `PUT /api/v1/workspaces/{workspace_id}/model-settings` — 更新工作区向量模型
+<a id="op-52"></a>
+#### 52. `PUT /api/v1/workspaces/{workspace_id}/model-settings` — 更新工作区向量模型
 
 **认证** 需要登录 · 权限 `workspace:update`
 
@@ -1527,17 +1617,17 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 52 | GET | [`/api/v1/workspaces/{workspace_id}/strategies`](#op-52) | 战略列表 | 登录 | 成员 |
-| 53 | POST | [`/api/v1/workspaces/{workspace_id}/strategies`](#op-53) | 创建战略 | 登录 | `strategy:write` |
-| 54 | GET | [`/api/v1/workspaces/{workspace_id}/strategy`](#op-54) | 当前生效战略 | 登录 | 成员 |
-| 55 | GET | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}`](#op-55) | 战略详情 | 登录 | 成员 |
-| 56 | PATCH | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}`](#op-56) | 重命名战略 | 登录 | `strategy:write` |
-| 57 | GET | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions`](#op-57) | 战略版本历史 | 登录 | 成员 |
-| 58 | POST | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions`](#op-58) | 新增战略版本 | 登录 | `strategy:write` |
-| 59 | POST | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/activate`](#op-59) | 激活战略 | 登录 | `strategy:write` |
+| 53 | GET | [`/api/v1/workspaces/{workspace_id}/strategies`](#op-53) | 战略列表 | 登录 | 成员 |
+| 54 | POST | [`/api/v1/workspaces/{workspace_id}/strategies`](#op-54) | 创建战略 | 登录 | `strategy:write` |
+| 55 | GET | [`/api/v1/workspaces/{workspace_id}/strategy`](#op-55) | 当前生效战略 | 登录 | 成员 |
+| 56 | GET | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}`](#op-56) | 战略详情 | 登录 | 成员 |
+| 57 | PATCH | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}`](#op-57) | 重命名战略 | 登录 | `strategy:write` |
+| 58 | GET | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions`](#op-58) | 战略版本历史 | 登录 | 成员 |
+| 59 | POST | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions`](#op-59) | 新增战略版本 | 登录 | `strategy:write` |
+| 60 | POST | [`/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/activate`](#op-60) | 激活战略 | 登录 | `strategy:write` |
 
-<a id="op-52"></a>
-#### 52. `GET /api/v1/workspaces/{workspace_id}/strategies` — 战略列表
+<a id="op-53"></a>
+#### 53. `GET /api/v1/workspaces/{workspace_id}/strategies` — 战略列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -1556,8 +1646,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-53"></a>
-#### 53. `POST /api/v1/workspaces/{workspace_id}/strategies` — 创建战略
+<a id="op-54"></a>
+#### 54. `POST /api/v1/workspaces/{workspace_id}/strategies` — 创建战略
 
 **认证** 需要登录 · 权限 `strategy:write`
 
@@ -1584,8 +1674,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-54"></a>
-#### 54. `GET /api/v1/workspaces/{workspace_id}/strategy` — 当前生效战略
+<a id="op-55"></a>
+#### 55. `GET /api/v1/workspaces/{workspace_id}/strategy` — 当前生效战略
 
 **认证** 需要登录 · 工作区成员
 
@@ -1604,8 +1694,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-55"></a>
-#### 55. `GET /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}` — 战略详情
+<a id="op-56"></a>
+#### 56. `GET /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}` — 战略详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -1625,8 +1715,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-56"></a>
-#### 56. `PATCH /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}` — 重命名战略
+<a id="op-57"></a>
+#### 57. `PATCH /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}` — 重命名战略
 
 只改名字。配置必须走「新增版本」，否则历史版本会指向被改过的内容。
 
@@ -1654,8 +1744,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-57"></a>
-#### 57. `GET /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions` — 战略版本历史
+<a id="op-58"></a>
+#### 58. `GET /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions` — 战略版本历史
 
 只读。战略版本不可修改，要「回滚」只能把旧配置复制成新版本。
 
@@ -1678,8 +1768,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-58"></a>
-#### 58. `POST /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions` — 新增战略版本
+<a id="op-59"></a>
+#### 59. `POST /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions` — 新增战略版本
 
 **认证** 需要登录 · 权限 `strategy:write`
 
@@ -1706,8 +1796,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-59"></a>
-#### 59. `POST /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/activate` — 激活战略
+<a id="op-60"></a>
+#### 60. `POST /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/activate` — 激活战略
 
 **认证** 需要登录 · 权限 `strategy:write`
 
@@ -1758,23 +1848,23 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 60 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles`](#op-60) | 建立 IP 档案 | 登录 | `profile:write` |
-| 61 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/current`](#op-61) | 当前 IP 档案（含在用支柱） | 登录 | 成员 |
-| 62 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/style-profile`](#op-62) | 生成写作风格档案 | 登录 | `profile:write` |
-| 63 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/derive-evidence`](#op-63) | 从资产反推带字段证据的画像 | 登录 | `profile:write` |
-| 64 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis`](#op-64) | 生成观点聚类与变化分析 | 登录 | `profile:write` |
-| 65 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis`](#op-65) | 最新观点聚类与变化分析 | 登录 | 成员 |
-| 66 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map`](#op-66) | 观点地图 | 登录 | 成员 |
-| 67 | PATCH | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}`](#op-67) | 增量修改（生成新版本） | 登录 | `profile:write` |
-| 68 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions`](#op-68) | 档案版本历史 | 登录 | 成员 |
-| 69 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions`](#op-69) | 新增档案版本（整体替换） | 登录 | `profile:write` |
-| 70 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars`](#op-70) | 内容支柱列表 | 登录 | 成员 |
-| 71 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars`](#op-71) | 新增内容支柱 | 登录 | `profile:write` |
-| 72 | PATCH | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}`](#op-72) | 修改内容支柱 | 登录 | `profile:write` |
-| 73 | DELETE | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}`](#op-73) | 归档内容支柱（不删行） | 登录 | `profile:write` |
+| 61 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles`](#op-61) | 建立 IP 档案 | 登录 | `profile:write` |
+| 62 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/current`](#op-62) | 当前 IP 档案（含在用支柱） | 登录 | 成员 |
+| 63 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/style-profile`](#op-63) | 生成写作风格档案 | 登录 | `profile:write` |
+| 64 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/derive-evidence`](#op-64) | 从资产反推带字段证据的画像 | 登录 | `profile:write` |
+| 65 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis`](#op-65) | 生成观点聚类与变化分析 | 登录 | `profile:write` |
+| 66 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis`](#op-66) | 最新观点聚类与变化分析 | 登录 | 成员 |
+| 67 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map`](#op-67) | 观点地图 | 登录 | 成员 |
+| 68 | PATCH | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}`](#op-68) | 增量修改（生成新版本） | 登录 | `profile:write` |
+| 69 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions`](#op-69) | 档案版本历史 | 登录 | 成员 |
+| 70 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions`](#op-70) | 新增档案版本（整体替换） | 登录 | `profile:write` |
+| 71 | GET | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars`](#op-71) | 内容支柱列表 | 登录 | 成员 |
+| 72 | POST | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars`](#op-72) | 新增内容支柱 | 登录 | `profile:write` |
+| 73 | PATCH | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}`](#op-73) | 修改内容支柱 | 登录 | `profile:write` |
+| 74 | DELETE | [`/api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}`](#op-74) | 归档内容支柱（不删行） | 登录 | `profile:write` |
 
-<a id="op-60"></a>
-#### 60. `POST /api/v1/workspaces/{workspace_id}/ip-profiles` — 建立 IP 档案
+<a id="op-61"></a>
+#### 61. `POST /api/v1/workspaces/{workspace_id}/ip-profiles` — 建立 IP 档案
 
 一个工作区一条。第二条返回 409 而不是覆盖 —— 覆盖会悄悄丢掉历史。
 
@@ -1811,8 +1901,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-61"></a>
-#### 61. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/current` — 当前 IP 档案（含在用支柱）
+<a id="op-62"></a>
+#### 62. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/current` — 当前 IP 档案（含在用支柱）
 
 **认证** 需要登录 · 工作区成员
 
@@ -1831,8 +1921,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-62"></a>
-#### 62. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/style-profile` — 生成写作风格档案
+<a id="op-63"></a>
+#### 63. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/style-profile` — 生成写作风格档案
 
 **认证** 需要登录 · 权限 `profile:write`
 
@@ -1860,37 +1950,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-63"></a>
-#### 63. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/derive-evidence` — 从资产反推带字段证据的画像
-
-**认证** 需要登录 · 权限 `profile:write` · **异步** 202 + `TaskRef`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-
-**请求体** · `application/json` · [ProfileDeriveRequest](#schema-ProfileDeriveRequest)
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `asset_ids` | string[] \| null | 否 | — | — |
-| `instruction` | string \| null | 否 | — | — |
-| `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
-| `preserve_identity` | boolean | 否 | `true` | — |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 202 | [TaskRef](#schema-TaskRef) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-64"></a>
-#### 64. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis` — 生成观点聚类与变化分析
+#### 64. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/derive-evidence` — 从资产反推带字段证据的画像
 
 **认证** 需要登录 · 权限 `profile:write` · **异步** 202 + `TaskRef`
 
@@ -1919,7 +1980,36 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-65"></a>
-#### 65. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis` — 最新观点聚类与变化分析
+#### 65. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis` — 生成观点聚类与变化分析
+
+**认证** 需要登录 · 权限 `profile:write` · **异步** 202 + `TaskRef`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+
+**请求体** · `application/json` · [ProfileDeriveRequest](#schema-ProfileDeriveRequest)
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `asset_ids` | string[] \| null | 否 | — | — |
+| `instruction` | string \| null | 否 | — | — |
+| `change_summary` | string | 否 | `"从资产反推的草稿"` | 长度：1–200 |
+| `preserve_identity` | boolean | 否 | `true` | — |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 202 | [TaskRef](#schema-TaskRef) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-66"></a>
+#### 66. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-analysis` — 最新观点聚类与变化分析
 
 **认证** 需要登录 · 工作区成员
 
@@ -1938,8 +2028,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-66"></a>
-#### 66. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map` — 观点地图
+<a id="op-67"></a>
+#### 67. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/opinion-map` — 观点地图
 
 **认证** 需要登录 · 工作区成员
 
@@ -1959,8 +2049,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-67"></a>
-#### 67. `PATCH /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}` — 增量修改（生成新版本）
+<a id="op-68"></a>
+#### 68. `PATCH /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}` — 增量修改（生成新版本）
 
 只传要改的字段。服务端在行锁内把它合并进当前快照，写成一版新的。
 
@@ -1998,8 +2088,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-68"></a>
-#### 68. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions` — 档案版本历史
+<a id="op-69"></a>
+#### 69. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions` — 档案版本历史
 
 只读。要「回滚」只能把旧快照当底稿再提交一次，历史本身不动。
 
@@ -2022,8 +2112,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-69"></a>
-#### 69. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions` — 新增档案版本（整体替换）
+<a id="op-70"></a>
+#### 70. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/versions` — 新增档案版本（整体替换）
 
 **认证** 需要登录 · 权限 `profile:write`
 
@@ -2052,8 +2142,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-70"></a>
-#### 70. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars` — 内容支柱列表
+<a id="op-71"></a>
+#### 71. `GET /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars` — 内容支柱列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -2074,8 +2164,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-71"></a>
-#### 71. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars` — 新增内容支柱
+<a id="op-72"></a>
+#### 72. `POST /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars` — 新增内容支柱
 
 **认证** 需要登录 · 权限 `profile:write`
 
@@ -2103,8 +2193,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-72"></a>
-#### 72. `PATCH /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` — 修改内容支柱
+<a id="op-73"></a>
+#### 73. `PATCH /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` — 修改内容支柱
 
 **认证** 需要登录 · 权限 `profile:write`
 
@@ -2134,8 +2224,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-73"></a>
-#### 73. `DELETE /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` — 归档内容支柱（不删行）
+<a id="op-74"></a>
+#### 74. `DELETE /api/v1/workspaces/{workspace_id}/ip-profiles/{profile_id}/pillars/{pillar_id}` — 归档内容支柱（不删行）
 
 语义是「不再推荐这个方向」，不是「从没存在过」。
 
@@ -2187,18 +2277,18 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 74 | POST | [`/api/v1/workspaces/{workspace_id}/events/ingest`](#op-74) | 采集事件（幂等） | 登录 | `event:write` |
-| 75 | GET | [`/api/v1/workspaces/{workspace_id}/events`](#op-75) | 事件列表（键集分页） | 登录 | 成员 |
-| 76 | POST | [`/api/v1/workspaces/{workspace_id}/events/{event_id}/fetch`](#op-76) | 按需抓取正文（lazy fetch） | 登录 | `event:write` |
-| 77 | POST | [`/api/v1/workspaces/{workspace_id}/events/{event_id}/clues`](#op-77) | 按需生成线索（单条事件） | 登录 | `content:write` |
-| 78 | GET | [`/api/v1/workspaces/{workspace_id}/events/{event_id}`](#op-78) | 事件详情 | 登录 | 成员 |
-| 79 | GET | [`/api/v1/workspaces/{workspace_id}/hot-topics`](#op-79) | **已废弃** · 与资产匹配的热点 | 登录 | 成员 |
-| 80 | GET | [`/api/v1/hotlist/platforms`](#op-80) | 热榜平台列表 | 登录 | — |
-| 81 | GET | [`/api/v1/hotlist/items`](#op-81) | 某个平台的当前榜单 | 登录 | — |
-| 82 | POST | [`/api/v1/workspaces/{workspace_id}/hotlist/{item_id}/research`](#op-82) | 把热榜条目推进调研 | 登录 | `topic:write` |
+| 75 | POST | [`/api/v1/workspaces/{workspace_id}/events/ingest`](#op-75) | 采集事件（幂等） | 登录 | `event:write` |
+| 76 | GET | [`/api/v1/workspaces/{workspace_id}/events`](#op-76) | 事件列表（键集分页） | 登录 | 成员 |
+| 77 | POST | [`/api/v1/workspaces/{workspace_id}/events/{event_id}/fetch`](#op-77) | 按需抓取正文（lazy fetch） | 登录 | `event:write` |
+| 78 | POST | [`/api/v1/workspaces/{workspace_id}/events/{event_id}/clues`](#op-78) | 按需生成线索（单条事件） | 登录 | `content:write` |
+| 79 | GET | [`/api/v1/workspaces/{workspace_id}/events/{event_id}`](#op-79) | 事件详情 | 登录 | 成员 |
+| 80 | GET | [`/api/v1/workspaces/{workspace_id}/hot-topics`](#op-80) | **已废弃** · 与资产匹配的热点 | 登录 | 成员 |
+| 81 | GET | [`/api/v1/hotlist/platforms`](#op-81) | 热榜平台列表 | 登录 | — |
+| 82 | GET | [`/api/v1/hotlist/items`](#op-82) | 某个平台的当前榜单 | 登录 | — |
+| 83 | POST | [`/api/v1/workspaces/{workspace_id}/hotlist/{item_id}/research`](#op-83) | 把热榜条目推进调研 | 登录 | `topic:write` |
 
-<a id="op-74"></a>
-#### 74. `POST /api/v1/workspaces/{workspace_id}/events/ingest` — 采集事件（幂等）
+<a id="op-75"></a>
+#### 75. `POST /api/v1/workspaces/{workspace_id}/events/ingest` — 采集事件（幂等）
 
 同一 workspace 下 (source_type, external_id) 唯一；重复投递返回 200 并更新原记录。
 
@@ -2236,8 +2326,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-75"></a>
-#### 75. `GET /api/v1/workspaces/{workspace_id}/events` — 事件列表（键集分页）
+<a id="op-76"></a>
+#### 76. `GET /api/v1/workspaces/{workspace_id}/events` — 事件列表（键集分页）
 
 **认证** 需要登录 · 工作区成员
 
@@ -2260,8 +2350,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-76"></a>
-#### 76. `POST /api/v1/workspaces/{workspace_id}/events/{event_id}/fetch` — 按需抓取正文（lazy fetch）
+<a id="op-77"></a>
+#### 77. `POST /api/v1/workspaces/{workspace_id}/events/{event_id}/fetch` — 按需抓取正文（lazy fetch）
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -2281,8 +2371,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-77"></a>
-#### 77. `POST /api/v1/workspaces/{workspace_id}/events/{event_id}/clues` — 按需生成线索（单条事件）
+<a id="op-78"></a>
+#### 78. `POST /api/v1/workspaces/{workspace_id}/events/{event_id}/clues` — 按需生成线索（单条事件）
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -2302,8 +2392,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-78"></a>
-#### 78. `GET /api/v1/workspaces/{workspace_id}/events/{event_id}` — 事件详情
+<a id="op-79"></a>
+#### 79. `GET /api/v1/workspaces/{workspace_id}/events/{event_id}` — 事件详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -2323,8 +2413,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-79"></a>
-#### 79. `GET /api/v1/workspaces/{workspace_id}/hot-topics` — 与资产匹配的热点
+<a id="op-80"></a>
+#### 80. `GET /api/v1/workspaces/{workspace_id}/hot-topics` — 与资产匹配的热点
 
 已废弃（旧口径读模型）：按与资产交集排序的热点候选；线索统一从 `GET /workspaces/{workspace_id}/leads` 读取。
 
@@ -2346,8 +2436,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-80"></a>
-#### 80. `GET /api/v1/hotlist/platforms` — 热榜平台列表
+<a id="op-81"></a>
+#### 81. `GET /api/v1/hotlist/platforms` — 热榜平台列表
 
 **认证** 需要登录
 
@@ -2359,8 +2449,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`。本域专有错误见本节开头的错误表。
 
-<a id="op-81"></a>
-#### 81. `GET /api/v1/hotlist/items` — 某个平台的当前榜单
+<a id="op-82"></a>
+#### 82. `GET /api/v1/hotlist/items` — 某个平台的当前榜单
 
 **认证** 需要登录
 
@@ -2380,8 +2470,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-82"></a>
-#### 82. `POST /api/v1/workspaces/{workspace_id}/hotlist/{item_id}/research` — 把热榜条目推进调研
+<a id="op-83"></a>
+#### 83. `POST /api/v1/workspaces/{workspace_id}/hotlist/{item_id}/research` — 把热榜条目推进调研
 
 幂等：同一条目重复点击会复用同一条外部事件与同一个调研任务。热榜条目会作为公共候选参与发现页线索计算；这个动作会把它写入当前 workspace 的 external_events。
 
@@ -2436,28 +2526,28 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 83 | POST | [`/api/v1/workspaces/{workspace_id}/topics/recommend`](#op-83) | 推荐选题 | 登录 | `topic:write` |
-| 84 | GET | [`/api/v1/workspaces/{workspace_id}/topics`](#op-84) | 选题列表 | 登录 | 成员 |
-| 85 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}`](#op-85) | 选题详情 | 登录 | 成员 |
-| 86 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge`](#op-86) | 选题的证据清单 | 登录 | 成员 |
-| 87 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge`](#op-87) | 把知识挂到选题上 | 登录 | `topic:write` |
-| 88 | PATCH | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}`](#op-88) | 确认或否掉一条选题知识 | 登录 | `topic:write` |
-| 89 | DELETE | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}`](#op-89) | 从选题移除一条知识 | 登录 | `topic:write` |
-| 90 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/readiness`](#op-90) | 能不能选定、还差什么 | 登录 | 成员 |
-| 91 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain`](#op-91) | 链路状态（七环） | 登录 | 成员 |
-| 92 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain/retry`](#op-92) | 重跑失败环节 | 登录 | `topic:write` |
-| 93 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/select`](#op-93) | 选定选题 | 登录 | `topic:write` |
-| 94 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/reject`](#op-94) | 拒绝选题 | 登录 | `topic:write` |
-| 95 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/decision`](#op-95) | 最近一次选题判断 | 登录 | 成员 |
-| 96 | DELETE | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}`](#op-96) | 删除选题 | 登录 | `topic:write` |
-| 97 | POST | [`/api/v1/workspaces/{workspace_id}/decisions`](#op-97) | 记录决策 | 登录 | `content:write` |
-| 98 | GET | [`/api/v1/workspaces/{workspace_id}/decisions`](#op-98) | 决策列表 | 登录 | 成员 |
-| 99 | GET | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}`](#op-99) | 决策详情（含证据） | 登录 | 成员 |
-| 100 | POST | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}/approve`](#op-100) | 批准决策 | 登录 | `content:approve` |
-| 101 | POST | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}/reject`](#op-101) | 否决决策 | 登录 | `content:approve` |
+| 84 | POST | [`/api/v1/workspaces/{workspace_id}/topics/recommend`](#op-84) | 推荐选题 | 登录 | `topic:write` |
+| 85 | GET | [`/api/v1/workspaces/{workspace_id}/topics`](#op-85) | 选题列表 | 登录 | 成员 |
+| 86 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}`](#op-86) | 选题详情 | 登录 | 成员 |
+| 87 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge`](#op-87) | 选题的证据清单 | 登录 | 成员 |
+| 88 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge`](#op-88) | 把知识挂到选题上 | 登录 | `topic:write` |
+| 89 | PATCH | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}`](#op-89) | 确认或否掉一条选题知识 | 登录 | `topic:write` |
+| 90 | DELETE | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}`](#op-90) | 从选题移除一条知识 | 登录 | `topic:write` |
+| 91 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/readiness`](#op-91) | 能不能选定、还差什么 | 登录 | 成员 |
+| 92 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain`](#op-92) | 链路状态（七环） | 登录 | 成员 |
+| 93 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain/retry`](#op-93) | 重跑失败环节 | 登录 | `topic:write` |
+| 94 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/select`](#op-94) | 选定选题 | 登录 | `topic:write` |
+| 95 | POST | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/reject`](#op-95) | 拒绝选题 | 登录 | `topic:write` |
+| 96 | GET | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}/decision`](#op-96) | 最近一次选题判断 | 登录 | 成员 |
+| 97 | DELETE | [`/api/v1/workspaces/{workspace_id}/topics/{topic_id}`](#op-97) | 删除选题 | 登录 | `topic:write` |
+| 98 | POST | [`/api/v1/workspaces/{workspace_id}/decisions`](#op-98) | 记录决策 | 登录 | `content:write` |
+| 99 | GET | [`/api/v1/workspaces/{workspace_id}/decisions`](#op-99) | 决策列表 | 登录 | 成员 |
+| 100 | GET | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}`](#op-100) | 决策详情（含证据） | 登录 | 成员 |
+| 101 | POST | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}/approve`](#op-101) | 批准决策 | 登录 | `content:approve` |
+| 102 | POST | [`/api/v1/workspaces/{workspace_id}/decisions/{decision_id}/reject`](#op-102) | 否决决策 | 登录 | `content:approve` |
 
-<a id="op-83"></a>
-#### 83. `POST /api/v1/workspaces/{workspace_id}/topics/recommend` — 推荐选题
+<a id="op-84"></a>
+#### 84. `POST /api/v1/workspaces/{workspace_id}/topics/recommend` — 推荐选题
 
 把近期未被覆盖的事件转为候选，按战略相关性/新鲜度/素材完备度打分排序。幂等。
 
@@ -2480,8 +2570,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-84"></a>
-#### 84. `GET /api/v1/workspaces/{workspace_id}/topics` — 选题列表
+<a id="op-85"></a>
+#### 85. `GET /api/v1/workspaces/{workspace_id}/topics` — 选题列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -2502,8 +2592,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-85"></a>
-#### 85. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}` — 选题详情
+<a id="op-86"></a>
+#### 86. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}` — 选题详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -2523,8 +2613,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-86"></a>
-#### 86. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge` — 选题的证据清单
+<a id="op-87"></a>
+#### 87. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge` — 选题的证据清单
 
 列出挂在这个选题上的知识，按关系（支持 / 反方 / 背景 / 来源）与状态过滤。被否掉的默认也返回，前端要能看见「哪些被排除过」。
 
@@ -2550,8 +2640,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-87"></a>
-#### 87. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge` — 把知识挂到选题上
+<a id="op-88"></a>
+#### 88. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge` — 把知识挂到选题上
 
 人显式建立的关系直接是 CONFIRMED，并记一次 ACCEPTED 事件。
 
@@ -2582,8 +2672,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-88"></a>
-#### 88. `PATCH /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}` — 确认或否掉一条选题知识
+<a id="op-89"></a>
+#### 89. `PATCH /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}` — 确认或否掉一条选题知识
 
 只能由人调用。CONFIRMED 记 ACCEPTED、REJECTED 记 REJECTED；同一状态重复提交不会重复记事件。
 
@@ -2614,8 +2704,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-89"></a>
-#### 89. `DELETE /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}` — 从选题移除一条知识
+<a id="op-90"></a>
+#### 90. `DELETE /api/v1/workspaces/{workspace_id}/topics/{topic_id}/knowledge/{item_id}` — 从选题移除一条知识
 
 删除关系前先记一次 REJECTED 事件：删除本身就是判断。
 
@@ -2639,8 +2729,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-90"></a>
-#### 90. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/readiness` — 能不能选定、还差什么
+<a id="op-91"></a>
+#### 91. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/readiness` — 能不能选定、还差什么
 
 只回答决策问题：can_select 为假时 reason/code 说明拦在哪，missing 列出缺的东西（opinion / brief / thesis / evidence）。与 /chain 分开：那个回答「走到哪」，这个回答「能不能点」。
 
@@ -2662,8 +2752,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-91"></a>
-#### 91. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain` — 链路状态（七环）
+<a id="op-92"></a>
+#### 92. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain` — 链路状态（七环）
 
 把七环的进度合成一个答案。
 
@@ -2688,8 +2778,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-92"></a>
-#### 92. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain/retry` — 重跑失败环节
+<a id="op-93"></a>
+#### 93. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/chain/retry` — 重跑失败环节
 
 只允许重跑深入/写作/审核。expand 会换掉整批候选，opinion/score 重跑没有意义。
 
@@ -2717,8 +2807,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-93"></a>
-#### 93. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/select` — 选定选题
+<a id="op-94"></a>
+#### 94. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/select` — 选定选题
 
 选定会同时写一条 TOPIC_SELECTION 决策，绑定到当前生效战略版本。
 
@@ -2748,8 +2838,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-94"></a>
-#### 94. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/reject` — 拒绝选题
+<a id="op-95"></a>
+#### 95. `POST /api/v1/workspaces/{workspace_id}/topics/{topic_id}/reject` — 拒绝选题
 
 **认证** 需要登录 · 权限 `topic:write`
 
@@ -2775,8 +2865,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-95"></a>
-#### 95. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/decision` — 最近一次选题判断
+<a id="op-96"></a>
+#### 96. `GET /api/v1/workspaces/{workspace_id}/topics/{topic_id}/decision` — 最近一次选题判断
 
 返回通过/放弃的决策、理由与轨迹；还没有判断时返回 null。
 
@@ -2798,8 +2888,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-96"></a>
-#### 96. `DELETE /api/v1/workspaces/{workspace_id}/topics/{topic_id}` — 删除选题
+<a id="op-97"></a>
+#### 97. `DELETE /api/v1/workspaces/{workspace_id}/topics/{topic_id}` — 删除选题
 
 **认证** 需要登录 · 权限 `topic:write`
 
@@ -2819,8 +2909,8 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-97"></a>
-#### 97. `POST /api/v1/workspaces/{workspace_id}/decisions` — 记录决策
+<a id="op-98"></a>
+#### 98. `POST /api/v1/workspaces/{workspace_id}/decisions` — 记录决策
 
 strategy_version_id 由服务端按当前生效战略解析，请求体里没有这个字段。
 
@@ -2852,8 +2942,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-98"></a>
-#### 98. `GET /api/v1/workspaces/{workspace_id}/decisions` — 决策列表
+<a id="op-99"></a>
+#### 99. `GET /api/v1/workspaces/{workspace_id}/decisions` — 决策列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -2874,8 +2964,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-99"></a>
-#### 99. `GET /api/v1/workspaces/{workspace_id}/decisions/{decision_id}` — 决策详情（含证据）
+<a id="op-100"></a>
+#### 100. `GET /api/v1/workspaces/{workspace_id}/decisions/{decision_id}` — 决策详情（含证据）
 
 **认证** 需要登录 · 工作区成员
 
@@ -2895,8 +2985,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-100"></a>
-#### 100. `POST /api/v1/workspaces/{workspace_id}/decisions/{decision_id}/approve` — 批准决策
+<a id="op-101"></a>
+#### 101. `POST /api/v1/workspaces/{workspace_id}/decisions/{decision_id}/approve` — 批准决策
 
 **认证** 需要登录 · 权限 `content:approve`
 
@@ -2922,8 +3012,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-101"></a>
-#### 101. `POST /api/v1/workspaces/{workspace_id}/decisions/{decision_id}/reject` — 否决决策
+<a id="op-102"></a>
+#### 102. `POST /api/v1/workspaces/{workspace_id}/decisions/{decision_id}/reject` — 否决决策
 
 **认证** 需要登录 · 权限 `content:approve`
 
@@ -3058,45 +3148,45 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 102 | POST | [`/api/v1/workspaces/{workspace_id}/contents`](#op-102) | 创建内容 | 登录 | `content:write` |
-| 103 | GET | [`/api/v1/workspaces/{workspace_id}/contents`](#op-103) | 内容列表 | 登录 | 成员 |
-| 104 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}`](#op-104) | 内容详情（含当前版本） | 登录 | 成员 |
-| 105 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles`](#op-105) | 标题候选 | 登录 | 成员 |
-| 106 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/generate`](#op-106) | 生成标题候选 | 登录 | `content:write` |
-| 107 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/select`](#op-107) | 选择标题 | 登录 | `content:write` |
-| 108 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/versions`](#op-108) | 版本历史 | 登录 | 成员 |
-| 109 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/versions`](#op-109) | 新增版本 | 登录 | `content:write` |
-| 110 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/revise`](#op-110) | 整篇改写 | 登录 | `content:write` |
-| 111 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/humanize`](#op-111) | 去 AI 味改写 | 登录 | `content:write` |
-| 112 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/atoms/extract`](#op-112) | 提取原子 | 登录 | `content:write` |
-| 113 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/approve`](#op-113) | 审核通过 | 登录 | `content:approve` |
-| 114 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/reject`](#op-114) | 审核驳回 | 登录 | `content:approve` |
-| 115 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/approvals`](#op-115) | 审批历史 | 登录 | 成员 |
-| 116 | POST | [`/api/v1/workspaces/{workspace_id}/editorial/runs`](#op-116) | 开一条流程 | 登录 | `content:write` |
-| 117 | GET | [`/api/v1/workspaces/{workspace_id}/editorial/runs`](#op-117) | 流程列表 | 登录 | `content:write` |
-| 118 | GET | [`/api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}`](#op-118) | 流程详情 | 登录 | `content:write` |
-| 119 | POST | [`/api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}/advance`](#op-119) | 执行下一步建议 | 登录 | `content:write` |
-| 120 | GET | [`/api/v1/workspaces/{workspace_id}/voice`](#op-120) | 风格档案 | 登录 | `content:write` |
-| 121 | PATCH | [`/api/v1/workspaces/{workspace_id}/voice`](#op-121) | 手动修正风格规则 | 登录 | `profile:write` |
-| 122 | GET | [`/api/v1/workspaces/{workspace_id}/voice/preview`](#op-122) | 渲染后的风格提示词 | 登录 | `content:write` |
-| 123 | POST | [`/api/v1/workspaces/{workspace_id}/voice/rebuild`](#op-123) | 重算风格档案 | 登录 | `profile:write` |
-| 124 | POST | [`/api/v1/workspaces/{workspace_id}/voice/evaluate`](#op-124) | 自包络评测 | 登录 | `content:write` |
-| 125 | GET | [`/api/v1/workspaces/{workspace_id}/voice/feedback`](#op-125) | 反馈事件列表 | 登录 | `content:write` |
-| 126 | POST | [`/api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve`](#op-126) | 确认或忽略一条反馈 | 登录 | `content:write` |
-| 127 | POST | [`/api/v1/workspaces/{workspace_id}/voice/feedback`](#op-127) | 显式反馈 | 登录 | `content:write` |
-| 128 | GET | [`/api/v1/workspaces/{workspace_id}/works`](#op-128) | 作品列表（聚合） | 登录 | 成员 |
-| 129 | GET | [`/api/v1/workspaces/{workspace_id}/works/{work_id}`](#op-129) | 作品详情（聚合） | 登录 | 成员 |
-| 130 | POST | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/cancel`](#op-130) | 中断作品 | 登录 | `content:write` |
-| 131 | POST | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/restart`](#op-131) | 重新开始作品 | 登录 | `content:write` |
-| 132 | GET | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/events`](#op-132) | 作品事件流（SSE） | 登录 | 成员 |
-| 133 | POST | [`/api/v1/workspaces/{workspace_id}/workflows`](#op-133) | 创建选题工作流 | 登录 | 成员 |
-| 134 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}`](#op-134) | 工作流快照 | 登录 | 成员 |
-| 135 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/steps/{step_key}`](#op-135) | 工作流单步详情 | 登录 | 成员 |
-| 136 | POST | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/actions`](#op-136) | 执行工作流动作 | 登录 | 成员 |
-| 137 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/events`](#op-137) | 工作流事件流（SSE） | 登录 | 成员 |
+| 103 | POST | [`/api/v1/workspaces/{workspace_id}/contents`](#op-103) | 创建内容 | 登录 | `content:write` |
+| 104 | GET | [`/api/v1/workspaces/{workspace_id}/contents`](#op-104) | 内容列表 | 登录 | 成员 |
+| 105 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}`](#op-105) | 内容详情（含当前版本） | 登录 | 成员 |
+| 106 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles`](#op-106) | 标题候选 | 登录 | 成员 |
+| 107 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/generate`](#op-107) | 生成标题候选 | 登录 | `content:write` |
+| 108 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/select`](#op-108) | 选择标题 | 登录 | `content:write` |
+| 109 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/versions`](#op-109) | 版本历史 | 登录 | 成员 |
+| 110 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/versions`](#op-110) | 新增版本 | 登录 | `content:write` |
+| 111 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/revise`](#op-111) | 整篇改写 | 登录 | `content:write` |
+| 112 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/humanize`](#op-112) | 去 AI 味改写 | 登录 | `content:write` |
+| 113 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/atoms/extract`](#op-113) | 提取原子 | 登录 | `content:write` |
+| 114 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/approve`](#op-114) | 审核通过 | 登录 | `content:approve` |
+| 115 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/reject`](#op-115) | 审核驳回 | 登录 | `content:approve` |
+| 116 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/approvals`](#op-116) | 审批历史 | 登录 | 成员 |
+| 117 | POST | [`/api/v1/workspaces/{workspace_id}/editorial/runs`](#op-117) | 开一条流程 | 登录 | `content:write` |
+| 118 | GET | [`/api/v1/workspaces/{workspace_id}/editorial/runs`](#op-118) | 流程列表 | 登录 | `content:write` |
+| 119 | GET | [`/api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}`](#op-119) | 流程详情 | 登录 | `content:write` |
+| 120 | POST | [`/api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}/advance`](#op-120) | 执行下一步建议 | 登录 | `content:write` |
+| 121 | GET | [`/api/v1/workspaces/{workspace_id}/voice`](#op-121) | 风格档案 | 登录 | `content:write` |
+| 122 | PATCH | [`/api/v1/workspaces/{workspace_id}/voice`](#op-122) | 手动修正风格规则 | 登录 | `profile:write` |
+| 123 | GET | [`/api/v1/workspaces/{workspace_id}/voice/preview`](#op-123) | 渲染后的风格提示词 | 登录 | `content:write` |
+| 124 | POST | [`/api/v1/workspaces/{workspace_id}/voice/rebuild`](#op-124) | 重算风格档案 | 登录 | `profile:write` |
+| 125 | POST | [`/api/v1/workspaces/{workspace_id}/voice/evaluate`](#op-125) | 自包络评测 | 登录 | `content:write` |
+| 126 | GET | [`/api/v1/workspaces/{workspace_id}/voice/feedback`](#op-126) | 反馈事件列表 | 登录 | `content:write` |
+| 127 | POST | [`/api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve`](#op-127) | 确认或忽略一条反馈 | 登录 | `content:write` |
+| 128 | POST | [`/api/v1/workspaces/{workspace_id}/voice/feedback`](#op-128) | 显式反馈 | 登录 | `content:write` |
+| 129 | GET | [`/api/v1/workspaces/{workspace_id}/works`](#op-129) | 作品列表（聚合） | 登录 | 成员 |
+| 130 | GET | [`/api/v1/workspaces/{workspace_id}/works/{work_id}`](#op-130) | 作品详情（聚合） | 登录 | 成员 |
+| 131 | POST | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/cancel`](#op-131) | 中断作品 | 登录 | `content:write` |
+| 132 | POST | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/restart`](#op-132) | 重新开始作品 | 登录 | `content:write` |
+| 133 | GET | [`/api/v1/workspaces/{workspace_id}/works/{work_id}/events`](#op-133) | 作品事件流（SSE） | 登录 | 成员 |
+| 134 | POST | [`/api/v1/workspaces/{workspace_id}/workflows`](#op-134) | 创建选题工作流 | 登录 | 成员 |
+| 135 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}`](#op-135) | 工作流快照 | 登录 | 成员 |
+| 136 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/steps/{step_key}`](#op-136) | 工作流单步详情 | 登录 | 成员 |
+| 137 | POST | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/actions`](#op-137) | 执行工作流动作 | 登录 | 成员 |
+| 138 | GET | [`/api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/events`](#op-138) | 工作流事件流（SSE） | 登录 | 成员 |
 
-<a id="op-102"></a>
-#### 102. `POST /api/v1/workspaces/{workspace_id}/contents` — 创建内容
+<a id="op-103"></a>
+#### 103. `POST /api/v1/workspaces/{workspace_id}/contents` — 创建内容
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3125,8 +3215,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-103"></a>
-#### 103. `GET /api/v1/workspaces/{workspace_id}/contents` — 内容列表
+<a id="op-104"></a>
+#### 104. `GET /api/v1/workspaces/{workspace_id}/contents` — 内容列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -3148,8 +3238,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-104"></a>
-#### 104. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}` — 内容详情（含当前版本）
+<a id="op-105"></a>
+#### 105. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}` — 内容详情（含当前版本）
 
 **认证** 需要登录 · 工作区成员
 
@@ -3169,8 +3259,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-105"></a>
-#### 105. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles` — 标题候选
+<a id="op-106"></a>
+#### 106. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles` — 标题候选
 
 **认证** 需要登录 · 工作区成员
 
@@ -3190,8 +3280,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-106"></a>
-#### 106. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/generate` — 生成标题候选
+<a id="op-107"></a>
+#### 107. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/generate` — 生成标题候选
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3211,8 +3301,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-107"></a>
-#### 107. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/select` — 选择标题
+<a id="op-108"></a>
+#### 108. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/titles/select` — 选择标题
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3238,8 +3328,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-108"></a>
-#### 108. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/versions` — 版本历史
+<a id="op-109"></a>
+#### 109. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/versions` — 版本历史
 
 **认证** 需要登录 · 工作区成员
 
@@ -3259,8 +3349,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-109"></a>
-#### 109. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/versions` — 新增版本
+<a id="op-110"></a>
+#### 110. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/versions` — 新增版本
 
 已通过审批的内容新增版本后会自动回到 REVIEW —— 审批是针对某一版的。
 
@@ -3291,8 +3381,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-110"></a>
-#### 110. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/revise` — 整篇改写
+<a id="op-111"></a>
+#### 111. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/revise` — 整篇改写
 
 排一个 ``rewrite_content`` 任务：按 ``instruction`` 重写整篇，产出新版本，旧版保留。``base_version`` 是「我看着哪一版提的要求」，落后于当前版本会用那一版作为底稿。
 
@@ -3321,8 +3411,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-111"></a>
-#### 111. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/humanize` — 去 AI 味改写
+<a id="op-112"></a>
+#### 112. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/humanize` — 去 AI 味改写
 
 排一个 ``humanize_content`` 任务：通过 style.humanize 配方扫描 AI 腔并生成新版正文。旧版本保留，结果以 DRAFT 版本落库，不会自动发布。
 
@@ -3350,8 +3440,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-112"></a>
-#### 112. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/atoms/extract` — 提取原子
+<a id="op-113"></a>
+#### 113. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/atoms/extract` — 提取原子
 
 排一个 ``extract_atoms`` 任务：从当前版本的正文里抽出立场/事实/案例，每条带原文引用。quote 不是原文子串的会被丢弃并计数。同一版本重复请求返回既有任务；改稿后是新的一次提取。
 
@@ -3374,35 +3464,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-113"></a>
-#### 113. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/approve` — 审核通过
-
-**认证** 需要登录 · 权限 `content:approve`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `content_id` | path | string | 是 | — | 格式：uuid |
-
-**请求体** · `application/json` · [ContentReview](#schema-ContentReview)
-
-| 字段 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|
-| `comment` | string \| null | 否 | — | — |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [ContentOut](#schema-ContentOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-114"></a>
-#### 114. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/reject` — 审核驳回
+#### 114. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/approve` — 审核通过
 
 **认证** 需要登录 · 权限 `content:approve`
 
@@ -3429,7 +3492,34 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-115"></a>
-#### 115. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/approvals` — 审批历史
+#### 115. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/reject` — 审核驳回
+
+**认证** 需要登录 · 权限 `content:approve`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `content_id` | path | string | 是 | — | 格式：uuid |
+
+**请求体** · `application/json` · [ContentReview](#schema-ContentReview)
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `comment` | string \| null | 否 | — | — |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [ContentOut](#schema-ContentOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-116"></a>
+#### 116. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/approvals` — 审批历史
 
 **认证** 需要登录 · 工作区成员
 
@@ -3449,8 +3539,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-116"></a>
-#### 116. `POST /api/v1/workspaces/{workspace_id}/editorial/runs` — 开一条流程
+<a id="op-117"></a>
+#### 117. `POST /api/v1/workspaces/{workspace_id}/editorial/runs` — 开一条流程
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3477,8 +3567,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-117"></a>
-#### 117. `GET /api/v1/workspaces/{workspace_id}/editorial/runs` — 流程列表
+<a id="op-118"></a>
+#### 118. `GET /api/v1/workspaces/{workspace_id}/editorial/runs` — 流程列表
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3497,8 +3587,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-118"></a>
-#### 118. `GET /api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}` — 流程详情
+<a id="op-119"></a>
+#### 119. `GET /api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}` — 流程详情
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3518,8 +3608,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-119"></a>
-#### 119. `POST /api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}/advance` — 执行下一步建议
+<a id="op-120"></a>
+#### 120. `POST /api/v1/workspaces/{workspace_id}/editorial/runs/{run_id}/advance` — 执行下一步建议
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3539,8 +3629,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-120"></a>
-#### 120. `GET /api/v1/workspaces/{workspace_id}/voice` — 风格档案
+<a id="op-121"></a>
+#### 121. `GET /api/v1/workspaces/{workspace_id}/voice` — 风格档案
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3561,8 +3651,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-121"></a>
-#### 121. `PATCH /api/v1/workspaces/{workspace_id}/voice` — 手动修正风格规则
+<a id="op-122"></a>
+#### 122. `PATCH /api/v1/workspaces/{workspace_id}/voice` — 手动修正风格规则
 
 手动编辑可执行规则，并显式锁定不想被自动学习覆盖的字段。
 
@@ -3595,8 +3685,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-122"></a>
-#### 122. `GET /api/v1/workspaces/{workspace_id}/voice/preview` — 渲染后的风格提示词
+<a id="op-123"></a>
+#### 123. `GET /api/v1/workspaces/{workspace_id}/voice/preview` — 渲染后的风格提示词
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3617,8 +3707,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-123"></a>
-#### 123. `POST /api/v1/workspaces/{workspace_id}/voice/rebuild` — 重算风格档案
+<a id="op-124"></a>
+#### 124. `POST /api/v1/workspaces/{workspace_id}/voice/rebuild` — 重算风格档案
 
 异步：算指纹要分词、归纳规则要问模型，都不该压在请求里。
 
@@ -3648,8 +3738,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-124"></a>
-#### 124. `POST /api/v1/workspaces/{workspace_id}/voice/evaluate` — 自包络评测
+<a id="op-125"></a>
+#### 125. `POST /api/v1/workspaces/{workspace_id}/voice/evaluate` — 自包络评测
 
 拿一段正文跟作者自己的分布比。
 
@@ -3683,8 +3773,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-125"></a>
-#### 125. `GET /api/v1/workspaces/{workspace_id}/voice/feedback` — 反馈事件列表
+<a id="op-126"></a>
+#### 126. `GET /api/v1/workspaces/{workspace_id}/voice/feedback` — 反馈事件列表
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3705,8 +3795,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-126"></a>
-#### 126. `POST /api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve` — 确认或忽略一条反馈
+<a id="op-127"></a>
+#### 127. `POST /api/v1/workspaces/{workspace_id}/voice/feedback/{event_id}/resolve` — 确认或忽略一条反馈
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3732,8 +3822,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-127"></a>
-#### 127. `POST /api/v1/workspaces/{workspace_id}/voice/feedback` — 显式反馈
+<a id="op-128"></a>
+#### 128. `POST /api/v1/workspaces/{workspace_id}/voice/feedback` — 显式反馈
 
 同步落一条事件，不重算档案。
 
@@ -3766,8 +3856,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-128"></a>
-#### 128. `GET /api/v1/workspaces/{workspace_id}/works` — 作品列表（聚合）
+<a id="op-129"></a>
+#### 129. `GET /api/v1/workspaces/{workspace_id}/works` — 作品列表（聚合）
 
 **认证** 需要登录 · 工作区成员
 
@@ -3786,8 +3876,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-129"></a>
-#### 129. `GET /api/v1/workspaces/{workspace_id}/works/{work_id}` — 作品详情（聚合）
+<a id="op-130"></a>
+#### 130. `GET /api/v1/workspaces/{workspace_id}/works/{work_id}` — 作品详情（聚合）
 
 **认证** 需要登录 · 工作区成员
 
@@ -3807,8 +3897,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-130"></a>
-#### 130. `POST /api/v1/workspaces/{workspace_id}/works/{work_id}/cancel` — 中断作品
+<a id="op-131"></a>
+#### 131. `POST /api/v1/workspaces/{workspace_id}/works/{work_id}/cancel` — 中断作品
 
 中断一条作品，保留已生成内容。
 
@@ -3838,8 +3928,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-131"></a>
-#### 131. `POST /api/v1/workspaces/{workspace_id}/works/{work_id}/restart` — 重新开始作品
+<a id="op-132"></a>
+#### 132. `POST /api/v1/workspaces/{workspace_id}/works/{work_id}/restart` — 重新开始作品
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -3859,8 +3949,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-132"></a>
-#### 132. `GET /api/v1/workspaces/{workspace_id}/works/{work_id}/events` — 作品事件流（SSE）
+<a id="op-133"></a>
+#### 133. `GET /api/v1/workspaces/{workspace_id}/works/{work_id}/events` — 作品事件流（SSE）
 
 **认证** 需要登录 · 工作区成员 · **流式** SSE
 
@@ -3879,8 +3969,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-133"></a>
-#### 133. `POST /api/v1/workspaces/{workspace_id}/workflows` — 创建选题工作流
+<a id="op-134"></a>
+#### 134. `POST /api/v1/workspaces/{workspace_id}/workflows` — 创建选题工作流
 
 **认证** 需要登录 · 工作区成员
 
@@ -3908,8 +3998,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-134"></a>
-#### 134. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}` — 工作流快照
+<a id="op-135"></a>
+#### 135. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}` — 工作流快照
 
 **认证** 需要登录 · 工作区成员
 
@@ -3929,8 +4019,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-135"></a>
-#### 135. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/steps/{step_key}` — 工作流单步详情
+<a id="op-136"></a>
+#### 136. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/steps/{step_key}` — 工作流单步详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -3951,8 +4041,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-136"></a>
-#### 136. `POST /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/actions` — 执行工作流动作
+<a id="op-137"></a>
+#### 137. `POST /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/actions` — 执行工作流动作
 
 **认证** 需要登录 · 工作区成员
 
@@ -3984,8 +4074,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-137"></a>
-#### 137. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/events` — 工作流事件流（SSE）
+<a id="op-138"></a>
+#### 138. `GET /api/v1/workspaces/{workspace_id}/workflows/{workflow_ref}/events` — 工作流事件流（SSE）
 
 **认证** 需要登录 · 工作区成员 · **流式** SSE
 
@@ -4075,53 +4165,53 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 138 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/export`](#op-138) | 导出配图 ZIP | 登录 | 成员 |
-| 139 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/run`](#op-139) | 为成稿生成配图方案 | 登录 | `content:write` |
-| 140 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations`](#op-140) | 读取成稿配图 | 登录 | 成员 |
-| 141 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}/rerun`](#op-141) | 重新为单个槽位找图 | 登录 | `content:write` |
-| 142 | PATCH | [`/api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}`](#op-142) | 调整配图槽位 | 登录 | `content:write` |
-| 143 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/select`](#op-143) | 选中候选图 | 登录 | `content:write` |
-| 144 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/reject`](#op-144) | 拒绝候选图 | 登录 | `content:write` |
-| 145 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publish`](#op-145) | 登记发布 | 登录 | `content:write` |
-| 146 | POST | [`/api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics`](#op-146) | 录入表现指标 | 登录 | `content:write` |
-| 147 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publications`](#op-147) | 内容的发布记录 | 登录 | 成员 |
-| 148 | GET | [`/api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics`](#op-148) | 发布记录的表现快照 | 登录 | 成员 |
-| 149 | GET | [`/api/v1/workspaces/{workspace_id}/wechat/templates`](#op-149) | 公众号排版模板列表 | 登录 | 成员 |
-| 150 | GET | [`/api/v1/workspaces/{workspace_id}/browser-devices`](#op-150) | 浏览器设备列表 | 登录 | 成员 |
-| 151 | POST | [`/api/v1/workspaces/{workspace_id}/browser-devices/pairing-codes`](#op-151) | 生成本地 Worker 配对码 | 登录 | `content:publish` |
-| 152 | POST | [`/api/v1/workspaces/{workspace_id}/browser-devices/{device_id}/revoke`](#op-152) | 撤销浏览器设备令牌 | 登录 | `content:publish` |
-| 153 | GET | [`/api/v1/workspaces/{workspace_id}/platform-accounts`](#op-153) | 平台账号列表 | 登录 | 成员 |
-| 154 | POST | [`/api/v1/workspaces/{workspace_id}/platform-accounts`](#op-154) | 绑定平台账号 Profile | 登录 | `content:publish` |
-| 155 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publish-jobs`](#op-155) | 创建发布准备任务 | 登录 | `content:publish` |
-| 156 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs`](#op-156) | 发布任务列表 | 登录 | 成员 |
-| 157 | POST | [`/api/v1/workspaces/{workspace_id}/collection-jobs`](#op-157) | 手动创建指标采样任务 | 登录 | `content:publish` |
-| 158 | GET | [`/api/v1/workspaces/{workspace_id}/collection-jobs`](#op-158) | 采样任务列表 | 登录 | 成员 |
-| 159 | GET | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-159) | 采样任务详情 | 登录 | 成员 |
-| 160 | PATCH | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-160) | 修改采样计划或取消采样 | 登录 | `content:publish` |
-| 161 | DELETE | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-161) | 删除非执行中的采样任务 | 登录 | `content:publish` |
-| 162 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/collections`](#op-162) | 发布任务的指标采样计划与结果 | 登录 | 成员 |
-| 163 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-163) | 发布任务详情与执行尝试 | 登录 | 成员 |
-| 164 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/approve`](#op-164) | 审批发布任务内容 | 登录 | `content:approve` |
-| 165 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/mark-published`](#op-165) | 人工确认已发布并安排指标采样 | 登录 | `content:publish` |
-| 166 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/enqueue`](#op-166) | 将发布任务加入本机队列 | 登录 | `content:publish` |
-| 167 | PATCH | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-167) | 修改待审核发布任务 | 登录 | `content:publish` |
-| 168 | DELETE | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-168) | 删除待审核或已结束的发布任务 | 登录 | `content:publish` |
-| 169 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/requeue-review`](#op-169) | 人工确认后重新执行待检查任务 | 登录 | `content:publish` |
-| 170 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/cancel`](#op-170) | 取消发布任务 | 登录 | `content:publish` |
-| 171 | POST | [`/api/v1/browser-agent/pair`](#op-171) | 兑换一次性配对码 | 公开 | — |
-| 172 | POST | [`/api/v1/browser-agent/heartbeat`](#op-172) | 设备心跳 | 登录 | — |
-| 173 | POST | [`/api/v1/browser-agent/jobs/claim`](#op-173) | 领取一个发布准备任务 | 登录 | — |
-| 174 | POST | [`/api/v1/browser-agent/author-sync/claim`](#op-174) | 领取一个到期的作者同步任务 | 登录 | — |
-| 175 | POST | [`/api/v1/browser-agent/author-sync/{job_id}/heartbeat`](#op-175) | 续租作者同步任务 | 登录 | — |
-| 176 | POST | [`/api/v1/browser-agent/author-sync/{job_id}/complete`](#op-176) | 提交作者同步结果或失败 | 登录 | — |
-| 177 | POST | [`/api/v1/browser-agent/collections/claim`](#op-177) | 领取到期的发布后采样任务 | 登录 | — |
-| 178 | POST | [`/api/v1/browser-agent/collections/{collection_id}/heartbeat`](#op-178) | 续租采样任务 | 登录 | — |
-| 179 | POST | [`/api/v1/browser-agent/collections/{collection_id}/complete`](#op-179) | 提交采样结果或失败 | 登录 | — |
-| 180 | POST | [`/api/v1/browser-agent/jobs/{job_id}/heartbeat`](#op-180) | 续租发布任务 | 登录 | — |
-| 181 | POST | [`/api/v1/browser-agent/jobs/{job_id}/complete`](#op-181) | 提交发布准备结果 | 登录 | — |
+| 139 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/export`](#op-139) | 导出配图 ZIP | 登录 | 成员 |
+| 140 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/run`](#op-140) | 为成稿生成配图方案 | 登录 | `content:write` |
+| 141 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations`](#op-141) | 读取成稿配图 | 登录 | 成员 |
+| 142 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}/rerun`](#op-142) | 重新为单个槽位找图 | 登录 | `content:write` |
+| 143 | PATCH | [`/api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}`](#op-143) | 调整配图槽位 | 登录 | `content:write` |
+| 144 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/select`](#op-144) | 选中候选图 | 登录 | `content:write` |
+| 145 | POST | [`/api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/reject`](#op-145) | 拒绝候选图 | 登录 | `content:write` |
+| 146 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publish`](#op-146) | 登记发布 | 登录 | `content:write` |
+| 147 | POST | [`/api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics`](#op-147) | 录入表现指标 | 登录 | `content:write` |
+| 148 | GET | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publications`](#op-148) | 内容的发布记录 | 登录 | 成员 |
+| 149 | GET | [`/api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics`](#op-149) | 发布记录的表现快照 | 登录 | 成员 |
+| 150 | GET | [`/api/v1/workspaces/{workspace_id}/wechat/templates`](#op-150) | 公众号排版模板列表 | 登录 | 成员 |
+| 151 | GET | [`/api/v1/workspaces/{workspace_id}/browser-devices`](#op-151) | 浏览器设备列表 | 登录 | 成员 |
+| 152 | POST | [`/api/v1/workspaces/{workspace_id}/browser-devices/pairing-codes`](#op-152) | 生成本地 Worker 配对码 | 登录 | `content:publish` |
+| 153 | POST | [`/api/v1/workspaces/{workspace_id}/browser-devices/{device_id}/revoke`](#op-153) | 撤销浏览器设备令牌 | 登录 | `content:publish` |
+| 154 | GET | [`/api/v1/workspaces/{workspace_id}/platform-accounts`](#op-154) | 平台账号列表 | 登录 | 成员 |
+| 155 | POST | [`/api/v1/workspaces/{workspace_id}/platform-accounts`](#op-155) | 绑定平台账号 Profile | 登录 | `content:publish` |
+| 156 | POST | [`/api/v1/workspaces/{workspace_id}/contents/{content_id}/publish-jobs`](#op-156) | 创建发布准备任务 | 登录 | `content:publish` |
+| 157 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs`](#op-157) | 发布任务列表 | 登录 | 成员 |
+| 158 | POST | [`/api/v1/workspaces/{workspace_id}/collection-jobs`](#op-158) | 手动创建指标采样任务 | 登录 | `content:publish` |
+| 159 | GET | [`/api/v1/workspaces/{workspace_id}/collection-jobs`](#op-159) | 采样任务列表 | 登录 | 成员 |
+| 160 | GET | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-160) | 采样任务详情 | 登录 | 成员 |
+| 161 | PATCH | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-161) | 修改采样计划或取消采样 | 登录 | `content:publish` |
+| 162 | DELETE | [`/api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}`](#op-162) | 删除非执行中的采样任务 | 登录 | `content:publish` |
+| 163 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/collections`](#op-163) | 发布任务的指标采样计划与结果 | 登录 | 成员 |
+| 164 | GET | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-164) | 发布任务详情与执行尝试 | 登录 | 成员 |
+| 165 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/approve`](#op-165) | 审批发布任务内容 | 登录 | `content:approve` |
+| 166 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/mark-published`](#op-166) | 人工确认已发布并安排指标采样 | 登录 | `content:publish` |
+| 167 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/enqueue`](#op-167) | 将发布任务加入本机队列 | 登录 | `content:publish` |
+| 168 | PATCH | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-168) | 修改待审核发布任务 | 登录 | `content:publish` |
+| 169 | DELETE | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}`](#op-169) | 删除待审核或已结束的发布任务 | 登录 | `content:publish` |
+| 170 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/requeue-review`](#op-170) | 人工确认后重新执行待检查任务 | 登录 | `content:publish` |
+| 171 | POST | [`/api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/cancel`](#op-171) | 取消发布任务 | 登录 | `content:publish` |
+| 172 | POST | [`/api/v1/browser-agent/pair`](#op-172) | 兑换一次性配对码 | 公开 | — |
+| 173 | POST | [`/api/v1/browser-agent/heartbeat`](#op-173) | 设备心跳 | 登录 | — |
+| 174 | POST | [`/api/v1/browser-agent/jobs/claim`](#op-174) | 领取一个发布准备任务 | 登录 | — |
+| 175 | POST | [`/api/v1/browser-agent/author-sync/claim`](#op-175) | 领取一个到期的作者同步任务 | 登录 | — |
+| 176 | POST | [`/api/v1/browser-agent/author-sync/{job_id}/heartbeat`](#op-176) | 续租作者同步任务 | 登录 | — |
+| 177 | POST | [`/api/v1/browser-agent/author-sync/{job_id}/complete`](#op-177) | 提交作者同步结果或失败 | 登录 | — |
+| 178 | POST | [`/api/v1/browser-agent/collections/claim`](#op-178) | 领取到期的发布后采样任务 | 登录 | — |
+| 179 | POST | [`/api/v1/browser-agent/collections/{collection_id}/heartbeat`](#op-179) | 续租采样任务 | 登录 | — |
+| 180 | POST | [`/api/v1/browser-agent/collections/{collection_id}/complete`](#op-180) | 提交采样结果或失败 | 登录 | — |
+| 181 | POST | [`/api/v1/browser-agent/jobs/{job_id}/heartbeat`](#op-181) | 续租发布任务 | 登录 | — |
+| 182 | POST | [`/api/v1/browser-agent/jobs/{job_id}/complete`](#op-182) | 提交发布准备结果 | 登录 | — |
 
-<a id="op-138"></a>
-#### 138. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/export` — 导出配图 ZIP
+<a id="op-139"></a>
+#### 139. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/export` — 导出配图 ZIP
 
 **认证** 需要登录 · 工作区成员
 
@@ -4142,8 +4232,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-139"></a>
-#### 139. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/run` — 为成稿生成配图方案
+<a id="op-140"></a>
+#### 140. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations/run` — 为成稿生成配图方案
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -4174,8 +4264,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-140"></a>
-#### 140. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations` — 读取成稿配图
+<a id="op-141"></a>
+#### 141. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/illustrations` — 读取成稿配图
 
 **认证** 需要登录 · 工作区成员
 
@@ -4196,8 +4286,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-141"></a>
-#### 141. `POST /api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}/rerun` — 重新为单个槽位找图
+<a id="op-142"></a>
+#### 142. `POST /api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}/rerun` — 重新为单个槽位找图
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -4218,8 +4308,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-142"></a>
-#### 142. `PATCH /api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}` — 调整配图槽位
+<a id="op-143"></a>
+#### 143. `PATCH /api/v1/workspaces/{workspace_id}/illustration-slots/{slot_id}` — 调整配图槽位
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -4254,29 +4344,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-143"></a>
-#### 143. `POST /api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/select` — 选中候选图
-
-**认证** 需要登录 · 权限 `content:write`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `candidate_id` | path | string | 是 | — | 格式：uuid |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [IllustrationSelectOut](#schema-IllustrationSelectOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-144"></a>
-#### 144. `POST /api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/reject` — 拒绝候选图
+#### 144. `POST /api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/select` — 选中候选图
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -4297,7 +4366,28 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-145"></a>
-#### 145. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/publish` — 登记发布
+#### 145. `POST /api/v1/workspaces/{workspace_id}/illustration-candidates/{candidate_id}/reject` — 拒绝候选图
+
+**认证** 需要登录 · 权限 `content:write`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `candidate_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [IllustrationSelectOut](#schema-IllustrationSelectOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-146"></a>
+#### 146. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/publish` — 登记发布
 
 写 production + publication + 活动事件。不需要新表。
 
@@ -4328,8 +4418,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-146"></a>
-#### 146. `POST /api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics` — 录入表现指标
+<a id="op-147"></a>
+#### 147. `POST /api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics` — 录入表现指标
 
 按 (publication_id, age_bucket) UPSERT；重复录入是覆盖，不是追加。
 
@@ -4366,8 +4456,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-147"></a>
-#### 147. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/publications` — 内容的发布记录
+<a id="op-148"></a>
+#### 148. `GET /api/v1/workspaces/{workspace_id}/contents/{content_id}/publications` — 内容的发布记录
 
 按登记时间倒序返回这篇内容在各平台的发布记录。
 
@@ -4390,8 +4480,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-148"></a>
-#### 148. `GET /api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics` — 发布记录的表现快照
+<a id="op-149"></a>
+#### 149. `GET /api/v1/workspaces/{workspace_id}/publications/{publication_id}/metrics` — 发布记录的表现快照
 
 按 1H → 6H → 24H → 7D → 30D 的顺序返回，同一时间桶只有一条。
 
@@ -4413,8 +4503,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-149"></a>
-#### 149. `GET /api/v1/workspaces/{workspace_id}/wechat/templates` — 公众号排版模板列表
+<a id="op-150"></a>
+#### 150. `GET /api/v1/workspaces/{workspace_id}/wechat/templates` — 公众号排版模板列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -4433,8 +4523,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-150"></a>
-#### 150. `GET /api/v1/workspaces/{workspace_id}/browser-devices` — 浏览器设备列表
+<a id="op-151"></a>
+#### 151. `GET /api/v1/workspaces/{workspace_id}/browser-devices` — 浏览器设备列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -4453,8 +4543,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-151"></a>
-#### 151. `POST /api/v1/workspaces/{workspace_id}/browser-devices/pairing-codes` — 生成本地 Worker 配对码
+<a id="op-152"></a>
+#### 152. `POST /api/v1/workspaces/{workspace_id}/browser-devices/pairing-codes` — 生成本地 Worker 配对码
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4480,8 +4570,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-152"></a>
-#### 152. `POST /api/v1/workspaces/{workspace_id}/browser-devices/{device_id}/revoke` — 撤销浏览器设备令牌
+<a id="op-153"></a>
+#### 153. `POST /api/v1/workspaces/{workspace_id}/browser-devices/{device_id}/revoke` — 撤销浏览器设备令牌
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4501,8 +4591,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-153"></a>
-#### 153. `GET /api/v1/workspaces/{workspace_id}/platform-accounts` — 平台账号列表
+<a id="op-154"></a>
+#### 154. `GET /api/v1/workspaces/{workspace_id}/platform-accounts` — 平台账号列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -4521,8 +4611,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-154"></a>
-#### 154. `POST /api/v1/workspaces/{workspace_id}/platform-accounts` — 绑定平台账号 Profile
+<a id="op-155"></a>
+#### 155. `POST /api/v1/workspaces/{workspace_id}/platform-accounts` — 绑定平台账号 Profile
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4550,8 +4640,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-155"></a>
-#### 155. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/publish-jobs` — 创建发布准备任务
+<a id="op-156"></a>
+#### 156. `POST /api/v1/workspaces/{workspace_id}/contents/{content_id}/publish-jobs` — 创建发布准备任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4581,8 +4671,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-156"></a>
-#### 156. `GET /api/v1/workspaces/{workspace_id}/publish-jobs` — 发布任务列表
+<a id="op-157"></a>
+#### 157. `GET /api/v1/workspaces/{workspace_id}/publish-jobs` — 发布任务列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -4604,8 +4694,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-157"></a>
-#### 157. `POST /api/v1/workspaces/{workspace_id}/collection-jobs` — 手动创建指标采样任务
+<a id="op-158"></a>
+#### 158. `POST /api/v1/workspaces/{workspace_id}/collection-jobs` — 手动创建指标采样任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4633,8 +4723,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-158"></a>
-#### 158. `GET /api/v1/workspaces/{workspace_id}/collection-jobs` — 采样任务列表
+<a id="op-159"></a>
+#### 159. `GET /api/v1/workspaces/{workspace_id}/collection-jobs` — 采样任务列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -4657,8 +4747,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-159"></a>
-#### 159. `GET /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 采样任务详情
+<a id="op-160"></a>
+#### 160. `GET /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 采样任务详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -4678,8 +4768,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-160"></a>
-#### 160. `PATCH /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 修改采样计划或取消采样
+<a id="op-161"></a>
+#### 161. `PATCH /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 修改采样计划或取消采样
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4706,8 +4796,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-161"></a>
-#### 161. `DELETE /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 删除非执行中的采样任务
+<a id="op-162"></a>
+#### 162. `DELETE /api/v1/workspaces/{workspace_id}/collection-jobs/{collection_id}` — 删除非执行中的采样任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4727,8 +4817,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-162"></a>
-#### 162. `GET /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/collections` — 发布任务的指标采样计划与结果
+<a id="op-163"></a>
+#### 163. `GET /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/collections` — 发布任务的指标采样计划与结果
 
 **认证** 需要登录 · 工作区成员
 
@@ -4748,8 +4838,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-163"></a>
-#### 163. `GET /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 发布任务详情与执行尝试
+<a id="op-164"></a>
+#### 164. `GET /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 发布任务详情与执行尝试
 
 **认证** 需要登录 · 工作区成员
 
@@ -4769,8 +4859,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-164"></a>
-#### 164. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/approve` — 审批发布任务内容
+<a id="op-165"></a>
+#### 165. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/approve` — 审批发布任务内容
 
 **认证** 需要登录 · 权限 `content:approve`
 
@@ -4790,8 +4880,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-165"></a>
-#### 165. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/mark-published` — 人工确认已发布并安排指标采样
+<a id="op-166"></a>
+#### 166. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/mark-published` — 人工确认已发布并安排指标采样
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4819,8 +4909,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-166"></a>
-#### 166. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/enqueue` — 将发布任务加入本机队列
+<a id="op-167"></a>
+#### 167. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/enqueue` — 将发布任务加入本机队列
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4840,8 +4930,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-167"></a>
-#### 167. `PATCH /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 修改待审核发布任务
+<a id="op-168"></a>
+#### 168. `PATCH /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 修改待审核发布任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4872,8 +4962,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-168"></a>
-#### 168. `DELETE /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 删除待审核或已结束的发布任务
+<a id="op-169"></a>
+#### 169. `DELETE /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}` — 删除待审核或已结束的发布任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4893,29 +4983,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-169"></a>
-#### 169. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/requeue-review` — 人工确认后重新执行待检查任务
-
-**认证** 需要登录 · 权限 `content:publish`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `job_id` | path | string | 是 | — | 格式：uuid |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [PublishJobOut](#schema-PublishJobOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-170"></a>
-#### 170. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/cancel` — 取消发布任务
+#### 170. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/requeue-review` — 人工确认后重新执行待检查任务
 
 **认证** 需要登录 · 权限 `content:publish`
 
@@ -4936,7 +5005,28 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-171"></a>
-#### 171. `POST /api/v1/browser-agent/pair` — 兑换一次性配对码
+#### 171. `POST /api/v1/workspaces/{workspace_id}/publish-jobs/{job_id}/cancel` — 取消发布任务
+
+**认证** 需要登录 · 权限 `content:publish`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `job_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [PublishJobOut](#schema-PublishJobOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-172"></a>
+#### 172. `POST /api/v1/browser-agent/pair` — 兑换一次性配对码
 
 **认证** 公开
 
@@ -4960,8 +5050,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-172"></a>
-#### 172. `POST /api/v1/browser-agent/heartbeat` — 设备心跳
+<a id="op-173"></a>
+#### 173. `POST /api/v1/browser-agent/heartbeat` — 设备心跳
 
 **认证** 需要登录
 
@@ -4982,8 +5072,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-173"></a>
-#### 173. `POST /api/v1/browser-agent/jobs/claim` — 领取一个发布准备任务
+<a id="op-174"></a>
+#### 174. `POST /api/v1/browser-agent/jobs/claim` — 领取一个发布准备任务
 
 **认证** 需要登录
 
@@ -4995,8 +5085,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`。本域专有错误见本节开头的错误表。
 
-<a id="op-174"></a>
-#### 174. `POST /api/v1/browser-agent/author-sync/claim` — 领取一个到期的作者同步任务
+<a id="op-175"></a>
+#### 175. `POST /api/v1/browser-agent/author-sync/claim` — 领取一个到期的作者同步任务
 
 **认证** 需要登录
 
@@ -5008,8 +5098,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`。本域专有错误见本节开头的错误表。
 
-<a id="op-175"></a>
-#### 175. `POST /api/v1/browser-agent/author-sync/{job_id}/heartbeat` — 续租作者同步任务
+<a id="op-176"></a>
+#### 176. `POST /api/v1/browser-agent/author-sync/{job_id}/heartbeat` — 续租作者同步任务
 
 **认证** 需要登录
 
@@ -5035,8 +5125,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-176"></a>
-#### 176. `POST /api/v1/browser-agent/author-sync/{job_id}/complete` — 提交作者同步结果或失败
+<a id="op-177"></a>
+#### 177. `POST /api/v1/browser-agent/author-sync/{job_id}/complete` — 提交作者同步结果或失败
 
 **认证** 需要登录
 
@@ -5069,8 +5159,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-177"></a>
-#### 177. `POST /api/v1/browser-agent/collections/claim` — 领取到期的发布后采样任务
+<a id="op-178"></a>
+#### 178. `POST /api/v1/browser-agent/collections/claim` — 领取到期的发布后采样任务
 
 **认证** 需要登录
 
@@ -5082,8 +5172,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`。本域专有错误见本节开头的错误表。
 
-<a id="op-178"></a>
-#### 178. `POST /api/v1/browser-agent/collections/{collection_id}/heartbeat` — 续租采样任务
+<a id="op-179"></a>
+#### 179. `POST /api/v1/browser-agent/collections/{collection_id}/heartbeat` — 续租采样任务
 
 **认证** 需要登录
 
@@ -5109,8 +5199,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-179"></a>
-#### 179. `POST /api/v1/browser-agent/collections/{collection_id}/complete` — 提交采样结果或失败
+<a id="op-180"></a>
+#### 180. `POST /api/v1/browser-agent/collections/{collection_id}/complete` — 提交采样结果或失败
 
 **认证** 需要登录
 
@@ -5147,8 +5237,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-180"></a>
-#### 180. `POST /api/v1/browser-agent/jobs/{job_id}/heartbeat` — 续租发布任务
+<a id="op-181"></a>
+#### 181. `POST /api/v1/browser-agent/jobs/{job_id}/heartbeat` — 续租发布任务
 
 **认证** 需要登录
 
@@ -5176,8 +5266,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-181"></a>
-#### 181. `POST /api/v1/browser-agent/jobs/{job_id}/complete` — 提交发布准备结果
+<a id="op-182"></a>
+#### 182. `POST /api/v1/browser-agent/jobs/{job_id}/complete` — 提交发布准备结果
 
 **认证** 需要登录
 
@@ -5281,69 +5371,69 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 182 | POST | [`/api/v1/workspaces/{workspace_id}/assets`](#op-182) | 创建资产 | 登录 | `content:write` |
-| 183 | GET | [`/api/v1/workspaces/{workspace_id}/assets`](#op-183) | 资产列表 | 登录 | 成员 |
-| 184 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import`](#op-184) | 导入文本并建立索引 | 登录 | `content:write` |
-| 185 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import-url`](#op-185) | 从网页导入资产 | 登录 | `content:write` |
-| 186 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import-file`](#op-186) | 上传文件并建立索引 | 登录 | `content:write` |
-| 187 | GET | [`/api/v1/workspaces/{workspace_id}/assets/trash`](#op-187) | 回收站列表 | 登录 | 成员 |
-| 188 | POST | [`/api/v1/workspaces/{workspace_id}/assets/trash/empty`](#op-188) | 清空回收站 | 登录 | `content:write` |
-| 189 | GET | [`/api/v1/workspaces/{workspace_id}/assets/export`](#op-189) | 整库导出 ZIP | 登录 | 成员 |
-| 190 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/reindex`](#op-190) | 只重索当前资产 | 登录 | `content:write` |
-| 191 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-191) | 资产详情 | 登录 | 成员 |
-| 192 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/export`](#op-192) | 单篇导出 Markdown | 登录 | 成员 |
-| 193 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/export/wechat`](#op-193) | 单篇导出公众号 HTML | 登录 | 成员 |
-| 194 | DELETE | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-194) | 移入回收站 | 登录 | `content:write` |
-| 195 | DELETE | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/purge`](#op-195) | 彻底删除（不可恢复） | 登录 | `content:write` |
-| 196 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/trash/restore`](#op-196) | 从回收站恢复 | 登录 | `content:write` |
-| 197 | PATCH | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-197) | 更新资产元数据 | 登录 | `content:write` |
-| 198 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions`](#op-198) | 资产版本历史 | 登录 | 成员 |
-| 199 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions`](#op-199) | 新增资产版本 | 登录 | `content:write` |
-| 200 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-200) | 从母资产生成变体 | 登录 | `content:write` |
-| 201 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-201) | 资产变体列表 | 登录 | 成员 |
-| 202 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief`](#op-202) | 更新 Brief 资产（新增版本） | 登录 | `content:write` |
-| 203 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate`](#op-203) | 用配方生成变体 | 登录 | `content:write` |
-| 204 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/detach`](#op-204) | 变体脱钩 | 登录 | `content:write` |
-| 205 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variant-group`](#op-205) | 查看变体组 | 登录 | 成员 |
-| 206 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check`](#op-206) | 当前版本事实检查结果 | 登录 | 成员 |
-| 207 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags`](#op-207) | 资产标签 | 登录 | 成员 |
-| 208 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags`](#op-208) | 设置资产标签 | 登录 | `content:write` |
-| 209 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/ready`](#op-209) | 标记 READY（署名） | 登录 | `content:write` |
-| 210 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/restore`](#op-210) | 恢复归档资产 | 登录 | `content:write` |
-| 211 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/archive`](#op-211) | 归档资产 | 登录 | `content:write` |
-| 212 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions`](#op-212) | 资产权限 | 登录 | 成员 |
-| 213 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions`](#op-213) | 替换资产权限 | 登录 | `content:write` |
-| 214 | GET | [`/api/v1/workspaces/{workspace_id}/media`](#op-214) | 素材库列表 / 搜索 | 登录 | 成员 |
-| 215 | GET | [`/api/v1/workspaces/{workspace_id}/media/{asset_id}`](#op-215) | 素材详情 | 登录 | 成员 |
-| 216 | POST | [`/api/v1/workspaces/{workspace_id}/media/upload/presign`](#op-216) | 申请图片上传地址 | 登录 | `content:write` |
-| 217 | POST | [`/api/v1/workspaces/{workspace_id}/media/upload/{media_id}/commit`](#op-217) | 确认图片上传 | 登录 | `content:write` |
-| 218 | DELETE | [`/api/v1/workspaces/{workspace_id}/media/{asset_id}`](#op-218) | 删除素材 | 登录 | `content:write` |
-| 219 | GET | [`/api/v1/workspaces/{workspace_id}/collections`](#op-219) | 集合列表 | 登录 | 成员 |
-| 220 | POST | [`/api/v1/workspaces/{workspace_id}/collections`](#op-220) | 创建集合 | 登录 | `content:write` |
-| 221 | PATCH | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}`](#op-221) | 更新集合 | 登录 | `content:write` |
-| 222 | POST | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/archive`](#op-222) | 归档集合 | 登录 | `content:write` |
-| 223 | GET | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions`](#op-223) | 集合权限 | 登录 | 成员 |
-| 224 | PUT | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions`](#op-224) | 替换集合权限 | 登录 | `content:write` |
-| 225 | GET | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/assets`](#op-225) | 集合内资产 | 登录 | 成员 |
-| 226 | POST | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}`](#op-226) | 加入集合 | 登录 | `content:write` |
-| 227 | DELETE | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}`](#op-227) | 移出集合 | 登录 | `content:write` |
-| 228 | DELETE | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}`](#op-228) | 删除集合 | 登录 | `content:write` |
-| 229 | GET | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags`](#op-229) | 标签列表 | 登录 | 成员 |
-| 230 | POST | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags`](#op-230) | 创建标签 | 登录 | `content:write` |
-| 231 | PATCH | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}`](#op-231) | 更新标签 | 登录 | `content:write` |
-| 232 | POST | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}/archive`](#op-232) | 归档标签 | 登录 | `content:write` |
-| 233 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/urls`](#op-233) | 批量导入 URL | 登录 | `content:write` |
-| 234 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/files`](#op-234) | 批量导入文件 | 登录 | `content:write` |
-| 235 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/zip`](#op-235) | 导入 ZIP 压缩包 | 登录 | `content:write` |
-| 236 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/opml`](#op-236) | 导入 OPML 订阅列表 | 登录 | `event:write` |
-| 237 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/rss-items`](#op-237) | 批量导入 RSS 条目 | 登录 | `event:write` |
-| 238 | GET | [`/api/v1/workspaces/{workspace_id}/import-jobs`](#op-238) | 导入批次列表 | 登录 | 成员 |
-| 239 | GET | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}`](#op-239) | 导入批次详情 | 登录 | 成员 |
-| 240 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/cancel`](#op-240) | 取消导入批次 | 登录 | 成员 |
-| 241 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/retry-failed`](#op-241) | 重试失败条目 | 登录 | 成员 |
+| 183 | POST | [`/api/v1/workspaces/{workspace_id}/assets`](#op-183) | 创建资产 | 登录 | `content:write` |
+| 184 | GET | [`/api/v1/workspaces/{workspace_id}/assets`](#op-184) | 资产列表 | 登录 | 成员 |
+| 185 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import`](#op-185) | 导入文本并建立索引 | 登录 | `content:write` |
+| 186 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import-url`](#op-186) | 从网页导入资产 | 登录 | `content:write` |
+| 187 | POST | [`/api/v1/workspaces/{workspace_id}/assets/import-file`](#op-187) | 上传文件并建立索引 | 登录 | `content:write` |
+| 188 | GET | [`/api/v1/workspaces/{workspace_id}/assets/trash`](#op-188) | 回收站列表 | 登录 | 成员 |
+| 189 | POST | [`/api/v1/workspaces/{workspace_id}/assets/trash/empty`](#op-189) | 清空回收站 | 登录 | `content:write` |
+| 190 | GET | [`/api/v1/workspaces/{workspace_id}/assets/export`](#op-190) | 整库导出 ZIP | 登录 | 成员 |
+| 191 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/reindex`](#op-191) | 只重索当前资产 | 登录 | `content:write` |
+| 192 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-192) | 资产详情 | 登录 | 成员 |
+| 193 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/export`](#op-193) | 单篇导出 Markdown | 登录 | 成员 |
+| 194 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/export/wechat`](#op-194) | 单篇导出公众号 HTML | 登录 | 成员 |
+| 195 | DELETE | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-195) | 移入回收站 | 登录 | `content:write` |
+| 196 | DELETE | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/purge`](#op-196) | 彻底删除（不可恢复） | 登录 | `content:write` |
+| 197 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/trash/restore`](#op-197) | 从回收站恢复 | 登录 | `content:write` |
+| 198 | PATCH | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}`](#op-198) | 更新资产元数据 | 登录 | `content:write` |
+| 199 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions`](#op-199) | 资产版本历史 | 登录 | 成员 |
+| 200 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions`](#op-200) | 新增资产版本 | 登录 | `content:write` |
+| 201 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-201) | 从母资产生成变体 | 登录 | `content:write` |
+| 202 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants`](#op-202) | 资产变体列表 | 登录 | 成员 |
+| 203 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief`](#op-203) | 更新 Brief 资产（新增版本） | 登录 | `content:write` |
+| 204 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate`](#op-204) | 用配方生成变体 | 登录 | `content:write` |
+| 205 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/detach`](#op-205) | 变体脱钩 | 登录 | `content:write` |
+| 206 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/variant-group`](#op-206) | 查看变体组 | 登录 | 成员 |
+| 207 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check`](#op-207) | 当前版本事实检查结果 | 登录 | 成员 |
+| 208 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags`](#op-208) | 资产标签 | 登录 | 成员 |
+| 209 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags`](#op-209) | 设置资产标签 | 登录 | `content:write` |
+| 210 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/ready`](#op-210) | 标记 READY（署名） | 登录 | `content:write` |
+| 211 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/restore`](#op-211) | 恢复归档资产 | 登录 | `content:write` |
+| 212 | POST | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/archive`](#op-212) | 归档资产 | 登录 | `content:write` |
+| 213 | GET | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions`](#op-213) | 资产权限 | 登录 | 成员 |
+| 214 | PUT | [`/api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions`](#op-214) | 替换资产权限 | 登录 | `content:write` |
+| 215 | GET | [`/api/v1/workspaces/{workspace_id}/media`](#op-215) | 素材库列表 / 搜索 | 登录 | 成员 |
+| 216 | GET | [`/api/v1/workspaces/{workspace_id}/media/{asset_id}`](#op-216) | 素材详情 | 登录 | 成员 |
+| 217 | POST | [`/api/v1/workspaces/{workspace_id}/media/upload/presign`](#op-217) | 申请图片上传地址 | 登录 | `content:write` |
+| 218 | POST | [`/api/v1/workspaces/{workspace_id}/media/upload/{media_id}/commit`](#op-218) | 确认图片上传 | 登录 | `content:write` |
+| 219 | DELETE | [`/api/v1/workspaces/{workspace_id}/media/{asset_id}`](#op-219) | 删除素材 | 登录 | `content:write` |
+| 220 | GET | [`/api/v1/workspaces/{workspace_id}/collections`](#op-220) | 集合列表 | 登录 | 成员 |
+| 221 | POST | [`/api/v1/workspaces/{workspace_id}/collections`](#op-221) | 创建集合 | 登录 | `content:write` |
+| 222 | PATCH | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}`](#op-222) | 更新集合 | 登录 | `content:write` |
+| 223 | POST | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/archive`](#op-223) | 归档集合 | 登录 | `content:write` |
+| 224 | GET | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions`](#op-224) | 集合权限 | 登录 | 成员 |
+| 225 | PUT | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions`](#op-225) | 替换集合权限 | 登录 | `content:write` |
+| 226 | GET | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/assets`](#op-226) | 集合内资产 | 登录 | 成员 |
+| 227 | POST | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}`](#op-227) | 加入集合 | 登录 | `content:write` |
+| 228 | DELETE | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}`](#op-228) | 移出集合 | 登录 | `content:write` |
+| 229 | DELETE | [`/api/v1/workspaces/{workspace_id}/collections/{collection_id}`](#op-229) | 删除集合 | 登录 | `content:write` |
+| 230 | GET | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags`](#op-230) | 标签列表 | 登录 | 成员 |
+| 231 | POST | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags`](#op-231) | 创建标签 | 登录 | `content:write` |
+| 232 | PATCH | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}`](#op-232) | 更新标签 | 登录 | `content:write` |
+| 233 | POST | [`/api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}/archive`](#op-233) | 归档标签 | 登录 | `content:write` |
+| 234 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/urls`](#op-234) | 批量导入 URL | 登录 | `content:write` |
+| 235 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/files`](#op-235) | 批量导入文件 | 登录 | `content:write` |
+| 236 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/zip`](#op-236) | 导入 ZIP 压缩包 | 登录 | `content:write` |
+| 237 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/opml`](#op-237) | 导入 OPML 订阅列表 | 登录 | `event:write` |
+| 238 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/rss-items`](#op-238) | 批量导入 RSS 条目 | 登录 | `event:write` |
+| 239 | GET | [`/api/v1/workspaces/{workspace_id}/import-jobs`](#op-239) | 导入批次列表 | 登录 | 成员 |
+| 240 | GET | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}`](#op-240) | 导入批次详情 | 登录 | 成员 |
+| 241 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/cancel`](#op-241) | 取消导入批次 | 登录 | 成员 |
+| 242 | POST | [`/api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/retry-failed`](#op-242) | 重试失败条目 | 登录 | 成员 |
 
-<a id="op-182"></a>
-#### 182. `POST /api/v1/workspaces/{workspace_id}/assets` — 创建资产
+<a id="op-183"></a>
+#### 183. `POST /api/v1/workspaces/{workspace_id}/assets` — 创建资产
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5378,8 +5468,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-183"></a>
-#### 183. `GET /api/v1/workspaces/{workspace_id}/assets` — 资产列表
+<a id="op-184"></a>
+#### 184. `GET /api/v1/workspaces/{workspace_id}/assets` — 资产列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -5405,8 +5495,8 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-184"></a>
-#### 184. `POST /api/v1/workspaces/{workspace_id}/assets/import` — 导入文本并建立索引
+<a id="op-185"></a>
+#### 185. `POST /api/v1/workspaces/{workspace_id}/assets/import` — 导入文本并建立索引
 
 P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
@@ -5443,8 +5533,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-185"></a>
-#### 185. `POST /api/v1/workspaces/{workspace_id}/assets/import-url` — 从网页导入资产
+<a id="op-186"></a>
+#### 186. `POST /api/v1/workspaces/{workspace_id}/assets/import-url` — 从网页导入资产
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5477,8 +5567,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-186"></a>
-#### 186. `POST /api/v1/workspaces/{workspace_id}/assets/import-file` — 上传文件并建立索引
+<a id="op-187"></a>
+#### 187. `POST /api/v1/workspaces/{workspace_id}/assets/import-file` — 上传文件并建立索引
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5509,8 +5599,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-187"></a>
-#### 187. `GET /api/v1/workspaces/{workspace_id}/assets/trash` — 回收站列表
+<a id="op-188"></a>
+#### 188. `GET /api/v1/workspaces/{workspace_id}/assets/trash` — 回收站列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -5530,8 +5620,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-188"></a>
-#### 188. `POST /api/v1/workspaces/{workspace_id}/assets/trash/empty` — 清空回收站
+<a id="op-189"></a>
+#### 189. `POST /api/v1/workspaces/{workspace_id}/assets/trash/empty` — 清空回收站
 
 清空回收站。
 
@@ -5556,8 +5646,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-189"></a>
-#### 189. `GET /api/v1/workspaces/{workspace_id}/assets/export` — 整库导出 ZIP
+<a id="op-190"></a>
+#### 190. `GET /api/v1/workspaces/{workspace_id}/assets/export` — 整库导出 ZIP
 
 **认证** 需要登录 · 工作区成员
 
@@ -5576,8 +5666,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-190"></a>
-#### 190. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/reindex` — 只重索当前资产
+<a id="op-191"></a>
+#### 191. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/reindex` — 只重索当前资产
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -5597,8 +5687,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-191"></a>
-#### 191. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 资产详情
+<a id="op-192"></a>
+#### 192. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 资产详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -5618,8 +5708,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-192"></a>
-#### 192. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/export` — 单篇导出 Markdown
+<a id="op-193"></a>
+#### 193. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/export` — 单篇导出 Markdown
 
 **认证** 需要登录 · 工作区成员
 
@@ -5639,8 +5729,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-193"></a>
-#### 193. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/export/wechat` — 单篇导出公众号 HTML
+<a id="op-194"></a>
+#### 194. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/export/wechat` — 单篇导出公众号 HTML
 
 **认证** 需要登录 · 工作区成员
 
@@ -5663,8 +5753,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-194"></a>
-#### 194. `DELETE /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 移入回收站
+<a id="op-195"></a>
+#### 195. `DELETE /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 移入回收站
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5685,8 +5775,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-195"></a>
-#### 195. `DELETE /api/v1/workspaces/{workspace_id}/assets/{asset_id}/purge` — 彻底删除（不可恢复）
+<a id="op-196"></a>
+#### 196. `DELETE /api/v1/workspaces/{workspace_id}/assets/{asset_id}/purge` — 彻底删除（不可恢复）
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5707,8 +5797,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-196"></a>
-#### 196. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/trash/restore` — 从回收站恢复
+<a id="op-197"></a>
+#### 197. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/trash/restore` — 从回收站恢复
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5728,8 +5818,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-197"></a>
-#### 197. `PATCH /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 更新资产元数据
+<a id="op-198"></a>
+#### 198. `PATCH /api/v1/workspaces/{workspace_id}/assets/{asset_id}` — 更新资产元数据
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5763,8 +5853,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-198"></a>
-#### 198. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions` — 资产版本历史
+<a id="op-199"></a>
+#### 199. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions` — 资产版本历史
 
 **认证** 需要登录 · 工作区成员
 
@@ -5784,8 +5874,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-199"></a>
-#### 199. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions` — 新增资产版本
+<a id="op-200"></a>
+#### 200. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/versions` — 新增资产版本
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5814,8 +5904,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-200"></a>
-#### 200. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants` — 从母资产生成变体
+<a id="op-201"></a>
+#### 201. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants` — 从母资产生成变体
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5844,8 +5934,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-201"></a>
-#### 201. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants` — 资产变体列表
+<a id="op-202"></a>
+#### 202. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants` — 资产变体列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -5865,8 +5955,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-202"></a>
-#### 202. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief` — 更新 Brief 资产（新增版本）
+<a id="op-203"></a>
+#### 203. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/brief` — 更新 Brief 资产（新增版本）
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5893,8 +5983,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-203"></a>
-#### 203. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate` — 用配方生成变体
+<a id="op-204"></a>
+#### 204. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variants/generate` — 用配方生成变体
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -5925,8 +6015,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-204"></a>
-#### 204. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/detach` — 变体脱钩
+<a id="op-205"></a>
+#### 205. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/detach` — 变体脱钩
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -5946,8 +6036,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-205"></a>
-#### 205. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variant-group` — 查看变体组
+<a id="op-206"></a>
+#### 206. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/variant-group` — 查看变体组
 
 **认证** 需要登录 · 工作区成员
 
@@ -5967,8 +6057,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-206"></a>
-#### 206. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check` — 当前版本事实检查结果
+<a id="op-207"></a>
+#### 207. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/fact-check` — 当前版本事实检查结果
 
 **认证** 需要登录 · 工作区成员
 
@@ -5988,8 +6078,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-207"></a>
-#### 207. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags` — 资产标签
+<a id="op-208"></a>
+#### 208. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags` — 资产标签
 
 **认证** 需要登录 · 工作区成员
 
@@ -6009,8 +6099,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-208"></a>
-#### 208. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags` — 设置资产标签
+<a id="op-209"></a>
+#### 209. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/tags` — 设置资产标签
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6036,8 +6126,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-209"></a>
-#### 209. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/ready` — 标记 READY（署名）
+<a id="op-210"></a>
+#### 210. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/ready` — 标记 READY（署名）
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6063,29 +6153,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-210"></a>
-#### 210. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/restore` — 恢复归档资产
-
-**认证** 需要登录 · 权限 `content:write`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `asset_id` | path | string | 是 | — | 格式：uuid |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [xing__schemas__asset__AssetOut](#schema-xing__schemas__asset__AssetOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-211"></a>
-#### 211. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/archive` — 归档资产
+#### 211. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/restore` — 恢复归档资产
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6106,7 +6175,28 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-212"></a>
-#### 212. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions` — 资产权限
+#### 212. `POST /api/v1/workspaces/{workspace_id}/assets/{asset_id}/archive` — 归档资产
+
+**认证** 需要登录 · 权限 `content:write`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `asset_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [xing__schemas__asset__AssetOut](#schema-xing__schemas__asset__AssetOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-213"></a>
+#### 213. `GET /api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions` — 资产权限
 
 **认证** 需要登录 · 工作区成员
 
@@ -6126,8 +6216,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-213"></a>
-#### 213. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions` — 替换资产权限
+<a id="op-214"></a>
+#### 214. `PUT /api/v1/workspaces/{workspace_id}/assets/{asset_id}/permissions` — 替换资产权限
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6154,8 +6244,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-214"></a>
-#### 214. `GET /api/v1/workspaces/{workspace_id}/media` — 素材库列表 / 搜索
+<a id="op-215"></a>
+#### 215. `GET /api/v1/workspaces/{workspace_id}/media` — 素材库列表 / 搜索
 
 **认证** 需要登录 · 工作区成员
 
@@ -6179,8 +6269,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-215"></a>
-#### 215. `GET /api/v1/workspaces/{workspace_id}/media/{asset_id}` — 素材详情
+<a id="op-216"></a>
+#### 216. `GET /api/v1/workspaces/{workspace_id}/media/{asset_id}` — 素材详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -6200,8 +6290,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-216"></a>
-#### 216. `POST /api/v1/workspaces/{workspace_id}/media/upload/presign` — 申请图片上传地址
+<a id="op-217"></a>
+#### 217. `POST /api/v1/workspaces/{workspace_id}/media/upload/presign` — 申请图片上传地址
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6228,8 +6318,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-217"></a>
-#### 217. `POST /api/v1/workspaces/{workspace_id}/media/upload/{media_id}/commit` — 确认图片上传
+<a id="op-218"></a>
+#### 218. `POST /api/v1/workspaces/{workspace_id}/media/upload/{media_id}/commit` — 确认图片上传
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6249,8 +6339,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-218"></a>
-#### 218. `DELETE /api/v1/workspaces/{workspace_id}/media/{asset_id}` — 删除素材
+<a id="op-219"></a>
+#### 219. `DELETE /api/v1/workspaces/{workspace_id}/media/{asset_id}` — 删除素材
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6270,8 +6360,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-219"></a>
-#### 219. `GET /api/v1/workspaces/{workspace_id}/collections` — 集合列表
+<a id="op-220"></a>
+#### 220. `GET /api/v1/workspaces/{workspace_id}/collections` — 集合列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -6291,8 +6381,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-220"></a>
-#### 220. `POST /api/v1/workspaces/{workspace_id}/collections` — 创建集合
+<a id="op-221"></a>
+#### 221. `POST /api/v1/workspaces/{workspace_id}/collections` — 创建集合
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6320,8 +6410,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-221"></a>
-#### 221. `PATCH /api/v1/workspaces/{workspace_id}/collections/{collection_id}` — 更新集合
+<a id="op-222"></a>
+#### 222. `PATCH /api/v1/workspaces/{workspace_id}/collections/{collection_id}` — 更新集合
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6350,8 +6440,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-222"></a>
-#### 222. `POST /api/v1/workspaces/{workspace_id}/collections/{collection_id}/archive` — 归档集合
+<a id="op-223"></a>
+#### 223. `POST /api/v1/workspaces/{workspace_id}/collections/{collection_id}/archive` — 归档集合
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6371,8 +6461,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-223"></a>
-#### 223. `GET /api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions` — 集合权限
+<a id="op-224"></a>
+#### 224. `GET /api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions` — 集合权限
 
 **认证** 需要登录 · 工作区成员
 
@@ -6392,8 +6482,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-224"></a>
-#### 224. `PUT /api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions` — 替换集合权限
+<a id="op-225"></a>
+#### 225. `PUT /api/v1/workspaces/{workspace_id}/collections/{collection_id}/permissions` — 替换集合权限
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6420,8 +6510,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-225"></a>
-#### 225. `GET /api/v1/workspaces/{workspace_id}/collections/{collection_id}/assets` — 集合内资产
+<a id="op-226"></a>
+#### 226. `GET /api/v1/workspaces/{workspace_id}/collections/{collection_id}/assets` — 集合内资产
 
 **认证** 需要登录 · 工作区成员
 
@@ -6441,30 +6531,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-226"></a>
-#### 226. `POST /api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}` — 加入集合
-
-**认证** 需要登录 · 权限 `content:write`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `collection_id` | path | string | 是 | — | 格式：uuid |
-| `content_id` | path | string | 是 | — | 格式：uuid |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 204 | 无响应体 |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-227"></a>
-#### 227. `DELETE /api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}` — 移出集合
+#### 227. `POST /api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}` — 加入集合
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6486,7 +6554,29 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-228"></a>
-#### 228. `DELETE /api/v1/workspaces/{workspace_id}/collections/{collection_id}` — 删除集合
+#### 228. `DELETE /api/v1/workspaces/{workspace_id}/collections/{collection_id}/items/{content_id}` — 移出集合
+
+**认证** 需要登录 · 权限 `content:write`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `collection_id` | path | string | 是 | — | 格式：uuid |
+| `content_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 204 | 无响应体 |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-229"></a>
+#### 229. `DELETE /api/v1/workspaces/{workspace_id}/collections/{collection_id}` — 删除集合
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6506,8 +6596,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-229"></a>
-#### 229. `GET /api/v1/workspaces/{workspace_id}/taxonomy/tags` — 标签列表
+<a id="op-230"></a>
+#### 230. `GET /api/v1/workspaces/{workspace_id}/taxonomy/tags` — 标签列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -6528,8 +6618,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-230"></a>
-#### 230. `POST /api/v1/workspaces/{workspace_id}/taxonomy/tags` — 创建标签
+<a id="op-231"></a>
+#### 231. `POST /api/v1/workspaces/{workspace_id}/taxonomy/tags` — 创建标签
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6557,8 +6647,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-231"></a>
-#### 231. `PATCH /api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}` — 更新标签
+<a id="op-232"></a>
+#### 232. `PATCH /api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}` — 更新标签
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6585,8 +6675,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-232"></a>
-#### 232. `POST /api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}/archive` — 归档标签
+<a id="op-233"></a>
+#### 233. `POST /api/v1/workspaces/{workspace_id}/taxonomy/tags/{tag_id}/archive` — 归档标签
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6606,8 +6696,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-233"></a>
-#### 233. `POST /api/v1/workspaces/{workspace_id}/import-jobs/urls` — 批量导入 URL
+<a id="op-234"></a>
+#### 234. `POST /api/v1/workspaces/{workspace_id}/import-jobs/urls` — 批量导入 URL
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6638,8 +6728,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-234"></a>
-#### 234. `POST /api/v1/workspaces/{workspace_id}/import-jobs/files` — 批量导入文件
+<a id="op-235"></a>
+#### 235. `POST /api/v1/workspaces/{workspace_id}/import-jobs/files` — 批量导入文件
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6670,8 +6760,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-235"></a>
-#### 235. `POST /api/v1/workspaces/{workspace_id}/import-jobs/zip` — 导入 ZIP 压缩包
+<a id="op-236"></a>
+#### 236. `POST /api/v1/workspaces/{workspace_id}/import-jobs/zip` — 导入 ZIP 压缩包
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -6702,8 +6792,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-236"></a>
-#### 236. `POST /api/v1/workspaces/{workspace_id}/import-jobs/opml` — 导入 OPML 订阅列表
+<a id="op-237"></a>
+#### 237. `POST /api/v1/workspaces/{workspace_id}/import-jobs/opml` — 导入 OPML 订阅列表
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -6728,8 +6818,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-237"></a>
-#### 237. `POST /api/v1/workspaces/{workspace_id}/import-jobs/rss-items` — 批量导入 RSS 条目
+<a id="op-238"></a>
+#### 238. `POST /api/v1/workspaces/{workspace_id}/import-jobs/rss-items` — 批量导入 RSS 条目
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -6754,8 +6844,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-238"></a>
-#### 238. `GET /api/v1/workspaces/{workspace_id}/import-jobs` — 导入批次列表
+<a id="op-239"></a>
+#### 239. `GET /api/v1/workspaces/{workspace_id}/import-jobs` — 导入批次列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -6778,29 +6868,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-239"></a>
-#### 239. `GET /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}` — 导入批次详情
-
-**认证** 需要登录 · 工作区成员
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `job_id` | path | string | 是 | — | 格式：uuid |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [ImportJobDetailOut](#schema-ImportJobDetailOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-240"></a>
-#### 240. `POST /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/cancel` — 取消导入批次
+#### 240. `GET /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}` — 导入批次详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -6821,7 +6890,28 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
 <a id="op-241"></a>
-#### 241. `POST /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/retry-failed` — 重试失败条目
+#### 241. `POST /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/cancel` — 取消导入批次
+
+**认证** 需要登录 · 工作区成员
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `job_id` | path | string | 是 | — | 格式：uuid |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [ImportJobDetailOut](#schema-ImportJobDetailOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-242"></a>
+#### 242. `POST /api/v1/workspaces/{workspace_id}/import-jobs/{job_id}/retry-failed` — 重试失败条目
 
 **认证** 需要登录 · 工作区成员
 
@@ -6913,7 +7003,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 422 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
 | 422 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
 | 422 | `AUTHOR_CURSOR_INVALID` | 无效的分页游标 |
-| 422 | `AUTHOR_URL_UNRECOGNIZED` | 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
+| 422 | `AUTHOR_URL_UNRECOGNIZED` | 无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接） / 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
 | 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `BRIEF_PATCH_EMPTY` | 没有提交任何要改的字段 |
 | 422 | `BROWSER_DEVICE_NOT_ACTIVE` | 请先完成设备配对 |
@@ -6933,65 +7023,65 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 242 | GET | [`/api/v1/workspaces/{workspace_id}/creative/asset-pipeline`](#op-242) | 资产派生链路体检 | 登录 | 成员 |
-| 243 | POST | [`/api/v1/workspaces/{workspace_id}/creative/scope/preview`](#op-243) | 预览资产范围 | 登录 | 成员 |
-| 244 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions`](#op-244) | 创建创作会话 | 登录 | `content:write` |
-| 245 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions`](#op-245) | 会话列表 | 登录 | 成员 |
-| 246 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}`](#op-246) | 会话详情 | 登录 | 成员 |
-| 247 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/mine`](#op-247) | 挖掘信号 | 登录 | `content:write` |
-| 248 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/signals`](#op-248) | 信号列表 | 登录 | 成员 |
-| 249 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas/generate`](#op-249) | 生成创意 | 登录 | `content:write` |
-| 250 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas`](#op-250) | 创意列表 | 登录 | 成员 |
-| 251 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-251) | 创意详情 | 登录 | 成员 |
-| 252 | PATCH | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-252) | 编辑创意 | 登录 | `content:write` |
-| 253 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/select`](#op-253) | 采纳创意 | 登录 | `content:write` |
-| 254 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/reject`](#op-254) | 拒绝创意 | 登录 | `content:write` |
-| 255 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-255) | 从创意生成简报并排初稿 | 登录 | `content:write` |
-| 256 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-256) | 创意简报 | 登录 | 成员 |
-| 257 | PATCH | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-257) | 修改简报（留一个新版本） | 登录 | `content:write` |
-| 258 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback`](#op-258) | 创意评价历史 | 登录 | 成员 |
-| 259 | GET | [`/api/v1/workspaces/{workspace_id}/creative/asset-candidates`](#op-259) | 资产派生候选 | 登录 | 成员 |
-| 260 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/promote-to-topic`](#op-260) | 创意提升为选题 | 登录 | `content:write` |
-| 261 | DELETE | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}`](#op-261) | 删除创作会话 | 登录 | `content:write` |
-| 262 | DELETE | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-262) | 删除创意 | 登录 | `content:write` |
-| 263 | POST | [`/api/v1/workspaces/{workspace_id}/conversations`](#op-263) | 建会话 | 登录 | `content:write` |
-| 264 | GET | [`/api/v1/workspaces/{workspace_id}/conversations`](#op-264) | 会话列表 | 登录 | 成员 |
-| 265 | GET | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}`](#op-265) | 会话详情 | 登录 | 成员 |
-| 266 | PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}`](#op-266) | 改标题 / 归档 | 登录 | `content:write` |
-| 267 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages/stream`](#op-267) | 发一条消息并以 SSE 流式返回回复 | 登录 | `content:write` |
-| 268 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages`](#op-268) | 发一条消息 | 登录 | `content:write` |
-| 269 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs`](#op-269) | **已废弃** · 生成简报 | 登录 | `content:write` |
-| 270 | PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief`](#op-270) | **已废弃** · 改简报 | 登录 | `content:write` |
-| 271 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts`](#op-271) | **已废弃** · 按简报写正文 | 登录 | `content:write` |
-| 272 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/segments/{index}/rewrite`](#op-272) | 重写第 N 段 | 登录 | `content:write` |
-| 273 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations`](#op-273) | 创建 ASK 对话 | 登录 | `content:write` |
-| 274 | GET | [`/api/v1/workspaces/{workspace_id}/ask/conversations`](#op-274) | ASK 对话列表 | 登录 | 成员 |
-| 275 | GET | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}`](#op-275) | ASK 对话详情 | 登录 | 成员 |
-| 276 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages`](#op-276) | 发消息并得到带引用的回答 | 登录 | `content:write` |
-| 277 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/stream`](#op-277) | 发消息并以 SSE 流式返回回答 | 登录 | `content:write` |
-| 278 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/{message_id}/save-as-asset`](#op-278) | 把助手回答保存为资产 | 登录 | `content:write` |
-| 279 | POST | [`/api/v1/workspaces/{workspace_id}/article-briefs`](#op-279) | **已废弃** · 生成文章简报 | 登录 | `content:write` |
-| 280 | POST | [`/api/v1/workspaces/{workspace_id}/article-drafts`](#op-280) | **已废弃** · 从简报生成初稿 | 登录 | `content:write` |
-| 281 | GET | [`/api/v1/workspaces/{workspace_id}/recommendations`](#op-281) | 发现页混合推荐 | 登录 | 成员 |
-| 282 | POST | [`/api/v1/workspaces/{workspace_id}/recommendations/click`](#op-282) | 记录推荐位点击 | 登录 | 成员 |
-| 283 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports`](#op-283) | 一键追爆款 | 登录 | `content:write` |
-| 284 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/fetch-link`](#op-284) | 读取爆款链接 | 登录 | `content:write` |
-| 285 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/videos`](#op-285) | 上传视频追爆款 | 登录 | `content:write` |
-| 286 | GET | [`/api/v1/workspaces/{workspace_id}/viral-reports`](#op-286) | 爆款报告列表 | 登录 | 成员 |
-| 287 | GET | [`/api/v1/workspaces/{workspace_id}/viral-reports/{report_id}`](#op-287) | 爆款报告详情 | 登录 | 成员 |
-| 288 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/{report_id}/generate`](#op-288) | 指定角度重出成稿 | 登录 | `content:write` |
-| 289 | POST | [`/api/v1/workspaces/{workspace_id}/authors`](#op-289) | 添加追踪作者 | 登录 | `content:write` |
-| 290 | GET | [`/api/v1/workspaces/{workspace_id}/authors`](#op-290) | 追踪作者列表 | 登录 | 成员 |
-| 291 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-291) | 追踪作者详情 | 登录 | 成员 |
-| 292 | PATCH | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-292) | 更新追踪作者 | 登录 | `content:write` |
-| 293 | DELETE | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-293) | 停止追踪作者 | 登录 | `content:write` |
-| 294 | POST | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/sync`](#op-294) | 立即同步该作者 | 登录 | `content:write` |
-| 295 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works`](#op-295) | 作者作品列表 | 登录 | 成员 |
-| 296 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/snapshots`](#op-296) | 作品指标快照 | 登录 | 成员 |
-| 297 | POST | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/chase`](#op-297) | 用这条作品追爆款 | 登录 | `content:write` |
+| 243 | GET | [`/api/v1/workspaces/{workspace_id}/creative/asset-pipeline`](#op-243) | 资产派生链路体检 | 登录 | 成员 |
+| 244 | POST | [`/api/v1/workspaces/{workspace_id}/creative/scope/preview`](#op-244) | 预览资产范围 | 登录 | 成员 |
+| 245 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions`](#op-245) | 创建创作会话 | 登录 | `content:write` |
+| 246 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions`](#op-246) | 会话列表 | 登录 | 成员 |
+| 247 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}`](#op-247) | 会话详情 | 登录 | 成员 |
+| 248 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/mine`](#op-248) | 挖掘信号 | 登录 | `content:write` |
+| 249 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/signals`](#op-249) | 信号列表 | 登录 | 成员 |
+| 250 | POST | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas/generate`](#op-250) | 生成创意 | 登录 | `content:write` |
+| 251 | GET | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas`](#op-251) | 创意列表 | 登录 | 成员 |
+| 252 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-252) | 创意详情 | 登录 | 成员 |
+| 253 | PATCH | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-253) | 编辑创意 | 登录 | `content:write` |
+| 254 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/select`](#op-254) | 采纳创意 | 登录 | `content:write` |
+| 255 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/reject`](#op-255) | 拒绝创意 | 登录 | `content:write` |
+| 256 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-256) | 从创意生成简报并排初稿 | 登录 | `content:write` |
+| 257 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-257) | 创意简报 | 登录 | 成员 |
+| 258 | PATCH | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief`](#op-258) | 修改简报（留一个新版本） | 登录 | `content:write` |
+| 259 | GET | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback`](#op-259) | 创意评价历史 | 登录 | 成员 |
+| 260 | GET | [`/api/v1/workspaces/{workspace_id}/creative/asset-candidates`](#op-260) | 资产派生候选 | 登录 | 成员 |
+| 261 | POST | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/promote-to-topic`](#op-261) | 创意提升为选题 | 登录 | `content:write` |
+| 262 | DELETE | [`/api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}`](#op-262) | 删除创作会话 | 登录 | `content:write` |
+| 263 | DELETE | [`/api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}`](#op-263) | 删除创意 | 登录 | `content:write` |
+| 264 | POST | [`/api/v1/workspaces/{workspace_id}/conversations`](#op-264) | 建会话 | 登录 | `content:write` |
+| 265 | GET | [`/api/v1/workspaces/{workspace_id}/conversations`](#op-265) | 会话列表 | 登录 | 成员 |
+| 266 | GET | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}`](#op-266) | 会话详情 | 登录 | 成员 |
+| 267 | PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}`](#op-267) | 改标题 / 归档 | 登录 | `content:write` |
+| 268 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages/stream`](#op-268) | 发一条消息并以 SSE 流式返回回复 | 登录 | `content:write` |
+| 269 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages`](#op-269) | 发一条消息 | 登录 | `content:write` |
+| 270 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs`](#op-270) | **已废弃** · 生成简报 | 登录 | `content:write` |
+| 271 | PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief`](#op-271) | **已废弃** · 改简报 | 登录 | `content:write` |
+| 272 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts`](#op-272) | **已废弃** · 按简报写正文 | 登录 | `content:write` |
+| 273 | POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/segments/{index}/rewrite`](#op-273) | 重写第 N 段 | 登录 | `content:write` |
+| 274 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations`](#op-274) | 创建 ASK 对话 | 登录 | `content:write` |
+| 275 | GET | [`/api/v1/workspaces/{workspace_id}/ask/conversations`](#op-275) | ASK 对话列表 | 登录 | 成员 |
+| 276 | GET | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}`](#op-276) | ASK 对话详情 | 登录 | 成员 |
+| 277 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages`](#op-277) | 发消息并得到带引用的回答 | 登录 | `content:write` |
+| 278 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/stream`](#op-278) | 发消息并以 SSE 流式返回回答 | 登录 | `content:write` |
+| 279 | POST | [`/api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/{message_id}/save-as-asset`](#op-279) | 把助手回答保存为资产 | 登录 | `content:write` |
+| 280 | POST | [`/api/v1/workspaces/{workspace_id}/article-briefs`](#op-280) | **已废弃** · 生成文章简报 | 登录 | `content:write` |
+| 281 | POST | [`/api/v1/workspaces/{workspace_id}/article-drafts`](#op-281) | **已废弃** · 从简报生成初稿 | 登录 | `content:write` |
+| 282 | GET | [`/api/v1/workspaces/{workspace_id}/recommendations`](#op-282) | 发现页混合推荐 | 登录 | 成员 |
+| 283 | POST | [`/api/v1/workspaces/{workspace_id}/recommendations/click`](#op-283) | 记录推荐位点击 | 登录 | 成员 |
+| 284 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports`](#op-284) | 一键追爆款 | 登录 | `content:write` |
+| 285 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/fetch-link`](#op-285) | 读取爆款链接 | 登录 | `content:write` |
+| 286 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/videos`](#op-286) | 上传视频追爆款 | 登录 | `content:write` |
+| 287 | GET | [`/api/v1/workspaces/{workspace_id}/viral-reports`](#op-287) | 爆款报告列表 | 登录 | 成员 |
+| 288 | GET | [`/api/v1/workspaces/{workspace_id}/viral-reports/{report_id}`](#op-288) | 爆款报告详情 | 登录 | 成员 |
+| 289 | POST | [`/api/v1/workspaces/{workspace_id}/viral-reports/{report_id}/generate`](#op-289) | 指定角度重出成稿 | 登录 | `content:write` |
+| 290 | POST | [`/api/v1/workspaces/{workspace_id}/authors`](#op-290) | 添加追踪作者 | 登录 | `content:write` |
+| 291 | GET | [`/api/v1/workspaces/{workspace_id}/authors`](#op-291) | 追踪作者列表 | 登录 | 成员 |
+| 292 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-292) | 追踪作者详情 | 登录 | 成员 |
+| 293 | PATCH | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-293) | 更新追踪作者 | 登录 | `content:write` |
+| 294 | DELETE | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}`](#op-294) | 停止追踪作者 | 登录 | `content:write` |
+| 295 | POST | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/sync`](#op-295) | 立即同步该作者 | 登录 | `content:write` |
+| 296 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works`](#op-296) | 作者作品列表 | 登录 | 成员 |
+| 297 | GET | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/snapshots`](#op-297) | 作品指标快照 | 登录 | 成员 |
+| 298 | POST | [`/api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/chase`](#op-298) | 用这条作品追爆款 | 登录 | `content:write` |
 
-<a id="op-242"></a>
-#### 242. `GET /api/v1/workspaces/{workspace_id}/creative/asset-pipeline` — 资产派生链路体检
+<a id="op-243"></a>
+#### 243. `GET /api/v1/workspaces/{workspace_id}/creative/asset-pipeline` — 资产派生链路体检
 
 **认证** 需要登录 · 工作区成员
 
@@ -7010,8 +7100,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-243"></a>
-#### 243. `POST /api/v1/workspaces/{workspace_id}/creative/scope/preview` — 预览资产范围
+<a id="op-244"></a>
+#### 244. `POST /api/v1/workspaces/{workspace_id}/creative/scope/preview` — 预览资产范围
 
 **认证** 需要登录 · 工作区成员
 
@@ -7037,8 +7127,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-244"></a>
-#### 244. `POST /api/v1/workspaces/{workspace_id}/creative/sessions` — 创建创作会话
+<a id="op-245"></a>
+#### 245. `POST /api/v1/workspaces/{workspace_id}/creative/sessions` — 创建创作会话
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7069,8 +7159,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-245"></a>
-#### 245. `GET /api/v1/workspaces/{workspace_id}/creative/sessions` — 会话列表
+<a id="op-246"></a>
+#### 246. `GET /api/v1/workspaces/{workspace_id}/creative/sessions` — 会话列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -7090,8 +7180,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-246"></a>
-#### 246. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` — 会话详情
+<a id="op-247"></a>
+#### 247. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` — 会话详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -7111,8 +7201,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-247"></a>
-#### 247. `POST /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/mine` — 挖掘信号
+<a id="op-248"></a>
+#### 248. `POST /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/mine` — 挖掘信号
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -7133,8 +7223,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-248"></a>
-#### 248. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/signals` — 信号列表
+<a id="op-249"></a>
+#### 249. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/signals` — 信号列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -7155,8 +7245,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-249"></a>
-#### 249. `POST /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas/generate` — 生成创意
+<a id="op-250"></a>
+#### 250. `POST /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas/generate` — 生成创意
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -7177,8 +7267,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-250"></a>
-#### 250. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas` — 创意列表
+<a id="op-251"></a>
+#### 251. `GET /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}/ideas` — 创意列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -7199,8 +7289,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-251"></a>
-#### 251. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 创意详情
+<a id="op-252"></a>
+#### 252. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 创意详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -7220,8 +7310,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-252"></a>
-#### 252. `PATCH /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 编辑创意
+<a id="op-253"></a>
+#### 253. `PATCH /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 编辑创意
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7258,8 +7348,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-253"></a>
-#### 253. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/select` — 采纳创意
+<a id="op-254"></a>
+#### 254. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/select` — 采纳创意
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7279,8 +7369,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-254"></a>
-#### 254. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/reject` — 拒绝创意
+<a id="op-255"></a>
+#### 255. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/reject` — 拒绝创意
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7307,8 +7397,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-255"></a>
-#### 255. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 从创意生成简报并排初稿
+<a id="op-256"></a>
+#### 256. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 从创意生成简报并排初稿
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7329,8 +7419,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-256"></a>
-#### 256. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 创意简报
+<a id="op-257"></a>
+#### 257. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 创意简报
 
 **认证** 需要登录 · 工作区成员
 
@@ -7350,8 +7440,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-257"></a>
-#### 257. `PATCH /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 修改简报（留一个新版本）
+<a id="op-258"></a>
+#### 258. `PATCH /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/brief` — 修改简报（留一个新版本）
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7392,8 +7482,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-258"></a>
-#### 258. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback` — 创意评价历史
+<a id="op-259"></a>
+#### 259. `GET /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/feedback` — 创意评价历史
 
 **认证** 需要登录 · 工作区成员
 
@@ -7413,8 +7503,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-259"></a>
-#### 259. `GET /api/v1/workspaces/{workspace_id}/creative/asset-candidates` — 资产派生候选
+<a id="op-260"></a>
+#### 260. `GET /api/v1/workspaces/{workspace_id}/creative/asset-candidates` — 资产派生候选
 
 **认证** 需要登录 · 工作区成员
 
@@ -7434,8 +7524,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-260"></a>
-#### 260. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/promote-to-topic` — 创意提升为选题
+<a id="op-261"></a>
+#### 261. `POST /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}/promote-to-topic` — 创意提升为选题
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7455,8 +7545,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-261"></a>
-#### 261. `DELETE /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` — 删除创作会话
+<a id="op-262"></a>
+#### 262. `DELETE /api/v1/workspaces/{workspace_id}/creative/sessions/{session_id}` — 删除创作会话
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7476,8 +7566,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-262"></a>
-#### 262. `DELETE /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 删除创意
+<a id="op-263"></a>
+#### 263. `DELETE /api/v1/workspaces/{workspace_id}/creative/ideas/{idea_id}` — 删除创意
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7497,8 +7587,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-263"></a>
-#### 263. `POST /api/v1/workspaces/{workspace_id}/conversations` — 建会话
+<a id="op-264"></a>
+#### 264. `POST /api/v1/workspaces/{workspace_id}/conversations` — 建会话
 
 带 ``content_id`` = 对已有文章继续改；不带 = 从零聊一篇。两者共用同一个面板，所以只有一个端点。
 
@@ -7528,8 +7618,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-264"></a>
-#### 264. `GET /api/v1/workspaces/{workspace_id}/conversations` — 会话列表
+<a id="op-265"></a>
+#### 265. `GET /api/v1/workspaces/{workspace_id}/conversations` — 会话列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -7550,8 +7640,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-265"></a>
-#### 265. `GET /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}` — 会话详情
+<a id="op-266"></a>
+#### 266. `GET /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}` — 会话详情
 
 消息按时间升序返回（渲染顺序），分页游标向过去翻：``before=<message_id>``。``current_brief`` 冗余给一份，省掉前端在 messages 里按 id 找。
 
@@ -7574,8 +7664,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-266"></a>
-#### 266. `PATCH /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}` — 改标题 / 归档
+<a id="op-267"></a>
+#### 267. `PATCH /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}` — 改标题 / 归档
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7602,8 +7692,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-267"></a>
-#### 267. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages/stream` — 发一条消息并以 SSE 流式返回回复
+<a id="op-268"></a>
+#### 268. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages/stream` — 发一条消息并以 SSE 流式返回回复
 
 事件顺序：``delta``* → ``done``；异常时以 ``error`` 结束。意图是排动作（段落重写/整篇改写）时没有模型文本，直接以 ``done`` 收尾。每帧形如 ``data: {json}`` 后跟空行，请用 fetch 读取流。
 
@@ -7633,8 +7723,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-268"></a>
-#### 268. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages` — 发一条消息
+<a id="op-269"></a>
+#### 269. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages` — 发一条消息
 
 同步返回两条消息：用户那条和助手那条。助手失败不抛错 —— 会以 ``kind=NOTICE`` 的一条消息留在对话里，用户能接着问。
 
@@ -7665,8 +7755,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-269"></a>
-#### 269. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs` — 生成简报
+<a id="op-270"></a>
+#### 270. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs` — 生成简报
 
 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents`。排一个 ``generate_brief`` 任务。同一状态下重复点只排一个 —— 幂等键是「请求时最后一条消息」，简报产出后再点才是真正的重生成。
 
@@ -7695,8 +7785,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-270"></a>
-#### 270. `PATCH /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief` — 改简报
+<a id="op-271"></a>
+#### 271. `PATCH /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief` — 改简报
 
 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents`。插一条新的 BRIEF 消息并把会话指针移过去。旧的那份仍然在对话里。
 
@@ -7725,8 +7815,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-271"></a>
-#### 271. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts` — 按简报写正文
+<a id="op-272"></a>
+#### 272. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts` — 按简报写正文
 
 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents`。排一个 ``write_content`` 任务，``brief_doc`` 整个进任务入参。同一份简报重复点只产一版；改了简报自然是新任务。
 
@@ -7756,8 +7846,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-272"></a>
-#### 272. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/segments/{index}/rewrite` — 重写第 N 段
+<a id="op-273"></a>
+#### 273. `POST /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/segments/{index}/rewrite` — 重写第 N 段
 
 排一个 ``rewrite_segment`` 任务。``segment_hash`` 由客户端从当前版本回传 —— 不匹配说明别人刚存了新稿，任务会以 ``SEGMENT_DRIFT`` 失败，前端刷新即可。
 
@@ -7789,8 +7879,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-273"></a>
-#### 273. `POST /api/v1/workspaces/{workspace_id}/ask/conversations` — 创建 ASK 对话
+<a id="op-274"></a>
+#### 274. `POST /api/v1/workspaces/{workspace_id}/ask/conversations` — 创建 ASK 对话
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7817,8 +7907,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-274"></a>
-#### 274. `GET /api/v1/workspaces/{workspace_id}/ask/conversations` — ASK 对话列表
+<a id="op-275"></a>
+#### 275. `GET /api/v1/workspaces/{workspace_id}/ask/conversations` — ASK 对话列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -7838,8 +7928,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-275"></a>
-#### 275. `GET /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}` — ASK 对话详情
+<a id="op-276"></a>
+#### 276. `GET /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}` — ASK 对话详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -7859,8 +7949,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-276"></a>
-#### 276. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages` — 发消息并得到带引用的回答
+<a id="op-277"></a>
+#### 277. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages` — 发消息并得到带引用的回答
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7886,8 +7976,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-277"></a>
-#### 277. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/stream` — 发消息并以 SSE 流式返回回答
+<a id="op-278"></a>
+#### 278. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/stream` — 发消息并以 SSE 流式返回回答
 
 事件顺序：``citations`` → ``delta``* → ``done``；异常时以 ``error`` 结束。每帧形如 ``data: {json}`` 后跟空行。因为请求是 POST，浏览器原生 EventSource 不适用，请用 fetch 读取流。
 
@@ -7914,8 +8004,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-278"></a>
-#### 278. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/{message_id}/save-as-asset` — 把助手回答保存为资产
+<a id="op-279"></a>
+#### 279. `POST /api/v1/workspaces/{workspace_id}/ask/conversations/{conversation_id}/messages/{message_id}/save-as-asset` — 把助手回答保存为资产
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -7936,8 +8026,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-279"></a>
-#### 279. `POST /api/v1/workspaces/{workspace_id}/article-briefs` — 生成文章简报
+<a id="op-280"></a>
+#### 280. `POST /api/v1/workspaces/{workspace_id}/article-briefs` — 生成文章简报
 
 已废弃：旧生产管线入口。现行链路为选题选定后启动作品（`works` + `editorial` + `contents`）。
 
@@ -7969,8 +8059,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-280"></a>
-#### 280. `POST /api/v1/workspaces/{workspace_id}/article-drafts` — 从简报生成初稿
+<a id="op-281"></a>
+#### 281. `POST /api/v1/workspaces/{workspace_id}/article-drafts` — 从简报生成初稿
 
 已废弃：旧生产管线入口。正文版本改走 `contents` 与 `editorial` 流程。
 
@@ -7999,8 +8089,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-281"></a>
-#### 281. `GET /api/v1/workspaces/{workspace_id}/recommendations` — 发现页混合推荐
+<a id="op-282"></a>
+#### 282. `GET /api/v1/workspaces/{workspace_id}/recommendations` — 发现页混合推荐
 
 **认证** 需要登录 · 工作区成员
 
@@ -8020,8 +8110,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-282"></a>
-#### 282. `POST /api/v1/workspaces/{workspace_id}/recommendations/click` — 记录推荐位点击
+<a id="op-283"></a>
+#### 283. `POST /api/v1/workspaces/{workspace_id}/recommendations/click` — 记录推荐位点击
 
 **认证** 需要登录 · 工作区成员
 
@@ -8048,8 +8138,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-283"></a>
-#### 283. `POST /api/v1/workspaces/{workspace_id}/viral-reports` — 一键追爆款
+<a id="op-284"></a>
+#### 284. `POST /api/v1/workspaces/{workspace_id}/viral-reports` — 一键追爆款
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -8082,8 +8172,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-284"></a>
-#### 284. `POST /api/v1/workspaces/{workspace_id}/viral-reports/fetch-link` — 读取爆款链接
+<a id="op-285"></a>
+#### 285. `POST /api/v1/workspaces/{workspace_id}/viral-reports/fetch-link` — 读取爆款链接
 
 抓取链接并返回可编辑的预览（标题/正文/作者/指标），不落库。
 
@@ -8110,8 +8200,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-285"></a>
-#### 285. `POST /api/v1/workspaces/{workspace_id}/viral-reports/videos` — 上传视频追爆款
+<a id="op-286"></a>
+#### 286. `POST /api/v1/workspaces/{workspace_id}/viral-reports/videos` — 上传视频追爆款
 
 上传本地视频/音频：先转写字幕 + 视频结构卡，再进入基因卡/角度/成稿链。
 
@@ -8141,8 +8231,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-286"></a>
-#### 286. `GET /api/v1/workspaces/{workspace_id}/viral-reports` — 爆款报告列表
+<a id="op-287"></a>
+#### 287. `GET /api/v1/workspaces/{workspace_id}/viral-reports` — 爆款报告列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8162,8 +8252,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-287"></a>
-#### 287. `GET /api/v1/workspaces/{workspace_id}/viral-reports/{report_id}` — 爆款报告详情
+<a id="op-288"></a>
+#### 288. `GET /api/v1/workspaces/{workspace_id}/viral-reports/{report_id}` — 爆款报告详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -8183,8 +8273,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-288"></a>
-#### 288. `POST /api/v1/workspaces/{workspace_id}/viral-reports/{report_id}/generate` — 指定角度重出成稿
+<a id="op-289"></a>
+#### 289. `POST /api/v1/workspaces/{workspace_id}/viral-reports/{report_id}/generate` — 指定角度重出成稿
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -8212,8 +8302,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-289"></a>
-#### 289. `POST /api/v1/workspaces/{workspace_id}/authors` — 添加追踪作者
+<a id="op-290"></a>
+#### 290. `POST /api/v1/workspaces/{workspace_id}/authors` — 添加追踪作者
 
 粘作者主页链接（或平台 author id）；有可用 platform account 时会立刻排一次同步。
 
@@ -8243,8 +8333,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-290"></a>
-#### 290. `GET /api/v1/workspaces/{workspace_id}/authors` — 追踪作者列表
+<a id="op-291"></a>
+#### 291. `GET /api/v1/workspaces/{workspace_id}/authors` — 追踪作者列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8263,8 +8353,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-291"></a>
-#### 291. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 追踪作者详情
+<a id="op-292"></a>
+#### 292. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 追踪作者详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -8284,8 +8374,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-292"></a>
-#### 292. `PATCH /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 更新追踪作者
+<a id="op-293"></a>
+#### 293. `PATCH /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 更新追踪作者
 
 改同步间隔 / 开关自动追爆款 / 暂停或恢复（status = PAUSED | ACTIVE）。
 
@@ -8315,8 +8405,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-293"></a>
-#### 293. `DELETE /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 停止追踪作者
+<a id="op-294"></a>
+#### 294. `DELETE /api/v1/workspaces/{workspace_id}/authors/{author_id}` — 停止追踪作者
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -8336,8 +8426,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-294"></a>
-#### 294. `POST /api/v1/workspaces/{workspace_id}/authors/{author_id}/sync` — 立即同步该作者
+<a id="op-295"></a>
+#### 295. `POST /api/v1/workspaces/{workspace_id}/authors/{author_id}/sync` — 立即同步该作者
 
 手动排一次同步（经 browser-worker 领取）。
 
@@ -8361,8 +8451,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-295"></a>
-#### 295. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}/works` — 作者作品列表
+<a id="op-296"></a>
+#### 296. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}/works` — 作者作品列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8384,8 +8474,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-296"></a>
-#### 296. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/snapshots` — 作品指标快照
+<a id="op-297"></a>
+#### 297. `GET /api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/snapshots` — 作品指标快照
 
 **认证** 需要登录 · 工作区成员
 
@@ -8406,8 +8496,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-297"></a>
-#### 297. `POST /api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/chase` — 用这条作品追爆款
+<a id="op-298"></a>
+#### 298. `POST /api/v1/workspaces/{workspace_id}/authors/{author_id}/works/{work_id}/chase` — 用这条作品追爆款
 
 把作者作品接进「一键追爆款」：VIDEO 走 下载→字幕→结构→分析，TEXT 直接分析。
 
@@ -8463,34 +8553,34 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 298 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/presign`](#op-298) | 申请上传位 | 登录 | `knowledge:write` |
-| 299 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/commit`](#op-299) | 提交上传 | 登录 | `knowledge:write` |
-| 300 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/cancel`](#op-300) | 取消上传 | 登录 | `knowledge:write` |
-| 301 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/assets`](#op-301) | 文件列表 | 登录 | 成员 |
-| 302 | DELETE | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}`](#op-302) | 删除文件 | 登录 | `knowledge:write` |
-| 303 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/url`](#op-303) | 从网页导入 | 登录 | `knowledge:write` |
-| 304 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/search`](#op-304) | 检索知识库 | 登录 | 成员 |
-| 305 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/templates`](#op-305) | 结构模板列表 | 登录 | 成员 |
-| 306 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/templates`](#op-306) | 新建结构模板 | 登录 | `knowledge:write` |
-| 307 | PATCH | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}`](#op-307) | 更新结构模板 | 登录 | `knowledge:write` |
-| 308 | DELETE | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}`](#op-308) | 删除结构模板 | 登录 | `knowledge:write` |
-| 309 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}/use`](#op-309) | 记一次模板使用 | 登录 | `knowledge:write` |
-| 310 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items`](#op-310) | 知识条目列表 | 登录 | 成员 |
-| 311 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/usage`](#op-311) | 知识调用报表 | 登录 | 成员 |
-| 312 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/items/bulk-archive`](#op-312) | 批量归栏目 / 换分区 | 登录 | `knowledge:write` |
-| 313 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}`](#op-313) | 知识条目详情 | 登录 | 成员 |
-| 314 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}/topics`](#op-314) | 这条知识被哪些选题引用 | 登录 | 成员 |
-| 315 | PATCH | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}`](#op-315) | 校订知识条目 | 登录 | `knowledge:write` |
-| 316 | GET | [`/api/v1/workspaces/{workspace_id}/memories`](#op-316) | 记忆列表 | 登录 | `memory:read` |
-| 317 | POST | [`/api/v1/workspaces/{workspace_id}/memories`](#op-317) | 记住一条事实 | 登录 | `memory:write` |
-| 318 | GET | [`/api/v1/workspaces/{workspace_id}/memories/graph`](#op-318) | 记忆图谱（节点/边） | 登录 | `memory:read` |
-| 319 | POST | [`/api/v1/workspaces/{workspace_id}/memories/search`](#op-319) | 记忆混合检索 | 登录 | `memory:read` |
-| 320 | PATCH | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}`](#op-320) | 修改记忆（产生新版本） | 登录 | `memory:write` |
-| 321 | DELETE | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}`](#op-321) | 删除记忆（软删除） | 登录 | `memory:write` |
-| 322 | POST | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback`](#op-322) | 记忆反馈 | 登录 | `memory:write` |
+| 299 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/presign`](#op-299) | 申请上传位 | 登录 | `knowledge:write` |
+| 300 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/commit`](#op-300) | 提交上传 | 登录 | `knowledge:write` |
+| 301 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/cancel`](#op-301) | 取消上传 | 登录 | `knowledge:write` |
+| 302 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/assets`](#op-302) | 文件列表 | 登录 | 成员 |
+| 303 | DELETE | [`/api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}`](#op-303) | 删除文件 | 登录 | `knowledge:write` |
+| 304 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/url`](#op-304) | 从网页导入 | 登录 | `knowledge:write` |
+| 305 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/search`](#op-305) | 检索知识库 | 登录 | 成员 |
+| 306 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/templates`](#op-306) | 结构模板列表 | 登录 | 成员 |
+| 307 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/templates`](#op-307) | 新建结构模板 | 登录 | `knowledge:write` |
+| 308 | PATCH | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}`](#op-308) | 更新结构模板 | 登录 | `knowledge:write` |
+| 309 | DELETE | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}`](#op-309) | 删除结构模板 | 登录 | `knowledge:write` |
+| 310 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}/use`](#op-310) | 记一次模板使用 | 登录 | `knowledge:write` |
+| 311 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items`](#op-311) | 知识条目列表 | 登录 | 成员 |
+| 312 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/usage`](#op-312) | 知识调用报表 | 登录 | 成员 |
+| 313 | POST | [`/api/v1/workspaces/{workspace_id}/knowledge/items/bulk-archive`](#op-313) | 批量归栏目 / 换分区 | 登录 | `knowledge:write` |
+| 314 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}`](#op-314) | 知识条目详情 | 登录 | 成员 |
+| 315 | GET | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}/topics`](#op-315) | 这条知识被哪些选题引用 | 登录 | 成员 |
+| 316 | PATCH | [`/api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}`](#op-316) | 校订知识条目 | 登录 | `knowledge:write` |
+| 317 | GET | [`/api/v1/workspaces/{workspace_id}/memories`](#op-317) | 记忆列表 | 登录 | `memory:read` |
+| 318 | POST | [`/api/v1/workspaces/{workspace_id}/memories`](#op-318) | 记住一条事实 | 登录 | `memory:write` |
+| 319 | GET | [`/api/v1/workspaces/{workspace_id}/memories/graph`](#op-319) | 记忆图谱（节点/边） | 登录 | `memory:read` |
+| 320 | POST | [`/api/v1/workspaces/{workspace_id}/memories/search`](#op-320) | 记忆混合检索 | 登录 | `memory:read` |
+| 321 | PATCH | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}`](#op-321) | 修改记忆（产生新版本） | 登录 | `memory:write` |
+| 322 | DELETE | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}`](#op-322) | 删除记忆（软删除） | 登录 | `memory:write` |
+| 323 | POST | [`/api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback`](#op-323) | 记忆反馈 | 登录 | `memory:write` |
 
-<a id="op-298"></a>
-#### 298. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/presign` — 申请上传位
+<a id="op-299"></a>
+#### 299. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/presign` — 申请上传位
 
 返回预签名 PUT URL；浏览器直接上传到对象存储，字节不经过 API。
 
@@ -8519,8 +8609,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-299"></a>
-#### 299. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/commit` — 提交上传
+<a id="op-300"></a>
+#### 300. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/commit` — 提交上传
 
 核对对象存在与大小、服务端计算 sha256、排解析任务。同一个文件第二次提交返回既有资产（duplicate=true），不会重复解析。
 
@@ -8542,8 +8632,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-300"></a>
-#### 300. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/cancel` — 取消上传
+<a id="op-301"></a>
+#### 301. `POST /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}/cancel` — 取消上传
 
 取消尚未提交的 presign 占位行，并清理可能已上传的对象。
 
@@ -8565,8 +8655,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-301"></a>
-#### 301. `GET /api/v1/workspaces/{workspace_id}/knowledge/assets` — 文件列表
+<a id="op-302"></a>
+#### 302. `GET /api/v1/workspaces/{workspace_id}/knowledge/assets` — 文件列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8586,8 +8676,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-302"></a>
-#### 302. `DELETE /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}` — 删除文件
+<a id="op-303"></a>
+#### 303. `DELETE /api/v1/workspaces/{workspace_id}/knowledge/assets/{asset_id}` — 删除文件
 
 连带删除它解析出的条目与切片；对象存储里的字节一并清掉。
 
@@ -8609,8 +8699,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-303"></a>
-#### 303. `POST /api/v1/workspaces/{workspace_id}/knowledge/url` — 从网页导入
+<a id="op-304"></a>
+#### 304. `POST /api/v1/workspaces/{workspace_id}/knowledge/url` — 从网页导入
 
 抓取正文存为资产，与上传文件走同一条解析链路。
 
@@ -8637,8 +8727,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-304"></a>
-#### 304. `GET /api/v1/workspaces/{workspace_id}/knowledge/search` — 检索知识库
+<a id="op-305"></a>
+#### 305. `GET /api/v1/workspaces/{workspace_id}/knowledge/search` — 检索知识库
 
 向量与全文两路各取 40 条候选，用 RRF 融合后返回。每条结果带 hit_path：VEC 表示只有语义命中，FTS 表示只有关键词命中，BOTH 表示两路都命中。
 
@@ -8663,8 +8753,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-305"></a>
-#### 305. `GET /api/v1/workspaces/{workspace_id}/knowledge/templates` — 结构模板列表
+<a id="op-306"></a>
+#### 306. `GET /api/v1/workspaces/{workspace_id}/knowledge/templates` — 结构模板列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8686,8 +8776,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-306"></a>
-#### 306. `POST /api/v1/workspaces/{workspace_id}/knowledge/templates` — 新建结构模板
+<a id="op-307"></a>
+#### 307. `POST /api/v1/workspaces/{workspace_id}/knowledge/templates` — 新建结构模板
 
 **认证** 需要登录 · 权限 `knowledge:write`
 
@@ -8716,8 +8806,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-307"></a>
-#### 307. `PATCH /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}` — 更新结构模板
+<a id="op-308"></a>
+#### 308. `PATCH /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}` — 更新结构模板
 
 **认证** 需要登录 · 权限 `knowledge:write`
 
@@ -8748,8 +8838,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-308"></a>
-#### 308. `DELETE /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}` — 删除结构模板
+<a id="op-309"></a>
+#### 309. `DELETE /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}` — 删除结构模板
 
 **认证** 需要登录 · 权限 `knowledge:write`
 
@@ -8769,8 +8859,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-309"></a>
-#### 309. `POST /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}/use` — 记一次模板使用
+<a id="op-310"></a>
+#### 310. `POST /api/v1/workspaces/{workspace_id}/knowledge/templates/{template_id}/use` — 记一次模板使用
 
 **认证** 需要登录 · 权限 `knowledge:write`
 
@@ -8790,8 +8880,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-310"></a>
-#### 310. `GET /api/v1/workspaces/{workspace_id}/knowledge/items` — 知识条目列表
+<a id="op-311"></a>
+#### 311. `GET /api/v1/workspaces/{workspace_id}/knowledge/items` — 知识条目列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -8817,8 +8907,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-311"></a>
-#### 311. `GET /api/v1/workspaces/{workspace_id}/knowledge/usage` — 知识调用报表
+<a id="op-312"></a>
+#### 312. `GET /api/v1/workspaces/{workspace_id}/knowledge/usage` — 知识调用报表
 
 回答「存的东西有没有被用」。`eligible` 是分母（入库满 stale_days 天且已归栏目），`used_eligible` 是分子（有过 INJECTED 或 CITED）。`eligible = 0` 时前端应显示「暂无数据」而不是 0% —— 那代表素材还没进入可评估状态，不代表一条没被用过。
 
@@ -8842,8 +8932,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-312"></a>
-#### 312. `POST /api/v1/workspaces/{workspace_id}/knowledge/items/bulk-archive` — 批量归栏目 / 换分区
+<a id="op-313"></a>
+#### 313. `POST /api/v1/workspaces/{workspace_id}/knowledge/items/bulk-archive` — 批量归栏目 / 换分区
 
 只改 library 与 pillar_id，不碰正文。一次最多 200 条。
 
@@ -8872,8 +8962,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-313"></a>
-#### 313. `GET /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}` — 知识条目详情
+<a id="op-314"></a>
+#### 314. `GET /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}` — 知识条目详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -8893,8 +8983,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-314"></a>
-#### 314. `GET /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}/topics` — 这条知识被哪些选题引用
+<a id="op-315"></a>
+#### 315. `GET /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}/topics` — 这条知识被哪些选题引用
 
 反查连接层：给定原子，回答「它支撑谁、被谁否掉」。
 
@@ -8917,8 +9007,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-315"></a>
-#### 315. `PATCH /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}` — 校订知识条目
+<a id="op-316"></a>
+#### 316. `PATCH /api/v1/workspaces/{workspace_id}/knowledge/items/{item_id}` — 校订知识条目
 
 确认、改类型、改可见性。确认只能由人发起，且不可撤回。
 
@@ -8955,8 +9045,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-316"></a>
-#### 316. `GET /api/v1/workspaces/{workspace_id}/memories` — 记忆列表
+<a id="op-317"></a>
+#### 317. `GET /api/v1/workspaces/{workspace_id}/memories` — 记忆列表
 
 **认证** 需要登录 · 权限 `memory:read`
 
@@ -8979,8 +9069,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-317"></a>
-#### 317. `POST /api/v1/workspaces/{workspace_id}/memories` — 记住一条事实
+<a id="op-318"></a>
+#### 318. `POST /api/v1/workspaces/{workspace_id}/memories` — 记住一条事实
 
 **认证** 需要登录 · 权限 `memory:write`
 
@@ -9012,8 +9102,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-318"></a>
-#### 318. `GET /api/v1/workspaces/{workspace_id}/memories/graph` — 记忆图谱（节点/边）
+<a id="op-319"></a>
+#### 319. `GET /api/v1/workspaces/{workspace_id}/memories/graph` — 记忆图谱（节点/边）
 
 **认证** 需要登录 · 权限 `memory:read`
 
@@ -9032,8 +9122,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-319"></a>
-#### 319. `POST /api/v1/workspaces/{workspace_id}/memories/search` — 记忆混合检索
+<a id="op-320"></a>
+#### 320. `POST /api/v1/workspaces/{workspace_id}/memories/search` — 记忆混合检索
 
 **认证** 需要登录 · 权限 `memory:read`
 
@@ -9061,8 +9151,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-320"></a>
-#### 320. `PATCH /api/v1/workspaces/{workspace_id}/memories/{memory_id}` — 修改记忆（产生新版本）
+<a id="op-321"></a>
+#### 321. `PATCH /api/v1/workspaces/{workspace_id}/memories/{memory_id}` — 修改记忆（产生新版本）
 
 **认证** 需要登录 · 权限 `memory:write`
 
@@ -9091,8 +9181,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-321"></a>
-#### 321. `DELETE /api/v1/workspaces/{workspace_id}/memories/{memory_id}` — 删除记忆（软删除）
+<a id="op-322"></a>
+#### 322. `DELETE /api/v1/workspaces/{workspace_id}/memories/{memory_id}` — 删除记忆（软删除）
 
 **认证** 需要登录 · 权限 `memory:write`
 
@@ -9112,8 +9202,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-322"></a>
-#### 322. `POST /api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback` — 记忆反馈
+<a id="op-323"></a>
+#### 323. `POST /api/v1/workspaces/{workspace_id}/memories/{memory_id}/feedback` — 记忆反馈
 
 **认证** 需要登录 · 权限 `memory:write`
 
@@ -9187,31 +9277,31 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 323 | GET | [`/api/v1/workspaces/{workspace_id}/leads`](#op-323) | 线索列表 | 登录 | 成员 |
-| 324 | GET | [`/api/v1/workspaces/{workspace_id}/leads/brief`](#op-324) | 当前判据 | 登录 | 成员 |
-| 325 | PATCH | [`/api/v1/workspaces/{workspace_id}/leads/verdicts/{verdict_id}/status`](#op-325) | 更新线索状态 | 登录 | `topic:write` |
-| 326 | POST | [`/api/v1/workspaces/{workspace_id}/leads/judge`](#op-326) | 重新判定 | 登录 | `topic:write` |
-| 327 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources`](#op-327) | RSS 源列表 | 登录 | 成员 |
-| 328 | POST | [`/api/v1/workspaces/{workspace_id}/rss/sources`](#op-328) | 添加 RSS 源 | 登录 | `event:write` |
-| 329 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-329) | RSS 源详情 | 登录 | 成员 |
-| 330 | PATCH | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-330) | 更新 RSS 源 | 登录 | `event:write` |
-| 331 | DELETE | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-331) | 删除 RSS 源 | 登录 | `event:write` |
-| 332 | POST | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/collect`](#op-332) | 立即采集一个源（入队） | 登录 | `event:write` |
-| 333 | POST | [`/api/v1/workspaces/{workspace_id}/rss/collect-due`](#op-333) | 把到期的源排入采集队列（外部 cron 也可调用） | 登录 | `event:write` |
-| 334 | GET | [`/api/v1/workspaces/{workspace_id}/rss/items`](#op-334) | 已采集的内容 | 登录 | 成员 |
-| 335 | POST | [`/api/v1/workspaces/{workspace_id}/rss/items/{item_id}/import`](#op-335) | 把采集内容导入资产库 | 登录 | `event:write` |
-| 336 | GET | [`/api/v1/workspaces/{workspace_id}/rss/runs`](#op-336) | 采集运行记录 | 登录 | 成员 |
-| 337 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs`](#op-337) | 单个源的采集运行记录 | 登录 | 成员 |
-| 338 | GET | [`/api/v1/workspaces/{workspace_id}/rss/stats`](#op-338) | 新闻源监控摘要 | 登录 | 成员 |
-| 339 | GET | [`/api/v1/workspaces/{workspace_id}/rss/hot-sources`](#op-339) | 知乎 / 微博热榜源健康检查 | 公开 | — |
-| 340 | POST | [`/api/v1/workspaces/{workspace_id}/rss/hot-sources/provision`](#op-340) | 一键创建知乎 / 微博热榜源 | 登录 | `event:write` |
-| 341 | GET | [`/api/v1/workspaces/{workspace_id}/digests`](#op-341) | 摘要列表 | 登录 | `digest:read` |
-| 342 | POST | [`/api/v1/workspaces/{workspace_id}/digests/weekly`](#op-342) | 生成周复盘 | 登录 | `digest:read` |
-| 343 | GET | [`/api/v1/workspaces/{workspace_id}/digests/{day}`](#op-343) | 单日摘要 | 登录 | `digest:read` |
-| 344 | POST | [`/api/v1/workspaces/{workspace_id}/digests/rebuild`](#op-344) | 重建摘要 | 登录 | `digest:read` |
+| 324 | GET | [`/api/v1/workspaces/{workspace_id}/leads`](#op-324) | 线索列表 | 登录 | 成员 |
+| 325 | GET | [`/api/v1/workspaces/{workspace_id}/leads/brief`](#op-325) | 当前判据 | 登录 | 成员 |
+| 326 | PATCH | [`/api/v1/workspaces/{workspace_id}/leads/verdicts/{verdict_id}/status`](#op-326) | 更新线索状态 | 登录 | `topic:write` |
+| 327 | POST | [`/api/v1/workspaces/{workspace_id}/leads/judge`](#op-327) | 重新判定 | 登录 | `topic:write` |
+| 328 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources`](#op-328) | RSS 源列表 | 登录 | 成员 |
+| 329 | POST | [`/api/v1/workspaces/{workspace_id}/rss/sources`](#op-329) | 添加 RSS 源 | 登录 | `event:write` |
+| 330 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-330) | RSS 源详情 | 登录 | 成员 |
+| 331 | PATCH | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-331) | 更新 RSS 源 | 登录 | `event:write` |
+| 332 | DELETE | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}`](#op-332) | 删除 RSS 源 | 登录 | `event:write` |
+| 333 | POST | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/collect`](#op-333) | 立即采集一个源（入队） | 登录 | `event:write` |
+| 334 | POST | [`/api/v1/workspaces/{workspace_id}/rss/collect-due`](#op-334) | 把到期的源排入采集队列（外部 cron 也可调用） | 登录 | `event:write` |
+| 335 | GET | [`/api/v1/workspaces/{workspace_id}/rss/items`](#op-335) | 已采集的内容 | 登录 | 成员 |
+| 336 | POST | [`/api/v1/workspaces/{workspace_id}/rss/items/{item_id}/import`](#op-336) | 把采集内容导入资产库 | 登录 | `event:write` |
+| 337 | GET | [`/api/v1/workspaces/{workspace_id}/rss/runs`](#op-337) | 采集运行记录 | 登录 | 成员 |
+| 338 | GET | [`/api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs`](#op-338) | 单个源的采集运行记录 | 登录 | 成员 |
+| 339 | GET | [`/api/v1/workspaces/{workspace_id}/rss/stats`](#op-339) | 新闻源监控摘要 | 登录 | 成员 |
+| 340 | GET | [`/api/v1/workspaces/{workspace_id}/rss/hot-sources`](#op-340) | 知乎 / 微博热榜源健康检查 | 公开 | — |
+| 341 | POST | [`/api/v1/workspaces/{workspace_id}/rss/hot-sources/provision`](#op-341) | 一键创建知乎 / 微博热榜源 | 登录 | `event:write` |
+| 342 | GET | [`/api/v1/workspaces/{workspace_id}/digests`](#op-342) | 摘要列表 | 登录 | `digest:read` |
+| 343 | POST | [`/api/v1/workspaces/{workspace_id}/digests/weekly`](#op-343) | 生成周复盘 | 登录 | `digest:read` |
+| 344 | GET | [`/api/v1/workspaces/{workspace_id}/digests/{day}`](#op-344) | 单日摘要 | 登录 | `digest:read` |
+| 345 | POST | [`/api/v1/workspaces/{workspace_id}/digests/rebuild`](#op-345) | 重建摘要 | 登录 | `digest:read` |
 
-<a id="op-323"></a>
-#### 323. `GET /api/v1/workspaces/{workspace_id}/leads` — 线索列表
+<a id="op-324"></a>
+#### 324. `GET /api/v1/workspaces/{workspace_id}/leads` — 线索列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -9233,8 +9323,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-324"></a>
-#### 324. `GET /api/v1/workspaces/{workspace_id}/leads/brief` — 当前判据
+<a id="op-325"></a>
+#### 325. `GET /api/v1/workspaces/{workspace_id}/leads/brief` — 当前判据
 
 **认证** 需要登录 · 工作区成员
 
@@ -9253,8 +9343,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-325"></a>
-#### 325. `PATCH /api/v1/workspaces/{workspace_id}/leads/verdicts/{verdict_id}/status` — 更新线索状态
+<a id="op-326"></a>
+#### 326. `PATCH /api/v1/workspaces/{workspace_id}/leads/verdicts/{verdict_id}/status` — 更新线索状态
 
 **认证** 需要登录 · 权限 `topic:write`
 
@@ -9280,8 +9370,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-326"></a>
-#### 326. `POST /api/v1/workspaces/{workspace_id}/leads/judge` — 重新判定
+<a id="op-327"></a>
+#### 327. `POST /api/v1/workspaces/{workspace_id}/leads/judge` — 重新判定
 
 **认证** 需要登录 · 权限 `topic:write`
 
@@ -9303,8 +9393,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-327"></a>
-#### 327. `GET /api/v1/workspaces/{workspace_id}/rss/sources` — RSS 源列表
+<a id="op-328"></a>
+#### 328. `GET /api/v1/workspaces/{workspace_id}/rss/sources` — RSS 源列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -9326,8 +9416,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-328"></a>
-#### 328. `POST /api/v1/workspaces/{workspace_id}/rss/sources` — 添加 RSS 源
+<a id="op-329"></a>
+#### 329. `POST /api/v1/workspaces/{workspace_id}/rss/sources` — 添加 RSS 源
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9361,8 +9451,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-329"></a>
-#### 329. `GET /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — RSS 源详情
+<a id="op-330"></a>
+#### 330. `GET /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — RSS 源详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -9382,8 +9472,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-330"></a>
-#### 330. `PATCH /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — 更新 RSS 源
+<a id="op-331"></a>
+#### 331. `PATCH /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — 更新 RSS 源
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9418,8 +9508,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-331"></a>
-#### 331. `DELETE /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — 删除 RSS 源
+<a id="op-332"></a>
+#### 332. `DELETE /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}` — 删除 RSS 源
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9439,8 +9529,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-332"></a>
-#### 332. `POST /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/collect` — 立即采集一个源（入队）
+<a id="op-333"></a>
+#### 333. `POST /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/collect` — 立即采集一个源（入队）
 
 **认证** 需要登录 · 权限 `event:write` · **异步** 202 + `TaskRef`
 
@@ -9460,8 +9550,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-333"></a>
-#### 333. `POST /api/v1/workspaces/{workspace_id}/rss/collect-due` — 把到期的源排入采集队列（外部 cron 也可调用）
+<a id="op-334"></a>
+#### 334. `POST /api/v1/workspaces/{workspace_id}/rss/collect-due` — 把到期的源排入采集队列（外部 cron 也可调用）
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9480,8 +9570,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-334"></a>
-#### 334. `GET /api/v1/workspaces/{workspace_id}/rss/items` — 已采集的内容
+<a id="op-335"></a>
+#### 335. `GET /api/v1/workspaces/{workspace_id}/rss/items` — 已采集的内容
 
 看采集到了什么。
 
@@ -9510,8 +9600,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-335"></a>
-#### 335. `POST /api/v1/workspaces/{workspace_id}/rss/items/{item_id}/import` — 把采集内容导入资产库
+<a id="op-336"></a>
+#### 336. `POST /api/v1/workspaces/{workspace_id}/rss/items/{item_id}/import` — 把采集内容导入资产库
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9531,8 +9621,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-336"></a>
-#### 336. `GET /api/v1/workspaces/{workspace_id}/rss/runs` — 采集运行记录
+<a id="op-337"></a>
+#### 337. `GET /api/v1/workspaces/{workspace_id}/rss/runs` — 采集运行记录
 
 **认证** 需要登录 · 工作区成员
 
@@ -9555,8 +9645,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-337"></a>
-#### 337. `GET /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs` — 单个源的采集运行记录
+<a id="op-338"></a>
+#### 338. `GET /api/v1/workspaces/{workspace_id}/rss/sources/{source_id}/runs` — 单个源的采集运行记录
 
 **认证** 需要登录 · 工作区成员
 
@@ -9578,8 +9668,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-338"></a>
-#### 338. `GET /api/v1/workspaces/{workspace_id}/rss/stats` — 新闻源监控摘要
+<a id="op-339"></a>
+#### 339. `GET /api/v1/workspaces/{workspace_id}/rss/stats` — 新闻源监控摘要
 
 **认证** 需要登录 · 工作区成员
 
@@ -9598,8 +9688,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-339"></a>
-#### 339. `GET /api/v1/workspaces/{workspace_id}/rss/hot-sources` — 知乎 / 微博热榜源健康检查
+<a id="op-340"></a>
+#### 340. `GET /api/v1/workspaces/{workspace_id}/rss/hot-sources` — 知乎 / 微博热榜源健康检查
 
 **认证** 公开
 
@@ -9618,8 +9708,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-340"></a>
-#### 340. `POST /api/v1/workspaces/{workspace_id}/rss/hot-sources/provision` — 一键创建知乎 / 微博热榜源
+<a id="op-341"></a>
+#### 341. `POST /api/v1/workspaces/{workspace_id}/rss/hot-sources/provision` — 一键创建知乎 / 微博热榜源
 
 **认证** 需要登录 · 权限 `event:write`
 
@@ -9638,8 +9728,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-341"></a>
-#### 341. `GET /api/v1/workspaces/{workspace_id}/digests` — 摘要列表
+<a id="op-342"></a>
+#### 342. `GET /api/v1/workspaces/{workspace_id}/digests` — 摘要列表
 
 **认证** 需要登录 · 权限 `digest:read`
 
@@ -9659,8 +9749,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-342"></a>
-#### 342. `POST /api/v1/workspaces/{workspace_id}/digests/weekly` — 生成周复盘
+<a id="op-343"></a>
+#### 343. `POST /api/v1/workspaces/{workspace_id}/digests/weekly` — 生成周复盘
 
 四段：本周表现 / 未闭环 / 可复用段落候选 / 一条建议。候选原子只进 INBOX，origin=RETRO，等人确认。
 
@@ -9688,8 +9778,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-343"></a>
-#### 343. `GET /api/v1/workspaces/{workspace_id}/digests/{day}` — 单日摘要
+<a id="op-344"></a>
+#### 344. `GET /api/v1/workspaces/{workspace_id}/digests/{day}` — 单日摘要
 
 **认证** 需要登录 · 权限 `digest:read`
 
@@ -9709,8 +9799,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-344"></a>
-#### 344. `POST /api/v1/workspaces/{workspace_id}/digests/rebuild` — 重建摘要
+<a id="op-345"></a>
+#### 345. `POST /api/v1/workspaces/{workspace_id}/digests/rebuild` — 重建摘要
 
 **认证** 需要登录 · 权限 `digest:read`
 
@@ -9739,7 +9829,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 ---
 
 <a id="domain-agent"></a>
-### 2.15 智能体与能力（14 个操作）
+### 2.15 智能体与能力（15 个操作）
 
 智能体对话支持同步执行与 SSE 流式进度；run notes 保存工作记忆并接受人工插话；配方与工具接口暴露只读注册表和运行审计。
 
@@ -9757,6 +9847,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 404 | `TASK_NOT_FOUND` | 任务不存在 |
 | 404 | `TOPIC_NOT_FOUND` | 没有这个选题 |
 | 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
+| 409 | `RUN_NOT_PAUSED` | 这条执行没有可恢复的对话线程 |
 | 409 | `TASK_NOT_CANCELLABLE` | 任务已结束，无法取消 |
 | 409 | `TASK_NOT_DELETABLE` | 只有已结束的历史任务可以删除 |
 | 409 | `TASK_NOT_EDITABLE` | 只有尚未执行的排队/重试任务可以修改 |
@@ -9772,23 +9863,24 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 345 | GET | [`/api/v1/workspaces/{workspace_id}/agent/conversations`](#op-345) | Agent 对话列表 | 登录 | `agent:use` |
-| 346 | GET | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}`](#op-346) | Agent 对话详情 | 登录 | `agent:use` |
-| 347 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations`](#op-347) | 创建 Agent 对话 | 登录 | `agent:use` |
-| 348 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages`](#op-348) | 发送消息并执行 Agent 循环 | 登录 | `agent:use` |
-| 349 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream`](#op-349) | 发送消息并以 SSE 返回执行进度 | 登录 | `agent:use` |
-| 350 | GET | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes`](#op-350) | 查看 run 工作记忆 | 登录 | `agent:use` |
-| 351 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes`](#op-351) | 写一条 run 工作记忆 | 登录 | `agent:use` |
-| 352 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/interrupt`](#op-352) | 中途插一句话 | 登录 | `agent:use` |
-| 353 | GET | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}`](#op-353) | 查看执行详情 | 登录 | `agent:use` |
-| 354 | GET | [`/api/v1/workspaces/{workspace_id}/recipes`](#op-354) | 可用配方列表 | 登录 | 成员 |
-| 355 | GET | [`/api/v1/workspaces/{workspace_id}/recipes/{key}`](#op-355) | 配方详情 | 登录 | 成员 |
-| 356 | POST | [`/api/v1/workspaces/{workspace_id}/recipes/{key}/runs`](#op-356) | 执行配方 | 登录 | `content:write` |
-| 357 | GET | [`/api/v1/workspaces/{workspace_id}/tools`](#op-357) | 可用 Tool 列表 | 登录 | 成员 |
-| 358 | GET | [`/api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}`](#op-358) | 配方执行详情 | 登录 | 成员 |
+| 346 | GET | [`/api/v1/workspaces/{workspace_id}/agent/conversations`](#op-346) | Agent 对话列表 | 登录 | `agent:use` |
+| 347 | GET | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}`](#op-347) | Agent 对话详情 | 登录 | `agent:use` |
+| 348 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations`](#op-348) | 创建 Agent 对话 | 登录 | `agent:use` |
+| 349 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages`](#op-349) | 发送消息并执行 Agent 循环 | 登录 | `agent:use` |
+| 350 | POST | [`/api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream`](#op-350) | 发送消息并以 SSE 返回执行进度 | 登录 | `agent:use` |
+| 351 | GET | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes`](#op-351) | 查看 run 工作记忆 | 登录 | `agent:use` |
+| 352 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes`](#op-352) | 写一条 run 工作记忆 | 登录 | `agent:use` |
+| 353 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/interrupt`](#op-353) | 中途插一句话 | 登录 | `agent:use` |
+| 354 | POST | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/resume`](#op-354) | 批准/拒绝挂起的写操作并恢复执行 | 登录 | `agent:use` |
+| 355 | GET | [`/api/v1/workspaces/{workspace_id}/agent/runs/{run_id}`](#op-355) | 查看执行详情 | 登录 | `agent:use` |
+| 356 | GET | [`/api/v1/workspaces/{workspace_id}/recipes`](#op-356) | 可用配方列表 | 登录 | 成员 |
+| 357 | GET | [`/api/v1/workspaces/{workspace_id}/recipes/{key}`](#op-357) | 配方详情 | 登录 | 成员 |
+| 358 | POST | [`/api/v1/workspaces/{workspace_id}/recipes/{key}/runs`](#op-358) | 执行配方 | 登录 | `content:write` |
+| 359 | GET | [`/api/v1/workspaces/{workspace_id}/tools`](#op-359) | 可用 Tool 列表 | 登录 | 成员 |
+| 360 | GET | [`/api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}`](#op-360) | 配方执行详情 | 登录 | 成员 |
 
-<a id="op-345"></a>
-#### 345. `GET /api/v1/workspaces/{workspace_id}/agent/conversations` — Agent 对话列表
+<a id="op-346"></a>
+#### 346. `GET /api/v1/workspaces/{workspace_id}/agent/conversations` — Agent 对话列表
 
 **认证** 需要登录 · 权限 `agent:use`
 
@@ -9808,8 +9900,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-346"></a>
-#### 346. `GET /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}` — Agent 对话详情
+<a id="op-347"></a>
+#### 347. `GET /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}` — Agent 对话详情
 
 **认证** 需要登录 · 权限 `agent:use`
 
@@ -9829,8 +9921,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-347"></a>
-#### 347. `POST /api/v1/workspaces/{workspace_id}/agent/conversations` — 创建 Agent 对话
+<a id="op-348"></a>
+#### 348. `POST /api/v1/workspaces/{workspace_id}/agent/conversations` — 创建 Agent 对话
 
 **认证** 需要登录 · 权限 `agent:use`
 
@@ -9855,8 +9947,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-348"></a>
-#### 348. `POST /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages` — 发送消息并执行 Agent 循环
+<a id="op-349"></a>
+#### 349. `POST /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages` — 发送消息并执行 Agent 循环
 
 **认证** 需要登录 · 权限 `agent:use`
 
@@ -9883,8 +9975,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-349"></a>
-#### 349. `POST /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream` — 发送消息并以 SSE 返回执行进度
+<a id="op-350"></a>
+#### 350. `POST /api/v1/workspaces/{workspace_id}/agent/conversations/{conversation_id}/messages/stream` — 发送消息并以 SSE 返回执行进度
 
 **认证** 需要登录 · 权限 `agent:use` · **流式** SSE
 
@@ -9910,8 +10002,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-350"></a>
-#### 350. `GET /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes` — 查看 run 工作记忆
+<a id="op-351"></a>
+#### 351. `GET /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes` — 查看 run 工作记忆
 
 按 pinned、时间倒序返回。GAP / REJECTED / INSTRUCTION 是回喂模型的底稿。
 
@@ -9934,8 +10026,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-351"></a>
-#### 351. `POST /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes` — 写一条 run 工作记忆
+<a id="op-352"></a>
+#### 352. `POST /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/notes` — 写一条 run 工作记忆
 
 人可写 INSTRUCTION / REJECTED；工具自动写 GAP / DECISION。
 
@@ -9966,8 +10058,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-352"></a>
-#### 352. `POST /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/interrupt` — 中途插一句话
+<a id="op-353"></a>
+#### 353. `POST /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/interrupt` — 中途插一句话
 
 落成 pinned INSTRUCTION；运行中的下一次决策会读到它。
 
@@ -9995,8 +10087,37 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-353"></a>
-#### 353. `GET /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}` — 查看执行详情
+<a id="op-354"></a>
+#### 354. `POST /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}/resume` — 批准/拒绝挂起的写操作并恢复执行
+
+对话图在写工具前 interrupt() 挂起时，用这里把人做的裁决送回同一点继续。再撞到下一个写工具会再次挂起（status=PENDING）。
+
+**认证** 需要登录 · 权限 `agent:use`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `run_id` | path | string | 是 | — | 格式：uuid |
+
+**请求体** · `application/json` · [AgentResumeCreate](#schema-AgentResumeCreate)
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `approved` | boolean | 是 | — | 是否批准被挂起的写工具调用 |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [AgentResumeOut](#schema-AgentResumeOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-355"></a>
+#### 355. `GET /api/v1/workspaces/{workspace_id}/agent/runs/{run_id}` — 查看执行详情
 
 **认证** 需要登录 · 权限 `agent:use`
 
@@ -10016,8 +10137,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-354"></a>
-#### 354. `GET /api/v1/workspaces/{workspace_id}/recipes` — 可用配方列表
+<a id="op-356"></a>
+#### 356. `GET /api/v1/workspaces/{workspace_id}/recipes` — 可用配方列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -10036,8 +10157,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-355"></a>
-#### 355. `GET /api/v1/workspaces/{workspace_id}/recipes/{key}` — 配方详情
+<a id="op-357"></a>
+#### 357. `GET /api/v1/workspaces/{workspace_id}/recipes/{key}` — 配方详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -10057,8 +10178,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-356"></a>
-#### 356. `POST /api/v1/workspaces/{workspace_id}/recipes/{key}/runs` — 执行配方
+<a id="op-358"></a>
+#### 358. `POST /api/v1/workspaces/{workspace_id}/recipes/{key}/runs` — 执行配方
 
 **认证** 需要登录 · 权限 `content:write` · **异步** 202 + `TaskRef`
 
@@ -10086,8 +10207,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-357"></a>
-#### 357. `GET /api/v1/workspaces/{workspace_id}/tools` — 可用 Tool 列表
+<a id="op-359"></a>
+#### 359. `GET /api/v1/workspaces/{workspace_id}/tools` — 可用 Tool 列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -10106,8 +10227,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-358"></a>
-#### 358. `GET /api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}` — 配方执行详情
+<a id="op-360"></a>
+#### 360. `GET /api/v1/workspaces/{workspace_id}/recipe-runs/{recipe_run_id}` — 配方执行详情
 
 **认证** 需要登录 · 工作区成员
 
@@ -10150,23 +10271,23 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 359 | POST | [`/api/v1/workspaces/{workspace_id}/tasks`](#op-359) | 创建任务 | 登录 | `content:write` |
-| 360 | GET | [`/api/v1/workspaces/{workspace_id}/tasks`](#op-360) | 任务列表 | 登录 | 成员 |
-| 361 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-361) | 任务详情（轮询用） | 登录 | 成员 |
-| 362 | PATCH | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-362) | 修改尚未执行的任务 | 登录 | `content:write` |
-| 363 | DELETE | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-363) | 删除已结束的历史任务 | 登录 | `content:write` |
-| 364 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/trail`](#op-364) | 取证轨迹（检索/思考/立场） | 登录 | 成员 |
-| 365 | POST | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/cancel`](#op-365) | 取消任务 | 登录 | `content:write` |
-| 366 | POST | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retry`](#op-366) | 原地重试任务 | 登录 | `content:write` |
-| 367 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retries`](#op-367) | 任务重试历史 | 登录 | 成员 |
-| 368 | GET | [`/api/v1/workspaces/{workspace_id}/queue/status`](#op-368) | 队列状态（谁在消费、堆了多少） | 登录 | 成员 |
-| 369 | GET | [`/api/v1/workspaces/{workspace_id}/analytics/quality`](#op-369) | 质量看板 | 登录 | `analytics:read` |
-| 370 | GET | [`/api/v1/workspaces/{workspace_id}/analytics/cost`](#op-370) | 成本看板 | 登录 | `analytics:cost` |
-| 371 | GET | [`/api/v1/workspaces/{workspace_id}/activity`](#op-371) | 活动时间线 | 登录 | `activity:read` |
-| 372 | GET | [`/api/v1/workspaces/{workspace_id}/activity/today`](#op-372) | 今日活动聚合 | 登录 | `activity:read` |
+| 361 | POST | [`/api/v1/workspaces/{workspace_id}/tasks`](#op-361) | 创建任务 | 登录 | `content:write` |
+| 362 | GET | [`/api/v1/workspaces/{workspace_id}/tasks`](#op-362) | 任务列表 | 登录 | 成员 |
+| 363 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-363) | 任务详情（轮询用） | 登录 | 成员 |
+| 364 | PATCH | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-364) | 修改尚未执行的任务 | 登录 | `content:write` |
+| 365 | DELETE | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}`](#op-365) | 删除已结束的历史任务 | 登录 | `content:write` |
+| 366 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/trail`](#op-366) | 取证轨迹（检索/思考/立场） | 登录 | 成员 |
+| 367 | POST | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/cancel`](#op-367) | 取消任务 | 登录 | `content:write` |
+| 368 | POST | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retry`](#op-368) | 原地重试任务 | 登录 | `content:write` |
+| 369 | GET | [`/api/v1/workspaces/{workspace_id}/tasks/{task_id}/retries`](#op-369) | 任务重试历史 | 登录 | 成员 |
+| 370 | GET | [`/api/v1/workspaces/{workspace_id}/queue/status`](#op-370) | 队列状态（谁在消费、堆了多少） | 登录 | 成员 |
+| 371 | GET | [`/api/v1/workspaces/{workspace_id}/analytics/quality`](#op-371) | 质量看板 | 登录 | `analytics:read` |
+| 372 | GET | [`/api/v1/workspaces/{workspace_id}/analytics/cost`](#op-372) | 成本看板 | 登录 | `analytics:cost` |
+| 373 | GET | [`/api/v1/workspaces/{workspace_id}/activity`](#op-373) | 活动时间线 | 登录 | `activity:read` |
+| 374 | GET | [`/api/v1/workspaces/{workspace_id}/activity/today`](#op-374) | 今日活动聚合 | 登录 | `activity:read` |
 
-<a id="op-359"></a>
-#### 359. `POST /api/v1/workspaces/{workspace_id}/tasks` — 创建任务
+<a id="op-361"></a>
+#### 361. `POST /api/v1/workspaces/{workspace_id}/tasks` — 创建任务
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -10196,8 +10317,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-360"></a>
-#### 360. `GET /api/v1/workspaces/{workspace_id}/tasks` — 任务列表
+<a id="op-362"></a>
+#### 362. `GET /api/v1/workspaces/{workspace_id}/tasks` — 任务列表
 
 **认证** 需要登录 · 工作区成员
 
@@ -10219,8 +10340,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-361"></a>
-#### 361. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 任务详情（轮询用）
+<a id="op-363"></a>
+#### 363. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 任务详情（轮询用）
 
 **认证** 需要登录 · 工作区成员
 
@@ -10240,8 +10361,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-362"></a>
-#### 362. `PATCH /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 修改尚未执行的任务
+<a id="op-364"></a>
+#### 364. `PATCH /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 修改尚未执行的任务
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -10271,8 +10392,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-363"></a>
-#### 363. `DELETE /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 删除已结束的历史任务
+<a id="op-365"></a>
+#### 365. `DELETE /api/v1/workspaces/{workspace_id}/tasks/{task_id}` — 删除已结束的历史任务
 
 **认证** 需要登录 · 权限 `content:write`
 
@@ -10292,8 +10413,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-364"></a>
-#### 364. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}/trail` — 取证轨迹（检索/思考/立场）
+<a id="op-366"></a>
+#### 366. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}/trail` — 取证轨迹（检索/思考/立场）
 
 一个任务到底怎么做的：检索参数、回来的材料、模型每一步的输入输出。
 
@@ -10318,52 +10439,52 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-365"></a>
-#### 365. `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/cancel` — 取消任务
-
-**认证** 需要登录 · 权限 `content:write`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `task_id` | path | string | 是 | — | 格式：uuid |
-| `reason` | query | string \| null | 否 | — | — |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [TaskOut](#schema-TaskOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
-<a id="op-366"></a>
-#### 366. `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/retry` — 原地重试任务
-
-**认证** 需要登录 · 权限 `content:write`
-
-**参数**
-
-| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
-|---|---|---|---|---|---|
-| `workspace_id` | path | string | 是 | — | 格式：uuid |
-| `task_id` | path | string | 是 | — | 格式：uuid |
-| `reason` | query | string \| null | 否 | — | — |
-
-**响应**
-
-| 状态 | 内容 |
-|---|---|
-| 200 | [TaskOut](#schema-TaskOut) |
-| 422 | `VALIDATION_ERROR`（problem+json） |
-
-**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
-
 <a id="op-367"></a>
-#### 367. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}/retries` — 任务重试历史
+#### 367. `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/cancel` — 取消任务
+
+**认证** 需要登录 · 权限 `content:write`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `task_id` | path | string | 是 | — | 格式：uuid |
+| `reason` | query | string \| null | 否 | — | — |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [TaskOut](#schema-TaskOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-368"></a>
+#### 368. `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/retry` — 原地重试任务
+
+**认证** 需要登录 · 权限 `content:write`
+
+**参数**
+
+| 名称 | 位置 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|---|
+| `workspace_id` | path | string | 是 | — | 格式：uuid |
+| `task_id` | path | string | 是 | — | 格式：uuid |
+| `reason` | query | string \| null | 否 | — | — |
+
+**响应**
+
+| 状态 | 内容 |
+|---|---|
+| 200 | [TaskOut](#schema-TaskOut) |
+| 422 | `VALIDATION_ERROR`（problem+json） |
+
+**错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
+
+<a id="op-369"></a>
+#### 369. `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}/retries` — 任务重试历史
 
 **认证** 需要登录 · 工作区成员
 
@@ -10384,8 +10505,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-368"></a>
-#### 368. `GET /api/v1/workspaces/{workspace_id}/queue/status` — 队列状态（谁在消费、堆了多少）
+<a id="op-370"></a>
+#### 370. `GET /api/v1/workspaces/{workspace_id}/queue/status` — 队列状态（谁在消费、堆了多少）
 
 **认证** 需要登录 · 工作区成员
 
@@ -10404,8 +10525,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-369"></a>
-#### 369. `GET /api/v1/workspaces/{workspace_id}/analytics/quality` — 质量看板
+<a id="op-371"></a>
+#### 371. `GET /api/v1/workspaces/{workspace_id}/analytics/quality` — 质量看板
 
 **认证** 需要登录 · 权限 `analytics:read`
 
@@ -10426,8 +10547,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-370"></a>
-#### 370. `GET /api/v1/workspaces/{workspace_id}/analytics/cost` — 成本看板
+<a id="op-372"></a>
+#### 372. `GET /api/v1/workspaces/{workspace_id}/analytics/cost` — 成本看板
 
 **认证** 需要登录 · 权限 `analytics:cost`
 
@@ -10448,8 +10569,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-371"></a>
-#### 371. `GET /api/v1/workspaces/{workspace_id}/activity` — 活动时间线
+<a id="op-373"></a>
+#### 373. `GET /api/v1/workspaces/{workspace_id}/activity` — 活动时间线
 
 **认证** 需要登录 · 权限 `activity:read`
 
@@ -10474,8 +10595,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`401 UNAUTHENTICATED`、`404 WORKSPACE_NOT_FOUND`、`403 FORBIDDEN`、`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-372"></a>
-#### 372. `GET /api/v1/workspaces/{workspace_id}/activity/today` — 今日活动聚合
+<a id="op-374"></a>
+#### 374. `GET /api/v1/workspaces/{workspace_id}/activity/today` — 今日活动聚合
 
 **认证** 需要登录 · 权限 `activity:read`
 
@@ -10515,11 +10636,11 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 | # | 方法 | 路径 | 说明 | 认证 | 权限 |
 |---|---|---|---|---|---|
-| 373 | POST | [`/api/v1/dev/users`](#op-373) | 创建测试用户（仅开发） | 公开 | — |
-| 374 | GET | [`/api/v1/dev/mailbox`](#op-374) | 查看开发期发出的邮件 | 公开 | — |
+| 375 | POST | [`/api/v1/dev/users`](#op-375) | 创建测试用户（仅开发） | 公开 | — |
+| 376 | GET | [`/api/v1/dev/mailbox`](#op-376) | 查看开发期发出的邮件 | 公开 | — |
 
-<a id="op-373"></a>
-#### 373. `POST /api/v1/dev/users` — 创建测试用户（仅开发）
+<a id="op-375"></a>
+#### 375. `POST /api/v1/dev/users` — 创建测试用户（仅开发）
 
 **认证** 公开
 
@@ -10539,8 +10660,8 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 
 **错误** 通用：`422 VALIDATION_ERROR`。本域专有错误见本节开头的错误表。
 
-<a id="op-374"></a>
-#### 374. `GET /api/v1/dev/mailbox` — 查看开发期发出的邮件
+<a id="op-376"></a>
+#### 376. `GET /api/v1/dev/mailbox` — 查看开发期发出的邮件
 
 ``mail_provider=console`` 时，邮件正文（含验证/重置链接）在这里可查。
 
@@ -10684,7 +10805,7 @@ POST /workspaces/{ws}/media/upload/{media_id}/commit
 <a id="sec-schemas"></a>
 ## 附录 A：数据模型
 
-共 358 个 Schema，按名称排序。字段类型中的链接会跳到对应 Schema；`| null` 表示可空，`[]` 表示数组，`map<string, T>` 表示动态键对象。
+共 362 个 Schema，按名称排序。字段类型中的链接会跳到对应 Schema；`| null` 表示可空，`[]` 表示数组，`map<string, T>` 表示动态键对象。
 
 <a id="schema-ActivityOut"></a>
 ### ActivityOut
@@ -10726,6 +10847,28 @@ POST /workspaces/{ws}/media/upload/{media_id}/commit
 |---|---|---|---|---|
 | `content` | string | 是 | — | 长度：1–8000 |
 | `mode` | string | 否 | `"read"` | 枚举：`read` / `act` |
+
+<a id="schema-AgentResumeCreate"></a>
+### AgentResumeCreate
+
+人对一次挂起的写操作做裁决。批准则继续执行，拒绝则跳过并说明。
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `approved` | boolean | 是 | — | 是否批准被挂起的写工具调用 |
+
+<a id="schema-AgentResumeOut"></a>
+### AgentResumeOut
+
+恢复一次挂起执行的结果。``PENDING`` = 又停在了下一个审批点。
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `run_id` | string | 是 | — | 格式：uuid |
+| `approved` | boolean | 是 | — | — |
+| `status` | string | 是 | — | 枚举：`COMPLETED` / `PENDING` |
+| `answer` | string \| null | 否 | — | — |
+| `citations` | map<string, string>[] | 否 | — | — |
 
 <a id="schema-AgentRunNoteCreate"></a>
 ### AgentRunNoteCreate
@@ -11350,21 +11493,21 @@ Request an article draft from an existing BRIEF asset.
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `working_title` | string | 是 | — | 长度：1–120 |
-| `goal` | string | 是 | — | 长度：1–300 |
-| `audience` | string | 是 | — | 长度：1–300 |
-| `audience_state` | string | 是 | — | 长度：1–600 |
-| `angle` | string | 是 | — | 长度：1–300 |
-| `thesis` | string | 是 | — | 长度：1–400 |
-| `keywords` | string[] | 否 | — | — |
-| `title_options` | string[] | 是 | — | — |
-| `hook` | string | 是 | — | 长度：1–600 |
-| `outline` | [BriefSection](#schema-BriefSection)[] | 是 | — | — |
-| `story_beats` | string[] | 否 | — | — |
-| `style` | string | 是 | — | 长度：1–300 |
-| `cta` | string | 否 | `""` | 长度：0–300 |
-| `risks` | string[] | 否 | — | — |
-| `evidence_gaps` | string[] | 否 | — | — |
+| `working_title` | string | 是 | — | 工作标题；长度：1–120 |
+| `goal` | string | 是 | — | 文章要完成的任务；长度：1–300 |
+| `audience` | string | 是 | — | 目标读者；长度：1–300 |
+| `audience_state` | string | 是 | — | 读者已知、卡点与可能的反驳；长度：1–600 |
+| `angle` | string | 是 | — | 切入角度；长度：1–300 |
+| `thesis` | string | 是 | — | 核心论点，一句话；长度：1–400 |
+| `keywords` | string[] | 否 | — | 关键词 |
+| `title_options` | string[] | 是 | — | 候选标题 |
+| `hook` | string | 是 | — | 开篇钩子；长度：1–600 |
+| `outline` | [BriefSection](#schema-BriefSection)[] | 是 | — | 正文结构 |
+| `story_beats` | string[] | 否 | — | 叙事节拍 |
+| `style` | string | 是 | — | 表达风格；长度：1–300 |
+| `cta` | string | 否 | `""` | 行动引导，可为空；长度：0–300 |
+| `risks` | string[] | 否 | — | 潜在风险 |
+| `evidence_gaps` | string[] | 否 | — | 材料缺口 |
 
 <a id="schema-BriefEdit"></a>
 ### BriefEdit
@@ -11420,11 +11563,11 @@ Request an article draft from an existing BRIEF asset.
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `heading` | string | 是 | — | 长度：1–80 |
-| `purpose` | string | 是 | — | 长度：1–300 |
-| `key_points` | string[] | 是 | — | — |
-| `evidence_refs` | integer[] | 否 | — | — |
-| `est_chars` | integer | 否 | `300` | 取值：0.0–+∞ |
+| `heading` | string | 是 | — | 小节标题；长度：1–80 |
+| `purpose` | string | 是 | — | 这一节要解决读者的什么疑问；长度：1–300 |
+| `key_points` | string[] | 是 | — | 本节要点 |
+| `evidence_refs` | integer[] | 否 | — | 可引用的证据编号 |
+| `est_chars` | integer | 否 | `300` | 预估字数；取值：0.0–+∞ |
 
 <a id="schema-BrowserAgentHeartbeatIn"></a>
 ### BrowserAgentHeartbeatIn
@@ -14435,6 +14578,26 @@ created=false 表示命中幂等键，更新了已有记录而不是新建。
 | `open_tasks` | [OpenTaskOut](#schema-OpenTaskOut)[] | 是 | — | — |
 | `pending_approvals` | [OpenApprovalOut](#schema-OpenApprovalOut)[] | 是 | — | — |
 
+<a id="schema-TodayWorkOut"></a>
+### TodayWorkOut
+
+今天页需要的作品摘要，不重复返回完整门禁/任务轨迹。
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `id` | string | 是 | — | 格式：uuid |
+| `origin` | string | 是 | — | — |
+| `stage` | string | 是 | — | — |
+| `stage_label` | string | 是 | — | — |
+| `status` | string | 是 | — | — |
+| `topic_id` | string \| null | 否 | — | — |
+| `content_id` | string \| null | 否 | — | — |
+| `title` | string | 是 | — | — |
+| `progress` | number | 是 | — | — |
+| `next_label` | string | 是 | — | — |
+| `reason` | string \| null | 否 | — | — |
+| `updated_at` | string | 是 | — | 格式：date-time |
+
 <a id="schema-ToolCallOut"></a>
 ### ToolCallOut
 
@@ -15439,6 +15602,16 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 | `created_at` | string | 是 | — | 格式：date-time |
 | `updated_at` | string | 是 | — | 格式：date-time |
 
+<a id="schema-WorkspaceTodayOut"></a>
+### WorkspaceTodayOut
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `generated_at` | string | 是 | — | 格式：date-time |
+| `works` | [TodayWorkOut](#schema-TodayWorkOut)[] | 是 | — | — |
+| `topics` | [TopicOut](#schema-TopicOut)[] | 是 | — | — |
+| `leads` | [LeadOut](#schema-LeadOut)[] | 是 | — | — |
+
 <a id="schema-WorkspaceUpdate"></a>
 ### WorkspaceUpdate
 
@@ -15530,7 +15703,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 <a id="sec-errors"></a>
 ## 附录 B：错误码目录
 
-当前源码中可直接静态提取的业务错误共 327 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
+当前源码中可直接静态提取的业务错误共 329 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
 
 ### HTTP 400
 
@@ -15698,6 +15871,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 | `RSS_SOURCE_COOLDOWN` | 刚抓取过，请稍后再试 |
 | `RSS_SOURCE_EXISTS` | 这个 RSS 地址已经添加过了 |
 | `RUN_CANCELLED` | 作品已中断，请重新开始一条作品 |
+| `RUN_NOT_PAUSED` | 这条执行没有可恢复的对话线程 |
 | `SESSION_ALREADY_GENERATED` | 这次会话已经出过创意；要重新生成请带 force=true（会替换未采纳的那批） |
 | `SESSION_ALREADY_MINED` | 这次会话已经挖过信号；要重挖请带 force=true（会替换现有信号） |
 | `SESSION_GENERATING` | 这次会话正在出题，等一下 |
@@ -15744,7 +15918,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
 | `AUTHOR_CURSOR_INVALID` | 无效的分页游标 |
-| `AUTHOR_URL_UNRECOGNIZED` | 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
+| `AUTHOR_URL_UNRECOGNIZED` | 无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接） / 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
 | `BAD_CONTENT_ID` | content_id 不是合法 UUID |
 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | `BAD_VERSION_SOURCE` | API 新增版本的 source 只接受 human: 前缀 / API 新增版本的 source 只接受 human: 前缀（机器版本由 worker 写入） |
@@ -15861,9 +16035,9 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 
 | 方法 | 路径 | 摘要 | 废弃说明 |
 |---|---|---|---|
-| POST | [`/api/v1/workspaces/{workspace_id}/article-briefs`](#op-279) | 生成文章简报 | 已废弃：旧生产管线入口 |
-| POST | [`/api/v1/workspaces/{workspace_id}/article-drafts`](#op-280) | 从简报生成初稿 | 已废弃：旧生产管线入口 |
-| PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief`](#op-270) | 改简报 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
-| POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs`](#op-269) | 生成简报 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
-| POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts`](#op-271) | 按简报写正文 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
-| GET | [`/api/v1/workspaces/{workspace_id}/hot-topics`](#op-79) | 与资产匹配的热点 | 已废弃（旧口径读模型）：按与资产交集排序的热点候选；线索统一从 `GET /workspaces/{workspace_id}/leads` 读取 |
+| POST | [`/api/v1/workspaces/{workspace_id}/article-briefs`](#op-280) | 生成文章简报 | 已废弃：旧生产管线入口 |
+| POST | [`/api/v1/workspaces/{workspace_id}/article-drafts`](#op-281) | 从简报生成初稿 | 已废弃：旧生产管线入口 |
+| PATCH | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/brief`](#op-271) | 改简报 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
+| POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/briefs`](#op-270) | 生成简报 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
+| POST | [`/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/drafts`](#op-272) | 按简报写正文 | 已废弃：旧对话生产管线；现行链路为 `works` + `editorial` + `contents` |
+| GET | [`/api/v1/workspaces/{workspace_id}/hot-topics`](#op-80) | 与资产匹配的热点 | 已废弃（旧口径读模型）：按与资产交集排序的热点候选；线索统一从 `GET /workspaces/{workspace_id}/leads` 读取 |

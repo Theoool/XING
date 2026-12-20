@@ -68,6 +68,7 @@ from xing.services.hotlist_candidates import (
     materialize_hotlist_events,
 )
 from xing.services.lead_fields import json_float, json_strings
+from xing.services.lead_listing import list_leads_out as list_leads_out
 from xing.services.story_momentum import coverage_momentum
 
 log = structlog.get_logger(__name__)
@@ -1150,6 +1151,8 @@ async def list_leads(
             )
         )
     return items
+
+
 
 
 async def judge_event_on_demand(

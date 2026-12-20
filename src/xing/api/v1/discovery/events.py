@@ -11,7 +11,6 @@ from fastapi import APIRouter, Query, Response
 from sqlalchemy import select
 
 from xing.api.deps import ContentWrite, EventWrite, WorkspaceDb
-from xing.api.v1.discovery._lead_output import verdict_out
 from xing.models.event import ExternalEvent
 from xing.retrieval.fetch import content_hash, fetch_full_text
 from xing.schemas.common import Page
@@ -23,6 +22,7 @@ from xing.schemas.event import (
     EventOut,
 )
 from xing.services import event_service, lead_cache, lead_service
+from xing.services.lead_output import verdict_out
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/events", tags=["events"])
 

@@ -15,6 +15,8 @@ from xing.schemas.agent import (
     AgentConversationCreate,
     AgentInterruptCreate,
     AgentMessageCreate,
+    AgentResumeCreate,
+    AgentResumeOut,
     AgentRunNoteCreate,
     AgentRunNoteOut,
     AgentRunOut,
@@ -182,6 +184,32 @@ async def interrupt_run(
     _: AgentUse,
 ) -> AgentRunNoteOut:
     return await agent_service.interrupt_run(
+        session,
+        workspace_id=workspace_id,
+        run_id=run_id,
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/runs/{run_id}/resume",
+    response_model=AgentResumeOut,
+    summary="批准/拒绝挂起的写操作并恢复执行",
+    description=(
+        "对话图在写工具前 interrupt() 挂起时，用这里把人做的裁决送回同一点继续。"
+        "再撞到下一个写工具会再次挂起（status=PENDING）。"
+    ),
+)
+async def resume_run(
+    workspace_id: UUID,
+    run_id: UUID,
+    payload: AgentResumeCreate,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _: AgentUse,
+) -> AgentResumeOut:
+    return await agent_service.resume_run(
         session,
         workspace_id=workspace_id,
         run_id=run_id,

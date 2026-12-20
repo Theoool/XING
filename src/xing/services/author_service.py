@@ -29,7 +29,7 @@ from xing.models.author import (
     TrackedAuthor,
     TrackedAuthorStatus,
 )
-from xing.models.browser import PlatformAccount
+from xing.models.browser import PlatformAccount, PlatformAccountStatus
 from xing.schemas.author import AuthorCreateIn, AuthorUpdateIn
 from xing.schemas.browser_author_sync import (
     AuthorProfileSnapshot,
@@ -656,6 +656,14 @@ async def complete_author_sync(
         author.next_sync_at = now + timedelta(
             seconds=_backoff(author.sync_interval_seconds, author.consecutive_failures)
         )
+        # 回写 platform_account 状态：作者同步是这条 profile 的又一次「实测」。
+        account = await session.get(PlatformAccount, row.platform_account_id)
+        if account is not None:
+            account.last_checked_at = now
+            if code == "AUTH_REQUIRED":
+                account.status = PlatformAccountStatus.AUTH_REQUIRED
+            elif code == "LAYOUT_CHANGED":
+                account.status = PlatformAccountStatus.LAYOUT_CHANGED
         await session.commit()
         await session.refresh(row)
         return row
@@ -672,6 +680,12 @@ async def complete_author_sync(
     author.next_sync_at = now + timedelta(
         seconds=_jitter(author.sync_interval_seconds, str(author.id))
     )
+
+    # 作者同步成功 → 这条 profile 的登录态 / 页面结构是好的（account 从「未验证」变「正常」）。
+    account = await session.get(PlatformAccount, row.platform_account_id)
+    if account is not None:
+        account.status = PlatformAccountStatus.READY
+        account.last_checked_at = now
 
     row.state = AuthorSyncJobState.SUCCEEDED
     row.result_summary = {

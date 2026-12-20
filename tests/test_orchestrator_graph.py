@@ -471,3 +471,91 @@ async def test_postgres_checkpointer_uses_migrated_tables(tenant) -> None:
         assert await saver.aget_tuple({"configurable": {"thread_id": str(conv)}}) is not None
     finally:
         await reset_checkpointer()
+
+
+async def test_resume_run_completes_and_persists_assistant_message(tenant, monkeypatch) -> None:
+    """E2 的 HTTP 入口（service 层）：批准 → 从挂起点恢复 → 落助手消息。"""
+    from xing.db.session import SessionLocal, bind_rls
+    from xing.models.conversation import ConversationMessage
+    from xing.schemas.agent import AgentResumeCreate
+    from xing.services import agent_service
+    from xing.llm.ledger import RunSpec, open_run
+
+    ws, user, conv = tenant
+    run_id = await open_run(
+        RunSpec(
+            workspace_id=ws,
+            agent_name=orch.AGENT_NAME,
+            goal="挂起的一轮",
+            conversation_id=conv,
+            created_by=user,
+        )
+    )
+
+    async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
+        assert kwargs["approved"] is True
+        assert kwargs["conversation_id"] == conv
+        return {"answer": "已批准并执行", "citations": [{"type": "task", "id": "t1"}]}
+
+    monkeypatch.setattr(orch, "resume_chat", _fake_resume)
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=user, workspace_id=ws)
+        out = await agent_service.resume_run(
+            session,
+            workspace_id=ws,
+            run_id=run_id,
+            user_id=user,
+            payload=AgentResumeCreate(approved=True),
+        )
+    assert out.status == "COMPLETED"
+    assert out.answer == "已批准并执行"
+    assert out.citations == [{"type": "task", "id": "t1"}]
+
+    async with WorkerSession() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(ConversationMessage).where(ConversationMessage.run_id == run_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(rows) == 1
+    assert rows[0].content == "已批准并执行"
+    assert rows[0].extra_metadata.get("resumed") is True
+
+
+async def test_resume_run_reports_pending_when_paused_again(tenant, monkeypatch) -> None:
+    """批准一条又撞上第二条的写工具：状态是 PENDING，不当成完成。"""
+    from xing.db.session import SessionLocal, bind_rls
+    from xing.llm.ledger import RunSpec, open_run
+    from xing.schemas.agent import AgentResumeCreate
+    from xing.services import agent_service
+
+    ws, user, conv = tenant
+    run_id = await open_run(
+        RunSpec(
+            workspace_id=ws,
+            agent_name=orch.AGENT_NAME,
+            goal="又挂起",
+            conversation_id=conv,
+            created_by=user,
+        )
+    )
+
+    async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
+        return {"__interrupt__": [{"value": {"type": "approval_request"}}]}
+
+    monkeypatch.setattr(orch, "resume_chat", _fake_resume)
+    async with SessionLocal() as session:
+        await bind_rls(session, user_id=user, workspace_id=ws)
+        out = await agent_service.resume_run(
+            session,
+            workspace_id=ws,
+            run_id=run_id,
+            user_id=user,
+            payload=AgentResumeCreate(approved=False),
+        )
+    assert out.status == "PENDING"
+    assert out.answer is None

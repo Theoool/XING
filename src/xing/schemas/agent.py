@@ -30,6 +30,22 @@ class AgentSendOut(BaseModel):
     citations: list[dict[str, str]] = Field(default_factory=list)
 
 
+class AgentResumeCreate(BaseModel):
+    """人对一次挂起的写操作做裁决。批准则继续执行，拒绝则跳过并说明。"""
+
+    approved: bool = Field(description="是否批准被挂起的写工具调用")
+
+
+class AgentResumeOut(BaseModel):
+    """恢复一次挂起执行的结果。``PENDING`` = 又停在了下一个审批点。"""
+
+    run_id: UUID
+    approved: bool
+    status: Literal["COMPLETED", "PENDING"]
+    answer: str | None = None
+    citations: list[dict[str, str]] = Field(default_factory=list)
+
+
 class AgentRunOut(BaseModel):
     id: UUID
     status: str
@@ -77,6 +93,8 @@ class AgentRunNoteOut(BaseModel):
 __all__ = [
     "AgentConversationCreate",
     "AgentInterruptCreate",
+    "AgentResumeCreate",
+    "AgentResumeOut",
     "AgentMessageCreate",
     "AgentNoteKind",
     "AgentRunNoteCreate",

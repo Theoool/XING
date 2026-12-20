@@ -54,8 +54,8 @@ DOMAINS = [
     {
         "key": "workspace",
         "title": "工作区与成员",
-        "tags": ["workspaces", "members"],
-        "intro": "工作区是租户边界；成员接口管理角色、邀请与所有权转让。只有 `POST /invites/{token}/accept` 不在工作区路径下，因为接受邀请时用户可能还不是成员。",
+        "tags": ["workspaces", "members", "today"],
+        "intro": "工作区是租户边界；成员接口管理角色、邀请与所有权转让；`/today` 聚合今天页需要的作品、选题与线索。只有 `POST /invites/{token}/accept` 不在工作区路径下，因为接受邀请时用户可能还不是成员。",
     },
     {
         "key": "model-connections",

@@ -30,6 +30,7 @@ from xing.api.deps import ContentWrite, WorkspaceCtx, WorkspaceDb
 from xing.core import realtime
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
+from xing.editorial.presentation import next_label, progress, stage_label
 from xing.models.content import Content
 from xing.models.editorial import EditorialRunStatus
 from xing.models.event import ExternalEvent
@@ -45,33 +46,11 @@ class WorkCancelIn(BaseModel):
 
 
 def _progress(run) -> float:
-    if run.status == "PASSED" or run.stage == "done":
-        return 1.0
-    if run.stage == "human":
-        return 0.88
-    if run.stage in ("review", "revise"):
-        return 0.68
-    if run.stage == "draft":
-        return 0.42
-    return 0.18
+    return progress(status=run.status, stage=run.stage)
 
 
 def _next_label(run) -> str:
-    if run.status == "PASSED" or run.stage == "done":
-        return "查看成稿"
-    if run.status == "WAITING_HUMAN":
-        return "去终审"
-    if run.status == "FAILED":
-        return "处理失败"
-    if run.status == "CANCELLED":
-        return "重新开始"
-    if run.stage == "research":
-        return "查看调研"
-    if run.stage == "draft":
-        return "查看写作"
-    if run.stage in ("review", "revise"):
-        return "查看评审"
-    return "继续创作"
+    return next_label(status=run.status, stage=run.stage)
 
 
 def _run_payload(run) -> dict:
@@ -79,14 +58,7 @@ def _run_payload(run) -> dict:
         "id": str(run.id),
         "origin": run.origin,
         "stage": run.stage,
-        "stage_label": {
-            "research": "研究取证",
-            "draft": "写作",
-            "review": "评审",
-            "revise": "修订",
-            "human": "人工终审",
-            "done": "完成",
-        }.get(run.stage, run.stage),
+        "stage_label": stage_label(run.stage),
         "status": run.status,
         "attempt": run.attempt,
         "max_rounds": run.max_rounds,

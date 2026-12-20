@@ -322,10 +322,10 @@ handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
   `SYSTEM_PROMPT` 仍留在 `agents/*.py` 里由旧路径使用。它们随 C1/C2/C3 的每个图**一起迁**
   —— 规范 §6.4 要求改提示词先跑对应 Dataset 对比，脱离该 Agent 的图单独搬没有验收口径。
   Hub 推送同样需要 LangSmith 凭据（`LANGSMITH_API_KEY`），本仓库当前没有。
-- **C（多步/助手）已落地 E1–E3**（见 §13.5）；**D3（writer 图）/ D4（illustrator 图）尚未迁移**：
-  这两个 Agent 的主体是 900–1200 行「事务 + ORM + 领域逻辑」混写（`agents/writer.py` /
-  `illustrator.py`），要把 context/draft/rewrite/persist 拆成节点，得先把落库那半段搬进
-  `services/`（图节点不许写 SQL）。半途而止的图只会是一个「节点里调旧 handler」的空壳。
+- **C（多步/助手）已落地 E1–E3 + D3 + D4**（见 §13.5 / §13.6）。D3 writer / D4 illustrator 的
+  图在 `graphs/writer.py`、`graphs/illustrator.py`；**叶子操作仍由 `worker/graph_writer.py` /
+  `worker/graph_illustrator.py` 的适配器调 `agents/writer.py` / `illustrator.py` 的 helper**
+  （迁移期桥，G1 把落库半段搬进 `services/` 后删掉这一层即可）。
 - **G1 删除旧运行时**：`agents/runtime.py` `provider.py` `recipes/runtime.py` `tools/registry.py`
   要等 C/D/E 全绿才能删；现在删会把整条产线停掉。
 - **E2 的 HTTP 入口**：`Command(resume=...)` 的恢复路径（`graphs.orchestrator.resume_chat`）
@@ -350,3 +350,32 @@ START → prepare → agent ─┬─(tool_calls)─→ tools ─→ agent     �
 开关：`AGENT_BACKEND='{"agent_chat": "langgraph"}'`（缺省 legacy；关掉即回到旧 orchestrator）。
 挂起（interrupt）的 run **保持 RUNNING**，由 `resume_chat` 走完后收尾 —— 恢复时的账本回调
 不会撞「run 已终结」。
+
+
+### 13.6 多步图（D3 / D4）
+
+**D3 writer（`graphs/writer.py`，`graph_handler("write_content")`）**
+
+```
+START → prepare ─(已有稿件)──────────────────────────→ persist → END
+                └(新稿)→ draft → review ─┬(开头/结尾太像)→ rewrite_edge ─┐
+                                          ├(整篇结构太像)→ rewrite_structure ┤→ 回 review
+                                          └(没问题/到上限)─→ persist ←──────┘
+```
+
+`review_draft()` 是纯函数（`diversity` 的同一套阈值：`SIMILARITY_THRESHOLD` /
+`STRUCTURE_REWRITE_THRESHOLD`），`MAX_ROUNDS=2` 封顶；`persist` 做段落归因（embedding）→
+`_write_draft` → 回挂会话 → 打 grounding 标记。起草走 `xing/prompts/writer.py`
+（system = `compose.article_system()`，逐字相同），prompt_id 记进 `llm_calls.prompt_id`。
+
+**D4 illustrator（`graphs/illustrator.py`，`graph_handler("illustrate_slot")`）**
+
+```
+START → open → search → inspect → decide ─┬(USE_LIBRARY)→ use_library ─┐
+                                          ├(USE_WEB)────→ use_web ──────┤
+                                          ├(GENERATE)───→ generate ─────┤→ attach → finish → END
+                                          └(SKIP / 未知)─→ skip ────────→ END
+```
+
+`route_after_decide` 是显式条件边（不认识的 action 一律跳过，绝不误生图）；
+`generate` 失败退回 `best_existing_fallback`，无素材则 `finish` 把槽位标 SKIPPED/FAILED。

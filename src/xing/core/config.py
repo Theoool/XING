@@ -1,10 +1,12 @@
 """应用配置。全部通过环境变量注入，容器内由 docker-compose 提供。"""
 
 import ipaddress
+import json
 from functools import lru_cache
+from typing import Annotated
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -190,7 +192,7 @@ class Settings(BaseSettings):
 
     #: 迁移期双轨开关：task_type → ``legacy`` / ``langgraph``。缺省 legacy。
     #: 例：``AGENT_BACKEND='{"check_opinion": "langgraph"}'``
-    agent_backend: dict[str, str] = Field(default_factory=dict)
+    agent_backend: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     #: 图的默认预算上限；handler 不显式传时用它。步数同时是 recursion_limit。
     agent_max_steps: int = Field(default=24, ge=1)
     agent_max_cost_usd: float = Field(default=2.0, gt=0)
@@ -427,6 +429,30 @@ class Settings(BaseSettings):
         if problems:
             raise ValueError("生产环境安全配置未通过: " + "；".join(problems))
         return self
+
+    @field_validator("agent_backend", mode="before")
+    @classmethod
+    def _blank_agent_backend_is_empty(cls, value: object) -> object:
+        """compose 用 ``${AGENT_BACKEND:-}`` 注入，未设时是空串而不是「未提供」。
+
+        空串必须当成空 dict（= 全走 legacy）：pydantic-settings 对 dict 字段默认走
+        ``json.loads``，空串会直接让整个进程起不来。所以字段标了 ``NoDecode``
+        （关掉框架的解码），在这里自己解析。
+        """
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return {}
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    'AGENT_BACKEND 必须是 JSON 对象，例如 {"check_opinion": "langgraph"}'
+                ) from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("AGENT_BACKEND 必须是 JSON 对象")
+            return parsed
+        return value
 
     @field_validator("llm_enable_thinking", mode="before")
     @classmethod

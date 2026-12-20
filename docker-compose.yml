@@ -57,6 +57,15 @@ x-app-env: &app-env
   # 启用前必须先在 agents/pricing.py 给 FAST 模型补价格，否则调用会报 UnknownModel。
   LLM_MODEL_SMART: ${LLM_MODEL_SMART:-}
   LLM_MODEL_FAST: ${LLM_MODEL_FAST:-}
+  # 迁移期双轨开关：task_type → legacy|langgraph（JSON）。空 = 全走旧运行时。
+  AGENT_BACKEND: ${AGENT_BACKEND:-}
+  # LangSmith trace（默认关；开了才会外发 trace，正文默认脱敏 HIDE_INPUTS/OUTPUTS）
+  LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+  LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+  LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
+  LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-}
+  LANGSMITH_HIDE_INPUTS: ${LANGSMITH_HIDE_INPUTS:-true}
+  LANGSMITH_HIDE_OUTPUTS: ${LANGSMITH_HIDE_OUTPUTS:-true}
   # 容器出网代理。宿主机代理常只监听 127.0.0.1，容器内直接用会连到自己；
   # dev.sh 会把回环地址改写成 host.docker.internal 后通过 XING_* 注入。
   # 不用 HTTP_PROXY 直接透传：那会把 127.0.0.1:端口 原样塞进容器。

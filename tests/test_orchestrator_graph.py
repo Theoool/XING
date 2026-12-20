@@ -476,10 +476,10 @@ async def test_postgres_checkpointer_uses_migrated_tables(tenant) -> None:
 async def test_resume_run_completes_and_persists_assistant_message(tenant, monkeypatch) -> None:
     """E2 的 HTTP 入口（service 层）：批准 → 从挂起点恢复 → 落助手消息。"""
     from xing.db.session import SessionLocal, bind_rls
+    from xing.llm.ledger import RunSpec, open_run
     from xing.models.conversation import ConversationMessage
     from xing.schemas.agent import AgentResumeCreate
     from xing.services import agent_service
-    from xing.llm.ledger import RunSpec, open_run
 
     ws, user, conv = tenant
     run_id = await open_run(

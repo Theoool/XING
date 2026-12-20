@@ -235,3 +235,19 @@ eval gate（LangSmith experiment 阈值）
 1. **A1**：依赖与配置（`pyproject.toml` / `uv.lock` / `core/config.py`）。
 2. **F1 设计**：LangSmith tracing 的 project/tags/metadata 方案（先本地或自托管验证）。
 3. **文档重写提纲**：新架构文档（替换 `docs/AGENT_DESIGN.md` 的 §4/§9/§13）+ `docs/PROJECT_LAYOUT.md` 的目录增补。
+---
+
+## 9. 落地进度（2026-12 收尾记录）
+
+| 状态 | 项 |
+|---|---|
+| ✅ 已落地 | A1–A5、B1/B2、C1/C2、D1–D5、E1–E3（含 `POST /agent/runs/{id}/resume`）、F1–F3（离线门禁；datasets 上传需 `LANGSMITH_API_KEY`） |
+| ⏳ 还没做 | **C3**（Recipe 类 15 key：`run_recipe` / `humanize_content` / `write_variant` / `write_article_brief` / `write_article_draft` / viral 链）、`illustrate_content`（D4 的另一半） |
+| ⏳ 卡在切流 | **B3 / G1 / G2**：双轨开关 `AGENT_BACKEND` 目前为空（全走 legacy）。按 §5 的切流门槛（契约测试 + golden set + 对照 3 次实跑 → 切开关 → 观察 2 周）逐个 task_type 切过去之后再删旧代码：`agents/runtime.py` / `provider.py` / `recipes/runtime.py` / `tools/registry.py`、`*_SHAPE`、`_try_parse` 等手写解析、测试换 `FakeListChatModel` |
+| ⏳ 需要凭据 | LangSmith Dataset 上传与 experiment 跑分（`LANGSMITH_API_KEY` + `XING_ALLOW_PAID_EVALS=1`） |
+
+已迁到 LangGraph 的 task_type（`@graph_handler`）：`check_opinion` `score_topics` `generate_titles`
+`generate_brief` `research_topic` `review_content` `rewrite_content` `rewrite_segment`
+`extract_atoms` `extract_memories` `mine_signals` `generate_ideas` `build_daily_digest` `derive_voice`
+`expand_topics` `deepen_topic` `write_content` `illustrate_slot` `plan_content`，外加对话图
+（`AGENT_BACKEND={"agent_chat":"langgraph"}`，带 checkpointer + 审批中断 + 流式）。

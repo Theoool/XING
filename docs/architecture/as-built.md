@@ -259,3 +259,70 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 ## 12. 记忆与 Agent
 
 P0–P7 的落地说明见 [`docs/MEMORY_AGENT_ARCHITECTURE.md`](../MEMORY_AGENT_ARCHITECTURE.md)：活动账本、每日摘要、时态记忆、上下文编译器、只读/写工具、Agent 循环与图谱投影。
+
+---
+
+## 13. LangGraph 平台层（A 泳道落地，迁移期双轨）
+
+规范：[`LANGGRAPH_AGENT_SPEC.md`](LANGGRAPH_AGENT_SPEC.md)；计划：[`LANGGRAPH_REFACTOR_PLAN.md`](LANGGRAPH_REFACTOR_PLAN.md)。
+旧 `xing/agents/`（自研 runtime / provider / recipes）**仍在服役**，新代码只写 `xing/llm` + `xing/graphs`。
+
+### 13.1 目录
+
+```
+src/xing/llm/
+  factory.py        chat_model(...) —— 唯一实例化 ChatOpenAI 的地方；resolve_model() 走 BYOK
+  structured.py     structured(llm, Schema) —— with_structured_output + 三级降级 + 重试一次
+  ledger.py         LedgerCallback → agent_runs / llm_calls；open_run / finish_run / fail_run
+  capabilities.py   provider 能力表（json_schema / function_calling / json_mode）+ 运行时降级记忆
+  stub.py           StubChatModel —— 确定性、不联网，支持 with_structured_output / bind_tools
+  observability.py  LangSmith 环境变量导出 + trace config（默认 HIDE_INPUTS/OUTPUTS）
+src/xing/graphs/
+  state.py          GraphContext（租户 / run / model / session）+ contextvar
+  runtime.py        invoke_graph(...)：模型解析 → 开 run → 绑租户 → 挂账本 → LangSmith → 收尾
+  events.py         RunEvent（SSE 契约）
+  smoke.py          agent_smoke 冒烟图（单节点）
+src/xing/prompts/
+  hub.py            VersionedPrompt（ChatPromptTemplate + prompt_id/version）+ Hub 装载 + 本地兜底
+  smoke.py / opinion.py  首批提示词模块（PROMPT_ID / PROMPT_VERSION / PROMPT）
+```
+
+### 13.2 一次图调用的账
+
+`invoke_graph` 是唯一入口，它把 7 件事一次做齐：解析模型（BYOK 优先）→ 开 `agent_runs` →
+绑租户（`xing_worker_scoped` + RLS 上下文）→ 挂 `LedgerCallback` → 填 LangSmith `run_name/tags/metadata` →
+`recursion_limit = max_steps + 8` → 收尾（成功 `finish_run` / 异常 `fail_run` / contextvar 必 reset）。
+
+`llm_calls` 新增五列（迁移 `0107_langgraph_ledger_columns`）：`output_mode` / `prompt_id` /
+`prompt_version` / `schema_id` / `schema_hash`。旧运行时写的行这些列为空，不计入
+`schema_fallback_rate`。`output_mode` 是**实际命中**的档位（`json_schema` / `function_calling` /
+`json_mode` / `text`），由 `structured()` 写进 config metadata，回调只读不猜。
+
+预算语义与旧运行时一致（先预留上界 → 调用 → 结算）；差别只有一条：**步数 = 模型调用次数**，
+在 `on_chat_model_start` 里与预留同一个事务递增。
+
+### 13.3 handler 写法（照 `agent_smoke` 抄）
+
+```python
+@handler("agent_smoke")
+async def agent_smoke(task: TaskContext) -> dict[str, Any]:
+    return await invoke_graph(
+        SMOKE_GRAPH, task, agent_name="smoke",
+        input={"question": str(task.input.get("question") or "")},
+        max_steps=SMOKE_MAX_STEPS,
+    )
+```
+
+双轨开关：`settings.agent_backend: dict[task_type, "legacy"|"langgraph"]`（默认 legacy），
+handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
+
+### 13.4 还没做的（不在这轮）
+
+- **B2 剩余提示词**：`xing/prompts/hub.py` 与两个样本（`smoke` / `opinion`）已落地；其余 18 个
+  `SYSTEM_PROMPT` 仍留在 `agents/*.py` 里由旧路径使用。它们随 C1/C2/C3 的每个图**一起迁**
+  —— 规范 §6.4 要求改提示词先跑对应 Dataset 对比，脱离该 Agent 的图单独搬没有验收口径。
+  Hub 推送同样需要 LangSmith 凭据（`LANGSMITH_API_KEY`），本仓库当前没有。
+- **C/D/E**：`opinion` / `scorer` / `expander` / `writer` / `orchestrator` 等业务图尚未迁移。
+- **G1 删除旧运行时**：`agents/runtime.py` `provider.py` `recipes/runtime.py` `tools/registry.py`
+  要等 C/D/E 全绿才能删；现在删会把整条产线停掉。
+- **E2**：`AsyncPostgresSaver` 中断/恢复（`langgraph-checkpoint-postgres` + `psycopg[binary]` 依赖已就位）。

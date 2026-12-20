@@ -107,6 +107,15 @@ from xing.creative import signals as _creative_signals  # noqa: E402,F401
 # Daily digest + memory extraction are deterministic worker tasks around LLM calls.
 from xing.digest import handler as _digest_handler  # noqa: E402,F401
 
+# LangGraph 平台的冒烟竖切（A5）：一张图 + 一次模型调用 + 一行账本。
+# 放在最后与上面的真实 Agent 同理：这些都反过来 import 上面的 ``handler``。
+# 新代码只写 ``graphs/``，这条 handler 是「handler 只做取输入 → invoke_graph
+# → 落结果」的最小示范，业务 Agent 切流时照它接。
+from xing.graphs.runtime import invoke_graph  # noqa: E402
+from xing.graphs.smoke import AGENT_NAME as SMOKE_AGENT  # noqa: E402
+from xing.graphs.smoke import MAX_STEPS as SMOKE_MAX_STEPS  # noqa: E402
+from xing.graphs.smoke import SMOKE_GRAPH  # noqa: E402
+
 # 批量导入：每个条目一个任务，按 URL / 文件 / RSS 源 / RSS 条目分派。
 from xing.imports import handler as _import_handler  # noqa: E402,F401
 
@@ -134,3 +143,16 @@ from xing.rss import handler as _rss_handler  # noqa: E402,F401
 
 # 一键追爆款：analyze_viral（拆解+角度）→ generate_viral_draft（成稿）。
 from xing.viral import handler as _viral_handler  # noqa: E402,F401
+
+
+@handler("agent_smoke")
+async def agent_smoke(task: TaskContext) -> dict[str, Any]:
+    """冒烟：跑一次最小的 LangGraph 图，返回结构化回答。"""
+    return await invoke_graph(
+        SMOKE_GRAPH,
+        task,
+        agent_name=SMOKE_AGENT,
+        input={"question": str(task.input.get("question") or "平台冒烟：回答一句话")},
+        goal="冒烟：验证 LangGraph 竖切（agent_runs + llm_calls）",
+        max_steps=SMOKE_MAX_STEPS,
+    )

@@ -242,6 +242,16 @@ class LlmCall(Base):
     #: sha256(model_name ‖ request ‖ prompt_version)，回放时按它命中
     replay_key: Mapped[str | None] = mapped_column(Text)
 
+    #: 结构化输出**实际命中**的档位：json_schema / function_calling / json_mode / text。
+    #: 为空 = LangGraph 之前旧运行时写的行，不计入 schema_fallback_rate。
+    output_mode: Mapped[str | None] = mapped_column(Text)
+    #: 产生这次调用的提示词身份（LangGraph 路径写；旧路径为空）。
+    prompt_id: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    #: 输出契约：Pydantic 类名 + 它的 JSON Schema 指纹。改 schema 就是改这一列。
+    schema_id: Mapped[str | None] = mapped_column(Text)
+    schema_hash: Mapped[str | None] = mapped_column(Text)
+
     __table_args__ = (
         # 真正的租户绑定：run 必须属于这个 workspace，否则插不进去。
         # worker 是 BYPASSRLS，写错 workspace_id 不会被策略挡住，只有这条外键能拦。
@@ -260,6 +270,11 @@ class LlmCall(Base):
         Index("llm_calls_call_seq", "run_id", "call_seq", unique=True),
         CheckConstraint(
             "billing_mode IN ('PLATFORM','BYOK')", name="llm_calls_billing_mode_check"
+        ),
+        CheckConstraint(
+            "output_mode IS NULL OR output_mode IN "
+            "('json_schema','function_calling','json_mode','text')",
+            name="llm_calls_output_mode_check",
         ),
         # 带租户的 replay 键。全局唯一会让 B 租户撞上 A 已录制的键、
         # 命中后读到别人的响应 —— 这是数据泄漏，不只是键冲突。

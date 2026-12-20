@@ -20,6 +20,10 @@ os.environ["GITHUB_CLIENT_ID"] = ""
 os.environ["GITHUB_CLIENT_SECRET"] = ""
 os.environ["VISION_ENABLED"] = "false"
 os.environ["TAVILY_IMAGE_SEARCH_ENABLED"] = "false"
+# LangSmith trace 在测试里恒关：开了就会把 prompt 正文发到外部服务，而
+# 单测要的是「离线可复现」。新运行时（xing/llm/observability.py）也只认这个值。
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 # 预签名 URL 的 host 必须是「跑测试的这个进程能连上的那个」。
 #

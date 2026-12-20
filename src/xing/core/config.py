@@ -172,6 +172,30 @@ class Settings(BaseSettings):
     #: 留空 = 跟随 smart。两条都留空时行为与改造前完全一致 —— 单个模型。
     llm_model_fast: str = ""
 
+    # ---------------- Agent 运行时（LangGraph + LangSmith） ----------------
+    #
+    # 规范见 docs/architecture/LANGGRAPH_AGENT_SPEC.md。这一组配置只服务
+    # ``xing/graphs`` + ``xing/llm`` 的新运行时；旧 ``xing/agents`` 不受影响。
+    #: LangSmith trace 总开关。默认关：开了之后 prompt 正文与模型回答会离开
+    #: 本机，这是数据出境问题（ADR D1），必须由部署方显式同意。
+    langsmith_tracing: bool = False
+    langsmith_api_key: SecretStr = Field(default=SecretStr(""), repr=False)
+    #: 留空 = ``xing-{APP_ENV}``，与 §13 的命名约定一致。
+    langsmith_project: str = ""
+    #: 自托管 LangSmith 的地址；留空 = 官方云。
+    langsmith_endpoint: str = ""
+    #: 数据合规默认：trace 只送元数据，不送 prompt 正文与模型回答。
+    langsmith_hide_inputs: bool = True
+    langsmith_hide_outputs: bool = True
+
+    #: 迁移期双轨开关：task_type → ``legacy`` / ``langgraph``。缺省 legacy。
+    #: 例：``AGENT_BACKEND='{"check_opinion": "langgraph"}'``
+    agent_backend: dict[str, str] = Field(default_factory=dict)
+    #: 图的默认预算上限；handler 不显式传时用它。步数同时是 recursion_limit。
+    agent_max_steps: int = Field(default=24, ge=1)
+    agent_max_cost_usd: float = Field(default=2.0, gt=0)
+    agent_max_tokens: int = Field(default=400_000, ge=1)
+
     # ---------------- 调度 ----------------
     #
     # 一个 worker 进程内并发消费几个任务。LLM 应用 90% 的时间在等网络，
@@ -413,6 +437,20 @@ class Settings(BaseSettings):
         语义上等价于「显式关闭思考」—— 对不支持该参数的服务商就是 400。
         """
         return None if value == "" else value
+
+    @property
+    def langsmith_project_name(self) -> str:
+        """LangSmith 项目名。没配就按环境自动命名，避免所有环境混在一个项目里。"""
+        return self.langsmith_project or f"xing-{self.app_env.strip().lower() or 'local'}"
+
+    def agent_backend_for(self, task_type: str) -> str:
+        """某个 task_type 现在走哪条轨：``legacy``（默认）或 ``langgraph``。
+
+        取值只认这两个：写错的开关值必须落回 legacy —— 迁移期宁可走旧路径，
+        也不要因为一个拼写错误把任务送进还没接好的图。
+        """
+        value = str(self.agent_backend.get(task_type, "legacy")).strip().lower()
+        return "langgraph" if value == "langgraph" else "legacy"
 
     @property
     def is_dev(self) -> bool:

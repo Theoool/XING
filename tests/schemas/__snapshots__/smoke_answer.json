@@ -1,0 +1,25 @@
+{
+  "description": "冒烟图的输出契约。字段说明就是给模型的字段说明（规范 §5.3）。",
+  "properties": {
+    "answer": {
+      "description": "对问题的回答，一句话",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Answer",
+      "type": "string"
+    },
+    "confidence": {
+      "description": "对这个回答的把握程度，0 到 1",
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    }
+  },
+  "required": [
+    "answer",
+    "confidence"
+  ],
+  "title": "SmokeAnswer",
+  "type": "object"
+}

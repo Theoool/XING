@@ -25,7 +25,6 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
 from xing.core.config import settings
 from xing.creative import signals as signals_module
 from xing.creative.signals import (
@@ -37,6 +36,7 @@ from xing.creative.signals import (
 )
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.llm import task_runtime as runtime
 from xing.models.creative import CreativeSession, CreativeSignal, SessionStatus
 from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
@@ -180,7 +180,7 @@ def test_invalid_type_and_short_claim_are_dropped() -> None:
 
 def test_shape_matches_schema() -> None:
     """StubProvider 按 shape 合成响应；漂移会让无 key 环境下的链路假红。"""
-    from xing.agents.provider import fill
+    from xing.llm.provider import fill
 
     batch = SignalBatch.model_validate(fill(signals_module.SIGNALS_SHAPE))
     assert len(batch.signals) == 3

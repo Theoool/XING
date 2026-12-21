@@ -28,9 +28,9 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
 from xing.core.config import settings
 from xing.db.worker import bind_worker_tenant
+from xing.llm import legacy_runtime as runtime
 from xing.models.core import WorkspaceMember
 from xing.models.task import Task, TaskStatus
 from xing.rss import maintenance

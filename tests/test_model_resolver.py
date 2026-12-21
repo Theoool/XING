@@ -8,10 +8,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import model_resolver, runtime
-from xing.agents.provider import StubProvider
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
+from xing.llm import legacy_runtime as runtime
+from xing.llm import model_resolver
+from xing.llm.provider import StubProvider
 from xing.models.model_connection import WorkspaceModelSetting
 from xing.models.runtime import AgentRun, LlmCall
 from xing.schemas.model_connection import ModelConnectionCreate

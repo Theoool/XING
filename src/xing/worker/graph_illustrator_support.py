@@ -16,11 +16,11 @@ from uuid import UUID
 import structlog
 from sqlalchemy import func, select
 
-from xing.agents import runtime
 from xing.content import segments as segment_tools
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.llm import legacy_runtime as runtime
 from xing.media.base import FetchedImage, ImageSearchResult, MediaError
 from xing.media.fetch import fetch_remote_image
 from xing.media.generate import generate_image

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import pytest
 
-from xing.agents.provider import fill
-from xing.agents.runtime import InvalidOutput, _extract_json, _try_parse
-from xing.agents.schemas import CONTRACTS
+from xing.llm.legacy_runtime import InvalidOutput, _extract_json, _try_parse
+from xing.llm.provider import fill
+from xing.llm.schemas import CONTRACTS
 
 
 @pytest.mark.parametrize(("model_cls", "shape"), CONTRACTS)
@@ -41,7 +41,7 @@ def test_extract_json_rejects_text_without_an_object():
 
 
 def test_try_parse_reports_validation_error_instead_of_raising():
-    from xing.agents.schemas import ReviewVerdict
+    from xing.llm.schemas import ReviewVerdict
 
     parsed, error = _try_parse(ReviewVerdict, '{"verdict": "MAYBE", "score": 200}')
     assert parsed is None

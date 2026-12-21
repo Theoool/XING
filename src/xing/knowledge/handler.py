@@ -41,13 +41,13 @@ from uuid import UUID
 import structlog
 from sqlalchemy import delete, select
 
-from xing.agents import runtime
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.knowledge.chunker import Chunk, TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.parser import ParseFailed, parse_document
 from xing.knowledge.tokenize import tsv_source
+from xing.llm import task_runtime as runtime
 from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
 from xing.schemas.task import TaskCreate
 from xing.services.task_service import create_task

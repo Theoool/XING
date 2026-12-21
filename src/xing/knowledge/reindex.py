@@ -8,12 +8,12 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 
-from xing.agents import runtime
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.tokenize import tsv_source
+from xing.llm import task_runtime as runtime
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentVersion
 from xing.worker.context import TaskContext

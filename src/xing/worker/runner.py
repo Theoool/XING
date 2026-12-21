@@ -27,8 +27,8 @@ from uuid import UUID
 
 import structlog
 
-from xing.agents.actor import set_model_actor
 from xing.core import realtime
+from xing.core.actor import set_model_actor
 from xing.core.config import settings
 from xing.db.worker import bind_worker_tenant
 from xing.models.task import Task, TaskStatus

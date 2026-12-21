@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from xing.agents.provider import LlmResponse
 from xing.core.dev_identity import ensure_dev_identity
 from xing.db.worker import WorkerSession
+from xing.llm.provider import LlmResponse
 from xing.models.task import Task
 from xing.worker.context import TaskContext
 from xing.worker.handlers import get_handler

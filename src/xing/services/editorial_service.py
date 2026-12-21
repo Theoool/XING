@@ -257,7 +257,7 @@ async def _consult(
     data["consult_count"] = count
     run.state = data
 
-    from xing.agents import managing_editor
+    from xing.editorial import managing_editor
 
     verdict = await managing_editor.consult(
         workspace_id=run.workspace_id,

@@ -13,8 +13,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from xing.agents.tools import AgentToolContext, execute_tool, list_tools
 from xing.graphs.tools import ToolSpec
+from xing.services.agent_tools import AgentToolContext, execute_tool, list_tools
 
 
 class LegacyToolBridge:

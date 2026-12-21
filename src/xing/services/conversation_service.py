@@ -41,12 +41,12 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
 from xing.content import intent
 from xing.content import segments as segment_tools
 from xing.content.length import VALID_CONTENT_TYPES
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
+from xing.llm import task_runtime as runtime
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import (
     ARCHIVED,

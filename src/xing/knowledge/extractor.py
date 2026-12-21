@@ -52,9 +52,9 @@ import structlog
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
-from xing.agents import runtime
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.llm import task_runtime as runtime
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
 from xing.models.knowledge import KnowledgeAsset, KnowledgeItem

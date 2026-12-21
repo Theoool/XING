@@ -18,10 +18,10 @@ from uuid import UUID
 import structlog
 from sqlalchemy import or_, select, update
 
-from xing.agents.runtime import RunSpec, begin_step, call_model, fail_run, finish_run, start_run
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.llm.task_runtime import RunSpec, begin_step, call_model, fail_run, finish_run, start_run
 from xing.models.capability import Recipe, RecipeRun, RecipeRunStatus, RecipeVersion
 from xing.models.runtime import AgentRun, LlmPurpose
 from xing.recipes.schema import SchemaError, schema_to_shape, validate

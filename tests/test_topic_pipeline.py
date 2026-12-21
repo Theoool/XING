@@ -22,11 +22,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.llm import schemas
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus

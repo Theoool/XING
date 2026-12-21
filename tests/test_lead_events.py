@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import pytest
 
-from xing.agents.provider import LlmResponse
+from xing.llm.provider import LlmResponse
 from xing.services import brief_service, lead_service
 
 

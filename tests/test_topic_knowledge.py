@@ -18,7 +18,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents.tools import AgentToolContext, execute_tool
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
@@ -28,6 +27,7 @@ from xing.schemas.knowledge import (
     TopicKnowledgeUpdate,
 )
 from xing.services import topic_knowledge_service
+from xing.services.agent_tools import AgentToolContext, execute_tool
 
 API = "/api/v1"
 

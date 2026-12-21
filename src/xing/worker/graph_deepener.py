@@ -6,11 +6,11 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from xing.agents import schemas as legacy_schemas
 from xing.core.errors import NonRetryableError
 from xing.graphs.deepener import AGENT_NAME, GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
+from xing.llm import schemas as legacy_schemas
 from xing.schemas.deepener import DeepenResult, EvidenceItem, SearchPlan
 from xing.schemas.search_doc import SearchDocState
 from xing.search import SearchDoc, build_searcher

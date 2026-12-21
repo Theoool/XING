@@ -12,12 +12,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime as agent_runtime
-from xing.agents.model_resolver import ResolvedChat
-from xing.agents.pricing import price_of
-from xing.agents.provider import LlmResponse
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
+from xing.llm import task_runtime as agent_runtime
+from xing.llm.model_resolver import ResolvedChat
+from xing.llm.pricing import price_of
+from xing.llm.provider import LlmResponse
 from xing.models.event import ExternalEvent
 from xing.models.hotlist import HotlistItem, HotlistSource
 from xing.models.lead import LeadVerdict

@@ -18,10 +18,11 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from xing.agents import runtime, schemas
 from xing.core.errors import NonRetryableError
 from xing.creative.strategy_config import strategy_contract
 from xing.db.worker import WorkerSession
+from xing.llm import legacy_runtime as runtime
+from xing.llm import schemas
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.runtime import LlmPurpose
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion

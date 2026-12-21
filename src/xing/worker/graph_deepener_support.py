@@ -19,7 +19,6 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
-from xing.agents import schemas
 from xing.content.provenance import build_span, claim_hash, claim_kind, quote_hash
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
@@ -27,6 +26,7 @@ from xing.db.worker import WorkerSession
 from xing.editorial.brief_render import render_brief
 from xing.editorial.compiler import compile_research_pack
 from xing.editorial.packs import ResearchPack
+from xing.llm import schemas
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
 from xing.models.topic import Topic, TopicEvent, TopicStatus

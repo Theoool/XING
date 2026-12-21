@@ -270,7 +270,7 @@ async def test_chat_failure_keeps_the_user_message(client: AsyncClient, workspac
     ws = workspace["id"]
     conversation = await _conversation(client, ws)
 
-    from xing.agents import runtime
+    from xing.llm import task_runtime as runtime
 
     original = runtime.call_model
 

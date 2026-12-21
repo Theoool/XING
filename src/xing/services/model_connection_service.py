@@ -16,8 +16,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.provider import OpenAIProvider
-from xing.agents.provider_presets import get_preset
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.core.model_secrets import (
@@ -26,6 +24,8 @@ from xing.core.model_secrets import (
     secret_fingerprint,
     secret_last4,
 )
+from xing.llm.provider import OpenAIProvider
+from xing.llm.provider_presets import get_preset
 from xing.models.model_connection import ModelConnection, WorkspaceModelSetting
 from xing.schemas.model_connection import (
     ModelConnectionCheckOut,

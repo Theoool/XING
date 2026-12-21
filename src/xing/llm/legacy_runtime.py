@@ -1,4 +1,8 @@
-"""Agent Runtime：step 循环、预算预留、调用录制。
+"""DEPRECATED：旧 Agent Runtime（provider + 回放 + 自制账本）。
+
+新代码请用 :mod:`xing.llm.task_runtime`（同形 API，内部走 factory + ledger）。
+本文件只为了让 G2 的旧契约测试在迁移完成前继续可跑；Batch 5 会随测试改写一起删除。
+
 
 这一层只做四件事，每件都对应一个「不做就会失真」的理由：
 
@@ -37,14 +41,14 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 
-from xing.agents.actor import get_model_actor
-from xing.agents.model_resolver import ResolvedChat, resolve_chat, resolve_embedding
-from xing.agents.pricing import cost_of, cost_with, price_of, reserve_upper_bound, reserve_with
-from xing.agents.provider import EmbeddingProvider, LlmProvider, LlmResponse, chunk_text
-from xing.agents.routing import downgrade, model_for
+from xing.core.actor import get_model_actor
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.llm.model_resolver import ResolvedChat, resolve_chat, resolve_embedding
+from xing.llm.pricing import cost_of, cost_with, price_of, reserve_upper_bound, reserve_with
+from xing.llm.provider import EmbeddingProvider, LlmProvider, LlmResponse, chunk_text
+from xing.llm.routing import downgrade, model_for
 from xing.models.runtime import (
     AgentRun,
     AgentRunStatus,
@@ -483,7 +487,7 @@ async def call_model(
 ) -> LlmResponse:
     """选模型 → 调用一次；预算不够时降一档再试一次。
 
-    模型由 ``purpose`` 决定（见 :mod:`xing.agents.routing`），而不是全局一个值：
+    模型由 ``purpose`` 决定（见 :mod:`xing.llm.routing`），而不是全局一个值：
     规划和自检对判断力的要求差一个数量级，却曾付同样的单价。
     调用方显式传 ``model`` 时以它为准，此时**不做降档** —— 换掉调用方点名的
     模型是擅自改变行为，宁可让它失败。

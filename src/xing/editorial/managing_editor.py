@@ -24,8 +24,8 @@ from uuid import UUID
 import structlog
 from pydantic import BaseModel
 
-from xing.agents import runtime
 from xing.editorial.state import GateResult
+from xing.llm import task_runtime as runtime
 from xing.models.runtime import LlmPurpose
 
 log = structlog.get_logger(__name__)

@@ -24,8 +24,8 @@ from uuid import UUID
 
 import structlog
 
-from xing.agents import runtime
 from xing.core.config import settings
+from xing.llm import task_runtime as runtime
 from xing.models.runtime import LlmPurpose
 from xing.search.base import SearchDoc, SearchError, SearchHit, SearchOptions, parse_date
 

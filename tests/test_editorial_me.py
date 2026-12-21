@@ -6,10 +6,10 @@ import asyncio
 from decimal import Decimal
 from uuid import uuid4
 
-from xing.agents import managing_editor
-from xing.agents.managing_editor import EditorChoice, EditorVerdict, build_prompt, consult
-from xing.agents.runtime import BudgetExceeded
+from xing.editorial import managing_editor
+from xing.editorial.managing_editor import EditorChoice, EditorVerdict, build_prompt, consult
 from xing.editorial.state import GateFinding, GateResult
+from xing.llm.legacy_runtime import BudgetExceeded
 
 
 def _gate(**kwargs) -> GateResult:

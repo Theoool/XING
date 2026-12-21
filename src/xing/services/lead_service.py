@@ -50,11 +50,11 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.creative import diversity
 from xing.hotlist.event_momentum import load_event_momentum
+from xing.llm import task_runtime as runtime
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.rss import RssSource

@@ -11,18 +11,18 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import routing
-from xing.agents.pricing import ModelPrice
-from xing.agents.provider import (
+from xing.core.config import settings
+from xing.core.errors import NonRetryableError
+from xing.core.model_secrets import decrypt_secret
+from xing.llm import routing
+from xing.llm.pricing import ModelPrice
+from xing.llm.provider import (
     EmbeddingProvider,
     LlmProvider,
     OpenAIProvider,
     get_embedder,
     get_provider,
 )
-from xing.core.config import settings
-from xing.core.errors import NonRetryableError
-from xing.core.model_secrets import decrypt_secret
 from xing.models.model_connection import ModelConnection, WorkspaceModelSetting
 from xing.models.runtime import AgentRun
 

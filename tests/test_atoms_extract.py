@@ -26,13 +26,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
-from xing.agents.provider import fill
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
 from xing.knowledge import extractor
 from xing.knowledge.extractor import ATOMS_SHAPE, Atom, AtomBatch, verify_atoms
+from xing.llm import task_runtime as runtime
+from xing.llm.provider import fill
 from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
 from xing.worker.context import TaskContext

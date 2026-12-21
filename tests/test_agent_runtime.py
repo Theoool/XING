@@ -23,11 +23,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
-from xing.agents.provider import StubProvider
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.llm import legacy_runtime as runtime
+from xing.llm.provider import StubProvider
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall, LlmCallStatus
 
 

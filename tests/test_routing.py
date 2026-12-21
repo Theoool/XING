@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from xing.agents import routing
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
+from xing.llm import routing
 from xing.models.runtime import LlmPurpose
 from xing.worker import failures
 

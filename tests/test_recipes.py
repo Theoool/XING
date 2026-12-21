@@ -9,10 +9,10 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
-from xing.agents.provider import LlmResponse
 from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.llm.provider import LlmResponse
 from xing.models.capability import ToolCall
 from xing.models.content import ContentVersion
 from xing.models.knowledge import KnowledgeItem

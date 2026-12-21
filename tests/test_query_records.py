@@ -23,12 +23,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents.provider import get_embedder
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.db.session import SessionLocal, bind_rls
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.llm.provider import get_embedder
 from xing.services.query_record_service import (
     classify_intent,
     intent_hash,

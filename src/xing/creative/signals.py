@@ -58,11 +58,11 @@ import structlog
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 
-from xing.agents import runtime
 from xing.core.errors import NonRetryableError
 from xing.creative.handoff import Handoff, render_topic
 from xing.creative.handoff import load as load_handoff
 from xing.db.worker import WorkerSession
+from xing.llm import task_runtime as runtime
 from xing.models.content import Content
 from xing.models.creative import (
     MIN_SOURCES,

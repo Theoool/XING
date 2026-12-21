@@ -14,7 +14,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 
-from xing.agents import runtime as legacy_runtime
 from xing.core.errors import ApiError, NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.graphs.atom_extractor import AGENT_NAME as ATOM_AGENT
@@ -28,6 +27,7 @@ from xing.graphs.voice import AGENT_NAME as VOICE_AGENT
 from xing.graphs.voice import GRAPH as VOICE_GRAPH
 from xing.knowledge import extractor as legacy_atoms
 from xing.knowledge.embedding import embed_texts_batched
+from xing.llm import legacy_runtime
 from xing.models.voice import CreatorVoice, CreatorVoiceVersion, StyleExemplar
 from xing.schemas.digest import DigestDraft
 from xing.schemas.knowledge import AtomBatch

@@ -17,7 +17,6 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from xing.agents import runtime, upstream
 from xing.content import segments as segment_tools
 from xing.content.evidence import (  # noqa: F401  （EvidenceLine 从这里再导出）
     EvidenceLine,
@@ -38,6 +37,7 @@ from xing.creative import diversity
 from xing.db.worker import WorkerSession
 from xing.editorial.gates import check_grounding
 from xing.knowledge import usage
+from xing.llm import legacy_runtime as runtime
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
@@ -48,6 +48,7 @@ from xing.models.topic import Topic
 from xing.prompts import compose, render
 from xing.schemas.brief import BriefDoc
 from xing.services import activity_service
+from xing.worker import upstream
 from xing.worker.context import TaskContext
 
 if TYPE_CHECKING:

@@ -11,8 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents.provider import StubProvider
 from xing.core.config import settings
+from xing.llm.provider import StubProvider
 
 API = "/api/v1"
 

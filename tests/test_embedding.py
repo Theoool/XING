@@ -15,8 +15,8 @@ import math
 
 import pytest
 
-from xing.agents import runtime
-from xing.agents.provider import StubProvider, _pseudo_vector
+from xing.llm import legacy_runtime as runtime
+from xing.llm.provider import StubProvider, _pseudo_vector
 
 
 def test_stub_vector_is_deterministic_and_normalised() -> None:

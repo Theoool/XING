@@ -18,10 +18,10 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from xing.agents.fetcher import _relocate_spans
 from xing.db.worker import WorkerSession
 from xing.models.event import ExternalEvent
 from xing.retrieval.fetch import content_hash, fetch_full_text
+from xing.worker.fetcher import _relocate_spans
 
 
 async def backfill(*, days: int, limit: int, dry_run: bool) -> dict[str, int]:

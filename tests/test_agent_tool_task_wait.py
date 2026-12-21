@@ -25,12 +25,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents.tools import AgentToolContext, execute_tool
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
 from xing.models.runtime import AgentRun
 from xing.models.task import Task, TaskStatus
+from xing.services.agent_tools import AgentToolContext, execute_tool
 
 API = "/api/v1"
 

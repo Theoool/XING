@@ -6,8 +6,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response, status
 
-from xing.agents.provider_presets import public_presets
 from xing.api.deps import CurrentUser, UserDb, WorkspaceCtx, WorkspaceDb, WorkspaceUpdate
+from xing.llm.provider_presets import public_presets
 from xing.schemas.model_connection import (
     ModelConnectionCreate,
     ModelConnectionOut,

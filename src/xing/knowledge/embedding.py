@@ -22,9 +22,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from xing.agents import runtime
 from xing.core.config import settings
 from xing.knowledge.chunker import Chunk
+from xing.llm import task_runtime as runtime
 
 
 async def embed_texts_batched(run_id: UUID, texts: list[str]) -> list[list[float]]:

@@ -15,11 +15,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime
-from xing.agents.provider import LlmResponse, OpenAIProvider, StubProvider, chunk_text
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.llm import legacy_runtime as runtime
+from xing.llm.provider import LlmResponse, OpenAIProvider, StubProvider, chunk_text
 from xing.models.runtime import LlmCall, LlmCallStatus
 
 

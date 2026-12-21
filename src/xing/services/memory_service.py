@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
 from xing.core.config import settings
 from xing.knowledge.tokenize import to_tsquery, tsv_source
+from xing.llm import task_runtime as runtime
 from xing.models.activity import ActivityEvent
 from xing.models.memory import MemoryItem
 from xing.models.runtime import LlmPurpose

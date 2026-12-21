@@ -18,10 +18,10 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
-from xing.agents.provider import chunk_text
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
+from xing.llm import task_runtime as runtime
+from xing.llm.provider import chunk_text
 from xing.models.content import Content
 from xing.models.conversation import (
     ASK,

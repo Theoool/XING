@@ -120,8 +120,6 @@ async def echo_handler(task: TaskContext) -> dict[str, Any]:
 #
 # 注册即「这个 task_type 有执行者」。注册表里没有的类型，任务会一直留在
 # READY 直到有人实现它 —— 这是可见的失败，比静默当成成功好。
-from xing.agents import fetcher as _fetcher  # noqa: E402,F401
-
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
 # 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。
 # 出题（generate_ideas）吃信号、产出 creative_ideas —— 它按「条」计价，
@@ -168,6 +166,7 @@ from xing.rss import handler as _rss_handler  # noqa: E402,F401
 
 # 一键追爆款：analyze_viral（拆解+角度）→ generate_viral_draft（成稿）。
 from xing.viral import handler as _viral_handler  # noqa: E402,F401
+from xing.worker import fetcher as _fetcher  # noqa: E402,F401
 
 
 @handler("agent_smoke")

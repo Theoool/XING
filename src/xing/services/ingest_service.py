@@ -14,12 +14,12 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
 from xing.core.errors import ApiError
 from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.parser import ParseFailed, fetch_html, parse_document
 from xing.knowledge.tokenize import tsv_source
+from xing.llm import task_runtime as runtime
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection

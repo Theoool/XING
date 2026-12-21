@@ -15,11 +15,11 @@ import structlog
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from xing.agents import schemas, upstream
 from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.editorial.packs import ReviewPack
+from xing.llm import schemas
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -29,6 +29,7 @@ from xing.models.content import (
 )
 from xing.models.task import Task
 from xing.services import voice_service
+from xing.worker import upstream
 from xing.worker.context import TaskContext
 
 log = structlog.get_logger(__name__)

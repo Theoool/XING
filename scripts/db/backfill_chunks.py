@@ -34,10 +34,10 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.model_resolver import embedding_for
 from xing.db.worker import WorkerSession
 from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.tokenize import tsv_source
+from xing.llm.model_resolver import embedding_for
 from xing.models.knowledge import KnowledgeChunk, KnowledgeItem
 
 #: 与 ``knowledge.embedding`` 同一上限：供应商的硬限制，不是调优。

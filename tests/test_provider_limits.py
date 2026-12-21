@@ -11,14 +11,14 @@ import httpx
 import openai
 import pytest
 
-from xing.agents.provider import (
+from xing.core.config import settings
+from xing.llm.provider import (
     LlmCallBudgetError,
     LlmCallLimiter,
     LlmCapacityError,
     OpenAIProvider,
     validate_call_budget,
 )
-from xing.core.config import settings
 from xing.services import lead_service
 
 

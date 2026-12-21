@@ -30,10 +30,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.provider import get_provider
 from xing.core.config import settings
 from xing.creative import diversity
 from xing.creative.strategy_config import StrategyContract, strategy_contract
+from xing.llm.provider import get_provider
 from xing.models.content import Content
 from xing.models.core import Workspace
 from xing.models.lead import WorkspaceBrief

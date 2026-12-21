@@ -37,11 +37,11 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.provider import get_embedder
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.knowledge import usage
 from xing.knowledge.tokenize import to_tsquery
+from xing.llm.provider import get_embedder
 from xing.retrieval.fusion import BOTH, FTS, RRF_K, VEC, HitPath
 from xing.schemas.knowledge import SearchHit
 
@@ -180,7 +180,7 @@ async def embed_query(
     if session is not None and workspace_id is not None:
         # 延迟导入：``agents.model_resolver`` 会拉进 provider，与这里共用同一份
         # 客户端缓存，直接顶部导入会把「检索 → agents」变成模块级环。
-        from xing.agents.model_resolver import embedding_for
+        from xing.llm.model_resolver import embedding_for
 
         resolved = await embedding_for(session, workspace_id=workspace_id)
         provider = resolved.provider

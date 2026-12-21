@@ -19,8 +19,8 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import runtime
 from xing.core.config import settings
+from xing.llm import task_runtime as runtime
 from xing.models.activity import ActivityEvent
 from xing.models.content import Approval
 from xing.models.digest import DailyDigest

@@ -27,9 +27,9 @@ import structlog
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.model_resolver import ResolvedEmbedding, embedding_for
 from xing.cache import json_cache
 from xing.core.config import settings
+from xing.llm.model_resolver import ResolvedEmbedding, embedding_for
 from xing.models.event import ExternalEvent
 
 log = structlog.get_logger(__name__)

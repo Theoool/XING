@@ -35,11 +35,11 @@ from langchain_core.outputs import LLMResult
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from xing.agents.pricing import ModelPrice, UnknownModel, cost_with, price_of, reserve_with
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.llm.capabilities import TEXT
+from xing.llm.pricing import ModelPrice, UnknownModel, cost_with, price_of, reserve_with
 from xing.models.runtime import (
     AgentRun,
     AgentRunStatus,
@@ -247,14 +247,23 @@ class LedgerCallback(AsyncCallbackHandler):
         model = str(meta.get("xing_model") or meta.get("ls_model_name") or "unknown")
         provider = str(meta.get("xing_provider") or meta.get("ls_provider") or "unknown")
         price = _price_from_metadata(meta, model)
-        max_out = _int_or_none(meta.get("xing_price_max_output")) or settings.llm_max_output_tokens
-        prompt_chars = sum(len(_text_of(item)) for batch in messages for item in batch)
-        amount = (
-            reserve_with(price, prompt_chars + PROMPT_OVERHEAD_CHARS, max_out)
-            if price is not None
-            else Decimal(0)
+        max_out = (
+            _int_or_none(meta.get("xing_max_output_tokens"))
+            or _int_or_none(meta.get("xing_price_max_output"))
+            or settings.llm_max_output_tokens
         )
-        step_no = await _begin_step_and_reserve(agent_run_id=agent_run_id, amount=amount)
+        # 兼容层（llm/task_runtime.py）由调用方显式 begin_step，并可能带模型端联网
+        # 注入的正文。这两个值只能来自调用方，回调自己猜不出来；图路径不传，行为不变。
+        overhead = _int_or_none(meta.get("xing_prompt_overhead")) or PROMPT_OVERHEAD_CHARS
+        prompt_chars = sum(len(_text_of(item)) for batch in messages for item in batch) + overhead
+        amount = (
+            reserve_with(price, prompt_chars, max_out) if price is not None else Decimal(0)
+        )
+        step_no = await _reserve_and_step(
+            agent_run_id=agent_run_id,
+            amount=amount,
+            step_no=_int_or_none(meta.get("xing_step_no")),
+        )
         self._pending[str(run_id)] = _Pending(
             workspace_id=workspace_id,
             agent_run_id=agent_run_id,
@@ -420,23 +429,32 @@ def _usage_of(response: LLMResult) -> tuple[int, int, str]:
     return input_tokens, output_tokens, text
 
 
-async def _begin_step_and_reserve(*, agent_run_id: UUID, amount: Decimal) -> int:
-    """一步 + 一次预留，同一个事务。0 行影响就是预算拒绝，翻译成准确原因。"""
+async def _reserve_and_step(
+    *, agent_run_id: UUID, amount: Decimal, step_no: int | None = None
+) -> int:
+    """一步 + 一次预留，同一个事务。0 行影响就是预算拒绝，翻译成准确原因。
+
+    ``step_no`` 非空表示步数已由调用方在 ``begin_step`` 里记过账（兼容层路径）：
+    这里只占额度并沿用那个序号，避免一次调用被计两步。图路径不传，仍是回调
+    自己原子递增。
+    """
     async with WorkerSession() as session:
-        step_no = await session.scalar(
-            update(AgentRun)
-            .where(
-                AgentRun.id == agent_run_id,
-                AgentRun.status == AgentRunStatus.RUNNING,
-                AgentRun.step_count < AgentRun.max_steps,
-            )
-            .values(step_count=AgentRun.step_count + 1)
-            .returning(AgentRun.step_count)
-            .execution_options(synchronize_session=False)
-        )
         if step_no is None:
-            await session.rollback()
-            await _explain_step_rejection(agent_run_id)
+            stepped = await session.scalar(
+                update(AgentRun)
+                .where(
+                    AgentRun.id == agent_run_id,
+                    AgentRun.status == AgentRunStatus.RUNNING,
+                    AgentRun.step_count < AgentRun.max_steps,
+                )
+                .values(step_count=AgentRun.step_count + 1)
+                .returning(AgentRun.step_count)
+                .execution_options(synchronize_session=False)
+            )
+            if stepped is None:
+                await session.rollback()
+                await _explain_step_rejection(agent_run_id)
+            step_no = int(stepped)
         if amount > 0:
             reserved = await session.scalar(
                 update(AgentRun)

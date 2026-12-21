@@ -13,11 +13,11 @@ from uuid import UUID
 
 import structlog
 
-from xing.agents import schemas as legacy_schemas
 from xing.core.errors import NonRetryableError
 from xing.graphs.expander import AGENT_NAME, GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
+from xing.llm import schemas as legacy_schemas
 from xing.schemas.expander import OpinionPlan
 from xing.schemas.search_doc import SearchDocState
 from xing.search import SearchConfigError, SearchError, build_searcher

@@ -17,10 +17,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from uuid import uuid4
 
-from xing.agents.provider import fill
 from xing.agents.writer import EvidenceLine, _build_prompt
+
 from xing.context.builder import EvidenceLine as BackgroundLine
 from xing.context.builder import PillarLine, WritingContext
+from xing.llm.provider import fill
 from xing.prompts import blocks, compose, render
 from xing.schemas.brief import BRIEF_SHAPE, BriefDoc
 

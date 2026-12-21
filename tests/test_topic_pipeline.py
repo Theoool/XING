@@ -22,7 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import expander, opinion, schemas, scorer
+from xing.agents import expander, opinion, schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -31,9 +31,11 @@ from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.models.trace import RetrievalTrace
+from xing.schemas.scoring import TopicScore, TopicScores
 from xing.search import SearchConfigError, SearchDoc, SearchHit, SearchOptions
 from xing.worker import runner
 from xing.worker.context import TaskContext
+from xing.worker.graph_production_core import _scorer_apply, _scorer_load
 
 
 @pytest.fixture(autouse=True)
@@ -269,16 +271,16 @@ async def test_ranking_marks_only_top_three(workspace):
             )
         await session.commit()
 
-    candidates = await scorer._load(ws, task_id)
+    candidates = await _scorer_load(ws, task_id)
     assert len(candidates) == 6
 
-    verdicts = schemas.TopicScores(
+    verdicts = TopicScores(
         scores=[
-            schemas.TopicScore(index=i, relevance=0.1 * i, potential=0.1 * i, reason=f"理由{i}")
+            TopicScore(index=i, relevance=0.1 * i, potential=0.1 * i, reason=f"理由{i}")
             for i in range(1, 7)
         ]
     )
-    ranked = await scorer._apply(candidates, verdicts, None)
+    ranked = await _scorer_apply(candidates, verdicts, None)
 
     overalls = [item["overall"] for item in ranked]
     assert overalls == sorted(overalls, reverse=True)
@@ -310,14 +312,14 @@ async def test_all_indexes_out_of_range_is_terminal(workspace):
         )
         await session.commit()
 
-    candidates = await scorer._load(ws, task_id)
+    candidates = await _scorer_load(ws, task_id)
     # index 本身合法（契约限制 1..8），但只有 1 个候选 —— 序号对不上任何一行。
-    verdicts = schemas.TopicScores(
-        scores=[schemas.TopicScore(index=3, relevance=0.5, potential=0.5, reason="越界")]
+    verdicts = TopicScores(
+        scores=[TopicScore(index=3, relevance=0.5, potential=0.5, reason="越界")]
     )
 
     with pytest.raises(NonRetryableError):
-        await scorer._apply(candidates, verdicts, None)
+        await _scorer_apply(candidates, verdicts, None)
 
 
 async def test_expand_anchors_why_now_with_one_search(workspace):

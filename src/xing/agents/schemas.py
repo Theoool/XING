@@ -62,33 +62,6 @@ class TopicCandidate(BaseModel):
     why_now: str = Field(min_length=1, max_length=200)
 
 
-class TopicCandidates(BaseModel):
-    """一次展开的全部候选。
-
-    下限 3：少于 3 个就谈不上「挑」，也让评分失去区分度。
-    上限 8：再多只会让每个都变薄 —— 模型在固定输出预算下摊薄注意力。
-    """
-
-    candidates: list[TopicCandidate] = Field(min_length=3, max_length=8)
-
-
-class TopicScore(BaseModel):
-    """单个候选的评分。``index`` 是 1-based 序号，不是 UUID。
-
-    与 ``source_ref`` 同一个理由：模型编不出不存在的序号，代码映射回真实 id，
-    比事后校验便宜。越界的 index 直接丢弃。
-    """
-
-    index: int = Field(ge=1, le=8)
-    relevance: float = Field(ge=0, le=1)
-    potential: float = Field(ge=0, le=1)
-    reason: str = Field(min_length=1, max_length=400)
-
-
-class TopicScores(BaseModel):
-    scores: list[TopicScore] = Field(min_length=1, max_length=8)
-
-
 class SearchQuery(BaseModel):
     """一条检索需求。``purpose`` 不是装饰，它决定这条 query 换回来的证据挂什么角色：
     找反面事实（COUNTER）和补数据（DATA）不能混成一句「查一下这个题」。
@@ -263,29 +236,6 @@ REVIEW_SHAPE: dict[str, Shape] = {
     "title_promise_note": "str",
 }
 
-TOPIC_CANDIDATES_SHAPE: dict[str, Shape] = {
-    "candidates": [
-        {
-            "title": "str",
-            "angle": "str",
-            "audience": "str",
-            "thesis": "str",
-            "why_now": "str",
-        }
-    ]
-}
-
-TOPIC_SCORES_SHAPE: dict[str, Shape] = {
-    "scores": [
-        {
-            "index": "int",
-            "relevance": "float",
-            "potential": "float",
-            "reason": "str",
-        }
-    ]
-}
-
 OPINION_PLAN_SHAPE: dict[str, Shape] = {
     "queries": [{"query": "str", "target": "enum:DISPUTE|OPPOSE|SUPPORT|VOICE|SEGMENT"}]
 }
@@ -336,8 +286,6 @@ OPINION_VERDICTS_SHAPE: dict[str, Shape] = {
 #: 形状 ↔ 模型的对照表。测试逐对校验，缺一对就红。
 CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
     (ReviewVerdict, REVIEW_SHAPE),
-    (TopicCandidates, TOPIC_CANDIDATES_SHAPE),
-    (TopicScores, TOPIC_SCORES_SHAPE),
     (SearchPlan, SEARCH_PLAN_SHAPE),
     (DeepenResult, DEEPEN_SHAPE),
     (OpinionPlan, OPINION_PLAN_SHAPE),
@@ -358,8 +306,6 @@ __all__ = [
     "REVIEW_SHAPE",
     "SEARCH_PLAN_SHAPE",
     "STANCE_SET_SHAPE",
-    "TOPIC_CANDIDATES_SHAPE",
-    "TOPIC_SCORES_SHAPE",
     "BriefDoc",
     "BriefSection",
     "DeepenResult",
@@ -377,8 +323,5 @@ __all__ = [
     "StanceItem",
     "StanceSet",
     "TopicCandidate",
-    "TopicCandidates",
-    "TopicScore",
-    "TopicScores",
     "VoiceRules",
 ]

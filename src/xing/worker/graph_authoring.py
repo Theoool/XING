@@ -12,13 +12,15 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.agents import briefer as legacy_briefer
-from xing.agents import researcher as legacy_researcher
 from xing.agents import reviewer as legacy_reviewer
 from xing.agents import titles as legacy_titles
 from xing.content.evidence import load_citable_evidence
 from xing.core.errors import NonRetryableError
+from xing.db.worker import WorkerSession
 from xing.graphs.briefer import AGENT_NAME as BRIEFER_AGENT
 from xing.graphs.briefer import GRAPH as BRIEFER_GRAPH
 from xing.graphs.researcher import AGENT_NAME as RESEARCHER_AGENT
@@ -28,6 +30,7 @@ from xing.graphs.reviewer import GRAPH as REVIEWER_GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.titles import AGENT_NAME as TITLES_AGENT
 from xing.graphs.titles import GRAPH as TITLES_GRAPH
+from xing.models.event import ExternalEvent, SourceType
 from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
 from xing.schemas.research import ResearchResult
@@ -180,11 +183,11 @@ async def handle_research_topic(task: TaskContext) -> dict[str, Any]:
         input={"brief": brief},
         goal=brief,
         max_steps=2,
-        max_cost=legacy_researcher._decimal(task.input.get("max_cost"), "0.3"),
+        max_cost=_researcher_decimal(task.input.get("max_cost"), "0.3"),
     )
     result = ResearchResult.model_validate(out["result"])
     run_id = UUID(str(out["run_id"]))
-    event_id = await legacy_researcher._upsert_event(task, result, run_id)  # type: ignore[arg-type]
+    event_id = await _researcher_upsert_event(task, result, run_id)
     return {
         "event_id": str(event_id),
         "summary": result.summary,
@@ -236,3 +239,62 @@ async def handle_review_content(task: TaskContext) -> dict[str, Any]:
         "chars": len("".join(snapshot.body.split())),
         "run_id": str(out["run_id"]),
     }
+
+
+# ---------------------------------------------------------------- researcher 落库
+# 旧 ``agents/researcher.py`` 已删；这两段是它仍在被图 handler 使用的部分（原样搬过来）。
+
+RESEARCHER_AGENT_NAME = "researcher"
+
+
+async def _researcher_upsert_event(task: TaskContext, result: ResearchResult, run_id: UUID) -> UUID:
+    """把一条调研结论写进 ``external_events``（``external_id = task:{id}``，重跑幂等）。"""
+    external_id = f"task:{task.id}"
+    async with WorkerSession() as session:
+        inserted = await session.scalar(
+            pg_insert(ExternalEvent)
+            .values(
+                workspace_id=task.workspace_id,
+                source_type=SourceType.OTHER,
+                external_id=external_id,
+                title=_researcher_title(task, result),
+                summary=result.summary,
+                raw_payload={
+                    "agent": RESEARCHER_AGENT_NAME,
+                    "run_id": str(run_id),
+                    "brief": str(task.input.get("brief") or ""),
+                    "keywords": result.keywords,
+                    "source_notes": result.source_notes,
+                },
+            )
+            .on_conflict_do_nothing(index_elements=["workspace_id", "source_type", "external_id"])
+            .returning(ExternalEvent.id)
+        )
+        if inserted is not None:
+            await session.commit()
+            return inserted
+
+        existing = await session.scalar(
+            select(ExternalEvent.id).where(
+                ExternalEvent.workspace_id == task.workspace_id,
+                ExternalEvent.source_type == SourceType.OTHER,
+                ExternalEvent.external_id == external_id,
+            )
+        )
+        await session.commit()
+        if existing is None:
+            # 冲突了却查不到：只可能是同事务内被删或跨租户撞键，两种都不该继续。
+            raise NonRetryableError(
+                f"调研记录插入失败且查不到既有行: {external_id}", code="EVENT_UPSERT_FAILED"
+            )
+        return existing
+
+
+def _researcher_title(task: TaskContext, result: ResearchResult) -> str:
+    raw = str(task.input.get("title") or task.input.get("brief") or "").strip()
+    keyword = result.keywords[0] if result.keywords else ""
+    return (raw or keyword or f"调研 {task.id}")[:200]
+
+
+def _researcher_decimal(raw: Any, default: str) -> Decimal:
+    return Decimal(str(raw)) if raw is not None else Decimal(default)

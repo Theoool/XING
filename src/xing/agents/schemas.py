@@ -30,14 +30,6 @@ from xing.schemas.brief import BRIEF_SHAPE, BriefDoc, BriefSection
 Shape = Any
 
 
-class ResearchResult(BaseModel):
-    """调研结论。只留可引用的事实摘要与关键词，不收原始网页。"""
-
-    summary: str = Field(min_length=1, max_length=4000)
-    keywords: list[str] = Field(default_factory=list)
-    source_notes: list[str] = Field(default_factory=list)
-
-
 class ReviewVerdict(BaseModel):
     """审核意见。Agent 只给建议，通过与否由人决定（approvals）。"""
 
@@ -285,12 +277,6 @@ DEEPEN_SHAPE: dict[str, Shape] = {
     ],
 }
 
-RESEARCH_SHAPE: dict[str, Shape] = {
-    "summary": "str",
-    "keywords": ["str"],
-    "source_notes": ["str"],
-}
-
 REVIEW_SHAPE: dict[str, Shape] = {
     "verdict": "enum:PASS|FAIL",
     "score": "int",
@@ -385,7 +371,6 @@ OPINION_VERDICTS_SHAPE: dict[str, Shape] = {
 
 #: 形状 ↔ 模型的对照表。测试逐对校验，缺一对就红。
 CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
-    (ResearchResult, RESEARCH_SHAPE),
     (ReviewVerdict, REVIEW_SHAPE),
     (TitleCandidates, TITLE_SHAPE),
     (TopicCandidates, TOPIC_CANDIDATES_SHAPE),
@@ -407,7 +392,6 @@ __all__ = [
     "GROUNDED_CANDIDATES_SHAPE",
     "OPINION_PLAN_SHAPE",
     "OPINION_VERDICTS_SHAPE",
-    "RESEARCH_SHAPE",
     "REVIEW_SHAPE",
     "TITLE_SHAPE",
     "SEARCH_PLAN_SHAPE",
@@ -424,7 +408,6 @@ __all__ = [
     "OpinionQuery",
     "OpinionVerdictItem",
     "OpinionVerdicts",
-    "ResearchResult",
     "ReviewVerdict",
     "SearchPlan",
     "SearchQuery",

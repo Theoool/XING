@@ -78,6 +78,9 @@ async def invoke_graph(
     task_id = task.id if task is not None else None
     attempt = task.attempt if task is not None else 1
     task_type = task.task_type if task is not None else None
+    # 子任务把父 run 写在 input.parent_run_id 里（planner 排的子任务、delegate 投的任务）：
+    # 图路径同样要挂上，否则「子 run 挂在计划 run 下」的成本树断掉。
+    parent_run_id = _parent_run_id_of(task)
 
     steps = max(1, max_steps if max_steps is not None else settings.agent_max_steps)
     cost = max_cost if max_cost is not None else Decimal(str(settings.agent_max_cost_usd))
@@ -98,6 +101,7 @@ async def invoke_graph(
                 agent_name=agent_name,
                 goal=goal or f"{agent_name}：后台任务",
                 task_id=task_id,
+                parent_run_id=parent_run_id,
                 attempt=attempt,
                 autonomy_mode=autonomy_mode,
                 max_steps=steps,
@@ -287,6 +291,21 @@ def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
             return RunEvent.for_delta(text, run_id=run_id)
     return None
 
+
+def _parent_run_id_of(task: GraphTask | None) -> UUID | None:
+    """从任务入参里取 ``parent_run_id``（没有就 None）。"""
+    raw = getattr(task, "input", None)
+    if not isinstance(raw, Mapping):
+        return None
+    value = raw.get("parent_run_id")
+    if isinstance(value, UUID):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return UUID(value)
+        except ValueError:
+            return None
+    return None
 
 def build_config(
     ctx: GraphContext,

@@ -1,23 +1,7 @@
-"""Segment rewriter：只改一段，别的字一个不动。
+"""改写域的 helper（原 ``agents/rewriter.py`` 的 helper 部分，G1 搬到这里）。
 
-## 为什么这件事必须由服务端定位
-
-「把第三段改得更口语」如果交给模型自己数段落，它数错的时候不会报错 ——
-只会安静地改掉另一段。所以这里是三条硬约束叠在一起：
-
-1. **坐标只来自服务端**：``segment_index`` 由前端从当前版本的
-   ``metadata.segments`` 里取，服务端重新切分后按同一个下标定位。模型拿到的
-   是「第 3 / 7 段的原文」，它没有机会重新数。
-2. **合并前比对 hash**：``segment_hash`` 由前端回传。不匹配说明「用户看着
-   v3 的第 3 段点了重写，而别人已经存了 v4」—— 这时改下去会改错段，
-   所以直接失败，让前端刷新。
-3. **合并后重新切分再断言**：段数不变、非目标段 hash 全等。前两条防的是
-   「改错段」，这一条防的是「改对了段却动了别处」。
-
-## 为什么产出是新版本而不是原地改
-
-``content_versions`` 是不可变快照。原地改会让「上一版说了什么」消失，
-而用户点「重写第三段」之后最想做的事就是对比 —— 没有旧版就没有对比。
+``rewrite_segment`` / ``rewrite_content`` 只剩图实现（worker/graph_rewrite.py）；
+本模块是它们仍要用到的取数 / 分段 / 合并 / 落库 helper。
 """
 
 from __future__ import annotations
@@ -29,7 +13,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 
-from xing.agents import runtime
 from xing.content import segments as segment_tools
 from xing.content.evidence import load_citable_evidence
 from xing.content.length import guide_for
@@ -39,247 +22,14 @@ from xing.editorial.gates import check_grounding
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import ASSISTANT, SEGMENT, TEXT, ConversationMessage
 from xing.models.core import WorkspaceMember, WorkspaceRole
-from xing.models.runtime import LlmPurpose
-from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
 from xing.schemas.task import TaskCreate
 from xing.services import content_service, task_service, voice_service
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
 AGENT_NAME = "rewriter"
-
-
-@handler("rewrite_segment")
-async def rewrite_segment(task: TaskContext) -> dict[str, Any]:
-    content_id = _uuid(task.input.get("content_id"))
-    if content_id is None:
-        raise NonRetryableError("rewrite_segment 需要 input.content_id", code="MISSING_CONTENT")
-
-    base_version = _int(task.input.get("base_version"))
-    index = _int(task.input.get("segment_index"))
-    expect_hash = str(task.input.get("segment_hash") or "").strip() or None
-    instruction = str(task.input.get("instruction") or "").strip()
-    if not instruction:
-        raise NonRetryableError(
-            "rewrite_segment 需要 input.instruction", code="MISSING_INSTRUCTION"
-        )
-
-    reused = await _existing_rewrite(task, content_id=content_id, segment_index=index)
-    if reused is not None:
-        return reused
-
-    snapshot = await _load_snapshot(task, content_id=content_id, version_number=base_version)
-    version, content_type = snapshot
-    brief = _brief_of(version)
-
-    parsed = _split(body=version.body, content_id=content_id)
-    if not 0 <= index < len(parsed):
-        raise NonRetryableError(f"段落下标越界: {index} / {len(parsed)}", code="SEGMENT_NOT_FOUND")
-    target = parsed[index]
-    if expect_hash is not None and target.hash != expect_hash:
-        raise NonRetryableError(
-            f"段落已变化（期望 {expect_hash}，实际 {target.hash}）", code="SEGMENT_DRIFT"
-        )
-
-    actor_id = await _resolve_actor(task)
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"改写第 {index + 1} 段：{instruction}"[:500],
-            task_id=task.id,
-            attempt=task.attempt,
-            parent_run_id=_uuid(task.input.get("parent_run_id")),
-            max_cost=_decimal(task.input.get("max_cost"), "0.3"),
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        system, prompt = compose.compose_segment(
-            position=index,
-            total=len(parsed),
-            target_text=target.text,
-            instruction=instruction,
-            brief=brief,
-            segments=[segment.text for segment in parsed],
-            profile=await _style_block(task, content_type),
-        )
-        response = await runtime.call_model(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=system,
-            prompt=prompt,
-            max_output_tokens=_max_output_tokens(task, content_type),
-        )
-
-        merged = _merge(body=version.body, index=index, text=response.text, expect_hash=target.hash)
-        if merged == version.body:
-            # 模型原样返回：不产新版本。产一版一模一样的会让版本列表充满噪声，
-            # 而用户点「重写」得到的反馈应该是「有变化」或「明确失败」。
-            raise NonRetryableError("改写结果与原文相同，没有产生新版本", code="NO_CHANGE")
-
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    version_number = await _save_version(
-        task,
-        content_id=content_id,
-        body=merged,
-        actor_id=actor_id,
-        run_id=run_id,
-        index=index,
-        instruction=instruction,
-        previous=version,
-    )
-    await _capture_rewrite_style(
-        task,
-        content_id=content_id,
-        actor_id=actor_id,
-        base_version=int(version.version_number),
-        new_version=version_number,
-    )
-    await _note_in_conversation(
-        task,
-        content_id=content_id,
-        version_number=version_number,
-        index=index,
-        text=response.text.strip(),
-        ordinal=_ordinal_of(parsed, index),
-    )
-    output = {
-        "content_id": str(content_id),
-        "version_number": version_number,
-        "segment_index": index,
-    }
-    await runtime.finish_run(run_id, output=output)
-    log.info(
-        "agent.segment_rewritten", content_id=str(content_id), version=version_number, index=index
-    )
-    return {**output, "run_id": str(run_id)}
-
-
-@handler("rewrite_content")
-async def rewrite_content(task: TaskContext) -> dict[str, Any]:
-    """整篇改写：按一句要求把整篇重写一遍，产出新版本。
-
-    与 ``rewrite_segment`` 的区别不是「改多改少」，而是**允许动结构**：
-    用户说「重写成更短的评论」时，段落数就该变。所以这里不做段数断言，
-    只保留「旧版不动、新版另存」这一条 —— 不满意可以回到上一版。
-    """
-    content_id = _uuid(task.input.get("content_id"))
-    if content_id is None:
-        raise NonRetryableError("rewrite_content 需要 input.content_id", code="MISSING_CONTENT")
-
-    base_version = _int(task.input.get("base_version"))
-    instruction = str(task.input.get("instruction") or "").strip()
-    if not instruction:
-        raise NonRetryableError(
-            "rewrite_content 需要 input.instruction", code="MISSING_INSTRUCTION"
-        )
-
-    reused = await _existing_rewrite(task, content_id=content_id, segment_index=None)
-    if reused is not None:
-        return reused
-
-    version, content_type = await _load_snapshot(
-        task, content_id=content_id, version_number=base_version
-    )
-    if not version.body.strip():
-        raise NonRetryableError("正文是空的，没有可改的内容", code="EMPTY_BODY")
-    brief = _brief_of(version)
-    evidence = await _citable_evidence(task, content_id=content_id)
-    max_chars = _max_chars(task)
-
-    actor_id = await _resolve_actor(task)
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"整篇改写：{instruction}"[:500],
-            task_id=task.id,
-            attempt=task.attempt,
-            parent_run_id=_uuid(task.input.get("parent_run_id")),
-            max_cost=_decimal(task.input.get("max_cost"), "1.0"),
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        system, prompt = compose.compose_revise(
-            body=version.body,
-            instruction=instruction,
-            brief=brief,
-            profile=await _style_block(task, content_type),
-            evidence=evidence,
-            max_chars=max_chars,
-        )
-        response = await runtime.call_model(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=system,
-            prompt=prompt,
-            # 整篇要给足篇幅预算：按半篇给会让「改完整篇」每次都被截断。
-            max_output_tokens=max(
-                1600, guide_for(content_type, max_chars).max_tokens
-            ),
-        )
-        rewritten = response.text.strip()
-        if not rewritten:
-            raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
-        if rewritten == version.body.strip():
-            output = {
-                "content_id": str(content_id),
-                "version_number": int(version.version_number),
-                "changed": False,
-                "no_change": True,
-                "reason": "本轮修订未产生变化",
-                "run_id": str(run_id),
-            }
-            # 自动修订里「没有变化」不是系统故障：保留当前稿，交给人工决定
-            # 继续改还是按现状送审。手工改写仍然报错，避免用户以为保存成功。
-            if task.input.get("auto_revision"):
-                await runtime.finish_run(run_id, output=output)
-                return output
-            raise NonRetryableError("改写结果与原文相同，没有产生新版本", code="NO_CHANGE")
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    version_number = await _save_revised(
-        task,
-        content_id=content_id,
-        body=rewritten,
-        actor_id=actor_id,
-        run_id=run_id,
-        instruction=instruction,
-        previous=version,
-        content_type=content_type,
-    )
-    await _capture_rewrite_style(
-        task,
-        content_id=content_id,
-        actor_id=actor_id,
-        base_version=int(version.version_number),
-        new_version=version_number,
-    )
-    await _note_in_conversation(
-        task,
-        content_id=content_id,
-        version_number=version_number,
-        index=None,
-        text=rewritten,
-    )
-    output = {"content_id": str(content_id), "version_number": version_number}
-    await runtime.finish_run(run_id, output=output)
-    log.info("agent.content_revised", content_id=str(content_id), version=version_number)
-    return {**output, "run_id": str(run_id)}
 
 
 async def _style_block(task: TaskContext, content_type: str) -> str:
@@ -692,4 +442,4 @@ def _uuid(value: Any) -> UUID | None:
     return UUID(str(value)) if value else None
 
 
-__all__ = ["AGENT_NAME", "rewrite_segment"]
+__all__ = ["AGENT_NAME"]

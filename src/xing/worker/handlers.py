@@ -124,7 +124,6 @@ from xing.agents import deepener as _deepener  # noqa: E402,F401
 from xing.agents import expander as _expander  # noqa: E402,F401
 from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 from xing.agents import illustrator as _illustrator  # noqa: E402,F401
-from xing.agents import rewriter as _rewriter  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
 
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、

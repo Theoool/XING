@@ -13,12 +13,12 @@ from uuid import UUID
 
 import structlog
 
-from xing.agents import rewriter as legacy_rewriter
 from xing.core.errors import NonRetryableError
 from xing.graphs.rewriter import AGENT_NAME as REWRITER_AGENT
 from xing.graphs.rewriter import GRAPH as REWRITER_GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.schemas.rewrite import RewriteDraft
+from xing.worker import graph_rewrite_support as legacy_rewriter
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 

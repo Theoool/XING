@@ -12,8 +12,9 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from sqlalchemy import select
 
-from xing.agents import voice as legacy_voice
+from xing.agents import runtime as legacy_runtime
 from xing.core.errors import ApiError, NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.graphs.atom_extractor import AGENT_NAME as ATOM_AGENT
@@ -26,6 +27,8 @@ from xing.graphs.runtime import invoke_graph
 from xing.graphs.voice import AGENT_NAME as VOICE_AGENT
 from xing.graphs.voice import GRAPH as VOICE_GRAPH
 from xing.knowledge import extractor as legacy_atoms
+from xing.knowledge.embedding import embed_texts_batched
+from xing.models.voice import CreatorVoice, CreatorVoiceVersion, StyleExemplar
 from xing.schemas.digest import DigestDraft
 from xing.schemas.knowledge import AtomBatch
 from xing.schemas.memory import MemoryBatch, MemoryCreate
@@ -250,7 +253,7 @@ async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
         lines = "\n".join(
             f"{index}. [{item.signal}] {(item.before_text or '').strip()} → "
             f"{(item.after_text or '').strip()}"
-            for index, item in enumerate(learnable[: legacy_voice.MAX_FEEDBACK_PAIRS], start=1)
+            for index, item in enumerate(learnable[: _VOICE_MAX_FEEDBACK_PAIRS], start=1)
         )
         try:
             out = await invoke_graph(
@@ -282,7 +285,7 @@ async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
             rules=rules,
             consumed_event_ids=[item.id for item in learnable],
         )
-    await legacy_voice._embed_exemplars(task, kind=kind, content_type=content_type)
+    await _voice_embed_exemplars(task, kind=kind, content_type=content_type)
     if kind == "BODY":
         try:
             async with WorkerSession() as session:
@@ -298,3 +301,79 @@ async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             log.warning("voice.title_rebuild_failed", error=str(exc)[:200])
     return {**rebuilt, "consumed_events": len(learnable)}
+
+
+# ---------------------------------------------------------------- voice helper
+# 旧 ``agents/voice.py`` 已删；图 handler 仍用这两处（原样搬过来）。
+
+_VOICE_MAX_FEEDBACK_PAIRS = 20
+
+
+async def _voice_embed_exemplars(
+    task: TaskContext, *, kind: str, content_type: str
+) -> None:
+    """给当前版本的范文补 embedding。失败不影响档案，只留 NULL 等下次。"""
+    async with WorkerSession() as session:
+        voice = await session.scalar(
+            select(CreatorVoice).where(
+                CreatorVoice.workspace_id == task.workspace_id,
+                CreatorVoice.kind == kind,
+                CreatorVoice.content_type == content_type,
+            )
+        )
+        if voice is None:
+            return
+        version = await session.scalar(
+            select(CreatorVoiceVersion).where(
+                CreatorVoiceVersion.voice_id == voice.id,
+                CreatorVoiceVersion.version_number == voice.current_version_number,
+            )
+        )
+        if version is None:
+            return
+        rows = list(
+            (
+                await session.execute(
+                    select(StyleExemplar).where(
+                        StyleExemplar.version_id == version.id,
+                        StyleExemplar.embedding.is_(None),
+                    )
+                )
+            ).scalars()
+        )
+        if not rows:
+            return
+
+        run_id = await legacy_runtime.start_run(
+            legacy_runtime.RunSpec(
+                workspace_id=task.workspace_id,
+                agent_name="voice_embedder",
+                goal=f"向量化 {len(rows)} 段范文（task {task.id}）",
+                # 副 run 不占用主 run 的 (task_id, attempt) 唯一键。向量化是
+                # derive_voice 的附带步骤，不能因为主流程已经开过 run 就插不进去。
+                task_id=None,
+                attempt=1,
+                max_cost=Decimal("0.2"),
+            )
+        )
+        try:
+            vectors = await embed_texts_batched(run_id, [row.text for row in rows])
+            for row, vector in zip(rows, vectors, strict=True):
+                row.embedding = vector
+            await session.commit()
+            await legacy_runtime.finish_run(
+                run_id,
+                output={
+                    "exemplars": len(rows),
+                    "dimensions": len(vectors[0]) if vectors else 0,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 —— 向量化失败不挡档案
+            await session.rollback()
+            await legacy_runtime.close_run_safely(run_id, exc)
+            log.warning(
+                "voice.exemplar_embedding_failed",
+                kind=kind,
+                content_type=content_type,
+                error=str(exc)[:200],
+            )

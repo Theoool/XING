@@ -126,7 +126,6 @@ from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 from xing.agents import illustrator as _illustrator  # noqa: E402,F401
 from xing.agents import reviewer as _reviewer  # noqa: E402,F401
 from xing.agents import rewriter as _rewriter  # noqa: E402,F401
-from xing.agents import voice as _voice  # noqa: E402,F401
 from xing.agents import writer as _writer  # noqa: E402,F401
 
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
@@ -191,6 +190,8 @@ async def agent_smoke(task: TaskContext) -> dict[str, Any]:
 
 
 # B 泳道（产线/洞察/选题深挖）的 LangGraph handler 注册。
+# 确定性 handler 的新家（原 agents/voice.py 的 capture_style_feedback）
+from xing.style import handler as _style_handler  # noqa: E402,F401
 from xing.worker import graph_creative as _graph_creative  # noqa: E402,F401
 from xing.worker import graph_illustrator as _graph_illustrator  # noqa: E402,F401
 from xing.worker import graph_insights as _graph_insights  # noqa: E402,F401

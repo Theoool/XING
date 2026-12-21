@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -17,7 +19,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.agents import briefer as legacy_briefer
 from xing.agents import reviewer as legacy_reviewer
-from xing.agents import titles as legacy_titles
 from xing.content.evidence import load_citable_evidence
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -30,11 +31,13 @@ from xing.graphs.reviewer import GRAPH as REVIEWER_GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.titles import AGENT_NAME as TITLES_AGENT
 from xing.graphs.titles import GRAPH as TITLES_GRAPH
+from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent, SourceType
 from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
 from xing.schemas.research import ResearchResult
-from xing.schemas.titles import TitleCandidates
+from xing.schemas.titles import TitleCandidate, TitleCandidates
+from xing.services import voice_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -43,18 +46,18 @@ log = structlog.get_logger(__name__)
 
 @graph_handler("generate_titles")
 async def handle_generate_titles(task: TaskContext) -> dict[str, Any]:
-    content_id = legacy_titles._uuid_or_none(task.input.get("content_id"))
-    upstream_id = legacy_titles._uuid_or_none(task.input.get("upstream_task_id"))
+    content_id = _titles_uuid_or_none(task.input.get("content_id"))
+    upstream_id = _titles_uuid_or_none(task.input.get("upstream_task_id"))
     if content_id is None and upstream_id is None:
         raise NonRetryableError(
             "generate_titles 需要 content_id 或 upstream_task_id", code="MISSING_UPSTREAM"
         )
-    content, body = await legacy_titles._load_content(
+    content, body = await _titles_load_content(
         task, content_id=content_id, upstream_task_id=upstream_id
     )
     original_title = content.title
     version_number = int(content.current_version_number)
-    style = await legacy_titles._title_style(task, str(content.content_type))
+    style = await _titles_title_style(task, str(content.content_type))
     try:
         out = await invoke_graph(
             TITLES_GRAPH,
@@ -71,13 +74,13 @@ async def handle_generate_titles(task: TaskContext) -> dict[str, Any]:
             max_cost=Decimal("0.2"),
         )
         result = TitleCandidates.model_validate(out["candidates"])
-        titles, recommended_index = legacy_titles._normalize(result)  # type: ignore[arg-type]
+        titles, recommended_index = _titles_normalize(result)  # type: ignore[arg-type]
         if not titles:
             raise ValueError("标题候选为空")
         recommended = titles[recommended_index]
-        summary = legacy_titles._clean_summary(result.summary, body)
-        cover_copy = legacy_titles._clean_cover_copy(result.cover_copy, recommended.title)
-        await legacy_titles._set_packaging(
+        summary = _titles_clean_summary(result.summary, body)
+        cover_copy = _titles_clean_cover_copy(result.cover_copy, recommended.title)
+        await _titles_set_packaging(
             content.id,
             task.workspace_id,
             recommended.title,
@@ -98,7 +101,7 @@ async def handle_generate_titles(task: TaskContext) -> dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001 - title failure must not block review
         log.warning("graph.titles_failed", content_id=str(content.id), error=str(exc)[:200])
-        return legacy_titles._fallback(
+        return _titles_fallback(
             content.id,
             original_title,
             reason="generation_failed",
@@ -298,3 +301,184 @@ def _researcher_title(task: TaskContext, result: ResearchResult) -> str:
 
 def _researcher_decimal(raw: Any, default: str) -> Decimal:
     return Decimal(str(raw)) if raw is not None else Decimal(default)
+
+
+# ---------------------------------------------------------------- titles helpers
+# 旧 ``agents/titles.py`` 已删；以下原样搬过来（图 handler 仍需它们）。
+
+TITLES_MAX_SUMMARY_CHARS = 160
+_TITLES_MARKUP = re.compile(r"[#>*_`~-]+")
+
+
+def _titles_uuid_or_none(raw: Any) -> UUID | None:
+    if not raw:
+        return None
+    try:
+        return UUID(str(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+async def _titles_load_content(
+    task: TaskContext,
+    *,
+    content_id: UUID | None,
+    upstream_task_id: UUID | None,
+) -> tuple[Content, str]:
+    async with WorkerSession() as session:
+        content: Content | None = None
+        if content_id is not None:
+            content = await session.scalar(
+                select(Content).where(
+                    Content.id == content_id,
+                    Content.workspace_id == task.workspace_id,
+                    Content.deleted_at.is_(None),
+                )
+            )
+        if content is None and upstream_task_id is not None:
+            content = await session.scalar(
+                select(Content).where(
+                    Content.workspace_id == task.workspace_id,
+                    Content.source_task_id == upstream_task_id,
+                    Content.deleted_at.is_(None),
+                )
+            )
+        if content is None:
+            raise NonRetryableError("找不到写作任务对应的内容", code="CONTENT_NOT_FOUND")
+        body = await session.scalar(
+            select(ContentVersion.body).where(
+                ContentVersion.content_id == content.id,
+                ContentVersion.version_number == content.current_version_number,
+            )
+        )
+        if body is None:
+            raise NonRetryableError("内容没有正文版本", code="MISSING_BODY")
+    return content, body
+
+
+async def _titles_set_packaging(
+    content_id: UUID,
+    workspace_id: UUID,
+    title: str,
+    summary: str,
+    *,
+    expected_version: int | None = None,
+) -> None:
+    async with WorkerSession() as session:
+        content = await session.get(Content, content_id)
+        if content is None or content.workspace_id != workspace_id:
+            return
+        if expected_version is not None and content.current_version_number != expected_version:
+            # 生成期间正文已经换了版本：这组标题是对旧版正文的承诺，写回去会张冠李戴。
+            log.info(
+                "agent.titles_discarded_stale",
+                content_id=str(content_id),
+                expected_version=expected_version,
+                current_version=content.current_version_number,
+            )
+            return
+        content.title = title[:120]
+        if summary:
+            content.summary = summary[:300]
+        content.updated_at = datetime.now(UTC)
+        await session.commit()
+
+
+def _titles_normalize(result: TitleCandidates) -> tuple[list[TitleCandidate], int]:
+    """清洗候选并保持推荐下标指向同一个候选。"""
+    seen: set[str] = set()
+    titles: list[TitleCandidate] = []
+    index_map: dict[int, int] = {}
+    for original_index, item in enumerate(result.titles):
+        title = " ".join(item.title.split())
+        if not (2 <= len(title) <= 64) or title in seen:
+            continue
+        seen.add(title)
+        index_map[original_index] = len(titles)
+        titles.append(
+            item.model_copy(
+                update={
+                    "title": title,
+                    "promise": item.promise.strip(),
+                    "risk": item.risk.strip(),
+                }
+            )
+        )
+    if not titles:
+        return [], 0
+
+    requested = max(0, min(int(result.recommended_index), len(result.titles) - 1))
+    if requested in index_map:
+        recommended_index = index_map[requested]
+    else:
+        later = sorted(idx for orig, idx in index_map.items() if orig >= requested)
+        recommended_index = later[0] if later else 0
+    return titles, recommended_index
+
+
+def _titles_clean_summary(raw: str, body: str) -> str:
+    text = " ".join((raw or "").split())[:TITLES_MAX_SUMMARY_CHARS]
+    if text:
+        return text
+    plain = " ".join(_TITLES_MARKUP.sub(" ", body or "").split())
+    return plain[:TITLES_MAX_SUMMARY_CHARS]
+
+
+def _titles_clean_cover_copy(raw: str, recommended_title: str) -> str:
+    text = " ".join((raw or "").split())[:80]
+    if text:
+        return text
+    return " ".join((recommended_title or "").split())[:40]
+
+
+def _titles_fallback(
+    content_id: UUID,
+    original_title: str,
+    *,
+    reason: str,
+    body: str = "",
+    existing_summary: str | None = "",
+) -> dict[str, Any]:
+    summary = " ".join((existing_summary or "").split())[:TITLES_MAX_SUMMARY_CHARS]
+    if not summary:
+        plain = " ".join(_TITLES_MARKUP.sub(" ", body or "").split())
+        summary = plain[:TITLES_MAX_SUMMARY_CHARS]
+    return {
+        "content_id": str(content_id),
+        "original_title": original_title,
+        "recommended_index": 0,
+        "recommended_title": original_title,
+        "titles": [
+            {
+                "title": original_title,
+                "style": "OPINION",
+                "promise": "原标题",
+                "risk": "",
+            }
+        ],
+        "summary": summary,
+        "cover_copy": " ".join((original_title or "").split())[:40],
+        "degraded": True,
+        "reason": reason,
+    }
+
+
+async def _titles_title_style(task: TaskContext, content_type: str) -> str:
+    """标题档案。取不到就空串，不阻断标题生成。"""
+    try:
+        async with WorkerSession() as session:
+            return (
+                await voice_service.title_section(
+                    session,
+                    workspace_id=task.workspace_id,
+                    content_type=content_type,
+                )
+                or ""
+            )
+    except Exception as exc:  # noqa: BLE001 —— 标题偏好是增强，不是前置条件
+        log.warning(
+            "agent.title_style_unavailable",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        return ""

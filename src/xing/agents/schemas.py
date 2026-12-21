@@ -216,28 +216,6 @@ class DeepenResult(BaseModel):
 
 
 
-class TitleCandidate(BaseModel):
-    """一个备选标题及其对读者的承诺。"""
-
-    title: str = Field(min_length=2, max_length=64)
-    style: Literal["OPINION", "NUMBER", "CONTRAST", "QUESTION", "HOWTO"]
-    #: 模型偶尔会漏写 promise；缺字段就让整批候选作废是更糟的选择，
-    #: 这里留空，由生成器决定是否补全/降级。
-    promise: str = Field(default="", max_length=160)
-    risk: str = Field(default="", max_length=160)
-
-
-class TitleCandidates(BaseModel):
-    """标题 + 摘要 + 封面文案，同一批正文上下文里一起生成。"""
-
-    titles: list[TitleCandidate] = Field(min_length=1, max_length=8)
-    #: 不在这里限制上界：真实模型会把「第 3 个」写成 3（越界），
-    #: 让 Pydantic 直接判死整批候选不如由生成器 clamp 到合法范围。
-    recommended_index: int = Field(default=0)
-    summary: str = Field(default="", max_length=300)
-    cover_copy: str = Field(default="", max_length=120)
-
-
 class VoiceRules(BaseModel):
     """从指纹与反馈里归纳出的可执行表达规则。
 
@@ -283,20 +261,6 @@ REVIEW_SHAPE: dict[str, Shape] = {
     "issues": ["str"],
     "title_promise_ok": "bool",
     "title_promise_note": "str",
-}
-
-TITLE_SHAPE: dict[str, Shape] = {
-    "titles": [
-        {
-            "title": "str",
-            "style": "enum:OPINION|NUMBER|CONTRAST|QUESTION|HOWTO",
-            "promise": "str",
-            "risk": "str",
-        }
-    ],
-    "recommended_index": "int",
-    "summary": "str",
-    "cover_copy": "str",
 }
 
 TOPIC_CANDIDATES_SHAPE: dict[str, Shape] = {
@@ -372,7 +336,6 @@ OPINION_VERDICTS_SHAPE: dict[str, Shape] = {
 #: 形状 ↔ 模型的对照表。测试逐对校验，缺一对就红。
 CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
     (ReviewVerdict, REVIEW_SHAPE),
-    (TitleCandidates, TITLE_SHAPE),
     (TopicCandidates, TOPIC_CANDIDATES_SHAPE),
     (TopicScores, TOPIC_SCORES_SHAPE),
     (SearchPlan, SEARCH_PLAN_SHAPE),
@@ -393,7 +356,6 @@ __all__ = [
     "OPINION_PLAN_SHAPE",
     "OPINION_VERDICTS_SHAPE",
     "REVIEW_SHAPE",
-    "TITLE_SHAPE",
     "SEARCH_PLAN_SHAPE",
     "STANCE_SET_SHAPE",
     "TOPIC_CANDIDATES_SHAPE",
@@ -418,7 +380,5 @@ __all__ = [
     "TopicCandidates",
     "TopicScore",
     "TopicScores",
-    "TitleCandidate",
-    "TitleCandidates",
     "VoiceRules",
 ]

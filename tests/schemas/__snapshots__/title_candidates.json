@@ -4,9 +4,9 @@
       "additionalProperties": false,
       "properties": {
         "promise": {
+          "default": "",
           "description": "正文必须兑现的阅读承诺",
           "maxLength": 300,
-          "minLength": 1,
           "title": "Promise",
           "type": "string"
         },
@@ -39,8 +39,7 @@
       },
       "required": [
         "title",
-        "style",
-        "promise"
+        "style"
       ],
       "title": "TitleCandidate",
       "type": "object"
@@ -49,22 +48,22 @@
   "additionalProperties": false,
   "properties": {
     "cover_copy": {
+      "default": "",
       "description": "封面或分享卡片文案",
       "maxLength": 120,
-      "minLength": 1,
       "title": "Cover Copy",
       "type": "string"
     },
     "recommended_index": {
+      "default": 0,
       "description": "推荐标题在列表中的 0 起始下标",
-      "minimum": 0,
       "title": "Recommended Index",
       "type": "integer"
     },
     "summary": {
+      "default": "",
       "description": "正文核心判断的摘要",
       "maxLength": 300,
-      "minLength": 1,
       "title": "Summary",
       "type": "string"
     },
@@ -80,10 +79,7 @@
     }
   },
   "required": [
-    "titles",
-    "recommended_index",
-    "summary",
-    "cover_copy"
+    "titles"
   ],
   "title": "TitleCandidates",
   "type": "object"

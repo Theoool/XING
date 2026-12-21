@@ -30,25 +30,6 @@ from xing.schemas.brief import BRIEF_SHAPE, BriefDoc, BriefSection
 Shape = Any
 
 
-class Plan(BaseModel):
-    """一次 goal 展开成三步所需的全部内容。
-
-    为什么不是「模型输出任意 DAG」：业务只有一条链路（调研 → 写作 → 审核），
-    图的结构是代码常量。让模型决定结构只会换来两类新失败（漏步、环）和
-    零收益 —— 它真正该决定的是每一步**做什么**。所以这里只要三段 brief。
-
-    ``content_title`` 单独要一个字段，而不是让写作 Agent 从 brief 里截一段：
-    brief 是**执行说明**（"面向 CTO 写一条 60 秒脚本，结构为…"），
-    拿它当标题会写出「面向CTO及企业AI项目负责人，撰写60秒短视频脚本。结构采」
-    这种东西 —— 真模型跑一遍就暴露了，截断位置在句号后面半句。
-    """
-
-    content_title: str = Field(min_length=1, max_length=120)
-    research_brief: str = Field(min_length=1, max_length=2000)
-    write_brief: str = Field(min_length=1, max_length=2000)
-    review_focus: str = Field(min_length=1, max_length=1000)
-
-
 class ResearchResult(BaseModel):
     """调研结论。只留可引用的事实摘要与关键词，不收原始网页。"""
 
@@ -278,13 +259,6 @@ class VoiceRules(BaseModel):
     avoid_patterns: list[str] = Field(default_factory=list, max_length=6)
 
 
-PLAN_SHAPE: dict[str, Shape] = {
-    "content_title": "str",
-    "research_brief": "str",
-    "write_brief": "str",
-    "review_focus": "str",
-}
-
 VOICE_RULES_SHAPE: dict[str, Shape] = {
     "tone": "str",
     "habits": ["str"],
@@ -411,7 +385,6 @@ OPINION_VERDICTS_SHAPE: dict[str, Shape] = {
 
 #: 形状 ↔ 模型的对照表。测试逐对校验，缺一对就红。
 CONTRACTS: tuple[tuple[type[BaseModel], dict[str, Shape]], ...] = (
-    (Plan, PLAN_SHAPE),
     (ResearchResult, RESEARCH_SHAPE),
     (ReviewVerdict, REVIEW_SHAPE),
     (TitleCandidates, TITLE_SHAPE),
@@ -434,7 +407,6 @@ __all__ = [
     "GROUNDED_CANDIDATES_SHAPE",
     "OPINION_PLAN_SHAPE",
     "OPINION_VERDICTS_SHAPE",
-    "PLAN_SHAPE",
     "RESEARCH_SHAPE",
     "REVIEW_SHAPE",
     "TITLE_SHAPE",
@@ -452,7 +424,6 @@ __all__ = [
     "OpinionQuery",
     "OpinionVerdictItem",
     "OpinionVerdicts",
-    "Plan",
     "ResearchResult",
     "ReviewVerdict",
     "SearchPlan",

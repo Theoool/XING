@@ -52,7 +52,6 @@
 | [TODO.md](TODO.md) | 开发待办与验收方式 |
 | [BACKLOG.md](BACKLOG.md) | 未作事项摘要 |
 | [architecture/gap-audit.md](architecture/gap-audit.md) | 架构差距审计 |
-| [architecture/agent-refactor-plan.md](architecture/agent-refactor-plan.md) | ASK → 主 Agent 改造方案 |
 | [architecture/semantic-fidelity.md](architecture/semantic-fidelity.md) | 语义保真实测 |
 | [analysis/](analysis/) | Lazy fetch 可行性报告 |
 

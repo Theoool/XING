@@ -7,7 +7,7 @@ handler 是**代码**，不是数据。工具声明做成数据库行会失去�
 
 - ``echo``：不碰 LLM，用来单独验证「领取 → 执行 → 续租 → 完成 → 依赖推进」。
   先接 LLM 再接队列，出问题时分不清是模型还是并发。
-- ``plan_content``：Orchestrator，一条 goal 展开成三个任务（``agents.planner``）。
+- ``plan_content``：Orchestrator，一条 goal 展开成三个任务（``graphs.planner``）。
 - ``expand_topics`` / ``check_opinion`` / ``score_topics``：选题管线的三段。
   展开先采舆论（检索 → 立场池 → 引用立场的候选，``agents.expander``），
   检测独立成一道闸门（``agents.opinion``），最后才打分排序（``agents.scorer``）。
@@ -80,14 +80,21 @@ def graph_handler(task_type: str) -> Callable[[Handler], Handler]:
 
 
 def get_handler(task_type: str) -> Handler | None:
-    """按 agent_backend 选流：langgraph 且已注册时走图，否则回退 legacy。"""
+    """按 agent_backend 选流：langgraph 且已注册时走图，否则回退 legacy。
+
+    旧 handler 已经删掉的 task_type（G1 逐个删）没有 legacy 可回退，直接走图 ——
+    此时 ``agent_backend`` 里的 legacy 值不再有意义。
+    """
     from xing.core.config import settings
 
     if settings.agent_backend_for(task_type) == "langgraph":
         graph_fn = _GRAPH_REGISTRY.get(task_type)
         if graph_fn is not None:
             return graph_fn
-    return _REGISTRY.get(task_type)
+    legacy = _REGISTRY.get(task_type)
+    if legacy is not None:
+        return legacy
+    return _GRAPH_REGISTRY.get(task_type)
 
 
 def registered_types() -> list[str]:
@@ -119,7 +126,6 @@ from xing.agents import expander as _expander  # noqa: E402,F401
 from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 from xing.agents import illustrator as _illustrator  # noqa: E402,F401
 from xing.agents import opinion as _opinion  # noqa: E402,F401
-from xing.agents import planner as _planner  # noqa: E402,F401
 from xing.agents import researcher as _researcher  # noqa: E402,F401
 from xing.agents import reviewer as _reviewer  # noqa: E402,F401
 from xing.agents import rewriter as _rewriter  # noqa: E402,F401

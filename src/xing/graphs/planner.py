@@ -26,12 +26,14 @@ from langgraph.types import Send
 
 from xing.core.errors import NonRetryableError
 from xing.graphs.state import GraphContext
+from xing.llm.ledger import record_plan
 from xing.llm.structured import structured
 from xing.models.runtime import LlmPurpose
 from xing.prompts.planner import PROMPT as PLANNER_PROMPT
 from xing.schemas.planner import ContentPlan
 
-AGENT_NAME = "planner"
+#: 与旧 ``agents/planner.py`` 的 ``AGENT_NAME`` 保持一致（``agent_runs.agent_name`` 审计口径不变）。
+AGENT_NAME = "orchestrator"
 
 #: 固定三步。顺序即依赖方向（research → write → review）。
 STEPS: tuple[str, ...] = ("research", "write", "review")
@@ -69,12 +71,15 @@ async def plan(state: PlannerState, runtime: Runtime[GraphContext]) -> dict[str,
     llm = structured(chat, ContentPlan)
     messages = await PLANNER_PROMPT.ainvoke({"goal": str(state.get("goal") or "")})
     out = await llm.ainvoke(messages)
-    return {
+    plan = {
         "content_title": out.content_title,
         "research_brief": out.research_brief,
         "write_brief": out.write_brief,
         "review_focus": out.review_focus,
     }
+    # agent_runs.plan：这次执行当初打算做什么（与旧 planner 的 record_plan 同口径）
+    await record_plan(runtime.context.run_id, plan)
+    return plan
 
 
 def fan_out(state: PlannerState) -> list[Send]:

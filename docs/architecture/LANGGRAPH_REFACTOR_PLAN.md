@@ -244,6 +244,7 @@ eval gate（LangSmith experiment 阈值）
 | ✅ 已落地 | A1–A5、B1/B2、C1/C2、D1–D5、E1–E3（含 `POST /agent/runs/{id}/resume`）、F1–F3（离线门禁；datasets 上传需 `LANGSMITH_API_KEY`） |
 | ✅ 已落地（续） | **C3**：`graphs/recipe.py` 通用配方图模板（`run_recipe` → 15 个 recipe key 共用：resolve → step 自环 → validate）；`illustrate_content`（D4 的另一半，`ILLUSTRATOR_PLAN_GRAPH`） |
 | ✅ 已落地（C3 收口） | 8 个 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `humanize_content` / `write_variant` / `analyze_viral` / `generate_viral_draft` / `viral_angles` / `viral_video_structure`）经 `recipes.runtime.run_recipe(task_type=…)` 路由：切流即走 recipe 图模板，未切走旧 runtime（12 个调用点） |
+| 🚧 G1 已开始 | `agents/planner.py` 已删（`plan_content` 只有图实现；`Plan` / `PLAN_SHAPE` 一并删除）；`get_handler` 在旧 handler 缺失时直接回退图。其余 task_type 仍等切流后逐个删 |
 | ⏳ 卡在切流 | **B3 / G1 / G2**：双轨开关 `AGENT_BACKEND` 目前为空（全走 legacy）。按 §5 的切流门槛（契约测试 + golden set + 对照 3 次实跑 → 切开关 → 观察 2 周）逐个 task_type 切过去之后再删旧代码：`agents/runtime.py` / `provider.py` / `recipes/runtime.py` / `tools/registry.py`、`*_SHAPE`、`_try_parse` 等手写解析、测试换 `FakeListChatModel` |
 | ⏳ 需要凭据 | LangSmith Dataset 上传与 experiment 跑分（`LANGSMITH_API_KEY` + `XING_ALLOW_PAID_EVALS=1`） |
 

@@ -136,6 +136,20 @@ async def open_run(spec: RunSpec) -> UUID:
     return run_id
 
 
+async def record_plan(run_id: UUID, plan: dict[str, Any]) -> None:
+    """把计划写进 ``agent_runs.plan``。
+
+    审计要能回答「这次执行当初打算做什么」—— 事后拿最终产物反推计划是做不到的。
+    """
+    async with WorkerSession() as session:
+        await session.execute(
+            update(AgentRun)
+            .where(AgentRun.id == run_id)
+            .values(plan=plan)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+
 async def finish_run(run_id: UUID, *, output: dict[str, Any] | None = None) -> bool:
     """正常收尾。返回 False 表示 run 已经不在 RUNNING（被取消或已收尾）。"""
     async with WorkerSession() as session:
@@ -648,4 +662,5 @@ __all__ = [
     "fail_run",
     "finish_run",
     "open_run",
+    "record_plan",
 ]

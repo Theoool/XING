@@ -331,8 +331,12 @@ handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
 - **E2 的 HTTP 入口**：已开 —— `POST /workspaces/{ws}/agent/runs/{run_id}/resume`
   （`AgentResumeCreate{approved}` → `AgentResumeOut{status: COMPLETED|PENDING}`），
   底层是 `graphs.orchestrator.resume_chat` 的 `Command(resume=...)`。
-- **C3（Recipe 类 15 key）**：仍未迁（`run_recipe` / `humanize_content` / `write_variant` /
-  `write_article_brief` / `write_article_draft` / viral 几条仍是 legacy `@handler`）。
+- **C3（Recipe 类）**：已迁 —— `graphs/recipe.py` 是**通用模板**（一条定义驱动的
+  `resolve → step ⇄ step → validate` 小图），15 个 recipe key（article.brief/draft、
+  style.humanize、variant.*、ip.*、viral.*、voice.profile、recipe.echo）共用；
+  `model` 步走 `structured`（`output_schema` 动态生成 Pydantic 契约），`tool` 步走
+  `recipes.tool_gateway.call_tool`，`recipe_runs` 由 `worker/graph_recipe.py` 收尾。
+  legacy 的 `run_recipe`（recipes/runtime.py）仍在，等切流后再删。
 
 ### 13.5 助手图（E1/E2/E3，`graphs/orchestrator.py`）
 

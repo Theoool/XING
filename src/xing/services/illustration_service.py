@@ -10,12 +10,12 @@ import structlog
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents.illustration_schemas import IllustrationPlan, PlannedSlot
 from xing.content import segments as segment_tools
 from xing.core.errors import ApiError
 from xing.models.content import Content, ContentVersion
 from xing.models.media import IllustrationCandidate, IllustrationSlot, MediaAsset
 from xing.schemas.conversation import TaskRef
+from xing.schemas.illustration import IllustrationPlan, PlannedSlot
 from xing.schemas.media import (
     IllustrationCandidateOut,
     IllustrationListOut,

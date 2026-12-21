@@ -123,7 +123,6 @@ async def echo_handler(task: TaskContext) -> dict[str, Any]:
 from xing.agents import deepener as _deepener  # noqa: E402,F401
 from xing.agents import expander as _expander  # noqa: E402,F401
 from xing.agents import fetcher as _fetcher  # noqa: E402,F401
-from xing.agents import illustrator as _illustrator  # noqa: E402,F401
 
 # 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
 # 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。

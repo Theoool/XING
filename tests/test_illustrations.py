@@ -236,7 +236,7 @@ async def test_illustration_plan_and_library_attach(
 
 def test_plan_rejects_duplicate_anchor() -> None:
     segments = segment_tools.split(BODY)
-    from xing.agents.illustration_schemas import IllustrationPlan, PlannedSlot
+    from xing.schemas.illustration import IllustrationPlan, PlannedSlot
 
     plan = IllustrationPlan(
         slots=[
@@ -275,7 +275,7 @@ async def test_remote_fetch_blocks_loopback() -> None:
 
 
 def test_plan_fills_search_brief_from_visual_brief() -> None:
-    from xing.agents.illustration_schemas import IllustrationPlan, PlannedSlot
+    from xing.schemas.illustration import IllustrationPlan, PlannedSlot
 
     segments = segment_tools.split(BODY)
     plan = IllustrationPlan(

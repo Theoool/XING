@@ -14,8 +14,6 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from xing.agents import illustrator as legacy
-from xing.agents.illustration_schemas import SlotDecision
 from xing.core.config import settings
 from xing.core.errors import ApiError, NonRetryableError
 from xing.db.worker import WorkerSession
@@ -24,8 +22,10 @@ from xing.graphs.runtime import invoke_graph
 from xing.media.base import MediaError
 from xing.media.vision import VisionResult
 from xing.models.media import IllustrationSlot, MediaAsset
+from xing.schemas.illustration import SlotDecision
 from xing.schemas.task import TaskCreate
 from xing.services import illustration_service, task_service
+from xing.worker import graph_illustrator_support as legacy
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 

@@ -1,7 +1,7 @@
-"""配图 Agent：拆槽位、搜库/搜网、决定来源、挂图。
+"""配图域的 helper（原 ``agents/illustrator.py`` 的 helper 部分，G1 搬到这里）。
 
-LLM 负责决策，代码负责工具执行。P0 先做「库 → Pexels → AI」的主链路；
-视觉复核（qwen3.8-max 看图）放到 P1，但接口已经留好。
+``illustrate_content`` / ``illustrate_slot`` 只剩图实现（graphs/illustrator.py +
+worker/graph_illustrator.py）；本模块是它们仍要用到的取数 / 检索 / 视觉 / 决策 / 落库 helper。
 """
 
 from __future__ import annotations
@@ -17,16 +17,9 @@ import structlog
 from sqlalchemy import func, select
 
 from xing.agents import runtime
-from xing.agents.illustration_schemas import (
-    ILLUSTRATION_PLAN_SHAPE,
-    SLOT_DECISION_SHAPE,
-    IllustrationPlan,
-    PlannedSlot,
-    SlotDecision,
-)
 from xing.content import segments as segment_tools
 from xing.core.config import settings
-from xing.core.errors import ApiError, NonRetryableError
+from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.media.base import FetchedImage, ImageSearchResult, MediaError
 from xing.media.fetch import fetch_remote_image
@@ -39,11 +32,16 @@ from xing.media.vision import match_score as _vision_score
 from xing.models.content import Content, ContentVersion
 from xing.models.media import IllustrationCandidate, IllustrationSlot, MediaAsset
 from xing.models.runtime import LlmPurpose
-from xing.schemas.task import TaskCreate
-from xing.services import illustration_service, media_service, task_service
+from xing.schemas.illustration import (
+    ILLUSTRATION_PLAN_SHAPE,
+    SLOT_DECISION_SHAPE,
+    IllustrationPlan,
+    PlannedSlot,
+    SlotDecision,
+)
+from xing.services import media_service
 from xing.storage import get_storage
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -100,303 +98,6 @@ DECISION_SYSTEM_PROMPT = """你是配图编辑，要从候选里为槽位选一�
 - 不要编造 asset_id / web_index，只能从给定候选里选。
 
 只输出 JSON，不要 Markdown 代码块。"""
-
-
-@handler("illustrate_content")
-async def illustrate_content(task: TaskContext) -> dict[str, Any]:
-    content_id = _uuid(task.input.get("content_id"), "content_id")
-    version_number = _int(task.input.get("version_number"))
-    max_inline = max(2, min(_int(task.input.get("max_inline")) or 3, 4))
-    style_key = str(task.input.get("style_key") or "editorial_film")
-    source_preference = str(task.input.get("source_preference") or "AUTO")
-    auto_attach = bool(task.input.get("auto_attach", True))
-
-    content, version, segments = await _load_content(task.workspace_id, content_id, version_number)
-    if settings.llm_provider == "stub":
-        plan = _fallback_plan(segments, max_inline)
-    else:
-        plan = await _ask_plan(task, content, version, segments, max_inline, style_key)
-    plan = _ensure_plan_shape(plan, segments, max_inline)
-
-    async with WorkerSession() as session:
-        try:
-            async with session.begin_nested():
-                plan_id, slots = await illustration_service.plan_slots(
-                    session,
-                    workspace_id=task.workspace_id,
-                    content_id=content.id,
-                    version=version,
-                    plan=plan,
-                    style_key=style_key,
-                    source_preference=source_preference,
-                    user_id=task.created_by,
-                )
-        except ApiError:
-            # 模型给的锚点重复/越界时，规则版方案兜底一次；仍失败才终止。
-            plan = _fallback_plan(segments, max_inline)
-            try:
-                async with session.begin_nested():
-                    plan_id, slots = await illustration_service.plan_slots(
-                        session,
-                        workspace_id=task.workspace_id,
-                        content_id=content.id,
-                        version=version,
-                        plan=plan,
-                        style_key=style_key,
-                        source_preference=source_preference,
-                        user_id=task.created_by,
-                    )
-            except ApiError as exc:
-                raise NonRetryableError(exc.message, code=exc.code) from exc
-        await session.commit()
-        slot_ids = [slot.id for slot in slots]
-        # 槽位串行执行：先封面、再内文。这样 AI 配额计数不会被并发绕过，
-        # 也避免同一篇文章同时打爆 Pexels/视觉模型。单槽失败只终止自己。
-        previous_task_id: UUID | None = None
-        for slot_id in slot_ids:
-            child = await task_service.create_task(
-                session,
-                workspace_id=task.workspace_id,
-                created_by=task.created_by,
-                payload=TaskCreate(
-                    task_type="illustrate_slot",
-                    input={
-                        "slot_id": str(slot_id),
-                        "auto_attach": auto_attach,
-                    },
-                    depends_on=[previous_task_id] if previous_task_id else [],
-                    dedup_key=f"slot:{slot_id}:illustrate:1",
-                    assigned_agent=AGENT_NAME,
-                ),
-            )
-            previous_task_id = child.id
-
-    log.info(
-        "illustrator.planned",
-        content_id=str(content.id),
-        version=version.version_number,
-        slots=len(slot_ids),
-        plan_id=str(plan_id),
-    )
-    return {
-        "content_id": str(content.id),
-        "version_number": version.version_number,
-        "plan_id": str(plan_id),
-        "slot_ids": [str(item) for item in slot_ids],
-    }
-
-
-@handler("illustrate_slot")
-async def illustrate_slot(task: TaskContext) -> dict[str, Any]:
-    try:
-        return await _illustrate_slot(task)
-    except Exception as exc:  # noqa: BLE001 - 单槽失败不能阻断后面的槽位
-        slot_id = task.input.get("slot_id")
-        log.warning(
-            "illustrator.slot_failed",
-            slot_id=str(slot_id),
-            error=str(exc)[:300],
-        )
-        await _mark_slot_failed(task.workspace_id, slot_id, str(exc))
-        return {
-            "slot_id": str(slot_id),
-            "action": "SKIP",
-            "reason": str(exc)[:300],
-        }
-
-
-async def _illustrate_slot(task: TaskContext) -> dict[str, Any]:
-    slot_id = _uuid(task.input.get("slot_id"), "slot_id")
-    auto_attach = bool(task.input.get("auto_attach", True))
-
-    context = await _load_slot_context(task.workspace_id, slot_id)
-    slot = context["slot"]
-    content = context["content"]
-    version = context["version"]
-
-    async with WorkerSession() as session:
-        slot.status = "RUNNING"
-        await session.commit()
-
-    library = await _search_library(task.workspace_id, slot)
-    web_results = await _search_web(slot)
-    inspected_library = await _inspect_library(task.workspace_id, slot, library)
-    inspected_web = await _inspect_web(slot, web_results)
-
-    decision = await _decide(
-        task, content, slot, version, inspected_library, inspected_web
-    )
-    decision = _enforce_source_policy(decision, slot, inspected_library, inspected_web)
-    if decision.action == "GENERATE" and _is_data_slot(slot):
-        decision = SlotDecision(
-            action="SKIP",
-            score=0,
-            reason="数据图应走确定性模板，不生成照片",
-        )
-    if decision.action == "GENERATE" and await _ai_budget_exhausted(
-        task.workspace_id, slot.content_id
-    ):
-        decision = _best_existing_fallback(slot, inspected_library, inspected_web)
-    asset: MediaAsset | None = None
-    vision: VisionResult | None = None
-    source_type = "LIBRARY"
-    score = float(decision.score)
-    reason = decision.reason or "Agent 选择"
-    attribution = decision.attribution_text
-
-    if decision.action == "USE_LIBRARY":
-        picked_library = _pick_inspected_library(inspected_library, decision.asset_id)
-        if picked_library is None:
-            decision = SlotDecision(action="SKIP", score=0, reason="LLM 指定的素材不存在")
-        else:
-            asset, vision = picked_library.hit.asset, picked_library.vision
-            source_type = "LIBRARY"
-    elif decision.action == "USE_WEB":
-        picked_web = _pick_inspected_web(inspected_web, decision.web_index)
-        if picked_web is None:
-            decision = SlotDecision(action="SKIP", score=0, reason="LLM 指定的网络结果不存在")
-        else:
-            asset, source_type, reason, vision = await _save_web_result(
-                task, picked_web, reason
-            )
-    elif decision.action == "GENERATE":
-        if settings.llm_provider == "stub":
-            decision = SlotDecision(action="SKIP", score=0, reason="测试环境不调用 AI 生图")
-        elif slot.source_preference in {"NO_AI", "LIBRARY_ONLY", "WEB_ONLY"}:
-            decision = SlotDecision(action="SKIP", score=0, reason="当前槽位不允许 AI 生图")
-        else:
-            try:
-                asset, source_type, vision = await _generate(task, slot, decision, reason)
-            except (MediaError, NonRetryableError) as exc:
-                log.warning(
-                    "illustrator.generate_failed_fallback",
-                    slot_id=str(slot.id),
-                    error=str(exc)[:300],
-                )
-                fallback = _best_existing_fallback(slot, inspected_library, inspected_web)
-                decision = fallback
-                if fallback.action == "USE_WEB":
-                    fallback_web = _pick_inspected_web(inspected_web, fallback.web_index)
-                    if fallback_web is not None:
-                        asset, source_type, reason, vision = await _save_web_result(
-                            task, fallback_web, fallback.reason
-                        )
-                elif fallback.action == "USE_LIBRARY":
-                    fallback_library = _pick_inspected_library(
-                        inspected_library, fallback.asset_id
-                    )
-                    if fallback_library is not None:
-                        asset, vision = fallback_library.hit.asset, fallback_library.vision
-                        source_type = "LIBRARY"
-                        reason = fallback.reason
-
-    vision_score = vision.matches_brief if vision is not None else None
-    effective_score = score
-    if vision_score is not None:
-        effective_score = max(round(0.6 * score + 0.4 * vision_score, 4), vision_score)
-
-    async with WorkerSession() as session:
-        fresh = await session.get(IllustrationSlot, slot.id)
-        if fresh is None:
-            raise NonRetryableError("槽位已被删除", code="SLOT_DELETED")
-        if asset is None:
-            fresh.status = "SKIPPED" if decision.action == "SKIP" else "FAILED"
-            await session.commit()
-            return {
-                "slot_id": str(slot.id),
-                "action": decision.action,
-                "reason": decision.reason,
-                "media_asset_id": None,
-            }
-
-        allowed = _license_allowed(asset) and _vision_allows(vision)
-        auto_select = (
-            auto_attach
-            and allowed
-            and effective_score >= settings.illustration_auto_attach_score
-            and asset.safety_status != "BLOCK"
-        )
-        candidate = await illustration_service.attach_candidate(
-            session,
-            workspace_id=task.workspace_id,
-            slot_id=fresh.id,
-            asset=asset,
-            source_type=source_type,
-            score=effective_score,
-            reason=reason + (f"；{attribution}" if attribution else ""),
-            rank=0,
-            auto_select=auto_select,
-            vision_score=vision_score,
-            vision_reason=vision.reason if vision is not None else None,
-            vision_checked=vision is not None,
-        )
-        # 素材库的其他候选也挂上，方便前端换图；网络候选不额外挂，避免重复下载。
-        if source_type == "LIBRARY":
-            for rank, item in enumerate(inspected_library[1:4], start=1):
-                if item.hit.asset.id == asset.id:
-                    continue
-                if not _license_allowed(item.hit.asset) or not _vision_allows(item.vision):
-                    continue
-                item_score = item.hit.score
-                if item.vision is not None:
-                    item_score = round(
-                        0.6 * item.hit.score + 0.4 * item.vision.matches_brief, 4
-                    )
-                await illustration_service.attach_candidate(
-                    session,
-                    workspace_id=task.workspace_id,
-                    slot_id=fresh.id,
-                    asset=item.hit.asset,
-                    source_type="LIBRARY",
-                    score=item_score,
-                    reason=item.hit.reason,
-                    rank=rank,
-                    auto_select=False,
-                    vision_score=item.vision.matches_brief if item.vision else None,
-                    vision_reason=item.vision.reason if item.vision else None,
-                    vision_checked=item.vision is not None,
-                )
-        await session.commit()
-
-    log.info(
-        "illustrator.slot_done",
-        slot_id=str(slot.id),
-        action=decision.action,
-        source=source_type,
-        asset_id=str(asset.id),
-        score=effective_score,
-        vision_score=vision_score,
-    )
-    return {
-        "slot_id": str(slot.id),
-        "action": decision.action,
-        "source_type": source_type,
-        "media_asset_id": str(asset.id),
-        "candidate_id": str(candidate.id),
-        "score": effective_score,
-        "vision_score": vision_score,
-        "auto_selected": auto_select,
-    }
-
-async def _mark_slot_failed(
-    workspace_id: UUID, slot_id: Any, reason: str
-) -> None:
-    try:
-        sid = UUID(str(slot_id))
-    except (TypeError, ValueError):
-        return
-    async with WorkerSession() as session:
-        slot = await session.scalar(
-            select(IllustrationSlot).where(
-                IllustrationSlot.id == sid,
-                IllustrationSlot.workspace_id == workspace_id,
-            )
-        )
-        if slot is None:
-            return
-        slot.status = "FAILED"
-        slot.updated_at = datetime.now(UTC)
-        await session.commit()
 
 
 async def _ask_plan(
@@ -1285,5 +986,4 @@ def _int(value: Any) -> int | None:
         return None
 
 
-__all__ = ["illustrate_content", "illustrate_slot"]
-
+__all__ = ["AGENT_NAME"]

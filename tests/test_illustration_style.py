@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from xing.agents import illustrator
 from xing.media.style_presets import (
     DEFAULT_STYLE_KEY,
     normalize_style_key,
     style_prompt,
     with_style_prompt,
 )
+from xing.worker import graph_illustrator_support as illustrator
 
 
 def test_style_key_normalizes_and_changes_prompts() -> None:

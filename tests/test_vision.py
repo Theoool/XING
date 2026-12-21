@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from xing.agents.illustration_schemas import SlotDecision
-from xing.agents.illustrator import (
+from xing.media.base import ImageSearchResult
+from xing.media.vision import VisionResult, _extract_json
+from xing.schemas.illustration import SlotDecision
+from xing.worker.graph_illustrator_support import (
     InspectedWeb,
     _best_existing_fallback,
     _combined_score,
@@ -14,8 +16,6 @@ from xing.agents.illustrator import (
     _queries,
     _vision_allows,
 )
-from xing.media.base import ImageSearchResult
-from xing.media.vision import VisionResult, _extract_json
 
 
 def _result(**overrides) -> VisionResult:

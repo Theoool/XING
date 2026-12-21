@@ -542,23 +542,38 @@ async def call_model_stream(
         else [HumanMessage(content=prompt)]
     )
     full: AIMessageChunk | None = None
-    deltas: list[str] = []
-    async for raw in chat.llm.astream(messages, config=config):
-        piece = cast(AIMessageChunk, raw)
-        full = piece if full is None else full + piece
-        deltas.append(_text(piece))
+    buffered: str | None = None
+    streaming = False
+    try:
+        async for raw in chat.llm.astream(messages, config=config):
+            piece = cast(AIMessageChunk, raw)
+            full = piece if full is None else full + piece
+            if on_delta is None:
+                continue
+            text = _text(piece)
+            if not streaming:
+                if buffered is None:
+                    # 先按住第一包：stub / 非流式网关只吐一整包，等确认没有后续
+                    # 再按固定尺寸切片，首屏体验与旧实现一致。
+                    buffered = text
+                    continue
+                streaming = True
+                if buffered:
+                    await on_delta(buffered)
+                buffered = None
+            if text:
+                await on_delta(text)
+    except BaseException:
+        # 中途断开时，把已经拿到的第一包也交出去，再让异常继续上抛。
+        if buffered and on_delta is not None:
+            await on_delta(buffered)
+        raise
     if full is None:
         raise RunError("模型没有返回任何内容")
     text = _text(full)
-    if on_delta is not None:
-        if len(deltas) == 1:
-            # stub / 非流式网关只吐一整包：按固定尺寸切片，首屏体验与旧实现一致。
-            for delta in chunk_text(text):
-                await on_delta(delta)
-        else:
-            for delta in deltas:
-                if delta:
-                    await on_delta(delta)
+    if on_delta is not None and not streaming:
+        for delta in chunk_text(text):
+            await on_delta(delta)
     return _response(text, chat, full, workspace_id)
 
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import time
 from dataclasses import dataclass, field
@@ -383,11 +384,16 @@ def _request_snapshot(
 ) -> dict[str, Any]:
     """脱敏后的往返：只留角色与正文，不带任何凭据。"""
     flat = [item for batch in messages for item in batch]
+    system_text = "\n".join(
+        _text_of(item) for item in flat if getattr(item, "type", "message") == "system"
+    )
     return {
         "meta": {
             "purpose": meta.get("xing_purpose"),
             "model": meta.get("xing_model"),
             "prompt_chars": prompt_chars,
+            # system 指纹：没有它，「这次输出是哪版提示词产生的」无法追溯。
+            "prompt_hash": hashlib.sha256(system_text.encode("utf-8")).hexdigest()[:16],
             "prompt_id": meta.get("xing_prompt_id"),
             "prompt_version": meta.get("xing_prompt_version"),
             "schema_id": meta.get("xing_schema_id"),

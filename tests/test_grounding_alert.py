@@ -10,11 +10,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents.writer import _flag_grounding
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.models.activity import ActivityEvent
 from xing.worker.context import TaskContext
+from xing.worker.graph_writer_support import _flag_grounding
 
 API = "/api/v1"
 

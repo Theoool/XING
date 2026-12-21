@@ -10,8 +10,8 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
-from xing.llm import legacy_runtime as runtime
 from xing.llm import model_resolver
+from xing.llm import task_runtime as runtime
 from xing.llm.provider import StubProvider
 from xing.models.model_connection import WorkspaceModelSetting
 from xing.models.runtime import AgentRun, LlmCall

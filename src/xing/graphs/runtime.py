@@ -276,7 +276,16 @@ def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
                 run_id=run_id,
             )
         if kind == "answer":
-            return RunEvent.for_answer(str(chunk.get("text") or ""), run_id=run_id)
+            citations = chunk.get("citations")
+            payload: dict[str, object] | None = (
+                {"citations": list(citations)} if isinstance(citations, list) else None
+            )
+            return RunEvent(
+                type="answer",
+                content=str(chunk.get("text") or ""),
+                payload=payload,
+                run_id=run_id,
+            )
         return None
     if mode == "messages":
         # chunk = (message_chunk, metadata)

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import pytest
 
-from xing.llm.legacy_runtime import InvalidOutput, _extract_json, _try_parse
+from xing.core.errors import NonRetryableError
+from xing.llm.ledger import InvalidOutput
 from xing.llm.provider import fill
 from xing.llm.schemas import CONTRACTS
 
@@ -26,30 +27,6 @@ def test_stub_shape_satisfies_the_model(model_cls, shape):
     assert parsed is not None
 
 
-def test_extract_json_strips_code_fences():
-    body = '```json\n{"verdict": "PASS"}\n```'
-    assert _extract_json(body) == {"verdict": "PASS"}
-
-
-def test_extract_json_survives_chatter_around_the_object():
-    assert _extract_json('好的，结果如下：{"score": 3} 以上。') == {"score": 3}
-
-
-def test_extract_json_rejects_text_without_an_object():
-    with pytest.raises(ValueError):
-        _extract_json("我无法完成这个请求。")
-
-
-def test_try_parse_reports_validation_error_instead_of_raising():
-    from xing.llm.schemas import ReviewVerdict
-
-    parsed, error = _try_parse(ReviewVerdict, '{"verdict": "MAYBE", "score": 200}')
-    assert parsed is None
-    assert "verdict" in error
-
-
 def test_invalid_output_is_not_retryable():
-    from xing.core.errors import NonRetryableError
-
     assert issubclass(InvalidOutput, NonRetryableError)
     assert InvalidOutput.code == "INVALID_OUTPUT"

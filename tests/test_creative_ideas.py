@@ -10,7 +10,6 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import runtime, writer
 from xing.content.evidence import load_citable_evidence
 from xing.core.config import settings
 from xing.creative.ideas import (
@@ -22,6 +21,7 @@ from xing.creative.ideas import (
     verify_ideas,
 )
 from xing.db.worker import WorkerSession
+from xing.llm import task_runtime as runtime
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import Conversation, ConversationMessage
 from xing.models.creative import (
@@ -33,6 +33,7 @@ from xing.models.creative import (
 )
 from xing.models.task import Task
 from xing.models.topic import Topic, TopicEvent
+from xing.worker import graph_writer as writer
 from xing.worker.context import TaskContext
 
 API = "/api/v1"

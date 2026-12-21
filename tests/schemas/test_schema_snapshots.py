@@ -18,7 +18,7 @@ import pytest
 from pydantic import BaseModel
 
 from xing.graphs.smoke import SmokeAnswer
-from xing.schemas.brief import BriefDoc
+from xing.schemas.brief import BriefDoc, BriefDocDraft
 from xing.schemas.creative import IdeaBatch, SignalBatch
 from xing.schemas.deepener import DeepenResult, SearchPlan
 from xing.schemas.digest import DigestDraft
@@ -43,6 +43,7 @@ SNAPSHOTS = Path(__file__).with_name("__snapshots__")
 CONTRACTS: dict[str, type[BaseModel]] = {
     "atom_batch": AtomBatch,
     "brief_doc": BriefDoc,
+    "brief_doc_draft": BriefDocDraft,
     "deepen_result": DeepenResult,
     "digest_draft": DigestDraft,
     "grounded_candidates": GroundedCandidates,

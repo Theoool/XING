@@ -4,11 +4,11 @@
 
 1. 步数预算是原子的条件递增，到上限就拒绝（不是应用层 if）
 2. 金额预算是「先预留后结算」，预留是上界，结算不会把账滚回去
-3. 每次调用（含失败、含回放）都在 ``llm_calls`` 里留一行
+3. 每次调用（含失败）都在 ``llm_calls`` 里留一行
 4. 跨租户写 ``llm_calls`` 会被复合外键拒绝
 
-用 ``xing_worker``（BYPASSRLS）连接，provider 用确定性的 stub：
-没有 API key 也能把「预算 → 调用 → 记账 → 回放」整条链路跑通。
+用 ``xing_worker``（BYPASSRLS）连接，平台默认即确定性 stub：
+没有 API key 也能把「预算 → 调用 → 记账」整条链路跑通。
 """
 
 from __future__ import annotations
@@ -26,8 +26,7 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import legacy_runtime as runtime
-from xing.llm.provider import StubProvider
+from xing.llm import task_runtime as runtime
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall, LlmCallStatus
 
 
@@ -159,39 +158,6 @@ async def test_successful_call_records_detail_and_rolls_up(workspace):
     assert row.step_count == 1
 
 
-async def test_replay_returns_recorded_response_without_cost(workspace):
-    ws, _ = workspace
-    prompt = "同一个请求应该只花一次钱"
-
-    first = await runtime.start_run(runtime.RunSpec(workspace_id=ws, agent_name="t", goal="first"))
-    step = await runtime.begin_step(first)
-    original = await runtime.call_model(
-        first, purpose="generate", step_no=step, prompt=prompt, provider=StubProvider()
-    )
-    await runtime.finish_run(first)
-    first_row = await _run(first)
-
-    second = await runtime.start_run(
-        runtime.RunSpec(workspace_id=ws, agent_name="t", goal="second")
-    )
-    step = await runtime.begin_step(second)
-    replayed = await runtime.call_model(
-        second, purpose="generate", step_no=step, prompt=prompt, provider=StubProvider()
-    )
-
-    assert replayed.text == original.text
-    calls = await _calls(second)
-    assert len(calls) == 1
-    assert calls[0].status == LlmCallStatus.REPLAYED
-    assert calls[0].cost == Decimal(0)
-
-    second_row = await _run(second)
-    assert second_row.total_cost == Decimal(0)
-    assert second_row.total_tokens == 0
-    # 第一次的钱照样记着，没有被回放覆盖
-    assert first_row.total_cost > 0
-
-
 async def test_llm_call_cannot_be_written_to_another_tenant(workspace):
     ws, _ = workspace
     run_id = await runtime.start_run(
@@ -252,7 +218,6 @@ async def test_budget_shortfall_downgrades_to_cheaper_model(workspace, monkeypat
         purpose="generate",  # smart 档：先试贵的那档，被预算拒掉
         step_no=step,
         prompt="x" * 400,
-        provider=StubProvider(),
     )
 
     assert response.model == "gpt-4o-mini"
@@ -279,7 +244,6 @@ async def test_explicit_model_is_never_downgraded(workspace, monkeypatch):
             purpose="generate",
             step_no=step,
             prompt="x" * 400,
-            provider=StubProvider(),
             model="gpt-4o",
         )
 
@@ -292,16 +256,19 @@ async def test_every_call_records_prompt_hash(workspace):
     )
     step = await runtime.begin_step(run_id)
 
+    system = "你是 XING 的写作阶段执行者。"
+    prompt = "写一段关于取舍的话"
     await runtime.call_model(
         run_id,
         purpose="generate",
         step_no=step,
-        system="你是 XING 的写作阶段执行者。",
-        prompt="写一段关于取舍的话",
+        system=system,
+        prompt=prompt,
     )
 
     call = (await _calls(run_id))[0]
     meta = (call.request or {}).get("meta") or {}
-    expected = hashlib.sha256("你是 XING 的写作阶段执行者。".encode()).hexdigest()[:16]
+    expected = hashlib.sha256(system.encode()).hexdigest()[:16]
     assert meta.get("prompt_hash") == expected
-    assert meta.get("prompt_chars") == len("你是 XING 的写作阶段执行者。")
+    # 预留口径：system + prompt + 模板开销（上界），而不是只记 system
+    assert meta.get("prompt_chars") == len(system) + len(prompt) + runtime.PROMPT_OVERHEAD_CHARS

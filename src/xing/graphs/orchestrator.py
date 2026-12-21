@@ -83,6 +83,8 @@ class OrchestratorState(TypedDict, total=False):
     tools_used: Annotated[list[str], operator.add]
     steps: int
     approved: bool
+    #: 本轮决策来自离线确定性路径（stub）；工具调用数不套模型的单步上限。
+    deterministic: bool
     answer: str
     citations: list[dict[str, str]]
 
@@ -137,15 +139,26 @@ async def agent(state: OrchestratorState, runtime: Runtime[GraphContext]) -> dic
         # 这样「查一下知识库」在 stub 下也会真的去调检索工具、产出缺口笔记。
         # 看过工具结果之后就给文本回答，让 agent↔tools 循环收敛。
         seen_result = any(item.type == "tool" for item in messages)
-        message = (
-            AIMessage(content="已根据工具结果整理：见上文观察。")
-            if seen_result
-            else _deterministic_message(state)
-        )
-        return {
+        if seen_result:
+            message = AIMessage(
+                content=_compose_answer(
+                    str(state.get("intent") or ""),
+                    str(state.get("query") or ""),
+                    list(state.get("scratch") or []),
+                )
+            )
+        else:
+            message = _deterministic_message(state)
+        update: dict[str, Any] = {
             "messages": [message],
             "steps": int(state.get("steps") or 0) + 1,
+            "deterministic": True,
         }
+        if not seen_result:
+            # 与旧 orchestrator 的 stub 链路同口径：离线确定性路径的写工具直接执行，
+            # 不进入人工审批中断；真实模型路径仍由 route_after_agent 送 approve。
+            update["approved"] = True
+        return update
     chat = ctx.model(LlmPurpose.TOOL_DECISION)
     tools = tools_for(ctx.tools, allow_write=bool(state.get("allow_write")))
     llm = chat.llm.bind_tools(tools) if tools else chat.llm
@@ -162,7 +175,8 @@ async def run_tools(state: OrchestratorState, runtime: Runtime[GraphContext]) ->
     out_messages: list[ToolMessage] = []
     scratch: list[dict[str, Any]] = []
     used: list[str] = []
-    for call in calls[:MAX_TOOL_CALLS_PER_STEP]:
+    bounded = calls if state.get("deterministic") else calls[:MAX_TOOL_CALLS_PER_STEP]
+    for call in bounded:
         name = str(call.get("name") or "")
         args = dict(call.get("args") or {})
         _emit(runtime, {"type": "tool", "tool": name})
@@ -314,6 +328,84 @@ def _deterministic_message(state: OrchestratorState) -> AIMessage:
             for index, item in enumerate(calls)
         ],
     )
+
+
+def _compose_answer(intent: str, query: str, scratch: list[dict[str, Any]]) -> str:
+    """stub 确定性路径的回答合成（与旧 orchestrator 同口径）。"""
+    by_tool = {entry["tool"]: entry for entry in scratch}
+
+    if intent == "STATUS":
+        lines: list[str] = []
+        activity = by_tool.get("activity.read", {}).get("data") or []
+        tasks = by_tool.get("task.list", {}).get("data") or []
+        approvals = by_tool.get("approval.list", {}).get("data") or []
+        lines.append(f"今天记录到 {len(activity)} 条活动。")
+        if tasks:
+            failed = sum(1 for task in tasks if task.get("status") == "FAILED")
+            lines.append(f"当前有 {len(tasks)} 个未完成任务，其中失败 {failed} 个。")
+            preview = "、".join(str(task.get("task_type")) for task in tasks[:5])
+            lines.append(f"任务类型：{preview}。")
+        if approvals:
+            lines.append(f"有 {len(approvals)} 条内容等待审批。")
+        if len(lines) == 1:
+            lines.append("没有发现未完成任务或待审批。")
+        return "\n".join(lines)
+
+    if intent == "PLAN":
+        state = by_tool.get("system.read_state", {}).get("data") or {}
+        tasks = by_tool.get("task.list", {}).get("data") or []
+        failed_tasks = [task for task in tasks if task.get("status") == "FAILED"]
+        ready_tasks = [task for task in tasks if task.get("status") == "READY"]
+        lines = [
+            f"当前待审批 {state.get('pending_approvals', 0)} 条，"
+            f"今日活动 {state.get('today_events', 0)} 条。"
+        ]
+        if failed_tasks:
+            lines.append(f"建议先重试 {len(failed_tasks)} 个失败任务，避免阻塞后续链路。")
+        if ready_tasks:
+            lines.append(f"队列里还有 {len(ready_tasks)} 个任务等待执行。")
+        if not failed_tasks and not ready_tasks:
+            lines.append("当前没有阻塞项，可以推进新的创作或选题。")
+        return "\n".join(lines)
+
+    if intent == "LOOKUP":
+        hits: list[str] = []
+        for entry in scratch:
+            if entry["tool"] not in {"knowledge.search", "content.search"}:
+                continue
+            for item in (entry.get("data") or [])[:3]:
+                text = item.get("content") or ""
+                title = item.get("title") or ""
+                if text:
+                    hits.append(f"- {title}：{text[:160]}")
+        memories = by_tool.get("memory.recall", {}).get("data") or []
+        for hit in memories[:3]:
+            memory = hit.get("memory") or {}
+            if memory.get("content"):
+                hits.append(f"- 记忆：{memory['content'][:160]}")
+        if hits:
+            return "找到这些相关内容：\n" + "\n".join(hits[:8])
+        return "我在你的内容里没有找到足够依据。可以换一种问法，或先导入相关资料。"
+
+    if intent in {"CREATE", "EDIT", "REVIEW"}:
+        memories = by_tool.get("memory.recall", {}).get("data") or []
+        profile = by_tool.get("profile.get", {}).get("data")
+        lines = ["我已经读取了你的画像和记忆。"]
+        if profile and profile.get("positioning"):
+            lines.append(f"当前定位：{profile['positioning']}")
+        if memories:
+            lines.append(f"相关记忆 {len(memories)} 条，可作为写作约束。")
+        created = by_tool.get("task.create", {}).get("data")
+        if created:
+            lines.append(
+                f"已创建任务 {created.get('task_type')}（{created.get('id')}），"
+                f"当前状态 {created.get('status')}。"
+            )
+        else:
+            lines.append("下一步可以基于这些上下文创建任务。")
+        return "\n".join(lines)
+
+    return "你好，我可以查今天做了什么、任务进度、待审批和内容资料。"
 
 
 async def _persist_tool_notes(

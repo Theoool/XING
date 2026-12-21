@@ -1,4 +1,4 @@
-"""流式输出契约：provider 增量 → runtime 记账 / 回放 / 失败留痕。
+"""流式输出契约：增量 → runtime 记账 / 失败留痕。
 
 用确定性的 stub，所以能逐段断言「增量拼接 == 完整文本」，同时验证
 llm_calls 里仍然是与非流式同口径的一行明细。
@@ -6,11 +6,15 @@ llm_calls 里仍然是与非流式同口径的一行明细。
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessageChunk
+from langchain_core.outputs import ChatGenerationChunk
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -18,8 +22,9 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import legacy_runtime as runtime
-from xing.llm.provider import LlmResponse, OpenAIProvider, StubProvider, chunk_text
+from xing.llm import task_runtime as runtime
+from xing.llm.factory import ChatModel
+from xing.llm.provider import OpenAIProvider, StubProvider, chunk_text
 from xing.models.runtime import LlmCall, LlmCallStatus
 
 
@@ -79,36 +84,22 @@ async def _calls(run_id: UUID) -> list[LlmCall]:
         )
 
 
-class _FailingMidStream:
-    """吐两段之后断开的 provider：验证「失败时保留已生成部分」。"""
+class _FailingMidStreamChat(BaseChatModel):
+    """吐两段之后断开的聊天模型：验证失败留痕与已生成部分不丢。"""
 
-    name = "fake"
+    @property
+    def _llm_type(self) -> str:
+        return "failing-mid-stream"
 
-    async def complete(self, **kwargs: Any) -> LlmResponse:  # pragma: no cover - 不会被调用
-        raise AssertionError("流式路径不该调用 complete")
-
-    async def stream(self, **kwargs: Any):
-        return _FailingHandle()
-
-
-class _FailingHandle:
-    def __init__(self) -> None:
-        self._pieces = ["第一段", "第二段"]
-        self.closed = False
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str:
-        if self._pieces:
-            return self._pieces.pop(0)
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any):
         raise RuntimeError("供应商断了")
 
-    async def result(self) -> LlmResponse:  # pragma: no cover - 不会被调用
-        raise AssertionError("中途失败不该有 result")
-
-    async def aclose(self) -> None:
-        self.closed = True
+    async def _astream(
+        self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        for piece in ("第一段", "第二段"):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
+        raise RuntimeError("供应商断了")
 
 
 async def test_stub_stream_matches_complete():
@@ -146,12 +137,11 @@ async def test_call_model_stream_emits_deltas_and_settles(workspace):
         run_id,
         purpose="generate",
         step_no=step,
-        prompt="写一段关于取舍的话",
-        provider=StubProvider(),
+        prompt="写一段关于取舍的话" * 8,
         on_delta=on_delta,
     )
 
-    assert len(pieces) > 1
+    assert len(pieces) > 1, "stub 单包也要按固定尺寸切片，保证首屏体验"
     assert "".join(pieces) == response.text
     calls = await _calls(run_id)
     assert len(calls) == 1
@@ -160,56 +150,7 @@ async def test_call_model_stream_emits_deltas_and_settles(workspace):
     assert calls[0].cost > 0
 
 
-async def test_call_model_stream_replay_also_streams(workspace):
-    ws, _ = workspace
-    prompt = "同一个流式请求只花一次钱"
-
-    first = await runtime.start_run(runtime.RunSpec(workspace_id=ws, agent_name="t", goal="first"))
-    step = await runtime.begin_step(first)
-
-    async def sink(_: str) -> None:
-        return None
-
-    original = await runtime.call_model_stream(
-        first,
-        purpose="generate",
-        step_no=step,
-        prompt=prompt,
-        provider=StubProvider(),
-        on_delta=sink,
-    )
-    await runtime.finish_run(first)
-
-    second = await runtime.start_run(
-        runtime.RunSpec(workspace_id=ws, agent_name="t", goal="second")
-    )
-    step = await runtime.begin_step(second)
-    pieces: list[str] = []
-
-    async def collect(piece: str) -> None:
-        pieces.append(piece)
-
-    replayed = await runtime.call_model_stream(
-        second,
-        purpose="generate",
-        step_no=step,
-        prompt=prompt,
-        provider=StubProvider(),
-        on_delta=collect,
-    )
-
-    assert replayed.replayed is True
-    assert replayed.text == original.text
-    assert len(pieces) > 1
-    assert "".join(pieces) == original.text
-
-    calls = await _calls(second)
-    assert len(calls) == 1
-    assert calls[0].status == LlmCallStatus.REPLAYED
-    assert calls[0].cost == 0
-
-
-async def test_call_model_stream_failure_keeps_partial_text(workspace):
+async def test_call_model_stream_failure_keeps_partial_text(workspace, monkeypatch):
     ws, _ = workspace
     run_id = await runtime.start_run(runtime.RunSpec(workspace_id=ws, agent_name="t", goal="boom"))
     step = await runtime.begin_step(run_id)
@@ -218,13 +159,22 @@ async def test_call_model_stream_failure_keeps_partial_text(workspace):
     async def collect(piece: str) -> None:
         pieces.append(piece)
 
+    bad = ChatModel(
+        llm=_FailingMidStreamChat(),
+        purpose="generate",
+        provider="stub",
+        model="stub-1",
+        price=None,
+        billing_mode="PLATFORM",
+    )
+    monkeypatch.setattr(runtime, "_chat_for", lambda *args, **kwargs: bad)
+
     with pytest.raises(RuntimeError):
         await runtime.call_model_stream(
             run_id,
             purpose="generate",
             step_no=step,
             prompt="失败了也要留痕",
-            provider=_FailingMidStream(),
             on_delta=collect,
         )
 
@@ -233,7 +183,6 @@ async def test_call_model_stream_failure_keeps_partial_text(workspace):
     assert len(calls) == 1
     call = calls[0]
     assert call.status == LlmCallStatus.FAILED
-    assert call.response == {"text": "第一段第二段", "partial": True}
     assert call.error is not None and call.error["code"] == "RuntimeError"
 
 

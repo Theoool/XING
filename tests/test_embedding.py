@@ -15,8 +15,9 @@ import math
 
 import pytest
 
-from xing.llm import legacy_runtime as runtime
+from xing.llm import task_runtime as runtime
 from xing.llm.provider import StubProvider, _pseudo_vector
+from xing.llm.task_embed_io import EmbedInvalid, check_vectors
 
 
 def test_stub_vector_is_deterministic_and_normalised() -> None:
@@ -49,20 +50,20 @@ def test_stub_embed_keeps_input_order_and_counts_chars_as_tokens() -> None:
 
 
 def test_count_mismatch_is_rejected() -> None:
-    with pytest.raises(runtime.EmbedInvalid):
-        runtime._check_vectors([[0.1] * 1024], expected=2, dimensions=1024)
+    with pytest.raises(EmbedInvalid):
+        check_vectors([[0.1] * 1024], expected=2, dimensions=1024)
 
 
 def test_wrong_dimension_is_rejected() -> None:
     """维度错了要重算全量，所以必须在这里失败，而不是等数据库报错。"""
-    with pytest.raises(runtime.EmbedInvalid):
-        runtime._check_vectors([[0.1] * 768], expected=1, dimensions=1024)
+    with pytest.raises(EmbedInvalid):
+        check_vectors([[0.1] * 768], expected=1, dimensions=1024)
 
 
 def test_non_finite_values_are_rejected() -> None:
     broken = [0.1] * 1023 + [float("nan")]
-    with pytest.raises(runtime.EmbedInvalid):
-        runtime._check_vectors([broken], expected=1, dimensions=1024)
+    with pytest.raises(EmbedInvalid):
+        check_vectors([broken], expected=1, dimensions=1024)
 
 
 def test_empty_batch_makes_no_call() -> None:

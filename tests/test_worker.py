@@ -30,7 +30,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.worker import bind_worker_tenant
-from xing.llm import legacy_runtime as runtime
+from xing.llm import task_runtime as runtime
 from xing.models.core import WorkspaceMember
 from xing.models.task import Task, TaskStatus
 from xing.rss import maintenance
@@ -338,8 +338,13 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
 
     # 2. A 卡住，租约过期被回收 → generation = 2，状态 RETRYING
     async with WorkerSession() as session:
+        # 用固定过去时间而不是 ``now() - 1 second``：容器与宿主时钟可能有秒级偏移，
+        # 而回收判断用的是宿主时钟 ``_now()``，依赖两钟同步会让用例随机失败。
         await session.execute(
-            text("update tasks set lease_expires_at = now() - interval '1 second' where id = :id"),
+            text(
+                "update tasks set lease_expires_at = timestamptz '2000-01-01 00:00:00+00' "
+                "where id = :id"
+            ),
             {"id": task_id},
         )
         await session.commit()

@@ -42,7 +42,7 @@ class BriefDoc(BaseModel):
     #: 候选标题。提示词仍要求 8~12 个，但下限放到 1：当账号的标题规则
     #: （字数上限、禁用标点）把模板候选全部否掉时，宁可只给一个合规标题，
     #: 也不要拿 8 个违反规则的句子凑数。
-    title_options: list[str] = Field(description="候选标题", min_length=8, max_length=12)
+    title_options: list[str] = Field(description="候选标题", min_length=1, max_length=12)
     hook: str = Field(description="开篇钩子", min_length=1, max_length=600)
     outline: list[BriefSection] = Field(description="正文结构", min_length=3, max_length=6)
     story_beats: list[str] = Field(description="叙事节拍", default_factory=list)
@@ -54,6 +54,17 @@ class BriefDoc(BaseModel):
     risks: list[str] = Field(description="潜在风险", default_factory=list)
     #: 材料缺口。见模块文档 —— 这是防编造最有效的一条。
     evidence_gaps: list[str] = Field(description="材料缺口", default_factory=list)
+
+
+class BriefDocDraft(BriefDoc):
+    """模型生成的简报草稿：候选标题必须 8~12 条。
+
+    持久化文档（``BriefDoc``）允许更少：创意交接时标题规则可能把模板候选全
+    否掉，此时宁可只留 1 条合规标题；但模型输出层仍按提示词要求 8~12 条，
+    否则 stub 合成 1 条把「标题多样性」这条契约从测试里抹掉了。
+    """
+
+    title_options: list[str] = Field(description="候选标题", min_length=8, max_length=12)
 
 
 class ArticleBriefCreate(BaseModel):
@@ -110,4 +121,11 @@ BRIEF_SHAPE: dict[str, Shape] = {
 }
 
 
-__all__ = ["ArticleBriefCreate", "ArticleDraftCreate", "BRIEF_SHAPE", "BriefDoc", "BriefSection"]
+__all__ = [
+    "ArticleBriefCreate",
+    "ArticleDraftCreate",
+    "BRIEF_SHAPE",
+    "BriefDoc",
+    "BriefDocDraft",
+    "BriefSection",
+]

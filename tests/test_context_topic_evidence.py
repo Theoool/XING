@@ -236,7 +236,7 @@ async def test_the_prompt_actually_carries_the_contradiction(workspace) -> None:
     前面几条断言的是 ``build()`` 的返回值。但值对了、没进 prompt，用户看到的
     还是一面临证 —— 而这一步（``_build_prompt``）恰好是纯函数，可以直接验。
     """
-    from xing.agents.writer import _build_prompt
+    from xing.worker.graph_writer_support import _build_prompt
 
     ids = await _seed(UUID(workspace["id"]))
     context = await _build(UUID(workspace["id"]), topic_id=ids["topic"])

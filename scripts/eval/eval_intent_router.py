@@ -12,9 +12,9 @@ from collections import Counter, defaultdict
 
 from sqlalchemy import select
 
-from xing.agents.router import classify
 from xing.db.session import SessionLocal
 from xing.models.query_record import QueryRecord
+from xing.services.agent_router import classify
 
 
 async def main() -> None:

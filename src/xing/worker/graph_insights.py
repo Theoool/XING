@@ -27,7 +27,7 @@ from xing.graphs.voice import AGENT_NAME as VOICE_AGENT
 from xing.graphs.voice import GRAPH as VOICE_GRAPH
 from xing.knowledge import extractor as legacy_atoms
 from xing.knowledge.embedding import embed_texts_batched
-from xing.llm import legacy_runtime
+from xing.llm import task_runtime
 from xing.models.voice import CreatorVoice, CreatorVoiceVersion, StyleExemplar
 from xing.schemas.digest import DigestDraft
 from xing.schemas.knowledge import AtomBatch
@@ -344,8 +344,8 @@ async def _voice_embed_exemplars(
         if not rows:
             return
 
-        run_id = await legacy_runtime.start_run(
-            legacy_runtime.RunSpec(
+        run_id = await task_runtime.start_run(
+            task_runtime.RunSpec(
                 workspace_id=task.workspace_id,
                 agent_name="voice_embedder",
                 goal=f"向量化 {len(rows)} 段范文（task {task.id}）",
@@ -361,7 +361,7 @@ async def _voice_embed_exemplars(
             for row, vector in zip(rows, vectors, strict=True):
                 row.embedding = vector
             await session.commit()
-            await legacy_runtime.finish_run(
+            await task_runtime.finish_run(
                 run_id,
                 output={
                     "exemplars": len(rows),
@@ -370,7 +370,7 @@ async def _voice_embed_exemplars(
             )
         except Exception as exc:  # noqa: BLE001 —— 向量化失败不挡档案
             await session.rollback()
-            await legacy_runtime.close_run_safely(run_id, exc)
+            await task_runtime.close_run_safely(run_id, exc)
             log.warning(
                 "voice.exemplar_embedding_failed",
                 kind=kind,

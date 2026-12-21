@@ -18,7 +18,7 @@ from xing.graphs.state import GraphContext
 from xing.llm.structured import structured
 from xing.models.runtime import LlmPurpose
 from xing.prompts.briefer import PROMPT
-from xing.schemas.brief import BriefDoc
+from xing.schemas.brief import BriefDoc, BriefDocDraft
 
 AGENT_NAME = "briefer"
 MAX_OUTPUT_TOKENS = 4000
@@ -40,7 +40,7 @@ async def draft_brief(state: BrieferState, runtime: Runtime[GraphContext]) -> di
         prompt=PROMPT,
         max_output_tokens=MAX_OUTPUT_TOKENS,
     )
-    llm = structured(chat, BriefDoc, prompt=PROMPT)
+    llm = structured(chat, BriefDocDraft, prompt=PROMPT)
     prompt_value = await PROMPT.ainvoke(
         {
             "goal": str(state.get("goal") or ""),

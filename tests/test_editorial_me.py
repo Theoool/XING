@@ -9,7 +9,7 @@ from uuid import uuid4
 from xing.editorial import managing_editor
 from xing.editorial.managing_editor import EditorChoice, EditorVerdict, build_prompt, consult
 from xing.editorial.state import GateFinding, GateResult
-from xing.llm.legacy_runtime import BudgetExceeded
+from xing.llm.ledger import BudgetExceeded
 
 
 def _gate(**kwargs) -> GateResult:

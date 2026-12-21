@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from xing.agents.illustrator import _interleave, _select_web_for_inspection
 from xing.media.base import ImageSearchResult
 from xing.media.tavily import _to_results
+from xing.worker.graph_illustrator_support import _interleave, _select_web_for_inspection
 
 
 def _item(provider: str, index: int) -> ImageSearchResult:

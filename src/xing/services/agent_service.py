@@ -21,6 +21,7 @@ from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
 from xing.db.worker import WorkerSession
 from xing.graphs import orchestrator as orchestrator_graph
+from xing.graphs.events import RunEvent
 from xing.graphs.runtime import invoke_graph, stream_graph
 from xing.graphs.tools.delegate import DelegatingToolBridge
 from xing.graphs.tools.legacy_bridge import LegacyToolBridge
@@ -151,7 +152,12 @@ async def _stream_graph_message(
             max_cost=Decimal("0.5"),
             tools=_TOOL_BRIDGE,
         ):
-            data = run_event.model_dump(exclude_none=True)
+            if run_event.type == "done":
+                # 收尾事件由本服务带上落库后的助手消息统一发，避免重复 done。
+                continue
+            data = _sse_event(run_event)
+            if data is None:
+                continue
             if data.get("run_id"):
                 run_id = str(data["run_id"])
             if run_event.type == "answer":
@@ -204,6 +210,49 @@ async def _stream_graph_message(
             "intent": intent.intent,
             "message": _message_out(assistant).model_dump(mode="json"),
         }
+
+
+def _sse_event(event: RunEvent) -> dict[str, object] | None:
+    """把内部 ``RunEvent`` 翻回前端 SSE 的稳定字典契约（``text`` / ``tool``）。"""
+    payload = event.payload or {}
+    if event.type == "tool":
+        return {
+            "type": "tool",
+            "tool": event.name or "",
+            "status": "running",
+            "run_id": event.run_id,
+        }
+    if event.type == "tool_result":
+        raw_count = payload.get("citations")
+        count = int(raw_count) if isinstance(raw_count, (int, str)) else 0
+        return {
+            "type": "tool_result",
+            "tool": event.name or "",
+            "ok": bool(payload.get("ok")),
+            "citations": count,
+            "run_id": event.run_id,
+        }
+    if event.type == "delta":
+        return {"type": "delta", "text": event.content or "", "run_id": event.run_id}
+    if event.type == "answer":
+        raw_citations = payload.get("citations")
+        citations = list(raw_citations) if isinstance(raw_citations, list) else []
+        return {
+            "type": "answer",
+            "text": event.content or "",
+            "citations": citations,
+            "run_id": event.run_id,
+        }
+    if event.type == "error":
+        return {
+            "type": "error",
+            "code": event.code,
+            "message": event.message or "",
+            "run_id": event.run_id,
+        }
+    if event.type == "intent":
+        return {"type": "intent", "intent": event.name or "", "run_id": event.run_id}
+    return None
 
 
 async def queue_record_agent(

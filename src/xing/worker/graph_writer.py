@@ -16,12 +16,12 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from xing.agents import writer as legacy
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.writer import AGENT_NAME, WRITER_GRAPH
 from xing.models.content import ContentType
+from xing.worker import graph_writer_support as legacy
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -175,7 +175,17 @@ class WriterGraphService:
 
 @graph_handler("write_content")
 async def write_content(task: TaskContext) -> dict[str, Any]:
-    """``agent_backend={"write_content": "langgraph"}`` 时走的图路径。"""
+    """``write_content`` 的图路径（旧 ``agents/writer.py`` 已删，这里是唯一实现）。"""
+    # 重跑幂等：这道任务已经产出过内容就直接复用，不再开 run / 调模型（与旧 handler 一致）。
+    reused = await legacy._find_existing(task)
+    if reused is not None:
+        content_id, version_number = reused
+        await legacy._link_conversation(task, content_id)
+        return {
+            "content_id": str(content_id),
+            "version_number": version_number,
+            "reused": True,
+        }
     out = await invoke_graph(
         WRITER_GRAPH,
         task,

@@ -7,10 +7,10 @@ from uuid import uuid4
 
 import pytest
 
-from xing.agents import writer
 from xing.context.builder import WritingContext
 from xing.creative.diversity import RecentWork
 from xing.style import shape as shape_tools
+from xing.worker import graph_writer_support as writer
 
 
 def _context(recent: tuple[RecentWork, ...]) -> WritingContext:

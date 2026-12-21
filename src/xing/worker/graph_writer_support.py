@@ -1,21 +1,7 @@
-"""第一个真实 Agent：把一条任务变成一篇待审内容。
+"""写稿域的 helper（原 ``agents/writer.py`` 的 helper 部分，G1 搬到这里）。
 
-刻意做小。这里不含规划、不含多步推理、不含工具调用 —— Phase 1b 的目标不是
-「智能」，而是让 **一次真实执行** 在数据库里留下完整痕迹：
-``agent_runs`` 一行、``llm_calls`` 一行、``contents`` + ``content_versions``
-各一行，金额与 token 能对得上。
-
-三件必须有的事：
-
-1. **幂等**。任务因租约丢失被接管后会重跑，重跑不能产出第二篇内容。
-   判据是 ``contents.source_task_id``（唯一索引），不是内存状态。
-2. **失败留痕**。预算耗尽、模型空响应都必须让 run 进 FAILED 并带上 code，
-   而不是抛个字符串了事。
-3. **越权检查**。worker 是 BYPASSRLS，``topic_id``/``decision_id`` 指向别的
-   租户不会被数据库挡住，所以这里显式校验归属。
-
-上游调研结论通过 ``agents.upstream`` 读取，只取摘要文本，不取整条外部事件 ——
-引用关系靠 ``content_versions.metadata.event_id`` 记，正文里不塞 URL。
+``write_content`` 只剩图实现（graphs/writer.py + worker/graph_writer.py）；
+本模块是它仍要用到的取数 / 拼 prompt / 落库 / 归因 helper。
 """
 
 from __future__ import annotations
@@ -52,7 +38,7 @@ from xing.creative import diversity
 from xing.db.worker import WorkerSession
 from xing.editorial.gates import check_grounding
 from xing.knowledge import usage
-from xing.models.content import Content, ContentStatus, ContentType, ContentVersion
+from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.creative import CreativeBrief
@@ -63,7 +49,6 @@ from xing.prompts import compose, render
 from xing.schemas.brief import BriefDoc
 from xing.services import activity_service
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 if TYPE_CHECKING:
     # 只在注解里用到（模块已开 ``from __future__ import annotations``），
@@ -85,133 +70,6 @@ _ANCHOR = re.compile(r"\[\d{1,2}\]")
 #: 只是从「一段 391 行的长文」变成 ``prompts.blocks`` 里可挑选的块 ——
 #: 简报与段落改写要用同一批约束，却不能带「六种文章结构」（那会让模型
 #: 把一段写成一篇）。拼装顺序见 ``prompts.compose.article_system``。
-SYSTEM_PROMPT = compose.article_system()
-
-
-@handler("write_content")
-async def write_content(task: TaskContext) -> dict[str, Any]:
-    brief = str(task.input.get("brief") or "").strip()
-    if not brief:
-        raise NonRetryableError("write_content 需要 input.brief", code="MISSING_BRIEF")
-
-    title = str(task.input.get("title") or _fallback_title(brief)).strip()
-    # 默认写成「文章」而不是「口播稿」：这个 Agent 的 system prompt 就是
-    # 公众号写作，产出也一直被当成文章读。之前的默认值 VIDEO_SCRIPT 会让
-    # 篇幅档按口播稿算（700 字），文章因此普遍偏短。
-    content_type = str(task.input.get("content_type") or ContentType.ARTICLE)
-    if content_type not in VALID_CONTENT_TYPES:
-        raise NonRetryableError(f"未知 content_type: {content_type}", code="BAD_CONTENT_TYPE")
-    raw_lead = task.input.get("source_lead")
-    source_lead = raw_lead if isinstance(raw_lead, dict) and raw_lead else None
-
-    # 重跑幂等：这个任务已经产出过内容就直接复用，不再调模型、不再计费。
-    reused = await _find_existing(task)
-    if reused is not None:
-        content_id, version_number = reused
-        log.info(
-            "agent.write_reused",
-            task_id=str(task.id),
-            content_id=str(content_id),
-            version=version_number,
-        )
-        # 重跑复用既有稿件时也要补一次挂接：上一次可能死在「已落库、未回挂」
-        # 之间，那条会话就会永远停在「正在写」。
-        await _link_conversation(task, content_id)
-        return {
-            "content_id": str(content_id),
-            "version_number": version_number,
-            "reused": True,
-        }
-
-    actor_id = await _resolve_actor(task)
-    await _assert_owned(task)
-    research = await _read_research(task)
-    evidence = await _load_evidence(task)
-    brief_doc = _read_brief_doc(task)
-    context = await _load_context(
-        task,
-        brief_doc=brief_doc,
-        title=title,
-        cited_event_ids=[item.event_id for item in evidence],
-    )
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=brief,
-            task_id=task.id,
-            attempt=task.attempt,
-            parent_run_id=_uuid_or_none(task.input.get("parent_run_id")),
-            max_cost=_max_cost(task),
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        response = await runtime.call_model(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=_build_prompt(
-                title=title,
-                content_type=content_type,
-                brief=brief,
-                source_lead=source_lead,
-                research=research,
-                evidence=evidence,
-                brief_doc=brief_doc,
-                context=context,
-                max_chars=_max_chars(task),
-            ),
-            max_output_tokens=_max_output_tokens(task, content_type),
-        )
-
-        body = response.text.strip()
-        if not body:
-            raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
-
-        body, diversity_info = await _reduce_repetition(run_id=run_id, body=body, context=context)
-
-        attribution = await _attribute_paragraphs(run_id=run_id, body=body, evidence=evidence)
-        content_id, version_number, grounding = await _write_draft(
-            task=task,
-            actor_id=actor_id,
-            title=title,
-            content_type=content_type,
-            body=body,
-            run_id=run_id,
-            research=research,
-            evidence=evidence,
-            brief_doc=brief_doc,
-            context=context,
-            unsupported_ratio=attribution,
-            diversity_info=diversity_info,
-        )
-        await runtime.finish_run(
-            run_id,
-            output={"content_id": str(content_id), "version_number": version_number},
-        )
-        await _link_conversation(task, content_id)
-        await _flag_grounding(
-            task,
-            content_id=content_id,
-            version_number=version_number,
-            grounding=grounding,
-        )
-    except BaseException as exc:
-        # 预算耗尽 / 取消 / 任何异常：run 必须收尾，否则永远 RUNNING。
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    return {
-        "content_id": str(content_id),
-        "version_number": version_number,
-        "run_id": str(run_id),
-    }
-
-
 def _fallback_title(brief: str) -> str:
     """没有显式标题时的兜底。
 
@@ -1039,4 +897,4 @@ def _uuid_or_none(value: Any) -> UUID | None:
     return UUID(str(value)) if value else None
 
 
-__all__ = ["AGENT_NAME", "write_content"]
+__all__ = ["AGENT_NAME"]

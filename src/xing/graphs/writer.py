@@ -317,7 +317,12 @@ async def persist(state: WriterState, runtime: Runtime[GraphContext]) -> dict[st
     if service is None:
         raise NonRetryableError("writer 图缺少 service 适配器", code="MISSING_SERVICE")
     out = await service.persist(state, run_id=str(runtime.context.run_id))  # type: ignore[attr-defined]
-    return {"result": out}
+    # 顶层也放一份 content_id / version_number：agent_runs.output 直接可查（与旧 handler 同口径）
+    return {
+        "result": out,
+        "content_id": out.get("content_id"),
+        "version_number": out.get("version_number"),
+    }
 
 
 # ---------------------------------------------------------------- 路由

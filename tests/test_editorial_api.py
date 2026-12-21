@@ -11,13 +11,13 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import deepener
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.models.content import ContentVersion
 from xing.models.task import Task
 from xing.models.topic import Topic
 from xing.services import editorial_service
+from xing.worker import graph_deepener_support as deepener
 from xing.worker.context import TaskContext
 
 API = "/api/v1"

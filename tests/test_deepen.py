@@ -23,7 +23,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import deepener, schemas, writer
+from xing.agents import schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -35,7 +35,9 @@ from xing.models.topic import Topic, TopicEvent, TopicStatus
 from xing.prompts import compose
 from xing.search import SearchDoc
 from xing.services import topic_service
-from xing.worker import runner
+from xing.worker import graph_deepener_support as deepener
+from xing.worker import graph_writer_support as writer
+from xing.worker import handlers, runner
 from xing.worker.context import TaskContext
 
 
@@ -250,7 +252,9 @@ async def test_rerun_reuses_deepened_brief(workspace):
         )
 
     task = await _task(task_id)
-    out = await deepener.deepen_topic(TaskContext.from_task(task))
+    fn = handlers.get_handler("deepen_topic")
+    assert fn is not None
+    out = await fn(TaskContext.from_task(task))
 
     assert out["reused"] is True
     async with WorkerSession() as session:

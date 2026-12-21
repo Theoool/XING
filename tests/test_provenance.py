@@ -11,8 +11,6 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import deepener
-from xing.agents.deepener import Evidence
 from xing.agents.fetcher import _relocate_spans
 from xing.content.provenance import build_span, claim_kind, locate
 from xing.core.config import settings
@@ -20,7 +18,9 @@ from xing.db.worker import WorkerSession
 from xing.models.event import ExternalEvent
 from xing.models.evidence import Claim, EvidenceSpan
 from xing.models.topic import Topic
+from xing.worker import graph_deepener_support as deepener
 from xing.worker.context import TaskContext
+from xing.worker.graph_deepener_support import Evidence
 
 API = "/api/v1"
 QUOTE = "签字不是技术判断，是把风险转嫁给流程。"

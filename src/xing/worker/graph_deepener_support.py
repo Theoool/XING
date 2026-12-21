@@ -1,29 +1,7 @@
-"""深入：把「一个角度」变成「一份能写的 brief + 一组可核的证据」。
+"""深入选题域的 helper（原 ``agents/deepener.py`` 的 helper 部分，G1 搬到这里）。
 
-这是整条链上唯一必须联网的一环。展开可以靠模型先验（切面是它擅长的事），
-写作可以靠 brief（结构已经定了），但**深入要回答的是「事实是什么」**——
-这件事模型没有能力凭空给出，尤其在它不知道今年发生了什么的题材上。
-
-## 三步，而不是一次调用
-
-1. **定检索计划**：先把「要查什么」写成 2~5 条带目的的 query。要求至少一条
-   COUNTER（专门找反例）—— 只查支持性材料的检索，必然把选题写成一个
-   没人反对的常识。
-2. **检索**：每条 query 打一次真实检索，结果落 ``external_events(SEARCH)``。
-   落库而不是留在内存，是因为证据必须能被审核、被复用、被反查；
-   顺便让重跑去重（唯一键在 ``(workspace, source_type, external_id)``）。
-3. **抽证据 + 合成 brief**：一次结构化调用拿回 thesis / outline /
-   counterpoints / evidence。``quote`` 落库前做子串机检，模型改写过的引文
-   直接丢掉 —— 不依赖 LLM judge，这也是唯一挡得住「编引文」的办法。
-
-## 失败与降级
-
-- 检索全失败 → 抛异常交给 worker 重试。搜不到就写，等于把整条链退回
-  「模型凭记忆编」，那正是这一环存在的理由。
-- 证据一条都没通过机检 → 不失败，改用检索摘要本身当 BACKGROUND 证据，
-  并在 ``brief.search.degraded`` 标出来。降级必须是可见的。
-- ``search_provider=stub`` → ``degraded=True``。测试环境走这条，但库里
-  一眼能看出这条内容的事实依据是假的。
+``deepen_topic`` 只剩图实现（graphs/deepener.py + worker/graph_deepener.py）；
+本模块是它仍要用到的取数 / 检索 / 落库 helper。
 """
 
 from __future__ import annotations
@@ -41,29 +19,26 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
-from xing.agents import runtime, schemas
+from xing.agents import schemas
 from xing.content.provenance import build_span, claim_hash, claim_kind, quote_hash
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.brief_render import render_brief
 from xing.editorial.compiler import compile_research_pack
 from xing.editorial.packs import ResearchPack
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
-from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic, TopicEvent, TopicStatus
 from xing.schemas.task import TaskCreate
 from xing.search import (
-    SearchConfigError,
     SearchDoc,
     Searcher,
     SearchError,
-    build_searcher,
     squash,
 )
 from xing.services.task_service import create_task
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -142,158 +117,6 @@ class Evidence:
     weight: Decimal
     quote: str
     claim: str
-
-
-@handler("deepen_topic")
-async def deepen_topic(task: TaskContext) -> dict[str, Any]:
-    raw = task.input.get("topic_id")
-    if not raw:
-        raise NonRetryableError("deepen_topic 需要 input.topic_id", code="MISSING_TOPIC_ID")
-    topic_id = UUID(str(raw))
-
-    topic = await _load_topic(task, topic_id)
-    if _is_deepened(topic):
-        # 已经深入过就不再搜、不再生成。但仍要确保「写 + 审」已经排上 ——
-        # brief 落库与排产是两次提交，中间崩溃会让重跑停在这里，
-        # 而链条会在「有 brief 但没人写」这个状态上永远停住。
-        chain = await _maybe_enqueue_generation(task, topic, topic.brief or {})
-        log.info("agent.deepen_reused", task_id=str(task.id), topic_id=str(topic_id))
-        return {
-            "topic_id": str(topic_id),
-            "stage": "DEEPENED",
-            "reused": True,
-            "evidence_count": len((topic.brief or {}).get("evidence_refs") or []),
-            **chain,
-        }
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"深入选题：{topic.title}"[:2000],
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=_max_cost(task),
-            max_steps=5,
-        )
-    )
-
-    try:
-        plan_step = await runtime.begin_step(run_id)
-        plan = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.PLAN,
-            step_no=plan_step,
-            system=SYSTEM_QUERIES,
-            prompt=await _plan_prompt(task, topic),
-            schema=schemas.SearchPlan,
-            shape=schemas.SEARCH_PLAN_SHAPE,
-            max_output_tokens=600,
-        )
-
-        try:
-            searcher = build_searcher(run_id=run_id, step_no=plan_step)
-        except SearchConfigError as exc:
-            # 配置错重试不会变对。终态并带上明确 code，而不是烧三次预算。
-            raise NonRetryableError(str(exc), code="SEARCH_NOT_CONFIGURED") from exc
-        docs = await _search_all(searcher, plan)
-        if not docs:
-            # 一条都没搜到：这是「这个题在公开信息里没有落点」，
-            # 换一版 query 重试也没用，交给上层决定换题还是换说法。
-            raise NonRetryableError(
-                "检索没有返回任何材料，无法建立事实基线", code="NO_SEARCH_RESULT"
-            )
-
-        stored = await _persist_docs(task, docs)
-        if not stored:
-            raise NonRetryableError("检索材料落库失败", code="EVIDENCE_STORE_FAILED")
-
-        digest_step = await runtime.begin_step(run_id)
-        digest = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=digest_step,
-            system=SYSTEM_DIGEST,
-            prompt=_digest_prompt(topic, stored),
-            schema=schemas.DeepenResult,
-            shape=schemas.DEEPEN_SHAPE,
-            # 4000 是余量，不是结论：实测这一版深挖的真实用量约 1500 tokens
-            # （9 条证据、引文五六百字）。之前设 2000 时我一度以为是截断 ——
-            # 查了 finish_reason 才发现是 "stop"，输出是完整的，坏在别处。
-            # 真正的毛病是模型写长中文值时漏引号（``"claim":`` 换行后直接跟裸文本）。
-            # 那条由下面的 ``_repair_json`` 兜底；这里只保证预算不会先成为瓶颈。
-            max_output_tokens=4000,
-        )
-
-        evidence, rejected = _validate(digest, stored)
-        if not evidence:
-            # 全部引文都不合法：不是「模型这次发挥不好」，是它没在照抄。
-            # 用材料原文兜底成 BACKGROUND，并把降级写进 brief —— 有证据但不够硬，
-            # 比一个假装成功的 DEEPENED 诚实。
-            evidence = _fallback(stored)
-            log.warning(
-                "agent.deepen_evidence_degraded",
-                topic_id=str(topic_id),
-                rejected=rejected,
-            )
-
-        brief = _build_brief(
-            topic=topic,
-            digest=digest,
-            evidence=evidence,
-            plan=plan,
-            provider=searcher.name,
-            doc_count=len(stored),
-            run_id=run_id,
-            rejected=rejected,
-        )
-        await _write_evidence(task, topic_id, evidence)
-        fulltext_spans = await _write_provenance(task, topic_id, evidence)
-        brief.setdefault("search", {})["fulltext_spans"] = fulltext_spans
-        await _write_brief(task, topic, brief, evidence)
-        if searcher.name != "stub":
-            # stub 检索器的 URL 是假的：真去抓会变成对 example.com 发请求，
-            # 测试里既慢又会把网络抖动带进来。
-            await _enqueue_full_text(
-                task, [item.event_id for item in stored if item.doc.url]
-            )
-        chain = await _maybe_enqueue_generation(task, topic, brief)
-
-        await runtime.finish_run(
-            run_id,
-            output={
-                "topic_id": str(topic_id),
-                "evidence_count": len(evidence),
-                "doc_count": len(stored),
-                "provider": searcher.name,
-                "write_task_id": chain["write_task_id"],
-                "review_task_id": chain["review_task_id"],
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    log.info(
-        "agent.deepened",
-        task_id=str(task.id),
-        topic_id=str(topic_id),
-        docs=len(stored),
-        evidence=len(evidence),
-        provider=searcher.name,
-    )
-    return {
-        "topic_id": str(topic_id),
-        "stage": "DEEPENED",
-        "evidence_count": len(evidence),
-        "doc_count": len(stored),
-        "provider": searcher.name,
-        "run_id": str(run_id),
-        "write_task_id": chain["write_task_id"],
-    }
-
-
-# ------------------------------------------------------------------ 检索
 
 
 async def _search_all(searcher: Searcher, plan: schemas.SearchPlan) -> list[SearchDoc]:
@@ -816,48 +639,6 @@ async def _enqueue_generation(
     }
 
 
-def render_brief(title: str, brief: dict[str, Any]) -> str:
-    """把结构化 brief 渲染成写作者读的那段话。
-
-    渲染而不是把 JSON 塞给模型：写作者需要的是「写什么」，不是「字段名是什么」。
-    JSON 会让它开始复述键名，而 outline 的层级关系反而丢了。
-    """
-    lines = [f"标题：{title}"]
-    for key, label in (
-        ("angle", "切入角度"),
-        ("audience", "目标读者"),
-        ("thesis", "核心论点"),
-        ("differentiator", "与同类内容的不同"),
-        ("why_now", "为什么现在写"),
-    ):
-        value = str(brief.get(key) or "").strip()
-        if value:
-            lines.append(f"{label}：{value}")
-
-    outline = [str(item).strip() for item in brief.get("outline") or [] if str(item).strip()]
-    if outline:
-        lines.append("结构：")
-        lines.extend(f"{index}. {item}" for index, item in enumerate(outline, start=1))
-
-    counterpoints = [
-        str(item).strip() for item in brief.get("counterpoints") or [] if str(item).strip()
-    ]
-    if counterpoints:
-        lines.append("必须回应的反例：")
-        lines.extend(f"- {item}" for item in counterpoints)
-
-    refs = brief.get("evidence_refs") or []
-    if refs:
-        lines.append(
-            f"证据：系统会附上 {len(refs)} 条带编号的检索材料。"
-            "只能用这些材料里的事实与数字，引用时标 [编号]；材料里没有的一律不写。"
-        )
-    return "\n".join(lines)
-
-
-# ------------------------------------------------------------------ 取数
-
-
 async def _load_topic(task: TaskContext, topic_id: UUID) -> Topic:
     async with WorkerSession() as session:
         topic = await session.scalar(
@@ -935,4 +716,4 @@ def _max_cost(task: TaskContext) -> Decimal:
     return Decimal(str(raw)) if raw is not None else Decimal("0.8")
 
 
-__all__ = ["AGENT_NAME", "deepen_topic", "render_brief"]
+__all__ = ["AGENT_NAME"]

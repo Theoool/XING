@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from xing.agents import deepener as legacy
 from xing.agents import schemas as legacy_schemas
 from xing.core.errors import NonRetryableError
 from xing.graphs.deepener import AGENT_NAME, GRAPH
@@ -15,6 +14,7 @@ from xing.graphs.state import current_context
 from xing.schemas.deepener import DeepenResult, EvidenceItem, SearchPlan
 from xing.schemas.search_doc import SearchDocState
 from xing.search import SearchDoc, build_searcher
+from xing.worker import graph_deepener_support as legacy
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -166,6 +166,22 @@ async def handle_deepen_topic(task: TaskContext) -> dict[str, Any]:
     raw = task.input.get("topic_id")
     if not raw:
         raise NonRetryableError("deepen_topic 需要 input.topic_id", code="MISSING_TOPIC_ID")
+    # 已经深入过就不再搜、不再生成（也不开新 run —— 否则重跑撞 agent_runs 唯一键）。
+    # 但仍要确保「写 + 审」已经排上：brief 落库与排产是两次提交，中间崩溃会让重跑停在这里。
+    topic_uuid = UUID(str(raw))
+    topic = await legacy._load_topic(task, topic_uuid)
+    if legacy._is_deepened(topic):
+        chain = await legacy._maybe_enqueue_generation(task, topic, topic.brief or {})
+        return {
+            "topic_id": str(topic_uuid),
+            "stage": "DEEPENED",
+            "reused": True,
+            "evidence_count": len((topic.brief or {}).get("evidence_refs") or []),
+            "doc_count": 0,
+            "provider": "reused",
+            "run_id": "",
+            **{k: str(v) for k, v in chain.items() if isinstance(v, (str, int))},
+        }
     ops = DeepenerOps(task)
     out = await invoke_graph(
         GRAPH,

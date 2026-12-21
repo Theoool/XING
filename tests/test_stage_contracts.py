@@ -14,12 +14,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import deepener
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.editorial.compiler import compile_review_pack
 from xing.models.task import Task
 from xing.models.topic import Topic
+from xing.worker import graph_deepener_support as deepener
 from xing.worker import graph_review_support as reviewer
 from xing.worker.context import TaskContext
 

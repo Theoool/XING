@@ -120,7 +120,6 @@ async def echo_handler(task: TaskContext) -> dict[str, Any]:
 #
 # 注册即「这个 task_type 有执行者」。注册表里没有的类型，任务会一直留在
 # READY 直到有人实现它 —— 这是可见的失败，比静默当成成功好。
-from xing.agents import deepener as _deepener  # noqa: E402,F401
 from xing.agents import expander as _expander  # noqa: E402,F401
 from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 

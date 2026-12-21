@@ -701,7 +701,7 @@ async def _enqueue_stage(
         topic = await _load_topic(session, run)
         if topic is None:
             return None
-        from xing.agents.deepener import render_brief
+        from xing.editorial.brief_render import render_brief
 
         brief_text = render_brief(topic.title, topic.brief or {})
         lead = await _source_lead(session, topic)

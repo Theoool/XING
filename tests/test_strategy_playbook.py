@@ -11,7 +11,6 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import reviewer
 from xing.core.config import settings
 from xing.creative.handoff import render_strategy, title_rule_of
 from xing.creative.strategy_config import (
@@ -24,6 +23,7 @@ from xing.models.content import ContentVersion
 from xing.models.topic import Topic
 from xing.prompts import render
 from xing.services import creative_service, editorial_service
+from xing.worker import graph_review_support as reviewer
 
 API = "/api/v1"
 

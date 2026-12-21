@@ -18,11 +18,11 @@ import structlog
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from xing.agents import reviewer as legacy_reviewer
 from xing.content.evidence import load_citable_evidence
 from xing.context import builder as context_builder
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
+from xing.editorial.compiler import compile_review_pack
 from xing.graphs.briefer import AGENT_NAME as BRIEFER_AGENT
 from xing.graphs.briefer import GRAPH as BRIEFER_GRAPH
 from xing.graphs.researcher import AGENT_NAME as RESEARCHER_AGENT
@@ -40,6 +40,7 @@ from xing.schemas.brief import BriefDoc
 from xing.schemas.research import ResearchResult
 from xing.schemas.titles import TitleCandidate, TitleCandidates
 from xing.services import voice_service
+from xing.worker import graph_review_support as legacy_reviewer
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -205,7 +206,7 @@ async def handle_research_topic(task: TaskContext) -> dict[str, Any]:
 async def handle_review_content(task: TaskContext) -> dict[str, Any]:
     content_id = await legacy_reviewer._resolve_content_id(task)
     snapshot = await legacy_reviewer._load_content(task, content_id)
-    pack = await legacy_reviewer.compile_review_pack(
+    pack = await compile_review_pack(
         workspace_id=task.workspace_id,
         title=snapshot.title,
         content_type=snapshot.content_type,

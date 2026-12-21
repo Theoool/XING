@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import reviewer, schemas, writer
+from xing.agents import schemas, writer
 from xing.content.evidence import EvidenceLine
 from xing.content.length import guide_for
 from xing.core.config import settings
@@ -29,6 +29,7 @@ from xing.db.worker import dispose as dispose_worker
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall
 from xing.models.task import Task, TaskStatus
+from xing.worker import graph_review_support as reviewer
 from xing.worker import handlers, runner
 from xing.worker.context import TaskContext
 

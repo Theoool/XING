@@ -1,19 +1,7 @@
-"""Reviewer：给内容做一次规则化的自检，然后把决定权交回给人。
+"""审核域的 helper（原 ``agents/reviewer.py`` 的 helper 部分，G1 搬到这里）。
 
-它**不做通过/驳回的决定**。产出只有两样：
-
-1. ``agent_runs.output`` 里的结构化判定（verdict / score / issues）—— 这是
-   审计意义上的「Agent 当时怎么想」。
-2. 一条 ``approvals(stage=CONTENT, status=PENDING)`` —— 这是给人处理的待办。
-
-内容状态**不由这里推进**。草案在审批通过前一直是 ``DRAFT``，通过后由
-``sync_content_status_from_approval`` 触发器写成 ``READY`` 并落署名时间。
-（0022 之后没有 ``REVIEW`` 这个状态：「待审」这件事只存在于 approvals 表里。
-早先这里会把 DRAFT 改成 REVIEW，那是把同一件事记在了两个地方。）
-
-幂等靠 ``approvals_one_pending_per_stage``（部分唯一索引）：同一内容同一阶段
-只允许一条 PENDING。重跑要么复用既有的那条，要么插一条新的 —— 两条路径都
-由唯一索引裁决，不靠先查后插的窗口。
+``review_content`` 只剩图实现（``worker/graph_authoring.py`` 的 handle_review_content）；
+本模块是它仍要用到的取数 / 闸门 / 落库 helper。
 """
 
 from __future__ import annotations
@@ -27,11 +15,10 @@ import structlog
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from xing.agents import runtime, schemas, upstream
+from xing.agents import schemas, upstream
 from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
-from xing.editorial.compiler import compile_review_pack
 from xing.editorial.packs import ReviewPack
 from xing.models.content import (
     Approval,
@@ -40,11 +27,9 @@ from xing.models.content import (
     Content,
     ContentVersion,
 )
-from xing.models.runtime import LlmPurpose
 from xing.models.task import Task
 from xing.services import voice_service
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -53,32 +38,6 @@ AGENT_NAME = "reviewer"
 #: 送审正文的截断长度。审核要的是判断力，不是把全文塞进窗口；
 #: 超长内容的分段审核是 Phase 3 的事，现在截断并显式告知模型。
 MAX_BODY_CHARS = 6000
-
-SYSTEM_PROMPT = """你是 XING 的内容审核 Agent。
-
-对照审核要点检查内容，从四个维度打分：事实准确性、合规风险、与目标的一致性、标题承诺兑现。
-评审口径从宽：只拦截必须修改的硬问题；风格、措辞、结构偏好只记建议，不因此判 FAIL。
-- verdict：PASS 表示可以进入人工终审，FAIL 表示存在必须修改的问题。
-- score：0-100，50 以下一律 FAIL。
-- issues：逐条列出具体问题，没有就给空数组。不要评价文风偏好。
-
-标题承诺兑现：如果提供了标题候选，检查「推荐标题 + 它的 promise」是否被正文兑现。
-正文没有支撑、只靠标题过度承诺，就是 issue；title_promise_ok 置 false，并扣分。
-
-事实准确性按下面的口径判，不要"看起来合理"就放行：
-1. 正文里出现的具体数据、报告名、机构结论，必须在「事实基线」里有对应表述；
-   基线里没有，就算 issue（编造），不论它听起来多可信。
-2. 语气被加强也算失真：基线说「预测/尚未发布」，正文写成「指出/已证明」，
-   记一条 issue 并扣分 —— 结论强度是事实的一部分。
-3. 基线本身为空时，正文仍可以写，但凡出现出处与数字一律记 issue。
-4. 基线带 [编号] 时，正文里标的编号必须是基线里存在的；引用的意思要与原文一致 ——
-   把「预测」写成「已证实」、把个案写成普遍现象，都算失真。
-
-只输出 JSON：{"verdict": "PASS", "score": 85, "issues": [], "
- "title_promise_ok": true, "title_promise_note": ""}
-不要输出任何解释、不要 Markdown 代码块。
-"""
-
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
@@ -98,99 +57,6 @@ class Snapshot:
     meta: dict[str, Any]
     #: 稿件所属选题。创意链在 P0 之后也会挂选题，评审据此拿到反例与论点。
     topic_id: UUID | None = None
-
-
-@handler("review_content")
-async def review_content(task: TaskContext) -> dict[str, Any]:
-    content_id = await _resolve_content_id(task)
-    snapshot = await _load_content(task, content_id)
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"审核内容：{snapshot.title}"[:2000],
-            task_id=task.id,
-            attempt=task.attempt,
-            parent_run_id=_uuid_or_none(task.input.get("parent_run_id")),
-            max_cost=_decimal(task.input.get("max_cost"), "0.2"),
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        verdict = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.SELF_CHECK,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=_build_prompt(
-                await compile_review_pack(
-                    workspace_id=task.workspace_id,
-                    title=snapshot.title,
-                    content_type=snapshot.content_type,
-                    body=snapshot.body,
-                    meta=snapshot.meta,
-                    topic_id=snapshot.topic_id,
-                    research_task_id=_uuid_or_none(task.input.get("research_task_id")),
-                    focus=str(task.input.get("focus") or ""),
-                    title_candidates=await _load_title_candidates(task, snapshot.id),
-                    checks=_check_view(snapshot.meta),
-                )
-            ),
-            schema=schemas.ReviewVerdict,
-            shape=schemas.REVIEW_SHAPE,
-            max_output_tokens=1000,
-        )
-        verdict = _title_gate(verdict)
-        # 机检在模型之后：字数是硬事实，模型判 PASS 也改不了它。
-        verdict = _length_gate(verdict, snapshot)
-        # 第五维：风格。只做建议，不改 verdict/score —— 文档要求先离线校准，
-        # 在吻合率没被验证之前，它没有资格决定一篇稿子的生死。
-        style_report = await _style_gate(task, snapshot)
-        verdict = _style_note(verdict, style_report)
-        approval_id = await _request_approval(task, content_id=snapshot.id)
-        await runtime.finish_run(
-            run_id,
-            output={
-                "content_id": str(snapshot.id),
-                "approval_id": str(approval_id),
-                "verdict": verdict.verdict,
-                "score": verdict.score,
-                "issues": verdict.issues,
-                "title_promise_ok": verdict.title_promise_ok,
-                "title_promise_note": verdict.title_promise_note,
-                "style": style_report,
-                "chars": len("".join(snapshot.body.split())),
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    log.info(
-        "agent.review_done",
-        task_id=str(task.id),
-        content_id=str(snapshot.id),
-        verdict=verdict.verdict,
-        score=verdict.score,
-        chars=len("".join(snapshot.body.split())),
-    )
-    return {
-        "content_id": str(snapshot.id),
-        "approval_id": str(approval_id),
-        "verdict": verdict.verdict,
-        "score": verdict.score,
-        # issues 也必须进 task.output：run.output 只有内部审计能读，
-        # 而接口对外暴露的是 task.output。少了它，界面只能看到 FAIL
-        # 却不知道要改什么，人工返工就无从下手。
-        "issues": verdict.issues,
-        "title_promise_ok": verdict.title_promise_ok,
-        "title_promise_note": verdict.title_promise_note,
-        "style": style_report,
-        "chars": len("".join(snapshot.body.split())),
-        "run_id": str(run_id),
-    }
 
 
 async def _resolve_content_id(task: TaskContext) -> UUID:
@@ -509,4 +375,4 @@ def _uuid_or_none(value: Any) -> UUID | None:
     return UUID(str(value)) if value else None
 
 
-__all__ = ["AGENT_NAME", "review_content"]
+__all__ = ["AGENT_NAME", "Snapshot"]

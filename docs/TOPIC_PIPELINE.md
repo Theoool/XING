@@ -7,7 +7,7 @@
 > 本文只描述这条链。深度调研（`RESEARCH_DESIGN.md` 那套 objective / gaps /
 > 多轮补搜）不属于这条链，它降级为 P3。
 >
-> 配套阅读：`AGENT_DESIGN.md` §4.1（Orchestrator 只派发）、§5（Runtime 契约）、
+> 配套阅读：归档的 `AGENT_DESIGN.md` §4.1（Orchestrator 只派发）、§5（Runtime 契约）、
 > §13（任务图与预算）。
 
 ---

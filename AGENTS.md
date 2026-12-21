@@ -50,7 +50,7 @@ AIXING（XING 星）内容 intelligence 平台。后端 FastAPI + SQLAlchemy(asy
 
 ## 文档地图（总索引：docs/README.md）
 
-- 架构 / Agent：`docs/architecture/as-built.md`、`docs/AGENT_DESIGN.md`、`docs/MEMORY_AGENT_ARCHITECTURE.md`、`docs/QUERY_LAYER_DESIGN.md`、`docs/architecture/SOURCE_ADAPTER.md`、`docs/architecture/LANGGRAPH_AGENT_SPEC.md`、`docs/architecture/LANGGRAPH_REFACTOR_PLAN.md`
+- 架构 / Agent：`docs/architecture/as-built.md`、`docs/archive/AGENT_DESIGN.md`、`docs/MEMORY_AGENT_ARCHITECTURE.md`、`docs/QUERY_LAYER_DESIGN.md`、`docs/architecture/SOURCE_ADAPTER.md`、`docs/architecture/LANGGRAPH_AGENT_SPEC.md`、`docs/architecture/LANGGRAPH_REFACTOR_PLAN.md`
 - 安全 / 权限：`docs/SECURITY_MODEL.md`、`docs/AUTH_DESIGN.md`、`docs/INSIGHTS_ACL_ANALYTICS.md`
 - 产品 / 待办：`docs/PRD.md`、`docs/TODO.md`、`docs/BACKLOG.md`
 - 桌面端：`design.md`（现行规范）、`design-preview.html`（原型）、`desktop/docs/V3_1_SIGNAL_PRINT.md`（本轮落地）、`desktop/AGENTS.md`

@@ -316,7 +316,7 @@ class IllustratorGraphService:
 
 @graph_handler("illustrate_slot")
 async def illustrate_slot(task: TaskContext) -> dict[str, Any]:
-    """``agent_backend={"illustrate_slot": "langgraph"}`` 时走的图路径。"""
+    """``illustrate_slot`` 的图路径（G1 收口后直接注册）。"""
     out = await invoke_graph(
         ILLUSTRATOR_GRAPH,
         task,
@@ -436,7 +436,7 @@ class IllustratorContentService:
 
 @graph_handler("illustrate_content")
 async def illustrate_content(task: TaskContext) -> dict[str, Any]:
-    """``agent_backend={"illustrate_content": "langgraph"}`` 时走的图路径。"""
+    """``illustrate_content`` 的图路径（G1 收口后直接注册）。"""
     out = await invoke_graph(
         ILLUSTRATOR_PLAN_GRAPH,
         task,

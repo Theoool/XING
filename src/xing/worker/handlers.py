@@ -32,8 +32,8 @@ from xing.worker.context import TaskContext
 Handler = Callable[[TaskContext], Awaitable[dict[str, Any]]]
 
 _REGISTRY: dict[str, Handler] = {}
-#: 迁移期双轨注册表：同一 task_type 的 LangGraph handler 单独存放，不覆盖 legacy。
-#: get_handler() 每次按 settings.agent_backend 选择，测试可以在运行中切流。
+#: LangGraph handler 注册表：同一 task_type 有图实现时优先用它，
+#: ``_REGISTRY`` 只兜底尚无图版本的确定性/旧任务。
 _GRAPH_REGISTRY: dict[str, Handler] = {}
 
 
@@ -59,7 +59,7 @@ def handler(task_type: str) -> Callable[[Handler], Handler]:
 
 
 def graph_handler(task_type: str) -> Callable[[Handler], Handler]:
-    """注册 LangGraph handler；与 legacy 的 handler() 分开存放。"""
+    """注册 LangGraph handler；同 task_type 的图实现优先于旧 handler。"""
 
     def register(fn: Handler) -> Handler:
         if task_type in _GRAPH_REGISTRY:
@@ -80,20 +80,19 @@ def graph_handler(task_type: str) -> Callable[[Handler], Handler]:
 
 
 def get_handler(task_type: str) -> Handler | None:
-    """按 agent_backend 选流：langgraph 且已注册时走图，否则回退 legacy。
+    """旧 handler 优先；G1 删掉 legacy 后只剩图实现的 task_type 直接走图。
 
-    旧 handler 已经删掉的 task_type（G1 逐个删）没有 legacy 可回退，直接走图 ——
-    此时 ``agent_backend`` 里的 legacy 值不再有意义。
+    双轨开关已随 G1 收口删除：这里不再读配置，注册了旧 handler 的类型维持
+    原有行为（如 ``run_recipe`` 的旧 runtime），没有旧实现才用图。
     """
-    from xing.core.config import settings
-
-    if settings.agent_backend_for(task_type) == "langgraph":
-        graph_fn = _GRAPH_REGISTRY.get(task_type)
-        if graph_fn is not None:
-            return graph_fn
     legacy = _REGISTRY.get(task_type)
     if legacy is not None:
         return legacy
+    return _GRAPH_REGISTRY.get(task_type)
+
+
+def get_graph_handler(task_type: str) -> Handler | None:
+    """显式取图 handler：契约测试要绕过仍存在的旧 handler 时用。"""
     return _GRAPH_REGISTRY.get(task_type)
 
 

@@ -180,33 +180,12 @@ async def test_recipe_graph_runs_tool_then_model_then_validate(tenant) -> None:
     assert calls[0].schema_id == "RecipeOutput"
 
 
-async def test_run_recipe_routes_to_graph_when_task_type_switched(monkeypatch) -> None:
-    """8 个 recipe 入口 handler 都经 ``recipes.runtime.run_recipe`` 路由：切了就走图。"""
-    import xing.worker.graph_recipe as graph_recipe
-    from xing.recipes import runtime as legacy_recipe
+def test_run_recipe_registers_both_legacy_and_graph_handlers() -> None:
+    """开关删除后两条路径都还在：旧 handler 保持默认，图 handler 显式可取。"""
+    from xing.worker.handlers import get_graph_handler, get_handler
 
-    seen: dict[str, Any] = {}
-
-    async def _fake(**kwargs: Any) -> str:
-        seen.update(kwargs)
-        return "GRAPH-RESULT"
-
-    monkeypatch.setattr(graph_recipe, "run_recipe_via_graph", _fake)
-    monkeypatch.setitem(settings.agent_backend, "write_article_brief", "langgraph")
-    out = await legacy_recipe.run_recipe(
-        workspace_id=uuid4(),
-        recipe_key="article.brief",
-        input_data={"topic": "x"},
-        task_id=uuid4(),
-        goal="写简报",
-        attempt=1,
-        task_type="write_article_brief",
-        created_by=uuid4(),
-    )
-    assert out == "GRAPH-RESULT"
-    assert seen["recipe_key"] == "article.brief"
-    assert seen["task_type"] == "write_article_brief"
-
-    # 没切流的 task_type 仍走旧 runtime（这里只验证路由判据本身不误伤）
-    monkeypatch.delitem(settings.agent_backend, "write_article_brief")
-    assert settings.agent_backend_for("write_article_brief") == "legacy"
+    legacy = get_handler("run_recipe")
+    graph = get_graph_handler("run_recipe")
+    assert legacy is not None
+    assert graph is not None
+    assert legacy is not graph

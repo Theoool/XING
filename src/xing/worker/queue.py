@@ -4,7 +4,7 @@
 状态迁移的合法性由数据库触发器守卫，这层只负责「谁来改」和「什么时候改」，
 两者分开之后，任何一处写错都会立刻被 guard 或 CHECK 拒绝。
 
-五个操作的发起方（见 docs/AGENT_DESIGN.md §3.3）：
+五个操作的发起方（见 docs/archive/AGENT_DESIGN.md §3.3）：
 
     领取   READY   → RUNNING   worker，持租约，lease_generation + 1
     续租   RUNNING → RUNNING   只有 locked_by 与 generation 同时匹配才能续

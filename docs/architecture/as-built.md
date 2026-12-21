@@ -39,9 +39,9 @@
 ┌──────▼──────────────┐          ┌──────────▼───────────────┐
 │ 领域逻辑（纯函数）    │          │ 异步执行                  │
 │ retrieval/fusion     │          │ worker/handlers (19 类)   │
-│ creative/signals     │          │   ├─ agents/*  ← runtime  │
-│ creative/ideas       │          │   └─ recipes/*  ← runtime  │
-│ knowledge/extractor  │          │      + tool_gateway       │
+│ creative/signals     │          │   ├─ graphs/*  ← 图实现   │
+│ creative/ideas       │          │   ├─ llm/*      ← 模型网关 │
+│ knowledge/extractor  │          │   └─ recipes/*  ← 直接执行 │
 │ recipes/schema        │          └──────────┬───────────────┘
 └──────┬──────────────┘                     │
 ┌──────▼─────────────────────────────────────▼───────────────┐
@@ -64,8 +64,8 @@
 |---|---|---|---|
 | **底座**（身份 / 租户 / 任务 / 审批 / 版本） | `core/`、`db/`、`services/{auth,workspace,member,task,chain,decision}_service.py` | `users`、`workspaces`、`workspace_members`、`tasks`、`agent_runs`、`llm_calls`、`approvals` | `/auth/*`、`/workspaces/*`、`/tasks/*`、`/decisions/*` |
 | **知识** | `knowledge/`、`retrieval/`、`storage/`、`context/`、`search/` | `knowledge_assets`、`knowledge_chunks`、`knowledge_items`、`retrieval_traces`、`query_records` | `/knowledge/*`、`/ask/*`、`/assets/*` |
-| **内容生产** | `agents/{planner,expander,scorer,deepener,researcher,writer,reviewer,rewriter}.py`、`content/` | `contents`、`content_versions`、`content_chunks`、`topics`、`external_events` | `/topics/*`、`/contents/*` |
-| **创意（信任链）** | `creative/{signals,ideas}.py`、`agents/briefer.py` | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback` | `/creative/*`、`/conversations/*` |
+| **内容生产** | `graphs/{planner,expander,scorer,deepener,researcher,writer,reviewer,rewriter}.py`、`content/` | `contents`、`content_versions`、`content_chunks`、`topics`、`external_events` | `/topics/*`、`/contents/*` |
+| **创意（信任链）** | `creative/{signals,ideas}.py`、`graphs/briefer.py` | `creative_sessions`、`creative_signals`、`creative_ideas`、`creative_briefs`、`creative_feedback` | `/creative/*`、`/conversations/*` |
 | **能力层** | `recipes/{runtime,tool_gateway,tool_handlers,schema,variant_handler}.py` | `recipes`、`recipe_versions`、`tools`、`tool_versions`、`recipe_runs`、`tool_calls` | `/recipes/*`、`/assets/{id}/variants/*` |
 
 ---
@@ -262,10 +262,10 @@ P0–P7 的落地说明见 [`docs/MEMORY_AGENT_ARCHITECTURE.md`](../MEMORY_AGENT
 
 ---
 
-## 13. LangGraph 平台层（A 泳道落地，迁移期双轨）
+## 13. LangGraph 平台层（A 泳道落地，G1 已收口）
 
 规范：[`LANGGRAPH_AGENT_SPEC.md`](LANGGRAPH_AGENT_SPEC.md)；计划：[`LANGGRAPH_REFACTOR_PLAN.md`](LANGGRAPH_REFACTOR_PLAN.md)。
-旧 `xing/agents/`（自研 runtime / provider / recipes）**仍在服役**，新代码只写 `xing/llm` + `xing/graphs`。
+旧 `xing/agents/`（自研 runtime / provider / tools registry）已清空删除；`recipes/runtime.py` 只服务无 `task_type` 的直接调用。
 
 ### 13.1 目录
 
@@ -276,14 +276,21 @@ src/xing/llm/
   ledger.py         LedgerCallback → agent_runs / llm_calls；open_run / finish_run / fail_run
   capabilities.py   provider 能力表（json_schema / function_calling / json_mode）+ 运行时降级记忆
   stub.py           StubChatModel —— 确定性、不联网，支持 with_structured_output / bind_tools
+  provider.py       LlmProvider / EmbeddingProvider 兼容类型（BYOK 与测试注入）
+  model_resolver.py BYOK / 平台模型解析（embedding 共用到 retrieval）
+  task_runtime.py   旧 runtime 的同形兼容层（G1 收口后唯一 runtime 入口）
+  task_embed_io.py  向量化预留/结算（从 task_runtime 拆出）
   observability.py  LangSmith 环境变量导出 + trace config（默认 HIDE_INPUTS/OUTPUTS）
 src/xing/graphs/
   state.py          GraphContext（租户 / run / model / session）+ contextvar
-  runtime.py        invoke_graph(...)：模型解析 → 开 run → 绑租户 → 挂账本 → LangSmith → 收尾
+  runtime.py        invoke_graph/stream_graph：模型解析 → 开 run → 绑租户 → 挂账本 → LangSmith → 收尾
   events.py         RunEvent（SSE 契约）
+  orchestrator.py   对话双节点图（prepare → agent ↔ tools → answer，写工具走 approve 中断）
+  tools/            ToolBridge：工具声明 → StructuredTool
   smoke.py          agent_smoke 冒烟图（单节点）
 src/xing/prompts/
   hub.py            VersionedPrompt（ChatPromptTemplate + prompt_id/version）+ Hub 装载 + 本地兜底
+  blocks.py / compose.py / render.py  可拼装的提示词块（语义与形状分离）
   smoke.py / opinion.py  首批提示词模块（PROMPT_ID / PROMPT_VERSION / PROMPT）
 ```
 
@@ -313,21 +320,19 @@ async def agent_smoke(task: TaskContext) -> dict[str, Any]:
     )
 ```
 
-双轨开关：`settings.agent_backend: dict[task_type, "legacy"|"langgraph"]`（默认 legacy），
-handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
+G1 收口后已无 `agent_backend` 双轨开关：`worker.handlers.get_handler()` 先找旧 handler，
+`agents/` 清空后绝大多数 task_type 只剩 `graph_handler` 实现，直接走图；`run_recipe`
+等仍有旧 handler 的类型保持原行为，图路径由 `get_graph_handler()` 显式取用。
 
 ### 13.4 还没做的（不在这轮）
 
-- **B2 剩余提示词**：`xing/prompts/hub.py` 与两个样本（`smoke` / `opinion`）已落地；其余 18 个
-  `SYSTEM_PROMPT` 仍留在 `agents/*.py` 里由旧路径使用。它们随 C1/C2/C3 的每个图**一起迁**
-  —— 规范 §6.4 要求改提示词先跑对应 Dataset 对比，脱离该 Agent 的图单独搬没有验收口径。
-  Hub 推送同样需要 LangSmith 凭据（`LANGSMITH_API_KEY`），本仓库当前没有。
+- **B2 提示词**：`xing/prompts/` 已承接各图的提示词与模板块；`agents/*.py` 已清空，
+  不再有旧路径提示词。Hub 推送仍需 LangSmith 凭据（`LANGSMITH_API_KEY`）。
 - **C（多步/助手）已落地 E1–E3 + D3 + D4**（见 §13.5 / §13.6）。D3 writer / D4 illustrator 的
-  图在 `graphs/writer.py`、`graphs/illustrator.py`；**叶子操作仍由 `worker/graph_writer.py` /
-  `worker/graph_illustrator.py` 的适配器调 `agents/writer.py` / `illustrator.py` 的 helper**
-  （迁移期桥，G1 把落库半段搬进 `services/` 后删掉这一层即可）。
-- **G1 删除旧运行时**：`agents/runtime.py` `provider.py` `recipes/runtime.py` `tools/registry.py`
-  要等 C/D/E 全绿才能删；现在删会把整条产线停掉。
+  图在 `graphs/writer.py`、`graphs/illustrator.py`；叶子操作由 `worker/graph_writer.py` /
+  `worker/graph_illustrator.py` 调 `worker/graph_*_support.py` 的取数/落库 helper。
+- **G1 删除旧运行时已完成**：`agents/` 目录清空，`agents/runtime.py` / `provider.py` /
+  `tools/registry.py` 已删；`recipes/runtime.py` 保留给没有 task_type 的直接调用。
 - **E2 的 HTTP 入口**：已开 —— `POST /workspaces/{ws}/agent/runs/{run_id}/resume`
   （`AgentResumeCreate{approved}` → `AgentResumeOut{status: COMPLETED|PENDING}`），
   底层是 `graphs.orchestrator.resume_chat` 的 `Command(resume=...)`。
@@ -336,7 +341,7 @@ handler 用 `xing.graphs.runtime.use_langgraph(task_type)` 分叉。
   style.humanize、variant.*、ip.*、viral.*、voice.profile、recipe.echo）共用；
   `model` 步走 `structured`（`output_schema` 动态生成 Pydantic 契约），`tool` 步走
   `recipes.tool_gateway.call_tool`，`recipe_runs` 由 `worker/graph_recipe.py` 收尾。
-  legacy 的 `run_recipe`（recipes/runtime.py）仍在，等切流后再删。
+  legacy 的 `run_recipe`（recipes/runtime.py）仍在，供无 task_type 的直接调用使用。
 
 ### 13.5 助手图（E1/E2/E3，`graphs/orchestrator.py`）
 
@@ -351,9 +356,9 @@ START → prepare → agent ─┬─(tool_calls)─→ tools ─→ agent     �
 |---|---|
 | E1 | `graphs/orchestrator.py` 双节点图；`graphs/tools/` 把 16 个工具（12 只读 + 4 写）经 `ToolBridge` 适配成 `StructuredTool`（`args_schema` 由工具声明的 JSON Schema 生成），模型用原生 `bind_tools` 选工具；`services/agent_notes_service.py` 提供 run 笔记的 prompt 渲染 |
 | E2 | `graphs/checkpointer.py` 的 `AsyncPostgresSaver`（`psycopg` 连接池）+ 迁移 `0108`（四张 checkpoint 表按 langgraph 的 DDL 建好并预置版本行；`thread_id` → 会话所属工作区的 RLS）；`agent_approvals` 表 + `agent_approval_service`（幂等建单/结单）；`request_approval` 节点 `interrupt()` ↔ 审批单；`resume_chat(Command(resume=...))` 恢复 |
-| E3 | `graphs/runtime.stream_graph()`：`astream(stream_mode=["custom","updates","messages"])` → `RunEvent`；`agent_service.stream_message` 在 `AGENT_BACKEND={"agent_chat":"langgraph"}` 时走图并发 SSE；`agent.delegate` 工具（写工具，走审批）投子任务并把 `parent_run_id` 写进任务输入 |
+| E3 | `graphs/runtime.stream_graph()`：`astream(stream_mode=["custom","updates","messages"])` → `RunEvent`；`agent_service.stream_message` 始终走图并发 SSE；`agent.delegate` 工具（写工具，走审批）投子任务并把 `parent_run_id` 写进任务输入 |
 
-开关：`AGENT_BACKEND='{"agent_chat": "langgraph"}'`（缺省 legacy；关掉即回到旧 orchestrator）。
+对话链路无开关：旧 `agents/orchestrator.py` 已删，`send_message` / `stream_message` 只有图实现。
 挂起（interrupt）的 run **保持 RUNNING**，由 `resume_chat` 走完后收尾 —— 恢复时的账本回调
 不会撞「run 已终结」。
 

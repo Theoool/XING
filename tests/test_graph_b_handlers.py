@@ -20,7 +20,7 @@ from xing.models.runtime import AgentRun, LlmCall
 from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
 from xing.worker.context import TaskContext
-from xing.worker.handlers import get_handler
+from xing.worker.handlers import get_graph_handler
 
 API = "/api/v1"
 
@@ -54,8 +54,7 @@ async def test_generate_titles_langgraph_handler_writes_run_and_ledger(
     assert created.status_code == 201, created.text
     content_id = UUID(created.json()["id"])
 
-    monkeypatch.setitem(settings.agent_backend, "generate_titles", "langgraph")
-    fn = get_handler("generate_titles")
+    fn = get_graph_handler("generate_titles")
     assert fn is not None
     task_id = uuid4()
     async with WorkerSession() as session:
@@ -120,8 +119,7 @@ async def test_expander_langgraph_handler_with_stub_search(
         )
         await session.commit()
 
-    monkeypatch.setitem(settings.agent_backend, "expand_topics", "langgraph")
-    fn = get_handler("expand_topics")
+    fn = get_graph_handler("expand_topics")
     assert fn is not None
     output = await fn(
         TaskContext(
@@ -171,8 +169,7 @@ async def test_deepener_langgraph_handler_with_stub_search(
         )
         await session.commit()
 
-    monkeypatch.setitem(settings.agent_backend, "deepen_topic", "langgraph")
-    fn = get_handler("deepen_topic")
+    fn = get_graph_handler("deepen_topic")
     assert fn is not None
     output = await fn(
         TaskContext(
@@ -212,7 +209,6 @@ async def test_digest_and_memory_graph_handlers(
         )
         await session.commit()
 
-    monkeypatch.setitem(settings.agent_backend, "build_daily_digest", "langgraph")
     digest_task_id = uuid4()
     digest_input = {
         "user_id": str(identity.user_id),
@@ -230,7 +226,7 @@ async def test_digest_and_memory_graph_handlers(
             )
         )
         await session.commit()
-    digest_fn = get_handler("build_daily_digest")
+    digest_fn = get_graph_handler("build_daily_digest")
     assert digest_fn is not None
     digest_out = await digest_fn(
         TaskContext(
@@ -246,7 +242,6 @@ async def test_digest_and_memory_graph_handlers(
     assert digest_out["digest_id"]
     assert digest_out["event_count"] >= 1
 
-    monkeypatch.setitem(settings.agent_backend, "extract_memories", "langgraph")
     memory_task_id = uuid4()
     memory_input = {
         "user_id": str(identity.user_id),
@@ -264,7 +259,7 @@ async def test_digest_and_memory_graph_handlers(
             )
         )
         await session.commit()
-    memory_fn = get_handler("extract_memories")
+    memory_fn = get_graph_handler("extract_memories")
     assert memory_fn is not None
     memory_out = await memory_fn(
         TaskContext(
@@ -309,8 +304,7 @@ async def test_extract_atoms_langgraph_handler(
             )
         )
         await session.commit()
-    monkeypatch.setitem(settings.agent_backend, "extract_atoms", "langgraph")
-    fn = get_handler("extract_atoms")
+    fn = get_graph_handler("extract_atoms")
     assert fn is not None
     out = await fn(
         TaskContext(

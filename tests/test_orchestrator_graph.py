@@ -381,11 +381,11 @@ async def test_delegate_creates_task_with_parent_run(tenant) -> None:
     assert denied["ok"] is False
 
 
-# ---------------------------------------------------------- 双轨开关（service 层）
+# ---------------------------------------------------------- service 层对话图
 
 
-async def test_agent_service_send_message_uses_graph_when_switched(tenant, monkeypatch) -> None:
-    """``AGENT_BACKEND={"agent_chat": "langgraph"}`` 时对话走图，账本与落库都对得上。
+async def test_agent_service_send_message_uses_graph(tenant, monkeypatch) -> None:
+    """对话走图，账本与落库都对得上。
 
     checkpointer 用 ``InMemorySaver``（同图同 thread_id 语义）：生产/CI 用
     Postgres 版，见下面那条 ``test_postgres_checkpointer_uses_migrated_tables``。
@@ -396,7 +396,6 @@ async def test_agent_service_send_message_uses_graph_when_switched(tenant, monke
 
     ws, user, conv = tenant
     monkeypatch.setattr("xing.graphs.orchestrator.STUB_DETERMINISTIC", False)
-    monkeypatch.setitem(settings.agent_backend, "agent_chat", "langgraph")
     monkeypatch.setattr(agent_service, "_TOOL_BRIDGE", _tools())
 
     async def _chat_graph() -> Any:

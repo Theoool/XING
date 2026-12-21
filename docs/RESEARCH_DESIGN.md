@@ -3,7 +3,7 @@
 > 这一版的目标不是"建检索子系统"，而是**让 researcher 手里有真事实**。
 > 范围一句话：一个问题 → 最多 3 轮检索 → 一组带出处的证据 → 下游写作只能引用这些证据。
 
-配套阅读：`AGENT_DESIGN.md` §4.2（单步循环）、§5.1（工具声明契约）、§13（任务图）。
+配套阅读：现行规范 `architecture/LANGGRAPH_AGENT_SPEC.md`；历史设计见 `archive/AGENT_DESIGN.md`（§4.2 / §5.1 / §13，已归档）。
 本文**修正** §13.8 里"researcher 先做单趟管线"的说法：缺口驱动的多轮是必需的，
 形态是**有界循环**，不是单趟。
 
@@ -82,7 +82,7 @@ ALTER TABLE tool_calls
     ON DELETE CASCADE;
 ```
 
-`tool_calls` 为什么单独建，而 `AGENT_DESIGN.md` §2.5 曾写"不建 `agent_tool_calls`"：
+`tool_calls` 为什么单独建，而 归档的 `AGENT_DESIGN.md` §2.5 曾写"不建 `agent_tool_calls`"：
 那张表是为"模型决策循环里的工具调用"设计的，承载 args/result 全文，与 `llm_calls` 重复。
 这张只存**执行事实**（无正文），且它是幂等键唯一的落点 —— 失败（超时/429）没有
 `llm_calls` 可落，那才是真正需要这张表的原因。

@@ -2,7 +2,7 @@
 
 > 状态：v1.0（重构期生效）
 > 适用：`src/xing/graphs/`、`src/xing/llm/`、`src/xing/prompts/`、`src/xing/worker/` 中与 Agent 相关的部分
-> 取代：`docs/AGENT_DESIGN.md` §4（运行时）、§9（代码结构）、§13（任务图）中与「自研 runtime」相关的约定
+> 取代：`docs/archive/AGENT_DESIGN.md` §4（运行时）、§9（代码结构）、§13（任务图）中与「自研 runtime」相关的约定
 > 配套：`docs/PROJECT_LAYOUT.md`（目录与分层总规，本规范是它在 Agent 层的细化）、`docs/architecture/LANGGRAPH_REFACTOR_PLAN.md`（实施计划）
 
 ## 0. 一页速读
@@ -280,7 +280,7 @@ async def check_opinion(task: TaskContext) -> dict[str, Any]:
 2. handler 只做三件事：**取输入 → `invoke_graph` → 用 service 落结果**。禁止 prompt、禁止 LLM 调用、禁止业务规则。
 3. 幂等沿用：`tasks.attempt` + `agent_runs(task_id, attempt)` 唯一；`dedupe_key`。
 4. `invoke_graph` 负责：起 `agent_runs`、设 contextvar、注入 `LedgerCallback`、填 `run_name/tags`、`recursion_limit`、收尾 `finish_run/fail_run`。
-5. 迁移期开关：`settings.agent_backend: dict[task_type, "legacy"|"langgraph"]`，默认 `legacy`；逐 task_type 切。
+5. G1 收口后无迁移期开关：`get_handler()` 先找旧 handler，旧实现已删的 task_type 直接走图；需要绕过旧 handler 时用 `get_graph_handler()`。
 
 ---
 
@@ -380,13 +380,13 @@ config = {
 
 ---
 
-## 17. 迁移期双轨规范
+## 17. 迁移收口（G1 已完成）
 
-1. `src/xing/agents/` **冻结**：只修 bug，不许加新文件、新功能、新 prompt。
-2. 新代码只能写 `graphs/` / `llm/` / `prompts/`。
-3. 每个 task_type 经 `agent_backend` 开关切流；切流条件：契约测试 + golden set 通过 + 对照 3 次实跑。
-4. 某个 task_type 切流稳定 2 周后 **删掉旧分支与旧文件**（不保留第二实现）。
-5. 迁移完成标准：`agents/runtime.py` `agents/provider.py` `recipes/runtime.py` `agents/tools/registry.py` 删除；`agents/` 目录清空。
+1. `src/xing/agents/` 已清空：旧 runtime / provider / tools registry 全部删除，提示词与图实现在 `prompts/` / `graphs/` / `llm/`。
+2. `settings.agent_backend` / `AGENT_BACKEND` 与 `graphs.runtime.use_langgraph()` 已删除；不再有配置切流。
+3. `worker.handlers.get_handler()` 先找旧 handler，没有旧实现的 task_type 走 `graph_handler`；仍保留旧 handler 的少数类型（如 `run_recipe`）维持原行为，图路径用 `get_graph_handler()` 显式取用。
+4. `recipes/runtime.py` 只服务无 `task_type` 的直接调用；图版本由 `worker/graph_recipe.py` 独立注册。
+5. 后续新增 Agent 只写 `graphs/` / `llm/` / `prompts/`，不再恢复第二实现。
 
 ---
 

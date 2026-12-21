@@ -100,12 +100,11 @@ worker ──▶ graphs ───┘
 
 ---
 
-## 5. 迁移策略（Strangler）
+## 5. 迁移策略（已收口）
 
-- 开关：`settings.agent_backend: dict[task_type, "legacy" | "langgraph"]`，默认 `legacy`。
-- 每个 task_type 独立切流：契约测试 + golden set 通过 + 对照 3 次实跑 → 切开关 → 观察 2 周 → 删旧分支与旧文件。
-- `src/xing/agents/` 冻结：只修 bug，不加新代码。
-- `invoke_graph`（`graphs/runtime.py`）为新入口：起 `agent_runs`、设 contextvar、挂 `LedgerCallback`、填 LangSmith config、`recursion_limit`、收尾。
+- 原双轨开关 `settings.agent_backend` / `AGENT_BACKEND` 与 `use_langgraph()` 已删除；`get_handler()` 先找旧 handler，旧实现删除后直接走 `graph_handler`。
+- 迁移按 task_type 逐个完成：契约测试 + golden set 通过 + 对照实跑 → 删旧文件；`src/xing/agents/` 已清空。
+- `invoke_graph`（`graphs/runtime.py`）是唯一入口：起 `agent_runs`、设 contextvar、挂 `LedgerCallback`、填 LangSmith config、`recursion_limit`、收尾。
 
 ---
 
@@ -211,7 +210,7 @@ worker ──▶ graphs ───┘
 | LangChain/LangGraph 版本迭代快 | `uv.lock` 钉死；只引 `langchain-core` `langchain-openai` `langgraph` 最小集 |
 | BYOK 网关不支持 `json_schema` / tool calling | B1 降级链 + 实测（DashScope/Qwen 先测）；`output_mode` 指标 |
 | 账本/预算被框架绕过 | 模型客户端只允许 `llm/factory.py`（lint） |
-| 双轨期 bug | `agent_backend` 开关按 task_type 灰度；切流前必须过契约 + golden set |
+| 迁移后旧 handler 残留 | `get_handler()` 只在旧实现仍存在时用旧路径；图路径用 `get_graph_handler()` 显式取用，契约测试覆盖两条注册 |
 | 旧测试 1300+ 行绑定旧 runtime | G2 专项；先写新测试再删旧测试 |
 | 进度滑 | 每阶段结束评审；滑期只砍 R3 的非关键 agent，不砍 R0/R1 |
 
@@ -234,7 +233,7 @@ eval gate（LangSmith experiment 阈值）
 
 1. **A1**：依赖与配置（`pyproject.toml` / `uv.lock` / `core/config.py`）。
 2. **F1 设计**：LangSmith tracing 的 project/tags/metadata 方案（先本地或自托管验证）。
-3. **文档重写提纲**：新架构文档（替换 `docs/AGENT_DESIGN.md` 的 §4/§9/§13）+ `docs/PROJECT_LAYOUT.md` 的目录增补。
+3. **文档重写提纲**：新架构文档（替换 `docs/archive/AGENT_DESIGN.md` 的 §4/§9/§13）+ `docs/PROJECT_LAYOUT.md` 的目录增补。
 ---
 
 ## 9. 落地进度（2026-12 收尾记录）
@@ -243,13 +242,14 @@ eval gate（LangSmith experiment 阈值）
 |---|---|
 | ✅ 已落地 | A1–A5、B1/B2、C1/C2、D1–D5、E1–E3（含 `POST /agent/runs/{id}/resume`）、F1–F3（离线门禁；datasets 上传需 `LANGSMITH_API_KEY`） |
 | ✅ 已落地（续） | **C3**：`graphs/recipe.py` 通用配方图模板（`run_recipe` → 15 个 recipe key 共用：resolve → step 自环 → validate）；`illustrate_content`（D4 的另一半，`ILLUSTRATOR_PLAN_GRAPH`） |
-| ✅ 已落地（C3 收口） | 8 个 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `humanize_content` / `write_variant` / `analyze_viral` / `generate_viral_draft` / `viral_angles` / `viral_video_structure`）经 `recipes.runtime.run_recipe(task_type=…)` 路由：切流即走 recipe 图模板，未切走旧 runtime（12 个调用点） |
-| 🚧 G1 已开始 | `agents/planner.py` 已删（`plan_content` 只有图实现；`Plan` / `PLAN_SHAPE` 一并删除）；`get_handler` 在旧 handler 缺失时直接回退图。其余 task_type 仍等切流后逐个删 |
-| ⏳ 卡在切流 | **B3 / G1 / G2**：双轨开关 `AGENT_BACKEND` 目前为空（全走 legacy）。按 §5 的切流门槛（契约测试 + golden set + 对照 3 次实跑 → 切开关 → 观察 2 周）逐个 task_type 切过去之后再删旧代码：`agents/runtime.py` / `provider.py` / `recipes/runtime.py` / `tools/registry.py`、`*_SHAPE`、`_try_parse` 等手写解析、测试换 `FakeListChatModel` |
+| ✅ 已落地（C3 收口） | 8 个 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `humanize_content` / `write_variant` / `analyze_viral` / `generate_viral_draft` / `viral_angles` / `viral_video_structure`）已有图版本；开关删除后 `recipes.runtime.run_recipe` 只服务无 task_type 的直接调用，图路径由 `worker/graph_recipe.py` 注册 |
+| ✅ G1 已完成 | Batch 1–5 逐个删空 `agents/`：`legacy_runtime.py` 已删，测试迁到 `task_runtime` / `StubChatModel` / 图栈；`get_handler()` 在旧 handler 缺失时直接走图 |
+| ✅ G2 已完成 | 旧 replay / 手写 JSON 解析用例删除；`BriefDocDraft` 契约与快照就位；三个 worker support 拆到 800 行以内通过 ratchet |
+| ✅ G3 已完成 | `AGENT_DESIGN.md` 归档；本文与 `as-built.md` / `LANGGRAPH_AGENT_SPEC.md` 按现状更新；`agent_backend` 死开关与 `use_langgraph()` 删除 |
 | ⏳ 需要凭据 | LangSmith Dataset 上传与 experiment 跑分（`LANGSMITH_API_KEY` + `XING_ALLOW_PAID_EVALS=1`） |
 
 已迁到 LangGraph 的 task_type（`@graph_handler`）：`check_opinion` `score_topics` `generate_titles`
 `generate_brief` `research_topic` `review_content` `rewrite_content` `rewrite_segment`
 `extract_atoms` `extract_memories` `mine_signals` `generate_ideas` `build_daily_digest` `derive_voice`
 `expand_topics` `deepen_topic` `write_content` `illustrate_slot` `illustrate_content` `plan_content` `run_recipe`，外加对话图
-（`AGENT_BACKEND={"agent_chat":"langgraph"}`，带 checkpointer + 审批中断 + 流式）。
+（无开关，始终带 checkpointer + 审批中断 + 流式）。

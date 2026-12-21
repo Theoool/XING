@@ -1,7 +1,8 @@
 """B 泳道洞察/知识/记忆单发图的 worker handler（C2）。
 
 统一模式：既有 helper 准备输入 → ``invoke_graph`` → 既有校验/落库 helper 应用。
-新路径只在 ``agent_backend[task_type] == "langgraph"`` 时被 get_handler 选中。
+G1 收口后这些 handler 直接注册；仅当同 task_type 仍有旧 handler 时
+由 get_handler 优先选旧实现。
 """
 
 from __future__ import annotations

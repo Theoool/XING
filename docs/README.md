@@ -22,7 +22,7 @@
 | [architecture/TDD-v2.0.md](architecture/TDD-v2.0.md) | 技术设计 v2.0（最全的一份） |
 | [architecture/spec-1.0.md](architecture/spec-1.0.md) | 1.0 工程规格（8 周） |
 | [architecture/layers-v3.md](architecture/layers-v3.md) | 分层架构 v3 |
-| [AGENT_DESIGN.md](AGENT_DESIGN.md) | Agent 层设计（冻结稿） |
+| [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) | 现行 Agent 层规范（LangGraph + LangSmith，G1 收口后） |
 | [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) | Agent 层开发规范（LangGraph + LangSmith，重构期） |
 | [architecture/LANGGRAPH_REFACTOR_PLAN.md](architecture/LANGGRAPH_REFACTOR_PLAN.md) | LangGraph + LangSmith 重构计划与工作分发 |
 | [RECIPES.md](RECIPES.md) | 配方（Recipe）层：表、运行时、API、新增一版 |

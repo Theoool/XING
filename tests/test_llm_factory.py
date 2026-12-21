@@ -200,15 +200,3 @@ def test_platform_spec_is_stub_in_tests() -> None:
     assert spec.smart_model == settings.llm_model or spec.smart_model == "stub-1"
 
 
-def test_blank_agent_backend_means_all_legacy(monkeypatch) -> None:
-    """compose 的 ``${AGENT_BACKEND:-}`` 未设时是空串：必须当成空 dict，不能让进程起不来。"""
-    from xing.core.config import Settings
-
-    monkeypatch.setenv("AGENT_BACKEND", "")
-    parsed = Settings()
-    assert parsed.agent_backend == {}
-    assert parsed.agent_backend_for("write_content") == "legacy"
-
-    monkeypatch.setenv("AGENT_BACKEND", '{"write_content": "langgraph"}')
-    parsed = Settings()
-    assert parsed.agent_backend_for("write_content") == "langgraph"

@@ -87,5 +87,5 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 2. 本文 —— 全局地图；
 3. [PRD.md](PRD.md) —— 产品要解决什么问题；
 4. [architecture/as-built.md](architecture/as-built.md) —— 现在实际长什么样；
-5. [AGENT_DESIGN.md](AGENT_DESIGN.md) 或 [TOPIC_PIPELINE.md](TOPIC_PIPELINE.md) —— 选一条主线深入；
+5. [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) 或 [TOPIC_PIPELINE.md](TOPIC_PIPELINE.md) —— 选一条主线深入（旧 `AGENT_DESIGN.md` 已归档）；
 6. 代码：`api/v1/router.py` → 任选一个业务域 → `services/` → `models/`。

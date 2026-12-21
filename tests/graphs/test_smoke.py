@@ -16,9 +16,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from xing.core.config import settings
 from xing.db.worker import WorkerSession
-from xing.graphs.runtime import invoke_graph, use_langgraph
+from xing.graphs.runtime import invoke_graph
 from xing.graphs.smoke import SMOKE_GRAPH, SmokeAnswer
 from xing.graphs.state import current_context
 from xing.models.runtime import AgentRun, LlmCall
@@ -97,9 +96,3 @@ async def _runs_for(workspace_id) -> list[AgentRun]:
         return list(rows.scalars().all())
 
 
-def test_backend_switch_defaults_to_legacy(monkeypatch) -> None:
-    monkeypatch.setitem(settings.agent_backend, "check_opinion", "langgraph")
-    assert use_langgraph("check_opinion") is True
-    assert use_langgraph("score_topics") is False, "没切流的 task_type 必须留在 legacy"
-    monkeypatch.setitem(settings.agent_backend, "score_topics", "typo")
-    assert use_langgraph("score_topics") is False, "写错的开关值落回 legacy"

@@ -18,7 +18,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import or_, select, update
 
-from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.llm.task_runtime import RunSpec, begin_step, call_model, fail_run, finish_run, start_run
@@ -135,27 +134,10 @@ async def run_recipe(
 ) -> RecipeRunResult:
     """跑一个版本化配方。
 
-    ``task_type`` 给了且 ``agent_backend`` 把它切到了 ``langgraph`` 时，这次执行
-    交给 ``graphs/recipe.py`` 的通用图模板（定义驱动、structured 输出、账本在
-    ``llm_calls``）；否则走这里的旧 runtime。8 个 recipe 入口 handler
-    （write_article_brief / humanize_content / write_variant / viral.* …）都经这一处
-    路由 —— 它们只调用同一个函数，两条轨道的返回类型相同（:class:`RecipeRunResult`）。
+    ``task_type`` 只为兼容既有调用方保留，不再用于切流：双轨开关删除后，
+    这里始终是版本化配方的直接执行器；图版本由 ``worker/graph_recipe.py``
+    的 ``run_recipe_task`` 独立注册，返回类型同为 :class:`RecipeRunResult`。
     """
-    if task_type and settings.agent_backend_for(task_type) == "langgraph":
-        from xing.worker.graph_recipe import run_recipe_via_graph
-
-        return await run_recipe_via_graph(
-            workspace_id=workspace_id,
-            recipe_key=recipe_key,
-            input_data=input_data,
-            task_id=task_id,
-            version=version,
-            goal=goal,
-            attempt=attempt,
-            task_type=task_type,
-            created_by=created_by,
-        )
-
     recipe = await resolve_recipe(workspace_id=workspace_id, key=recipe_key, version=version)
     try:
         validate(input_data, recipe.input_schema)

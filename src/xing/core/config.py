@@ -1,12 +1,10 @@
 """应用配置。全部通过环境变量注入，容器内由 docker-compose 提供。"""
 
 import ipaddress
-import json
 from functools import lru_cache
-from typing import Annotated
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -89,7 +87,7 @@ class Settings(BaseSettings):
     # 必须与 database_url 分开：worker 的领取查询要跨租户扫 tasks，
     # 而 xing_app 是 NOBYPASSRLS 且每条 policy 都要求 app.workspace_id 匹配，
     # 用应用角色连接会导致队列只能看到「当前上下文租户」的任务。
-    # 见 scripts/worker_role.sql 与 docs/AGENT_DESIGN.md §8.0。
+    # 见 scripts/worker_role.sql 与 docs/archive/AGENT_DESIGN.md §8.0。
     worker_database_url: str = (
         "postgresql+asyncpg://xing_worker:xing_worker_dev_pwd@localhost:5432/xing"
     )
@@ -190,9 +188,6 @@ class Settings(BaseSettings):
     langsmith_hide_inputs: bool = True
     langsmith_hide_outputs: bool = True
 
-    #: 迁移期双轨开关：task_type → ``legacy`` / ``langgraph``。缺省 legacy。
-    #: 例：``AGENT_BACKEND='{"check_opinion": "langgraph"}'``
-    agent_backend: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     #: 图的默认预算上限；handler 不显式传时用它。步数同时是 recursion_limit。
     agent_max_steps: int = Field(default=24, ge=1)
     agent_max_cost_usd: float = Field(default=2.0, gt=0)
@@ -430,30 +425,6 @@ class Settings(BaseSettings):
             raise ValueError("生产环境安全配置未通过: " + "；".join(problems))
         return self
 
-    @field_validator("agent_backend", mode="before")
-    @classmethod
-    def _blank_agent_backend_is_empty(cls, value: object) -> object:
-        """compose 用 ``${AGENT_BACKEND:-}`` 注入，未设时是空串而不是「未提供」。
-
-        空串必须当成空 dict（= 全走 legacy）：pydantic-settings 对 dict 字段默认走
-        ``json.loads``，空串会直接让整个进程起不来。所以字段标了 ``NoDecode``
-        （关掉框架的解码），在这里自己解析。
-        """
-        if isinstance(value, str):
-            raw = value.strip()
-            if not raw:
-                return {}
-            try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise ValueError(
-                    'AGENT_BACKEND 必须是 JSON 对象，例如 {"check_opinion": "langgraph"}'
-                ) from exc
-            if not isinstance(parsed, dict):
-                raise ValueError("AGENT_BACKEND 必须是 JSON 对象")
-            return parsed
-        return value
-
     @field_validator("llm_enable_thinking", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
@@ -468,15 +439,6 @@ class Settings(BaseSettings):
     def langsmith_project_name(self) -> str:
         """LangSmith 项目名。没配就按环境自动命名，避免所有环境混在一个项目里。"""
         return self.langsmith_project or f"xing-{self.app_env.strip().lower() or 'local'}"
-
-    def agent_backend_for(self, task_type: str) -> str:
-        """某个 task_type 现在走哪条轨：``legacy``（默认）或 ``langgraph``。
-
-        取值只认这两个：写错的开关值必须落回 legacy —— 迁移期宁可走旧路径，
-        也不要因为一个拼写错误把任务送进还没接好的图。
-        """
-        value = str(self.agent_backend.get(task_type, "legacy")).strip().lower()
-        return "langgraph" if value == "langgraph" else "legacy"
 
     @property
     def is_dev(self) -> bool:

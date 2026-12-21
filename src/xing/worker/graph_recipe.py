@@ -211,7 +211,7 @@ async def run_recipe_via_graph(
 
 @graph_handler("run_recipe")
 async def run_recipe_task(task: TaskContext) -> dict[str, Any]:
-    """``agent_backend={"run_recipe": "langgraph"}`` 时走的图路径（15 个 recipe key 通用）。"""
+    """``run_recipe`` 的图路径（15 个 recipe key 通用；需显式注册/调用）。"""
     service = RecipeGraphService(task)
     out = await invoke_graph(
         RECIPE_GRAPH,

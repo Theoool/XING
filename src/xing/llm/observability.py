@@ -79,7 +79,6 @@ def trace_metadata(
         "workspace_id": str(workspace_id),
         "run_id": str(run_id),
         "task_id": str(task_id) if task_id else None,
-        "agent_backend": "langgraph",
     }
     if extra:
         meta.update(extra)

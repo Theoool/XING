@@ -59,7 +59,7 @@ from xing.db.base import Base
 
 
 class AgentRun(Base):
-    """一次 Agent 执行。对应 docs/AGENT_DESIGN.md §2.3。"""
+    """一次 Agent 执行。对应 docs/archive/AGENT_DESIGN.md §2.3。"""
 
     __tablename__ = "agent_runs"
 

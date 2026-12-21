@@ -40,15 +40,6 @@ log = structlog.get_logger(__name__)
 RECURSION_SLACK = 8
 
 
-def use_langgraph(task_type: str) -> bool:
-    """迁移期双轨开关：这个 task_type 现在走 LangGraph 吗？
-
-    handler 里用它分叉：``if use_langgraph("check_opinion"): ...``。默认
-    ``legacy`` —— 没切流的任务行为逐字节不变。
-    """
-    return settings.agent_backend_for(task_type) == "langgraph"
-
-
 async def invoke_graph(
     graph: Any,
     task: GraphTask | None = None,
@@ -366,4 +357,4 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-__all__ = ["RECURSION_SLACK", "build_config", "invoke_graph", "stream_graph", "use_langgraph"]
+__all__ = ["RECURSION_SLACK", "build_config", "invoke_graph", "stream_graph"]

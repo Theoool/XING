@@ -33,7 +33,7 @@
 
 ### 1.3 文档体系（唯一真相源）
 
-产品语义只存在于本文件。技术契约见 `docs/API.md`，桌面端设计规范见根目录 `design.md`（旧 web 端规范已归档为 `docs/archive/DESIGN-web-v2.md`），认证见 `docs/AUTH_DESIGN.md`，引擎层契约见 `docs/AGENT_DESIGN.md` / `docs/RESEARCH_DESIGN.md`，查询层设计见 `docs/QUERY_LAYER_DESIGN.md`。
+产品语义只存在于本文件。技术契约见 `docs/API.md`，桌面端设计规范见根目录 `design.md`（旧 web 端规范已归档为 `docs/archive/DESIGN-web-v2.md`），认证见 `docs/AUTH_DESIGN.md`，引擎层契约见 `docs/archive/AGENT_DESIGN.md` / `docs/RESEARCH_DESIGN.md`，查询层设计见 `docs/QUERY_LAYER_DESIGN.md`。
 
 冲突时：产品语义以本文为准，实现契约以专题文档为准，代码以仓库为准。
 

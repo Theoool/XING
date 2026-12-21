@@ -1,8 +1,8 @@
 """B 泳道产线单发图的 worker handler（C1）。
 
 每个 handler 只做三件事：调用既有取数/落库 helper 准备输入 → ``invoke_graph``
-→ 复用既有业务 helper 落结果。节点本身不碰 DB；灰度开关仍由
-``settings.agent_backend`` 控制，默认 legacy。
+→ 复用既有业务 helper 落结果。节点本身不碰 DB；G1 收口后这些
+图的 handler 直接注册，不再走配置开关。
 """
 
 from __future__ import annotations

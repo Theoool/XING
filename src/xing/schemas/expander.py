@@ -65,7 +65,7 @@ class GroundedCandidates(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidates: list[GroundedCandidate] = Field(
-        description="引用立场的候选选题", min_length=1, max_length=10
+        description="引用立场的候选选题", min_length=3, max_length=10
     )
 
 

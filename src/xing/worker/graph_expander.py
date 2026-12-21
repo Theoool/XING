@@ -13,15 +13,16 @@ from uuid import UUID
 
 import structlog
 
-from xing.agents import expander as legacy
 from xing.agents import schemas as legacy_schemas
+from xing.core.errors import NonRetryableError
 from xing.graphs.expander import AGENT_NAME, GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
 from xing.schemas.expander import OpinionPlan
 from xing.schemas.search_doc import SearchDocState
-from xing.search import SearchError, build_searcher
+from xing.search import SearchConfigError, SearchError, build_searcher
 from xing.search.sources import SOURCE_KINDS
+from xing.worker import graph_expander_support as legacy
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -66,6 +67,14 @@ def _stance_from_state(item: Any) -> legacy.Stance:
     )
 
 
+
+def _build_searcher(run_id: UUID) -> Any:
+    """建 searcher；配置错是终态（重试不会变对），转成 NonRetryableError。"""
+    try:
+        return build_searcher(run_id=run_id, step_no=0)
+    except SearchConfigError as exc:
+        raise NonRetryableError(str(exc), code="SEARCH_NOT_CONFIGURED") from exc
+
 class ExpanderOps:
     """把 legacy expander helper 包装成图可调用的 IO 边界。"""
 
@@ -90,7 +99,7 @@ class ExpanderOps:
         ]
         retrievals = legacy._plan_retrievals(lplan, legacy._seed_core(seed_text))
         ctx = current_context()
-        searcher = build_searcher(run_id=ctx.run_id, step_no=0)
+        searcher = _build_searcher(ctx.run_id)
         docs, traces = await legacy._search_all(searcher, retrievals)
         await legacy._record_traces(self.task, ctx.run_id, round_no=0, traces=traces)
         stored = await legacy._persist_docs(self.task, docs)
@@ -98,7 +107,7 @@ class ExpanderOps:
 
     async def supplement_search(self, queries: list[str], exclude: list[str]) -> dict[str, object]:
         ctx = current_context()
-        searcher = build_searcher(run_id=ctx.run_id, step_no=0)
+        searcher = _build_searcher(ctx.run_id)
         retrievals = [legacy._Retrieval(text=query, layer="SUPPLEMENT") for query in queries]
         try:
             docs, traces = await legacy._search_all(

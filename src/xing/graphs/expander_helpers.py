@@ -77,15 +77,17 @@ def validate_stances(raw: StanceSet, docs: list[SearchDocState]) -> tuple[list[S
         if target is None or not quote or quote not in squash(target.snippet):
             rejected += 1
             continue
+        # 统一构造成本模块的 StanceItem（带 event_id 字段）：调用方塞进来的可能是
+        # 旧 agents.schemas 的同形对象，model_copy(update=...) 会把 event_id 丢掉。
         accepted.append(
-            item.model_copy(
-                update={
-                    "label": item.label.strip()[:40],
-                    "claim": item.claim.strip()[:240],
-                    "audience": item.audience.strip()[:120],
-                    "quote": item.quote.strip()[:400],
-                    "event_id": target.event_id or "",
-                }
+            StanceItem(
+                doc_index=item.doc_index,
+                label=item.label.strip()[:40],
+                camp=item.camp,
+                claim=item.claim.strip()[:240],
+                audience=item.audience.strip()[:120],
+                quote=item.quote.strip()[:400],
+                event_id=target.event_id or "",
             )
         )
     return accepted, rejected

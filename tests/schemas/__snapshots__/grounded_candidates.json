@@ -69,7 +69,7 @@
         "$ref": "#/$defs/GroundedCandidate"
       },
       "maxItems": 10,
-      "minItems": 1,
+      "minItems": 3,
       "title": "Candidates",
       "type": "array"
     }

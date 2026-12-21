@@ -1,25 +1,7 @@
-"""展开选题：一个种子 → 一组真实存在的舆论立场 → 多个带出处的候选。
+"""展开选题域的 helper（原 ``agents/expander.py`` 的 helper 部分，G1 搬到这里）。
 
-这一环原来靠模型先验：给一段种子，让它想六个角度。问题不是「想得不好」，
-而是**无法证明这六个角度和现实里的争论有关系**。同一个事件，不同人群在吵
-什么、谁觉得自己被误伤、哪一方有条件的让步 —— 这些都在公开语料里，只是
-从来没被采集过。
-
-现在这条链的因果是倒过来的：
-
-    1. 定舆论检索计划（争议 / 反方 / 支持 / 亲历者 / 受影响群体）
-    2. 真的去搜，材料落 external_events(SEARCH)
-    3. 从材料里抽立场（``opinion_stances``），quote 必须逐字命中材料
-    4. 缺了哪个阵营就再补采一轮（VOICE / CONDITIONAL 优先），补不到如实留痕
-    5. 只把**立场池**交给模型生成候选，每个候选必须引用立场序号
-    6. 引用不到立场、或立场不足，展开直接失败 —— 不回退到模型记忆
-
-第 3 步的机检是这条链的硬边界：``quote`` 不是材料子串就丢掉。它拦的不是
-「模型文笔不好」，而是「这个立场其实没人说过」。
-
-「切面是否真的存在于舆论」「目标群体是否可识别」「候选之间是不是换皮」由
-独立的 ``check_opinion`` 判定（独立 run，避免同一上下文自评虚高）。**它不判
-真假** —— 真假是深入阶段的事，这一环只负责「这个题有没有人真的在讨论」。
+``expand_topics`` 只剩图实现（graphs/expander.py + worker/graph_expander.py）；
+本模块是它仍要用到的取数 / 检索 / 立场 / 落库 helper。
 """
 
 from __future__ import annotations
@@ -27,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -47,19 +29,16 @@ from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.models.trace import RetrievalTrace
 from xing.schemas.task import TaskCreate
 from xing.search import (
-    SearchConfigError,
     SearchDoc,
     Searcher,
     SearchError,
     SearchHit,
     SearchOptions,
-    build_searcher,
     squash,
 )
 from xing.search.sources import DISCUSSION_DOMAINS, SOURCE_KINDS, classify, domain_of
 from xing.services.task_service import create_task
 from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -284,212 +263,6 @@ class _Supplement:
     @property
     def ran(self) -> bool:
         return bool(self.queries)
-
-
-@handler("expand_topics")
-async def expand_topics(task: TaskContext) -> dict[str, Any]:
-    seed_type = str(task.input.get("seed_type") or "event").strip().lower()
-    count = _clamp(int(task.input.get("count") or DEFAULT_COUNT))
-
-    seed_text, seed_event_id = await _resolve_seed(task, seed_type)
-
-    # 重跑幂等：这个任务已经展开过就不再调模型、不再花钱。
-    reused = await _existing_topics(task)
-    if reused:
-        log.info("agent.expand_reused", task_id=str(task.id), count=len(reused))
-        return {"topic_ids": [str(t) for t in reused], "count": len(reused), "reused": True}
-
-    strategy_config = await _active_strategy_config(task.workspace_id)
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=seed_text[:2000],
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=_max_cost(task),
-            # 五步：检索计划 / 立场抽取 / 候选生成，加上补采的计划与抽取；
-            # 每步各留一次 repair 的余量。
-            max_steps=9,
-        )
-    )
-
-    try:
-        # ---- 1. 舆论检索计划 ------------------------------------------
-        plan_step = await runtime.begin_step(run_id)
-        plan = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.PLAN,
-            step_no=plan_step,
-            system=SYSTEM_QUERIES,
-            prompt=_plan_prompt(seed_text),
-            schema=schemas.OpinionPlan,
-            shape=schemas.OPINION_PLAN_SHAPE,
-            max_output_tokens=MAX_OUTPUT_TOKENS_QUERIES,
-        )
-
-        try:
-            searcher = build_searcher(run_id=run_id, step_no=plan_step)
-        except SearchConfigError as exc:
-            # 配置错重试不会变对。终态，而不是烧三次预算。
-            raise NonRetryableError(str(exc), code="SEARCH_NOT_CONFIGURED") from exc
-
-        # ---- 2. 真的去搜（媒体层 + 讨论层） ---------------------------
-        retrievals = _plan_retrievals(plan.queries, _seed_core(seed_text))
-        docs, traces = await _search_all(searcher, retrievals)
-        # 先落轨迹再抽立场：这一步之后可能失败，而失败时最需要的正是「搜了什么」。
-        await _record_traces(task, run_id, round_no=0, traces=traces)
-        if not docs:
-            # 没有材料就没有舆论，也就没有切面。这里不能退化成模型先验 ——
-            # 那正是这次改造要消灭的东西。
-            raise NonRetryableError(
-                "检索没有返回任何舆论材料，无法建立立场池", code="NO_OPINION_SOURCE"
-            )
-        stored = await _persist_docs(task, docs)
-
-        # ---- 3. 抽立场（quote 机检） -----------------------------------
-        stance_step = await runtime.begin_step(run_id)
-        raw = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.ANALYZE,
-            step_no=stance_step,
-            system=SYSTEM_STANCES,
-            prompt=_stance_prompt(seed_text, stored),
-            schema=schemas.StanceSet,
-            shape=schemas.STANCE_SET_SHAPE,
-            max_output_tokens=MAX_OUTPUT_TOKENS_STANCES,
-        )
-        stances, dropped_stances = _validate_stances(raw, stored)
-        if not stances:
-            raise NonRetryableError(
-                "立场抽取没有一条引文通过机检（模型没有照抄材料）",
-                code="NO_STANCE_EXTRACTED",
-            )
-
-        # ---- 4. 补采缺失阵营（最多一轮） -------------------------------
-        # 缺口本身不阻断选题，但必须先试着补：缺的往往正是「另一边的声音」，
-        # 少了它，六个候选会全站在同一侧。补不回来就如实记录在案 —— 不编。
-        # 只补四个实义阵营（见 SUPPLEMENT_CAMPS），OBSERVER 缺了不补。
-        missing_before = _missing_camps(stances, for_supplement=True)
-        supplement = _Supplement(
-            missing_before=tuple(missing_before), missing_after=tuple(missing_before)
-        )
-        if searcher.name != "stub" and missing_before:
-            supplement = await _supplement(
-                task,
-                run_id,
-                searcher,
-                seed_text,
-                stances,
-                missing_before,
-                known={item.doc.identity for item in stored},
-            )
-            stances = [*stances, *supplement.stances]
-            dropped_stances += supplement.dropped_stances
-
-        labels = {item.label for item in stances}
-        camps = {item.camp for item in stances}
-        supplement = replace(
-            supplement, missing_after=tuple(_missing_camps(stances, for_supplement=True))
-        )
-
-        # stub 检索器只有一种材料、一种声音，多样性闸门在离线环境跳过；
-        # 真实检索下必须过 —— 这正是「有没有人在吵」的判据。补采之后仍然
-        # 过不去，说明这一题在公开语料里确实没有分歧，不该硬出题。
-        if searcher.name != "stub" and (len(labels) < MIN_STANCES or len(camps) < MIN_CAMPS):
-            raise NonRetryableError(
-                f"舆论样本不足以支撑选题：只有 {len(labels)} 个立场 / {len(camps)} 个阵营"
-                + (
-                    f"（补采一轮后仍缺 {'、'.join(supplement.missing_after)}）"
-                    if supplement.ran and supplement.missing_after
-                    else ""
-                ),
-                code="OPINION_TOO_THIN",
-            )
-
-        stance_ids = await _persist_stances(task, stances)
-
-        # ---- 5. 只把立场池交给模型，生成带出处的候选 --------------------
-        gen_step = await runtime.begin_step(run_id)
-        result = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=gen_step,
-            system=SYSTEM_CANDIDATES,
-            prompt=_candidate_prompt(seed_text, count, stances, strategy_config),
-            schema=schemas.GroundedCandidates,
-            shape=schemas.GROUNDED_CANDIDATES_SHAPE,
-            max_output_tokens=MAX_OUTPUT_TOKENS_CANDIDATES,
-        )
-        grounded, dropped_candidates = _ground(result, stances)
-        if not grounded:
-            raise NonRetryableError(
-                "没有任何候选引用到有效的舆论立场", code="NO_GROUNDED_CANDIDATE"
-            )
-
-        topic_ids = await _persist(
-            task,
-            grounded,
-            stances,
-            stance_ids,
-            seed_event_id,
-            run_id,
-            provider=searcher.name,
-            doc_count=len(stored) + supplement.docs,
-            source_mix=_merge_mix(_source_mix(stored), supplement.source_mix),
-            supplement=supplement,
-        )
-
-        await runtime.finish_run(
-            run_id,
-            output={
-                "topic_ids": [str(item) for item in topic_ids],
-                "stance_count": len(stances),
-                "doc_count": len(stored) + supplement.docs,
-                "provider": searcher.name,
-                "source_mix": _merge_mix(_source_mix(stored), supplement.source_mix),
-                "missing_camps": list(supplement.missing_after),
-                "supplement": _supplement_output(supplement),
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    # 交给独立的舆论检测。它是闸门，不是建议 —— 不合格的候选会在那里被拒。
-    opinion_task_id = await _enqueue_opinion_check(task)
-
-    log.info(
-        "agent.expanded",
-        task_id=str(task.id),
-        count=len(topic_ids),
-        seed_type=seed_type,
-        stances=len(stances),
-        docs=len(stored) + supplement.docs,
-        dropped_stances=dropped_stances,
-        dropped_candidates=dropped_candidates,
-        supplement_rounds=1 if supplement.ran else 0,
-        missing_camps=list(supplement.missing_after),
-        provider=searcher.name,
-        opinion_task=str(opinion_task_id) if opinion_task_id else None,
-    )
-    return {
-        "topic_ids": [str(t) for t in topic_ids],
-        "count": len(topic_ids),
-        "run_id": str(run_id),
-        "stance_count": len(stances),
-        "doc_count": len(stored) + supplement.docs,
-        "dropped_stances": dropped_stances,
-        "dropped_candidates": dropped_candidates,
-        "provider": searcher.name,
-        # 缺口与补采留痕：界面/脚本据此判断「这一题是不是只有一边的声音」。
-        "missing_camps": list(supplement.missing_after),
-        "supplement": _supplement_output(supplement),
-        "opinion_task_id": str(opinion_task_id) if opinion_task_id else None,
-        # 兼容旧输出字段：展开现在必然有外部材料，否则根本不会走到这里。
-        "seed_docs": len(stored) + supplement.docs,
-    }
 
 
 def _supplement_output(supplement: _Supplement) -> dict[str, Any]:
@@ -1287,4 +1060,4 @@ def _max_cost(task: TaskContext) -> Decimal:
     return Decimal(str(raw)) if raw is not None else Decimal("0.9")
 
 
-__all__ = ["AGENT_NAME", "Stance", "expand_topics"]
+__all__ = ["AGENT_NAME"]

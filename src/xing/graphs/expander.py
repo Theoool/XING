@@ -169,8 +169,14 @@ async def generate_candidates(
     labels = {item.label for item in stances}
     camps = {item.camp for item in stances}
     if state.get("provider") != "stub" and (len(labels) < MIN_STANCES or len(camps) < MIN_CAMPS):
+        missing_after = list(state.get("missing_after") or [])
+        suffix = (
+            f"（补采一轮后仍缺 {'、'.join(missing_after)}）"
+            if state.get("round") and missing_after
+            else ""
+        )
         raise NonRetryableError(
-            f"舆论样本不足以支撑选题：只有 {len(labels)} 个立场 / {len(camps)} 个阵营",
+            f"舆论样本不足以支撑选题：只有 {len(labels)} 个立场 / {len(camps)} 个阵营{suffix}",
             code="OPINION_TOO_THIN",
         )
     chat = runtime.context.model(

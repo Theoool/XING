@@ -22,7 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import expander, schemas
+from xing.agents import schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -33,7 +33,8 @@ from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.models.trace import RetrievalTrace
 from xing.schemas.scoring import TopicScore, TopicScores
 from xing.search import SearchConfigError, SearchDoc, SearchHit, SearchOptions
-from xing.worker import runner
+from xing.worker import graph_expander_support as expander
+from xing.worker import handlers, runner
 from xing.worker.context import TaskContext
 from xing.worker.graph_production_core import (
     _opinion_decide,
@@ -225,7 +226,9 @@ async def test_expand_rerun_does_not_create_second_batch(workspace):
     assert before >= 3
 
     task = await _task(task_id)
-    out = await expander.expand_topics(TaskContext.from_task(task))
+    fn = handlers.get_handler("expand_topics")
+    assert fn is not None
+    out = await fn(TaskContext.from_task(task))
 
     assert out["reused"] is True
     assert len(await _topics(ws)) == before
@@ -359,7 +362,7 @@ async def test_empty_search_is_terminal(workspace, monkeypatch):
         ) -> SearchHit:
             return SearchHit(query=query, docs=(), provider=self.name)
 
-    monkeypatch.setattr(expander, "build_searcher", lambda **_: _EmptySearcher())
+    monkeypatch.setattr("xing.worker.graph_expander.build_searcher", lambda **_: _EmptySearcher())
 
     ws, _ = workspace
     task_id = await _add_task(
@@ -397,7 +400,9 @@ async def test_thin_opinion_is_terminal_for_real_searchers(workspace, monkeypatc
             )
             return SearchHit(query=query, docs=(doc,), provider=self.name)
 
-    monkeypatch.setattr(expander, "build_searcher", lambda **_: _OneVoiceSearcher())
+    monkeypatch.setattr(
+        "xing.worker.graph_expander.build_searcher", lambda **_: _OneVoiceSearcher()
+    )
 
     ws, _ = workspace
     task_id = await _add_task(
@@ -420,7 +425,7 @@ async def test_search_misconfiguration_is_terminal(workspace, monkeypatch):
     def boom(**_: Any) -> Any:
         raise SearchConfigError("search_provider=qwen 需要 llm_provider=openai")
 
-    monkeypatch.setattr(expander, "build_searcher", boom)
+    monkeypatch.setattr("xing.worker.graph_expander.build_searcher", boom)
 
     ws, _ = workspace
     task_id = await _add_task(
@@ -731,7 +736,9 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                 )
             return SearchHit(query=query, docs=(doc,), provider=self.name)
 
-    monkeypatch.setattr(expander, "build_searcher", lambda **_: _TwoRoundSearcher())
+    monkeypatch.setattr(
+        "xing.worker.graph_expander.build_searcher", lambda **_: _TwoRoundSearcher()
+    )
 
     responses: list[Any] = [
         schemas.OpinionPlan(
@@ -833,13 +840,35 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
     async def fake_call_structured(run_id: UUID, **_: Any) -> Any:
         return queue.pop(0)
 
-    monkeypatch.setattr(expander.runtime, "call_structured", fake_call_structured)
+    class _FakeStructured:
+
+        def __init__(self, schema: Any) -> None:
+
+            self.schema = schema
+
+    
+
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+
+            return queue.pop(0)
+
+    
+
+    monkeypatch.setattr(
+
+        "xing.graphs.expander.structured",
+
+        lambda chat, schema, **kw: _FakeStructured(schema),
+
+    )
 
     ws, _ = workspace
     task_id = await _add_task(
         ws, "expand_topics", {"seed_type": "direction", "direction": "公司要求用 AI 写周报"}
     )
-    out = await expander.expand_topics(TaskContext.from_task(await _task(task_id)))
+    fn = handlers.get_handler("expand_topics")
+    assert fn is not None
+    out = await fn(TaskContext.from_task(await _task(task_id)))
 
     # 补采真的发生了，而且是针对缺口
     assert out["supplement"]["rounds"] == 1
@@ -921,7 +950,9 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
             )
             return SearchHit(query=query, docs=(doc,), provider=self.name)
 
-    monkeypatch.setattr(expander, "build_searcher", lambda **_: _TwoRoundSearcher())
+    monkeypatch.setattr(
+        "xing.worker.graph_expander.build_searcher", lambda **_: _TwoRoundSearcher()
+    )
 
     def stance(label: str, camp: str) -> schemas.StanceItem:
         return schemas.StanceItem(
@@ -986,13 +1017,35 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
     async def fake_call_structured(run_id: UUID, **_: Any) -> Any:
         return queue.pop(0)
 
-    monkeypatch.setattr(expander.runtime, "call_structured", fake_call_structured)
+    class _FakeStructured:
+
+        def __init__(self, schema: Any) -> None:
+
+            self.schema = schema
+
+    
+
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+
+            return queue.pop(0)
+
+    
+
+    monkeypatch.setattr(
+
+        "xing.graphs.expander.structured",
+
+        lambda chat, schema, **kw: _FakeStructured(schema),
+
+    )
 
     ws, _ = workspace
     task_id = await _add_task(
         ws, "expand_topics", {"seed_type": "direction", "direction": "补采抽不到东西"}
     )
-    out = await expander.expand_topics(TaskContext.from_task(await _task(task_id)))
+    fn = handlers.get_handler("expand_topics")
+    assert fn is not None
+    out = await fn(TaskContext.from_task(await _task(task_id)))
 
     # 补采跑过，但什么都没补到 —— 如实记录，不假装成功也不判死
     assert out["supplement"]["rounds"] == 1

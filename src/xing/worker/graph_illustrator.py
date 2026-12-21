@@ -17,14 +17,15 @@ from uuid import UUID
 from xing.agents import illustrator as legacy
 from xing.agents.illustration_schemas import SlotDecision
 from xing.core.config import settings
-from xing.core.errors import NonRetryableError
+from xing.core.errors import ApiError, NonRetryableError
 from xing.db.worker import WorkerSession
-from xing.graphs.illustrator import AGENT_NAME, ILLUSTRATOR_GRAPH
+from xing.graphs.illustrator import AGENT_NAME, ILLUSTRATOR_GRAPH, ILLUSTRATOR_PLAN_GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.media.base import MediaError
 from xing.media.vision import VisionResult
 from xing.models.media import IllustrationSlot, MediaAsset
-from xing.services import illustration_service
+from xing.schemas.task import TaskCreate
+from xing.services import illustration_service, task_service
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
@@ -329,4 +330,128 @@ async def illustrate_slot(task: TaskContext) -> dict[str, Any]:
     return dict(result)
 
 
-__all__ = ["IllustratorGraphService", "illustrate_slot"]
+class IllustratorContentService:
+    """content 级流程的适配器：正文 → 配图计划 → 槽位 → 串行排 illustrate_slot 任务。"""
+
+    def __init__(self, task: TaskContext) -> None:
+        self._task = task
+        self._content: Any = None
+        self._version: Any = None
+        self._segments: list[Any] = []
+        self._plan: Any = None
+        self._max_inline = 3
+        self._style_key = "editorial_film"
+        self._source_preference = "AUTO"
+        self._auto_attach = True
+
+    async def load(self, payload: Any) -> dict[str, Any]:
+        data = dict(payload or {})
+        content_id = legacy._uuid(data.get("content_id"), "content_id")
+        version_number = legacy._int(data.get("version_number"))
+        self._max_inline = max(2, min(legacy._int(data.get("max_inline")) or 3, 4))
+        self._style_key = str(data.get("style_key") or "editorial_film")
+        self._source_preference = str(data.get("source_preference") or "AUTO")
+        self._auto_attach = bool(data.get("auto_attach", True))
+        self._content, self._version, self._segments = await legacy._load_content(
+            self._task.workspace_id, content_id, version_number
+        )
+        return {
+            "content_id": str(self._content.id),
+            "version_number": self._version.version_number,
+            "max_inline": self._max_inline,
+            "style_key": self._style_key,
+        }
+
+    async def plan(self) -> dict[str, Any]:
+        if settings.llm_provider == "stub":
+            plan = legacy._fallback_plan(self._segments, self._max_inline)
+            used_fallback = True
+        else:
+            plan = await legacy._ask_plan(
+                self._task,
+                self._content,
+                self._version,
+                self._segments,
+                self._max_inline,
+                self._style_key,
+            )
+            used_fallback = False
+        self._plan = legacy._ensure_plan_shape(plan, self._segments, self._max_inline)
+        return {"used_fallback": used_fallback, "slot_count": len(self._plan.slots)}
+
+    async def _plan_slots(self, session: Any) -> tuple[Any, list[Any]]:
+        return await illustration_service.plan_slots(
+            session,
+            workspace_id=self._task.workspace_id,
+            content_id=self._content.id,
+            version=self._version,
+            plan=self._plan,
+            style_key=self._style_key,
+            source_preference=self._source_preference,
+            user_id=self._task.created_by,
+        )
+
+    async def persist(self) -> dict[str, Any]:
+        task = self._task
+        async with WorkerSession() as session:
+            try:
+                async with session.begin_nested():
+                    plan_id, slots = await self._plan_slots(session)
+            except ApiError:
+                # 模型给的锚点重复/越界时，规则版方案兜底一次；仍失败才终止。
+                self._plan = legacy._fallback_plan(self._segments, self._max_inline)
+                try:
+                    async with session.begin_nested():
+                        plan_id, slots = await self._plan_slots(session)
+                except ApiError as exc:
+                    raise NonRetryableError(exc.message, code=exc.code) from exc
+            await session.commit()
+            slot_ids = [slot.id for slot in slots]
+            # 槽位串行执行：先封面、再内文（AI 配额计数不能被并发绕过）。
+            previous: Any = None
+            slot_task_ids: list[str] = []
+            for slot_id in slot_ids:
+                child = await task_service.create_task(
+                    session,
+                    workspace_id=task.workspace_id,
+                    created_by=task.created_by,
+                    payload=TaskCreate(
+                        task_type="illustrate_slot",
+                        input={"slot_id": str(slot_id), "auto_attach": self._auto_attach},
+                        depends_on=[previous] if previous else [],
+                        dedup_key=f"slot:{slot_id}:illustrate:1",
+                        assigned_agent=AGENT_NAME,
+                    ),
+                )
+                previous = child.id
+                slot_task_ids.append(str(child.id))
+        return {
+            "content_id": str(self._content.id),
+            "version_number": self._version.version_number,
+            "plan_id": str(plan_id),
+            "slot_ids": [str(item) for item in slot_ids],
+            "slot_task_ids": slot_task_ids,
+        }
+
+
+@graph_handler("illustrate_content")
+async def illustrate_content(task: TaskContext) -> dict[str, Any]:
+    """``agent_backend={"illustrate_content": "langgraph"}`` 时走的图路径。"""
+    out = await invoke_graph(
+        ILLUSTRATOR_PLAN_GRAPH,
+        task,
+        agent_name=AGENT_NAME,
+        input={"input": dict(task.input)},
+        goal=f"为内容拆配图槽位（{task.input.get('content_id')}）",
+        max_steps=3,
+        service=IllustratorContentService(task),
+    )
+    return dict(out.get("result") or {})
+
+
+__all__ = [
+    "IllustratorContentService",
+    "IllustratorGraphService",
+    "illustrate_content",
+    "illustrate_slot",
+]

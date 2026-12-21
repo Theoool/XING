@@ -199,8 +199,74 @@ __all__ = [
     "ACTIONS",
     "AGENT_NAME",
     "ILLUSTRATOR_GRAPH",
+    "ILLUSTRATOR_PLAN_GRAPH",
+    "IllustratorPlanService",
     "IllustratorService",
     "IllustratorState",
+    "PlanState",
     "build",
+    "build_plan_graph",
     "route_after_decide",
 ]
+
+
+# ================================================================ content 级
+# illustrate_content：正文 → 配图计划 → 槽位 → 串行排 illustrate_slot 任务。
+# 与槽位图同模块（一个 agent 一个模块），但流程是另一张图。
+
+
+class IllustratorPlanService(Protocol):
+    """content 级流程的服务接口（实现见 ``worker/graph_illustrator.py``）。"""
+
+    async def load(self, payload: Any) -> dict[str, Any]: ...
+    async def plan(self) -> dict[str, Any]: ...
+    async def persist(self) -> dict[str, Any]: ...
+
+
+class PlanState(TypedDict, total=False):
+    input: dict[str, object]
+    content_id: str
+    version_number: int
+    max_inline: int
+    style_key: str
+    used_fallback: bool
+    slot_count: int
+    result: dict[str, object]
+
+
+async def plan_load(state: PlanState, runtime: Runtime[GraphContext]) -> dict[str, Any]:
+    """读正文/版本/段落，把入参(上限、风格、来源偏好)解析出来。"""
+    out = await _service(runtime).load(dict(state.get("input") or {}))
+    return {**out, "input": dict(state.get("input") or {})}
+
+
+async def plan_decide(state: PlanState, runtime: Runtime[GraphContext]) -> dict[str, Any]:
+    """出配图计划：stub 走规则版；真实环境问模型，并校正形状（封面 1 张 + 内文）。"""
+    out = await _service(runtime).plan()
+    return {
+        "used_fallback": bool(out.get("used_fallback")),
+        "slot_count": int(out.get("slot_count") or 0),
+    }
+
+
+async def plan_persist(state: PlanState, runtime: Runtime[GraphContext]) -> dict[str, Any]:
+    """落槽位（形状不合法时退回规则版）并串行排 illustrate_slot 任务。"""
+    out = await _service(runtime).persist()
+    return {"result": out}
+
+
+def build_plan_graph() -> CompiledStateGraph[PlanState, GraphContext, PlanState, PlanState]:
+    graph: StateGraph[PlanState, GraphContext, PlanState, PlanState] = StateGraph(
+        PlanState, context_schema=GraphContext
+    )
+    graph.add_node("load", plan_load)
+    graph.add_node("plan", plan_decide)
+    graph.add_node("persist", plan_persist)
+    graph.add_edge(START, "load")
+    graph.add_edge("load", "plan")
+    graph.add_edge("plan", "persist")
+    graph.add_edge("persist", END)
+    return graph.compile()
+
+
+ILLUSTRATOR_PLAN_GRAPH = build_plan_graph()

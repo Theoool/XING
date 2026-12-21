@@ -193,3 +193,58 @@ async def test_generate_without_asset_still_finishes(tenant) -> None:
     out = await _run(ws, user, service)
     assert out["result"]["media_asset_id"] is None
     assert service.calls[-2:] == ["attach", "finish"]
+
+
+class _FakeContentService:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def load(self, payload: Any) -> dict[str, Any]:
+        self.calls.append("load")
+        assert (payload or {}).get("content_id") == "c1"
+        return {
+            "content_id": "c1",
+            "version_number": 1,
+            "max_inline": 3,
+            "style_key": "editorial_film",
+        }
+
+    async def plan(self) -> dict[str, Any]:
+        self.calls.append("plan")
+        return {"used_fallback": True, "slot_count": 3}
+
+    async def persist(self) -> dict[str, Any]:
+        self.calls.append("persist")
+        return {
+            "content_id": "c1",
+            "version_number": 1,
+            "plan_id": "p1",
+            "slot_ids": ["s1", "s2", "s3"],
+            "slot_task_ids": ["t1", "t2", "t3"],
+        }
+
+
+async def test_illustrate_content_graph_runs_load_plan_persist(tenant) -> None:
+    """content 级（D4 的另一半）：正文 → 配图计划 → 槽位 → 排 illustrate_slot 任务。"""
+    ws, user = tenant
+    service = _FakeContentService()
+    out = await invoke_graph(
+        ill_graph.ILLUSTRATOR_PLAN_GRAPH,
+        agent_name=ill_graph.AGENT_NAME,
+        workspace_id=ws,
+        user_id=user,
+        input={"input": {"content_id": "c1"}},
+        goal="拆配图槽位",
+        max_steps=3,
+        service=service,
+    )
+    assert service.calls == ["load", "plan", "persist"]
+    assert out["used_fallback"] is True
+    assert out["slot_count"] == 3
+    result = out["result"]
+    assert result["plan_id"] == "p1"
+    assert result["slot_ids"] == ["s1", "s2", "s3"]
+    assert result["slot_task_ids"] == ["t1", "t2", "t3"]
+    run = await _last_run(ws)
+    assert run.status == "SUCCEEDED"
+    assert run.agent_name == "illustrator"

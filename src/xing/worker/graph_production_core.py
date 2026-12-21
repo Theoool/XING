@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -15,7 +17,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select, update
 
-from xing.agents import opinion as legacy_opinion
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.graphs.opinion import AGENT_NAME as OPINION_AGENT
@@ -26,7 +27,7 @@ from xing.graphs.scorer import GRAPH as SCORER_GRAPH
 from xing.hotlist.event_momentum import blend_trend, load_event_momentum
 from xing.models.event import ExternalEvent
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
-from xing.models.topic import Topic, TopicStatus
+from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.schemas.opinion import (
     Camp,
     OpinionCandidateView,
@@ -36,13 +37,17 @@ from xing.schemas.opinion import (
     OpinionVerdicts,
 )
 from xing.schemas.scoring import TopicScores
+from xing.schemas.task import TaskCreate
+from xing.search import sources
+from xing.search.sources import SOURCE_KINDS
+from xing.services.task_service import create_task
 from xing.worker.context import TaskContext
 from xing.worker.handlers import graph_handler
 
 log = structlog.get_logger(__name__)
 
 
-def _snapshot_for_graph(snapshot: legacy_opinion._Snapshot) -> OpinionSnapshot:
+def _snapshot_for_graph(snapshot: _OpinionSnapshot) -> OpinionSnapshot:
     stance_index = {item.id: index for index, item in enumerate(snapshot.stances, start=1)}
     stances = [
         OpinionStanceView(
@@ -80,7 +85,7 @@ async def handle_check_opinion(task: TaskContext) -> dict[str, Any]:
     if not raw:
         raise NonRetryableError("check_opinion 需要 input.seed_task_id", code="MISSING_SEED_TASK")
     seed_task_id = UUID(str(raw))
-    snapshot = await legacy_opinion._load(task.workspace_id, seed_task_id)
+    snapshot = await _opinion_load(task.workspace_id, seed_task_id)
     if not snapshot.stances:
         raise NonRetryableError("这一批候选没有立场池，无法做舆论检测", code="NO_STANCE_POOL")
     if not snapshot.candidates:
@@ -94,13 +99,13 @@ async def handle_check_opinion(task: TaskContext) -> dict[str, Any]:
         input={"snapshot": graph_input.model_dump(mode="json")},
         goal=f"舆论检测：{len(snapshot.candidates)} 个候选 / {len(snapshot.stances)} 条立场",
         max_steps=3,
-        max_cost=legacy_opinion._max_cost(task),
+        max_cost=_opinion_max_cost(task),
     )
     verdicts = OpinionVerdicts.model_validate(out["verdicts"])
-    decisions = legacy_opinion._decide(snapshot, verdicts)  # type: ignore[arg-type]
+    decisions = _opinion_decide(snapshot, verdicts)
     run_id = UUID(str(out["run_id"]))
-    rejected_ids, kept_ids = await legacy_opinion._apply(snapshot, decisions, run_id)
-    score_task_id = await legacy_opinion._enqueue_scoring(task, seed_task_id) if kept_ids else None
+    rejected_ids, kept_ids = await _opinion_apply(snapshot, decisions, run_id)
+    score_task_id = await _opinion_enqueue_scoring(task, seed_task_id) if kept_ids else None
     return {
         "checked": len(decisions),
         "kept": len(kept_ids),
@@ -297,3 +302,271 @@ async def _scorer_active_strategy_config(workspace_id: UUID) -> dict[str, Any] |
 def _scorer_max_cost(task: TaskContext) -> Decimal:
     raw = task.input.get("max_cost")
     return Decimal(str(raw)) if raw is not None else Decimal("0.3")
+
+# ---------------------------------------------------------------- opinion helpers
+# 旧 ``agents/opinion.py`` 已删；以下 dataclass / helper 原样搬过来（图 handler 仍用）。
+
+_OPINION_MAX_CANDIDATES = 8
+_OPINION_CAMP_ORDER = ("SUPPORT", "OPPOSE", "CONDITIONAL", "EXPERIENCE", "OBSERVER")
+
+@dataclass(frozen=True, slots=True)
+class _OpinionCandidate:
+    id: UUID
+    title: str
+    angle: str
+    audience: str
+    thesis: str
+    stance_ids: tuple[UUID, ...]
+    #: 原样带上，写回时合并而不是覆盖 —— 打分器可能已经写进 score_reason。
+    brief: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _OpinionSnapshot:
+    stances: list[OpinionStance]
+    candidates: list[_OpinionCandidate]
+    coverage: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _OpinionDecision:
+    verdict: str
+    reason: str
+    audience_identified: bool
+    overlap_with: list[int]
+
+
+def _opinion_decide(
+    snapshot: _OpinionSnapshot, verdicts: OpinionVerdicts
+) -> list[_OpinionDecision]:
+    """把模型判定与机检合并成最终结论。
+
+    机检优先：立场集合与受众完全相同 → 无论模型怎么说都只能是 WEAK。
+    「换皮」是结构事实，不该由一个可能被措辞骗过的模型来裁决。
+    """
+    by_index = {item.candidate_index: item for item in verdicts.verdicts}
+    duplicates = _opinion_duplicate_groups(snapshot.candidates)
+
+    decisions: list[_OpinionDecision] = []
+    for position, candidate in enumerate(snapshot.candidates, start=1):
+        item = by_index.get(position)
+        if item is None:
+            decisions.append(
+                _OpinionDecision(
+                    verdict="WEAK",
+                    reason="检测没有对这个候选给出结论",
+                    audience_identified=bool(candidate.audience.strip()),
+                    overlap_with=[],
+                )
+            )
+            continue
+
+        verdict = item.verdict
+        reason = item.reason
+        audience_ok = item.audience_identified
+
+        if position in duplicates:
+            if verdict == "GROUNDED":
+                verdict = "WEAK"
+            twin = duplicates[position]
+            reason = f"{reason}（与候选 {twin} 的立场集合和受众完全相同）"
+
+        # 受众识别不出来，就不能算「清楚写给谁」。降级而不是直接否掉：
+        # 立场是真的，只是还没找准人 —— 这种候选值得留给人看。
+        if verdict == "GROUNDED" and not audience_ok:
+            verdict = "WEAK"
+            reason = f"{reason}（目标受众无法对应到立场池里的具体人群）"
+
+        decisions.append(
+            _OpinionDecision(
+                verdict=verdict,
+                reason=reason,
+                audience_identified=audience_ok,
+                overlap_with=list(item.overlap_with),
+            )
+        )
+    return decisions
+
+
+def _opinion_duplicate_groups(candidates: list[_OpinionCandidate]) -> dict[int, int]:
+    """找出「立场集合 + 受众」完全相同的候选，返回 {重复者: 第一个出现的序号}。"""
+    seen: dict[tuple[frozenset[UUID], str], int] = {}
+    duplicates: dict[int, int] = {}
+    for position, candidate in enumerate(candidates, start=1):
+        key = (frozenset(candidate.stance_ids), candidate.audience.strip())
+        first = seen.get(key)
+        if first is not None:
+            duplicates[position] = first
+            continue
+        seen[key] = position
+    return duplicates
+
+
+async def _opinion_apply(
+    snapshot: _OpinionSnapshot,
+    decisions: list[_OpinionDecision],
+    run_id: UUID,
+) -> tuple[list[UUID], list[UUID]]:
+    """写回结论：不合格的置 REJECTED，其余保留原状态。
+
+    状态只在这里改一次。``brief.opinion`` 会同时写进覆盖率，
+    这样「当时舆论池里有什么」和「这个候选被怎么判」能一起回看。
+    """
+    checked_at = datetime.now(UTC).isoformat()
+    rejected: list[UUID] = []
+    kept: list[UUID] = []
+    rejected_rows: list[dict[str, Any]] = []
+    kept_rows: list[dict[str, Any]] = []
+
+    for candidate, decision in zip(snapshot.candidates, decisions, strict=True):
+        brief = dict(candidate.brief)
+        brief["opinion"] = {
+            "checked": True,
+            "verdict": decision.verdict,
+            "reason": decision.reason,
+            "audience_identified": decision.audience_identified,
+            "overlap_with": decision.overlap_with,
+            "coverage": snapshot.coverage,
+            "checked_at": checked_at,
+            "run_id": str(run_id),
+        }
+        if decision.verdict == "UNGROUNDED":
+            rejected.append(candidate.id)
+            rejected_rows.append(
+                {"id": candidate.id, "brief": brief, "status": TopicStatus.REJECTED}
+            )
+        else:
+            kept.append(candidate.id)
+            kept_rows.append({"id": candidate.id, "brief": brief})
+
+    async with WorkerSession() as session:
+        if kept_rows:
+            await session.execute(
+                update(Topic).execution_options(synchronize_session=False), kept_rows
+            )
+        if rejected_rows:
+            await session.execute(
+                update(Topic).execution_options(synchronize_session=False), rejected_rows
+            )
+        await session.commit()
+
+    return rejected, kept
+
+
+async def _opinion_load(workspace_id: UUID, seed_task_id: UUID) -> _OpinionSnapshot:
+    async with WorkerSession() as session:
+        stances = list(
+            (
+                await session.execute(
+                    select(OpinionStance)
+                    .where(
+                        OpinionStance.workspace_id == workspace_id,
+                        OpinionStance.seed_task_id == seed_task_id,
+                    )
+                    .order_by(OpinionStance.created_at, OpinionStance.id)
+                )
+            ).scalars()
+        )
+        topics = list(
+            (
+                await session.execute(
+                    select(Topic)
+                    .where(
+                        Topic.workspace_id == workspace_id,
+                        Topic.seed_task_id == seed_task_id,
+                        Topic.status.in_((TopicStatus.CANDIDATE, TopicStatus.RECOMMENDED)),
+                    )
+                    .order_by(Topic.created_at, Topic.id)
+                    .limit(_OPINION_MAX_CANDIDATES)
+                )
+            ).scalars()
+        )
+
+        links: dict[UUID, list[UUID]] = {}
+        if topics:
+            rows = (
+                await session.execute(
+                    select(TopicStance.topic_id, TopicStance.stance_id).where(
+                        TopicStance.topic_id.in_([item.id for item in topics])
+                    )
+                )
+            ).all()
+            for topic_id, stance_id in rows:
+                links.setdefault(topic_id, []).append(stance_id)
+
+        candidates = [
+            _OpinionCandidate(
+                id=item.id,
+                title=item.title,
+                angle=str((item.brief or {}).get("angle") or ""),
+                audience=str((item.brief or {}).get("audience") or ""),
+                thesis=str((item.brief or {}).get("thesis") or ""),
+                stance_ids=tuple(links.get(item.id, ())),
+                brief=dict(item.brief or {}),
+            )
+            for item in topics
+        ]
+
+        event_ids = {item.event_id for item in stances}
+        event_rows = (
+            (
+                await session.execute(
+                    select(ExternalEvent.url, ExternalEvent.source_kind).where(
+                        ExternalEvent.id.in_(event_ids),
+                        ExternalEvent.workspace_id == workspace_id,
+                    )
+                )
+            ).all()
+            if event_ids
+            else []
+        )
+
+    # 来源构成按**材料**算，不按立场算：一篇材料抽三条立场，它仍然只代表
+    # 一个人的一次发言。用 URL 现算而不是读列，是为了让改分类表立刻生效
+    # （存量数据的 source_kind 是当时判的，规则改了它不会自动跟着变）。
+    kind_counts: Counter[str] = Counter()
+    for url, stored_kind in event_rows:
+        kind, _rule = sources.classify(url) if url else (stored_kind or "UNKNOWN", "stored")
+        kind_counts[kind] += 1
+    doc_total = sum(kind_counts.values())
+
+    camp_counts = Counter(item.camp for item in stances)
+    coverage = {
+        "doc_count": len(event_ids),
+        "source_count": len({url for url, _ in event_rows if url}),
+        "stance_count": len(stances),
+        "camp_counts": {
+            camp: camp_counts[camp] for camp in _OPINION_CAMP_ORDER if camp_counts[camp]
+        },
+        "missing_camps": [camp for camp in _OPINION_CAMP_ORDER if not camp_counts[camp]],
+        # 「谁在说话」的构成。全是 MEDIA 时，camp_counts 只是「几篇文章站哪边」，
+        # 不是「多少人站哪边」—— 这个区别以前在数据里根本看不出来。
+        "source_mix": {kind: kind_counts[kind] for kind in SOURCE_KINDS if kind_counts[kind]},
+        "ugc_ratio": round(kind_counts["UGC"] / doc_total, 2) if doc_total else 0.0,
+    }
+    return _OpinionSnapshot(stances=stances, candidates=candidates, coverage=coverage)
+
+
+async def _opinion_enqueue_scoring(task: TaskContext, seed_task_id: UUID) -> UUID | None:
+    async with WorkerSession() as session:
+        created = await create_task(
+            session,
+            workspace_id=task.workspace_id,
+
+            created_by=task.created_by,
+            payload=TaskCreate(
+                task_type="score_topics",
+                input={"seed_task_id": str(seed_task_id)},
+                assigned_agent="scorer",
+                priority=task.priority,
+                dedup_key=f"{seed_task_id}:score",
+            ),
+        )
+    return created.id
+
+
+def _opinion_max_cost(task: TaskContext) -> Decimal:
+    raw = task.input.get("max_cost")
+    return Decimal(str(raw)) if raw is not None else Decimal("0.3")
+
+

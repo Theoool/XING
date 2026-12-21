@@ -22,7 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import expander, opinion, schemas
+from xing.agents import expander, schemas
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
@@ -35,7 +35,13 @@ from xing.schemas.scoring import TopicScore, TopicScores
 from xing.search import SearchConfigError, SearchDoc, SearchHit, SearchOptions
 from xing.worker import runner
 from xing.worker.context import TaskContext
-from xing.worker.graph_production_core import _scorer_apply, _scorer_load
+from xing.worker.graph_production_core import (
+    _opinion_decide,
+    _OpinionCandidate,
+    _OpinionSnapshot,
+    _scorer_apply,
+    _scorer_load,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -583,7 +589,7 @@ def test_opinion_check_downgrades_duplicates_and_rejects_ungrounded():
     stance_a, stance_b = uuid4(), uuid4()
 
     def candidate(uid, audience, stance_id):
-        return opinion._Candidate(
+        return _OpinionCandidate(
             id=uid,
             title=f"候选{uid}",
             angle="角度",
@@ -593,7 +599,7 @@ def test_opinion_check_downgrades_duplicates_and_rejects_ungrounded():
             brief={"stage": "EXPANDED"},
         )
 
-    snapshot = opinion._Snapshot(
+    snapshot = _OpinionSnapshot(
         stances=[],
         candidates=[
             candidate(uuid4(), "合规负责人", stance_a),
@@ -628,7 +634,7 @@ def test_opinion_check_downgrades_duplicates_and_rejects_ungrounded():
         ]
     )
 
-    decisions = opinion._decide(snapshot, verdicts)
+    decisions = _opinion_decide(snapshot, verdicts)
 
     assert decisions[0].verdict == "GROUNDED"
     # 模型说 GROUNDED，但机检发现与 1 同构 → WEAK

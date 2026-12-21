@@ -124,7 +124,6 @@ from xing.agents import deepener as _deepener  # noqa: E402,F401
 from xing.agents import expander as _expander  # noqa: E402,F401
 from xing.agents import fetcher as _fetcher  # noqa: E402,F401
 from xing.agents import illustrator as _illustrator  # noqa: E402,F401
-from xing.agents import opinion as _opinion  # noqa: E402,F401
 from xing.agents import reviewer as _reviewer  # noqa: E402,F401
 from xing.agents import rewriter as _rewriter  # noqa: E402,F401
 from xing.agents import voice as _voice  # noqa: E402,F401

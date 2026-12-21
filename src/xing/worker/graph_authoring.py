@@ -8,18 +8,19 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from xing.agents import briefer as legacy_briefer
 from xing.agents import reviewer as legacy_reviewer
 from xing.content.evidence import load_citable_evidence
+from xing.context import builder as context_builder
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.graphs.briefer import AGENT_NAME as BRIEFER_AGENT
@@ -32,6 +33,7 @@ from xing.graphs.runtime import invoke_graph
 from xing.graphs.titles import AGENT_NAME as TITLES_AGENT
 from xing.graphs.titles import GRAPH as TITLES_GRAPH
 from xing.models.content import Content, ContentVersion
+from xing.models.conversation import ASSISTANT, BRIEF, Conversation, ConversationMessage
 from xing.models.event import ExternalEvent, SourceType
 from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
@@ -112,13 +114,13 @@ async def handle_generate_titles(task: TaskContext) -> dict[str, Any]:
 
 @graph_handler("generate_brief")
 async def handle_generate_brief(task: TaskContext) -> dict[str, Any]:
-    conversation_id = legacy_briefer._uuid(task.input.get("conversation_id"))
+    conversation_id = _briefer_uuid(task.input.get("conversation_id"))
     if conversation_id is None:
         raise NonRetryableError("generate_brief 需要 input.conversation_id", code="MISSING_BRIEF")
     goal = str(task.input.get("goal") or "").strip()
     if not goal:
         raise NonRetryableError("generate_brief 需要 input.goal", code="MISSING_GOAL")
-    reused = await legacy_briefer._find_existing(task)
+    reused = await _briefer_find_existing(task)
     if reused is not None:
         message_id, brief = reused
         return {
@@ -129,11 +131,11 @@ async def handle_generate_brief(task: TaskContext) -> dict[str, Any]:
         }
     content_type = str(task.input.get("content_type") or "ARTICLE")
     instruction = str(task.input.get("instruction") or "").strip() or None
-    conversation = await legacy_briefer._load_conversation(task, conversation_id)
+    conversation = await _briefer_load_conversation(task, conversation_id)
     evidence = await load_citable_evidence(
         workspace_id=task.workspace_id, topic_id=conversation.topic_id
     )
-    context = await legacy_briefer._load_context(
+    context = await _briefer_load_context(
         task,
         goal=goal,
         topic_id=conversation.topic_id,
@@ -159,11 +161,11 @@ async def handle_generate_brief(task: TaskContext) -> dict[str, Any]:
         },
         goal=goal,
         max_steps=2,
-        max_cost=legacy_briefer._decimal(task.input.get("max_cost"), "0.6"),
+        max_cost=_briefer_decimal(task.input.get("max_cost"), "0.6"),
     )
     brief = BriefDoc.model_validate(out["brief"])
     run_id = UUID(str(out["run_id"]))
-    message_id = await legacy_briefer._save_brief(
+    message_id = await _briefer_save_brief(
         task, conversation_id=conversation_id, brief=brief, run_id=run_id
     )
     return {
@@ -482,3 +484,108 @@ async def _titles_title_style(task: TaskContext, content_type: str) -> str:
             error=str(exc)[:200],
         )
         return ""
+
+
+# ---------------------------------------------------------------- briefer helpers
+# 旧 ``agents/briefer.py`` 已删；以下 helper 原样搬过来（图 handler 仍用）。
+
+_BRIEFER_AGENT_NAME = "briefer"
+
+
+async def _briefer_find_existing(task: TaskContext) -> tuple[UUID, BriefDoc] | None:
+    """这道任务是否已经产出过简报。按 ``task_id`` 查，不按内容查。"""
+    async with WorkerSession() as session:
+        row = await session.scalar(
+            select(ConversationMessage).where(
+                ConversationMessage.task_id == task.id,
+                ConversationMessage.kind == BRIEF,
+            )
+        )
+    if row is None:
+        return None
+    raw = (row.extra_metadata or {}).get("brief")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return row.id, BriefDoc.model_validate(raw)
+    except Exception:
+        log.warning("agent.brief_metadata_unreadable", message_id=str(row.id))
+        return None
+
+
+async def _briefer_load_conversation(task: TaskContext, conversation_id: UUID) -> Conversation:
+    async with WorkerSession() as session:
+        conversation = await session.scalar(
+            select(Conversation).where(
+                Conversation.id == conversation_id,
+                Conversation.workspace_id == task.workspace_id,
+            )
+        )
+    if conversation is None:
+        raise NonRetryableError(
+            f"会话不存在或不属于该工作区: {conversation_id}", code="CONVERSATION_NOT_FOUND"
+        )
+    return conversation
+
+
+async def _briefer_save_brief(
+    task: TaskContext, *, conversation_id: UUID, brief: BriefDoc, run_id: UUID
+) -> UUID:
+    """插一条 BRIEF 消息并把会话指针移过去（同一事务）。"""
+    async with WorkerSession() as session:
+        message = ConversationMessage(
+            workspace_id=task.workspace_id,
+            conversation_id=conversation_id,
+            role=ASSISTANT,
+            kind=BRIEF,
+            content=brief.working_title,
+            extra_metadata={
+                "brief": brief.model_dump(mode="json"),
+                "agent": _BRIEFER_AGENT_NAME,
+                "run_id": str(run_id),
+                "task_id": str(task.id),
+            },
+            task_id=task.id,
+            run_id=run_id,
+        )
+        session.add(message)
+        await session.flush()
+        message_id = message.id
+        await session.execute(
+            update(Conversation)
+            .where(Conversation.id == conversation_id)
+            .values(current_brief_message_id=message_id)
+        )
+        await session.commit()
+    return message_id
+
+
+async def _briefer_load_context(
+    task: TaskContext,
+    *,
+    goal: str,
+    topic_id: UUID | str | None = None,
+    cited_event_ids: Sequence[UUID] = (),
+) -> Any:
+    """写简报时也要知道「我是谁」。失败降级 —— 简报比背景材料重要。"""
+    try:
+        async with WorkerSession() as session:
+            return await context_builder.build(
+                session,
+                workspace_id=task.workspace_id,
+                query=goal,
+                purpose="brief",
+                topic_id=_briefer_uuid(str(topic_id)) if topic_id else None,
+                exclude_event_ids=cited_event_ids,
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("agent.brief_context_unavailable", task_id=str(task.id), error=str(exc)[:200])
+        return None
+
+
+def _briefer_decimal(raw: Any, default: str) -> Decimal:
+    return Decimal(str(raw)) if raw is not None else Decimal(default)
+
+
+def _briefer_uuid(value: Any) -> UUID | None:
+    return UUID(str(value)) if value else None

@@ -23,6 +23,15 @@ os.environ["TAVILY_IMAGE_SEARCH_ENABLED"] = "false"
 # LangSmith trace 在测试里恒关：开了就会把 prompt 正文发到外部服务，而
 # 单测要的是「离线可复现」。新运行时（xing/llm/observability.py）也只认这个值。
 os.environ["LANGSMITH_TRACING"] = "false"
+
+# Windows 的默认事件循环是 Proactor，psycopg 的 async 连接（LangGraph 的
+# Postgres checkpointer 用的）在它上面不可用；pytest-asyncio 每个用例都按当前
+# policy 新建 loop，所以在这里换成 Selector 策略。
+import asyncio as _asyncio  # noqa: E402
+import sys as _sys  # noqa: E402
+
+if _sys.platform == "win32":
+    _asyncio.set_event_loop_policy(_asyncio.WindowsSelectorEventLoopPolicy())  # type: ignore[attr-defined]
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 # 预签名 URL 的 host 必须是「跑测试的这个进程能连上的那个」。

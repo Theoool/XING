@@ -18,11 +18,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from xing.agents import run_notes
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
 from xing.models.runtime import AgentRun
+from xing.services import agent_notes_service as run_notes
 
 API = "/api/v1"
 

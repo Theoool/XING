@@ -7,10 +7,9 @@ message append and activity event.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -18,12 +17,11 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.agents import orchestrator, router, run_notes
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
 from xing.db.worker import WorkerSession
 from xing.graphs import orchestrator as orchestrator_graph
-from xing.graphs.runtime import invoke_graph, stream_graph, use_langgraph
+from xing.graphs.runtime import invoke_graph, stream_graph
 from xing.graphs.tools.delegate import DelegatingToolBridge
 from xing.graphs.tools.legacy_bridge import LegacyToolBridge
 from xing.models.conversation import (
@@ -48,18 +46,27 @@ from xing.schemas.agent import (
     AgentSendOut,
 )
 from xing.schemas.conversation import ConversationDetail, ConversationOut, MessageOut
-from xing.services import activity_service, query_record_service
-
-#: 对话在 ``agent_backend`` 开关里的 task_type 名字。
-CHAT_TASK_TYPE = "agent_chat"
+from xing.services import (
+    activity_service,
+    agent_notes_service,
+    agent_router,
+    query_record_service,
+)
 
 #: 对话图的工具桥：16 个旧注册表工具 + agent.delegate（E3）。
 _TOOL_BRIDGE = DelegatingToolBridge(LegacyToolBridge())
 
 
-def _graph_enabled() -> bool:
-    """迁移期双轨：``AGENT_BACKEND='{"agent_chat": "langgraph"}'`` 才走图。"""
-    return use_langgraph(CHAT_TASK_TYPE)
+@dataclass(slots=True)
+class AgentReply:
+    """一轮对话的结果（与旧 ``orchestrator.AgentReply`` 同形）。"""
+
+    answer: str
+    citations: list[dict[str, str]] = field(default_factory=list)
+    run_id: UUID | None = None
+    intent: str = "LOOKUP"
+    steps: int = 0
+    tools: list[str] = field(default_factory=list)
 
 
 async def _graph_reply(
@@ -70,7 +77,7 @@ async def _graph_reply(
     query: str,
     intent: str,
     allow_write: bool,
-) -> orchestrator.AgentReply:
+) -> AgentReply:
     """一次对话轮次走 LangGraph：``invoke_graph`` 负责账本与租户，图负责流程。"""
     out = await invoke_graph(
         await orchestrator_graph.chat_graph(),
@@ -85,7 +92,7 @@ async def _graph_reply(
         max_cost=Decimal("0.5"),
         tools=_TOOL_BRIDGE,
     )
-    return orchestrator.AgentReply(
+    return AgentReply(
         answer=str(out.get("answer") or ""),
         citations=list(out.get("citations") or []),
         run_id=UUID(str(out["run_id"])) if out.get("run_id") else None,
@@ -108,7 +115,7 @@ async def _stream_graph_message(
         conversation = await _load(
             session, workspace_id=workspace_id, conversation_id=conversation_id
         )
-        intent = router.classify(payload.content)
+        intent = agent_router.classify(payload.content)
         user_message = ConversationMessage(
             workspace_id=workspace_id,
             conversation_id=conversation_id,
@@ -337,7 +344,7 @@ async def send_message(
     payload: AgentMessageCreate,
 ) -> AgentSendOut:
     conversation = await _load(session, workspace_id=workspace_id, conversation_id=conversation_id)
-    intent = router.classify(payload.content)
+    intent = agent_router.classify(payload.content)
 
     user_message = ConversationMessage(
         workspace_id=workspace_id,
@@ -352,25 +359,14 @@ async def send_message(
     await session.flush()
 
     started = time.perf_counter()
-    if _graph_enabled():
-        reply = await _graph_reply(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            query=payload.content,
-            intent=intent.intent,
-            allow_write=payload.mode == "act",
-        )
-    else:
-        reply = await orchestrator.run_agent(
-            session,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            query=payload.content,
-            intent=intent.intent,
-            allow_write=payload.mode == "act",
-        )
+    reply = await _graph_reply(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        query=payload.content,
+        intent=intent.intent,
+        allow_write=payload.mode == "act",
+    )
 
     assistant_message = ConversationMessage(
         workspace_id=workspace_id,
@@ -518,7 +514,7 @@ async def list_run_notes(
     run_id: UUID,
     limit: int = 50,
 ) -> list[AgentRunNoteOut]:
-    notes = await run_notes.list_notes(
+    notes = await agent_notes_service.list_notes(
         session, workspace_id=workspace_id, run_id=run_id, limit=limit
     )
     return [AgentRunNoteOut.model_validate(note) for note in notes]
@@ -532,7 +528,7 @@ async def add_run_note(
     user_id: UUID,
     payload: AgentRunNoteCreate,
 ) -> AgentRunNoteOut:
-    note = await run_notes.add_note(
+    note = await agent_notes_service.add_note(
         session,
         workspace_id=workspace_id,
         run_id=run_id,
@@ -569,144 +565,21 @@ async def stream_message(
     user_id: UUID,
     payload: AgentMessageCreate,
 ) -> AsyncIterator[dict]:
-    """SSE-friendly generator. Opens its own RLS-bound session.
+    """SSE-friendly generator：对话图事件流（RunEvent → SSE dict）。
 
-    Events: intent -> tool/tool_result* -> answer -> done / error.
+    Events: intent -> tool/tool_result* -> delta/answer -> done / error。
     """
-    if _graph_enabled():
-        async for graph_event in _stream_graph_message(
-            workspace_id=workspace_id,
-            conversation_id=conversation_id,
-            user_id=user_id,
-            payload=payload,
-        ):
-            yield graph_event
-        return
-    async with SessionLocal() as session:
-        await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
-        await _load(session, workspace_id=workspace_id, conversation_id=conversation_id)
-        intent = router.classify(payload.content)
-        user_message = ConversationMessage(
-            workspace_id=workspace_id,
-            conversation_id=conversation_id,
-            role=USER,
-            kind=TEXT,
-            content=payload.content,
-            extra_metadata={"intent": intent.intent, "confidence": intent.confidence},
-            created_by=user_id,
-        )
-        session.add(user_message)
-        await session.flush()
-
-        queue: asyncio.Queue[dict | None] = asyncio.Queue()
-
-        async def emit(event: dict) -> None:
-            await queue.put(event)
-
-        async def work() -> None:
-            started = time.perf_counter()
-            try:
-                reply = await orchestrator.run_agent(
-                    session,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    query=payload.content,
-                    intent=intent.intent,
-                    allow_write=payload.mode == "act",
-                    emit=emit,
-                )
-                assistant_message = ConversationMessage(
-                    workspace_id=workspace_id,
-                    conversation_id=conversation_id,
-                    role=ASSISTANT,
-                    kind=TEXT,
-                    content=reply.answer,
-                    extra_metadata={
-                        "citations": reply.citations,
-                        "intent": reply.intent,
-                        "tools": reply.tools,
-                        "run_id": str(reply.run_id) if reply.run_id else None,
-                    },
-                    created_by=user_id,
-                    run_id=reply.run_id,
-                )
-                session.add(assistant_message)
-                conversation = await _load(
-                    session, workspace_id=workspace_id, conversation_id=conversation_id
-                )
-                conversation.updated_at = datetime.now(UTC)
-                if not conversation.title:
-                    conversation.title = payload.content[:30]
-                await activity_service.record(
-                    session,
-                    workspace_id=workspace_id,
-                    actor_id=user_id,
-                    source="AGENT",
-                    event_type="agent.asked",
-                    importance=2,
-                    entity_type="conversation_message",
-                    entity_id=user_message.id,
-                    agent_run_id=reply.run_id,
-                    payload={
-                        "intent": reply.intent,
-                        "tools": reply.tools,
-                        "steps": reply.steps,
-                    },
-                    dedupe_key=f"agent:{user_message.id}",
-                )
-                await query_record_service.record(
-                    session,
-                    workspace_id=workspace_id,
-                    origin_type="AGENT",
-                    origin_id=conversation_id,
-                    actor_id=user_id,
-                    intent_text=payload.content,
-                    scope={"type": "WORKSPACE", "ids": []},
-                    plan={"intent": reply.intent, "tools": reply.tools},
-                    hits=[
-                        {"type": citation.get("type"), "id": citation.get("id")}
-                        for citation in reply.citations
-                    ],
-                    latency_ms=int((time.perf_counter() - started) * 1000),
-                )
-                await session.commit()
-                await session.refresh(assistant_message)
-                await queue.put(
-                    {
-                        "type": "done",
-                        "run_id": str(reply.run_id) if reply.run_id else None,
-                        "intent": reply.intent,
-                        "steps": reply.steps,
-                        "message": _message_out(assistant_message).model_dump(mode="json"),
-                    }
-                )
-            except Exception as exc:  # noqa: BLE001 - stream errors are data
-                await session.rollback()
-                await queue.put({"type": "error", "message": str(exc)[:500]})
-            finally:
-                await queue.put(None)
-
-        yield {"type": "intent", "intent": intent.intent, "confidence": intent.confidence}
-        worker = asyncio.create_task(work())
-        try:
-            while True:
-                event = await queue.get()
-                if event is None:
-                    break
-                yield event
-            await worker
-        finally:
-            # 客户端断开（用户点「停止」/ 切走会话）时，生成器被关闭：把后台
-            # worker 一起取消，否则模型还会继续跑完并落库 —— 既费钱又让
-            # 「停止」变成只是不看它。
-            if not worker.done():
-                worker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await worker
+    async for graph_event in _stream_graph_message(
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        payload=payload,
+    ):
+        yield graph_event
 
 
 __all__ = [
+    "AgentReply",
     "add_run_note",
     "create_conversation",
     "get_conversation",

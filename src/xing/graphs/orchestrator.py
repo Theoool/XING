@@ -20,13 +20,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import operator
+from datetime import datetime, timedelta
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, ToolMessage
+import structlog
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -35,10 +39,13 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
+from xing.core.config import settings
 from xing.graphs.state import GraphContext
 from xing.graphs.tools import tools_for
 from xing.models.runtime import LlmPurpose
 from xing.services import agent_approval_service, agent_notes_service, context_service
+
+log = structlog.get_logger(__name__)
 
 AGENT_NAME = "orchestrator"
 
@@ -47,6 +54,9 @@ MAX_STEPS = 6
 
 #: 单个 step 最多执行几个工具调用（模型一次吐出一堆也只认前两个）。
 MAX_TOOL_CALLS_PER_STEP = 2
+
+#: stub 环境走确定性工具调用（与旧 orchestrator 同口径）；测试可 monkeypatch 关掉走模型路径。
+STUB_DETERMINISTIC = True
 
 #: 回喂给模型的工具结果最大字符数（与旧 execute_tool 的截断口径一致）。
 MAX_TOOL_RESULT_CHARS = 8000
@@ -121,10 +131,25 @@ async def prepare(state: OrchestratorState, runtime: Runtime[GraphContext]) -> d
 async def agent(state: OrchestratorState, runtime: Runtime[GraphContext]) -> dict[str, Any]:
     """决策节点：模型带工具清单作答（要么给 tool_calls，要么直接回答）。"""
     ctx = runtime.context
+    messages = list(state.get("messages") or [])
+    if settings.llm_provider == "stub" and STUB_DETERMINISTIC:
+        # 离线/测试环境：确定性调用（不花模型）——与旧 orchestrator 的 stub 链路同口径，
+        # 这样「查一下知识库」在 stub 下也会真的去调检索工具、产出缺口笔记。
+        # 看过工具结果之后就给文本回答，让 agent↔tools 循环收敛。
+        seen_result = any(item.type == "tool" for item in messages)
+        message = (
+            AIMessage(content="已根据工具结果整理：见上文观察。")
+            if seen_result
+            else _deterministic_message(state)
+        )
+        return {
+            "messages": [message],
+            "steps": int(state.get("steps") or 0) + 1,
+        }
     chat = ctx.model(LlmPurpose.TOOL_DECISION)
     tools = tools_for(ctx.tools, allow_write=bool(state.get("allow_write")))
     llm = chat.llm.bind_tools(tools) if tools else chat.llm
-    message = await llm.ainvoke(list(state.get("messages") or []), config=chat.config())
+    message = await llm.ainvoke(messages, config=chat.config())
     return {"messages": [message], "steps": int(state.get("steps") or 0) + 1}
 
 
@@ -154,6 +179,7 @@ async def run_tools(state: OrchestratorState, runtime: Runtime[GraphContext]) ->
             result = await ctx.tools.execute(ctx, name, args)
         scratch.append({"tool": name, **result})
         used.append(name)
+        await _persist_tool_notes(ctx, name, result)
         _emit(
             runtime,
             {
@@ -223,6 +249,115 @@ async def write_answer(state: OrchestratorState, runtime: Runtime[GraphContext])
     _emit(runtime, {"type": "answer", "text": text, "citations": citations})
     return {"answer": text, "citations": citations}
 
+
+
+#: 成功执行后值得记成 DECISION 的写工具（与旧 orchestrator 同一张表）。
+_WRITE_TOOLS = frozenset({"task.create", "task.retry", "task.cancel", "knowledge.link"})
+
+
+def _today_bounds() -> tuple[datetime, datetime]:
+    tz = ZoneInfo(settings.digest_timezone)
+    start = datetime.combine(datetime.now(tz).date(), datetime.min.time(), tzinfo=tz)
+    return start, start + timedelta(days=1)
+
+
+def _deterministic_calls(intent: str, query: str, *, allow_write: bool) -> list[dict[str, Any]]:
+    """stub 环境下的确定性工具调用（按意图固定）。返回 [{name, args}]。"""
+    start, end = _today_bounds()
+    iso_start, iso_end = start.isoformat(), end.isoformat()
+    if intent == "STATUS":
+        return [
+            {"name": "activity.read", "args": {"from": iso_start, "to": iso_end, "limit": 50}},
+            {"name": "task.list", "args": {"status": ["READY", "RUNNING", "FAILED"], "limit": 30}},
+            {"name": "approval.list", "args": {"status": "PENDING", "limit": 20}},
+        ]
+    if intent == "PLAN":
+        return [
+            {"name": "system.read_state", "args": {}},
+            {"name": "task.list", "args": {"status": ["READY", "RUNNING", "FAILED"], "limit": 30}},
+            {"name": "activity.read", "args": {"from": iso_start, "to": iso_end, "limit": 30}},
+        ]
+    if intent in {"CREATE", "EDIT", "REVIEW"}:
+        calls = [
+            {"name": "memory.recall", "args": {"query": query, "limit": 6}},
+            {"name": "profile.get", "args": {}},
+        ]
+        if allow_write and intent == "CREATE":
+            calls.append(
+                {
+                    "name": "task.create",
+                    "args": {"task_type": "plan_content", "input": {"goal": query}},
+                }
+            )
+        return calls
+    if intent == "CHITCHAT":
+        return []
+    return [
+        {"name": "memory.recall", "args": {"query": query, "limit": 6}},
+        {"name": "knowledge.search", "args": {"query": query, "k": 6}},
+        {"name": "content.search", "args": {"query": query, "k": 6}},
+    ]
+
+
+def _deterministic_message(state: OrchestratorState) -> AIMessage:
+    calls = _deterministic_calls(
+        str(state.get("intent") or "LOOKUP"),
+        str(state.get("query") or ""),
+        allow_write=bool(state.get("allow_write")),
+    )
+    if not calls:
+        return AIMessage(content="你好，我可以查今天做了什么、任务进度、待审批和内容资料。")
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {"name": item["name"], "args": item["args"], "id": f"det_{index}", "type": "tool_call"}
+            for index, item in enumerate(calls)
+        ],
+    )
+
+
+async def _persist_tool_notes(
+    ctx: GraphContext, tool_name: str, result: dict[str, Any]
+) -> None:
+    """把工具结果的缺口与写决策落成 run 笔记（失败只告警，不挡回答）。"""
+    gaps = list(result.get("gaps") or [])
+    ok = bool(result.get("ok"))
+    if str(result.get("coverage") or "full") == "partial" and not gaps and ok:
+        gaps.append("工具只返回了部分结果")
+    if not ok and not gaps:
+        gaps.append("工具执行失败")
+    if not gaps and not (ok and tool_name in _WRITE_TOOLS):
+        return
+    try:
+        async with ctx.session() as session:
+            for gap in gaps:
+                await agent_notes_service.add_note(
+                    session,
+                    workspace_id=ctx.workspace_id,
+                    run_id=ctx.run_id,
+                    kind="GAP",
+                    content=f"{tool_name}: {gap}",
+                    commit=False,
+                )
+            if ok and tool_name in _WRITE_TOOLS:
+                raw_data = result.get("data")
+                data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+                label = str(data.get("task_type") or data.get("relation") or "写入完成")
+                raw_ref = data.get("item_id") or data.get("id")
+                ref_id = UUID(str(raw_ref)) if raw_ref else None
+                await agent_notes_service.add_note(
+                    session,
+                    workspace_id=ctx.workspace_id,
+                    run_id=ctx.run_id,
+                    kind="DECISION",
+                    content=f"{tool_name}: {label}",
+                    ref_id=ref_id,
+                    pinned=True,
+                    commit=False,
+                )
+            await session.commit()
+    except Exception:  # noqa: BLE001 - 笔记失败不能把回答带崩
+        log.warning("agent.run_notes_persist_failed", tool=tool_name, exc_info=True)
 
 # ---------------------------------------------------------------- 路由
 
@@ -326,17 +461,23 @@ ORCHESTRATOR_GRAPH = build_graph()
 _chat_graph: (
     CompiledStateGraph[OrchestratorState, GraphContext, OrchestratorState, OrchestratorState] | None
 ) = None
+_chat_loop: Any | None = None
 
 
 async def chat_graph() -> CompiledStateGraph[
     OrchestratorState, GraphContext, OrchestratorState, OrchestratorState
 ]:
-    """带 Postgres checkpointer 的对话图（``thread_id = conversation_id``）。进程内缓存。"""
-    global _chat_graph
-    if _chat_graph is None:
+    """带 Postgres checkpointer 的对话图（``thread_id = conversation_id``）。进程内缓存。
+
+    checkpointer 绑事件循环 → 换 loop 时图也要重建（见 ``graphs/checkpointer.py``）。
+    """
+    global _chat_graph, _chat_loop
+    loop = asyncio.get_running_loop()
+    if _chat_graph is None or _chat_loop is not loop:
         from xing.graphs.checkpointer import get_checkpointer
 
         _chat_graph = build_graph(checkpointer=await get_checkpointer())
+        _chat_loop = loop
     return _chat_graph
 
 
@@ -418,8 +559,9 @@ def _default_tools() -> Any:
 
 def reset_chat_graph() -> None:
     """测试用：丢掉缓存（换 checkpointer 后重建）。"""
-    global _chat_graph
+    global _chat_graph, _chat_loop
     _chat_graph = None
+    _chat_loop = None
 
 
 __all__ = [

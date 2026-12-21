@@ -121,8 +121,9 @@ def test_langchain_tools_carry_pydantic_args_schema() -> None:
 # ---------------------------------------------------------------- E1 图
 
 
-async def test_graph_runs_agent_tool_loop_and_writes_ledger(tenant) -> None:
+async def test_graph_runs_agent_tool_loop_and_writes_ledger(tenant, monkeypatch) -> None:
     ws, user, conv = tenant
+    monkeypatch.setattr("xing.graphs.orchestrator.STUB_DETERMINISTIC", False)
     out = await invoke_graph(
         orch.ORCHESTRATOR_GRAPH,
         agent_name=orch.AGENT_NAME,
@@ -394,6 +395,7 @@ async def test_agent_service_send_message_uses_graph_when_switched(tenant, monke
     from xing.services import agent_service
 
     ws, user, conv = tenant
+    monkeypatch.setattr("xing.graphs.orchestrator.STUB_DETERMINISTIC", False)
     monkeypatch.setitem(settings.agent_backend, "agent_chat", "langgraph")
     monkeypatch.setattr(agent_service, "_TOOL_BRIDGE", _tools())
 

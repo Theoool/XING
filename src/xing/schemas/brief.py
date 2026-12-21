@@ -42,7 +42,7 @@ class BriefDoc(BaseModel):
     #: 候选标题。提示词仍要求 8~12 个，但下限放到 1：当账号的标题规则
     #: （字数上限、禁用标点）把模板候选全部否掉时，宁可只给一个合规标题，
     #: 也不要拿 8 个违反规则的句子凑数。
-    title_options: list[str] = Field(description="候选标题", min_length=1, max_length=12)
+    title_options: list[str] = Field(description="候选标题", min_length=8, max_length=12)
     hook: str = Field(description="开篇钩子", min_length=1, max_length=600)
     outline: list[BriefSection] = Field(description="正文结构", min_length=3, max_length=6)
     story_beats: list[str] = Field(description="叙事节拍", default_factory=list)

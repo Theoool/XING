@@ -158,7 +158,7 @@
         "type": "string"
       },
       "maxItems": 12,
-      "minItems": 1,
+      "minItems": 8,
       "title": "Title Options",
       "type": "array"
     },

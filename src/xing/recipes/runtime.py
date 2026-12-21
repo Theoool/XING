@@ -19,6 +19,7 @@ import structlog
 from sqlalchemy import or_, select, update
 
 from xing.agents.runtime import RunSpec, begin_step, call_model, fail_run, finish_run, start_run
+from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
 from xing.models.capability import Recipe, RecipeRun, RecipeRunStatus, RecipeVersion
@@ -129,7 +130,32 @@ async def run_recipe(
     version: int | None = None,
     goal: str | None = None,
     attempt: int = 1,
+    task_type: str | None = None,
+    created_by: UUID | None = None,
 ) -> RecipeRunResult:
+    """跑一个版本化配方。
+
+    ``task_type`` 给了且 ``agent_backend`` 把它切到了 ``langgraph`` 时，这次执行
+    交给 ``graphs/recipe.py`` 的通用图模板（定义驱动、structured 输出、账本在
+    ``llm_calls``）；否则走这里的旧 runtime。8 个 recipe 入口 handler
+    （write_article_brief / humanize_content / write_variant / viral.* …）都经这一处
+    路由 —— 它们只调用同一个函数，两条轨道的返回类型相同（:class:`RecipeRunResult`）。
+    """
+    if task_type and settings.agent_backend_for(task_type) == "langgraph":
+        from xing.worker.graph_recipe import run_recipe_via_graph
+
+        return await run_recipe_via_graph(
+            workspace_id=workspace_id,
+            recipe_key=recipe_key,
+            input_data=input_data,
+            task_id=task_id,
+            version=version,
+            goal=goal,
+            attempt=attempt,
+            task_type=task_type,
+            created_by=created_by,
+        )
+
     recipe = await resolve_recipe(workspace_id=workspace_id, key=recipe_key, version=version)
     try:
         validate(input_data, recipe.input_schema)
@@ -322,7 +348,6 @@ async def _run_model_step(
             ) from repair_exc
 
 
-
 def _resolve_refs(value: Any, input_data: dict[str, Any]) -> Any:
     """Resolve the tiny ``$input.foo`` reference used by Recipe step inputs."""
     if isinstance(value, str) and value.startswith("$input."):
@@ -350,9 +375,7 @@ def _build_prompt(
     )
     instruction = recipe.prompt_fragments.get("generate", "")
     previous_block = (
-        f"\nPREVIOUS_STEP_OUTPUT:\n{json.dumps(previous, ensure_ascii=False)}"
-        if previous
-        else ""
+        f"\nPREVIOUS_STEP_OUTPUT:\n{json.dumps(previous, ensure_ascii=False)}" if previous else ""
     )
     prompt = (
         f"RECIPE: {recipe.key} v{recipe.version}\n"

@@ -52,7 +52,6 @@ async def _voice_section(task: TaskContext, asset_type: str) -> str:
         return ""
 
 
-
 def _shape_signal(signature: dict[str, Any]) -> int:
     """结构签名的信息量：段落数 + 2×小标题数。"""
     kinds = signature.get("paragraph_kinds") or []
@@ -147,9 +146,7 @@ async def _sibling_shape_report(
 
 
 def _content_type_for(asset_type: str) -> str:
-    return {"SCRIPT": "VIDEO_SCRIPT", "AUDIO": "AUDIO", "POST": "POST"}.get(
-        asset_type, "ARTICLE"
-    )
+    return {"SCRIPT": "VIDEO_SCRIPT", "AUDIO": "AUDIO", "POST": "POST"}.get(asset_type, "ARTICLE")
 
 
 def _collect_quotes(value: Any, path: str = "$") -> list[tuple[str, str]]:
@@ -224,6 +221,8 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         recipe_input["voice"] = voice
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key=recipe_key,
         input_data=recipe_input,
         task_id=task.id,
@@ -387,13 +386,17 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
             )
         )
         parent_tags = (
-            await session.execute(
-                select(ContentAssetTag).where(
-                    ContentAssetTag.workspace_id == task.workspace_id,
-                    ContentAssetTag.content_id == parent.id,
+            (
+                await session.execute(
+                    select(ContentAssetTag).where(
+                        ContentAssetTag.workspace_id == task.workspace_id,
+                        ContentAssetTag.content_id == parent.id,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         session.add_all(
             [
                 ContentAssetTag(

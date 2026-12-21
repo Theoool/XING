@@ -321,6 +321,8 @@ async def viral_video_structure(task: TaskContext) -> dict[str, Any]:
 
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="viral.video_deconstruct",
         input_data=structure_input,
         task_id=task.id,
@@ -397,6 +399,8 @@ async def analyze_viral(task: TaskContext) -> dict[str, Any]:
 
     deconstruct = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="viral.deconstruct",
         input_data=deconstruct_input,
         task_id=task.id,
@@ -463,6 +467,8 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
 
     angle_run = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="viral.angle",
         input_data=angle_input,
         task_id=task.id,
@@ -611,6 +617,8 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
 
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="viral.draft",
         input_data=draft_input,
         task_id=task.id,

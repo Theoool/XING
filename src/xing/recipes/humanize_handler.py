@@ -39,9 +39,7 @@ def _retry_instruction(instruction: str, scan_result: dict[str, Any]) -> str:
     放不下时先截用户原话，而不是截掉反馈——后者才是这轮重试的原因。
     """
     patterns = [
-        str(hit.get("pattern"))
-        for hit in scan_result.get("hits") or []
-        if hit.get("pattern")
+        str(hit.get("pattern")) for hit in scan_result.get("hits") or [] if hit.get("pattern")
     ]
     hint = (
         f"【复查重写】上一轮改写后，程序仍检测到 AI 腔（score={scan_result.get('score')}"
@@ -145,6 +143,8 @@ async def humanize_content(task: TaskContext) -> dict[str, Any]:
     before_score = int(scan_slop(str(before["body"]))["score"])
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="style.humanize",
         input_data=recipe_input,
         task_id=task.id,
@@ -177,6 +177,8 @@ async def humanize_content(task: TaskContext) -> dict[str, Any]:
                 retry_input["voice"] = voice
             retry = await run_recipe(
                 workspace_id=task.workspace_id,
+                task_type=task.task_type,
+                created_by=task.created_by,
                 recipe_key="style.humanize",
                 input_data=retry_input,
                 task_id=task.id,

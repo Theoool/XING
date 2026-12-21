@@ -62,6 +62,8 @@ async def write_article_draft(task: TaskContext) -> dict[str, Any]:
 
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="article.draft",
         input_data={
             key: value

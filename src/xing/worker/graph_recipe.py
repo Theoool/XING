@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -152,6 +153,60 @@ class RecipeGraphService:
 
     #: 实际跑了多少步（由 handler 在结束时写回；用于 recipe_runs.step_count）
     _steps_ran: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RunnerTask:
+    """recipe 入口 handler 没有 TaskContext 形态的入参时用的最小任务描述（满足 GraphTask）。"""
+
+    id: UUID | None
+    workspace_id: UUID
+    task_type: str
+    created_by: UUID | None
+    attempt: int
+
+
+async def run_recipe_via_graph(
+    *,
+    workspace_id: UUID,
+    recipe_key: str,
+    input_data: dict[str, Any],
+    task_id: UUID | None = None,
+    version: int | None = None,
+    goal: str | None = None,
+    attempt: int = 1,
+    task_type: str = "run_recipe",
+    created_by: UUID | None = None,
+) -> Any:
+    """给 ``recipes.runtime.run_recipe`` 的图路由：返回与旧路径同形的 RecipeRunResult。"""
+    from xing.recipes.runtime import RecipeRunResult
+
+    task = _RunnerTask(
+        id=task_id,
+        workspace_id=workspace_id,
+        task_type=task_type,
+        created_by=created_by,
+        attempt=attempt,
+    )
+    service = RecipeGraphService(task)  # type: ignore[arg-type]
+    out = await invoke_graph(
+        RECIPE_GRAPH,
+        task,  # type: ignore[arg-type]
+        agent_name=AGENT_NAME,
+        input={"recipe_key": recipe_key, "version": version, "input": dict(input_data or {})},
+        goal=(goal or recipe_key)[:2000],
+        max_steps=8,
+        max_cost=Decimal("1.0"),
+        service=service,
+    )
+    result = dict(out.get("result") or {})
+    return RecipeRunResult(
+        id=UUID(str(result.get("recipe_run_id"))),
+        run_id=UUID(str(result.get("agent_run_id"))),
+        output=dict(result.get("output") or {}),
+        cost=Decimal(str(result.get("cost") or "0")),
+        step_count=int(out.get("cursor") or 0),
+    )
 
 
 @graph_handler("run_recipe")

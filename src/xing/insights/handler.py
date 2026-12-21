@@ -69,7 +69,9 @@ async def _resolve_asset_ids(task: TaskContext) -> list[UUID]:
                             Content.deleted_at.is_(None),
                         )
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
             ids = [item for item in ids if item in found]
         else:
@@ -85,16 +87,16 @@ async def _resolve_asset_ids(task: TaskContext) -> list[UUID]:
                         .order_by(Content.updated_at.desc())
                         .limit(20)
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
     if not ids:
         raise NonRetryableError("至少需要一篇可用资产", code="NO_ASSETS")
     return ids
 
 
-async def _asset_sources(
-    workspace_id: UUID, asset_ids: list[UUID]
-) -> dict[UUID, dict[str, Any]]:
+async def _asset_sources(workspace_id: UUID, asset_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
     async with WorkerSession() as session:
         rows = (
             await session.execute(
@@ -128,9 +130,7 @@ async def _asset_sources(
     }
 
 
-def _valid_quote(
-    *, asset_id: UUID, quote: str, sources: dict[UUID, dict[str, Any]]
-) -> bool:
+def _valid_quote(*, asset_id: UUID, quote: str, sources: dict[UUID, dict[str, Any]]) -> bool:
     source = sources.get(asset_id)
     if source is None:
         return False
@@ -190,14 +190,12 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
     asset_ids = await _resolve_asset_ids(task)
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="ip.profile",
         input_data={
             "asset_ids": [str(item) for item in asset_ids],
-            **(
-                {"instruction": task.input["instruction"]}
-                if task.input.get("instruction")
-                else {}
-            ),
+            **({"instruction": task.input["instruction"]} if task.input.get("instruction") else {}),
         },
         task_id=task.id,
         goal=f"从 {len(asset_ids)} 篇资产反推 IP 画像证据",
@@ -212,9 +210,7 @@ async def derive_profile_evidence(task: TaskContext) -> dict[str, Any]:
     evidence, gaps = await _validated_profile_evidence(
         raw=raw.get("evidence"), asset_ids=asset_ids, sources=sources
     )
-    style = await measure_style(
-        task.workspace_id, {"asset_ids": [str(item) for item in asset_ids]}
-    )
+    style = await measure_style(task.workspace_id, {"asset_ids": [str(item) for item in asset_ids]})
     fields.voice = {
         **(raw.get("voice") or {}),
         "metrics": style.get("metrics", {}),
@@ -291,9 +287,7 @@ def _point(
         warnings.append("观点引用了非法 asset_id")
         return None
     source = sources.get(asset_id)
-    if source is None or not _valid_quote(
-        asset_id=asset_id, quote=raw.quote, sources=sources
-    ):
+    if source is None or not _valid_quote(asset_id=asset_id, quote=raw.quote, sources=sources):
         warnings.append("观点引文无法回指原文，已丢弃")
         return None
     return OpinionPointRef(
@@ -310,6 +304,8 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
     asset_ids = await _resolve_asset_ids(task)
     result = await run_recipe(
         workspace_id=task.workspace_id,
+        task_type=task.task_type,
+        created_by=task.created_by,
         recipe_key="ip.opinion_map",
         input_data={"asset_ids": [str(item) for item in asset_ids]},
         task_id=task.id,

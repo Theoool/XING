@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.worker import queue, runner
 
 API = "/api/v1"
@@ -62,7 +62,7 @@ async def _upload(client: AsyncClient, workspace_id: str, data: bytes, filename:
 
 async def _drain(workspace_id: str, max_tasks: int = 10) -> None:
     for _ in range(max_tasks):
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = await queue.claim_one(
                 session, worker_id="export-test", workspace_id=workspace_id
             )
@@ -82,7 +82,7 @@ async def test_workspace_zip_contains_atoms_sources_and_relations(
     asset_id = committed["asset"]["id"]
     await _drain(workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         item_id = await session.scalar(
             text(
                 "insert into knowledge_items "

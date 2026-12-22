@@ -244,12 +244,12 @@ async def _run_rss_feed(snapshot: _Snapshot) -> _Outcome:
                     RssSource.url == snapshot.source_ref,
                 )
             )
-            await session.commit()
+            await session.flush()
             return _skip(
                 "source_exists",
                 rss_source_id=str(existing) if existing else None,
             )
-        await session.commit()
+        await session.flush()
     return _Outcome(
         status="SUCCEEDED",
         content_id=None,
@@ -281,7 +281,7 @@ async def _run_rss_item(snapshot: _Snapshot) -> _Outcome:
             if alive is not None:
                 return _skip("already_imported", content_id=str(alive))
             event.imported_content_id = None
-            await session.commit()
+            await session.flush()
         result = await rss_service.import_item(
             session,
             workspace_id=snapshot.workspace_id,
@@ -345,7 +345,7 @@ async def _begin_item(task: TaskContext, item_id: UUID) -> _Snapshot | dict[str,
             await import_service.recalculate_job(
                 session, workspace_id=task.workspace_id, job_id=job.id
             )
-            await session.commit()
+            await session.flush()
             return {"item_id": str(item.id), "status": "CANCELLED", "cancelled": True}
 
         snapshot = _Snapshot(
@@ -374,7 +374,7 @@ async def _begin_item(task: TaskContext, item_id: UUID) -> _Snapshot | dict[str,
         await import_service.recalculate_job(
             session, workspace_id=task.workspace_id, job_id=job.id
         )
-        await session.commit()
+        await session.flush()
         return snapshot
 
 
@@ -429,7 +429,7 @@ async def _finalize_success(
             await import_service.recalculate_job(
                 session, workspace_id=snapshot.workspace_id, job_id=snapshot.job_id
             )
-        await session.commit()
+        await session.flush()
 
     if outcome.cleanup_key and await _delete_storage(outcome.cleanup_key):
         async with WorkerSession() as session:
@@ -441,7 +441,7 @@ async def _finalize_success(
                 )
                 .values(storage_key=None)
             )
-            await session.commit()
+            await session.flush()
     return result
 
 
@@ -506,7 +506,7 @@ async def _record_failure(
             await import_service.recalculate_job(
                 session, workspace_id=snapshot.workspace_id, job_id=snapshot.job_id
             )
-        await session.commit()
+        await session.flush()
     log.warning(
         "import.item_failed",
         item_id=str(snapshot.item_id),

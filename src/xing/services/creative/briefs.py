@@ -373,7 +373,7 @@ async def update_brief(
     # 偏差时，Python 写出的 updated_at 会比 created_at 还早，接口上看起来像
     # 「改完时间倒流」。
     row.updated_at = func.now()
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return await _brief_view(session, row)
 
@@ -430,7 +430,7 @@ async def create_brief(
                 ),
                 origin="CREATIVE",
             )
-            await session.commit()
+            await session.flush()
         return await _brief_view(session, existing)
 
     topic_id = await _ensure_topic_for_idea(session, workspace_id=workspace_id, idea=idea)
@@ -492,7 +492,7 @@ async def create_brief(
     if session_row is not None:
         session_row.status = SessionStatus.DRAFTED
         session_row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return await _brief_view(session, row)
 
@@ -532,4 +532,4 @@ async def delete_session(session: AsyncSession, *, workspace_id: UUID, session_i
     """
     row = await _get_row(session, workspace_id, session_id)
     await session.delete(row)
-    await session.commit()
+    await session.flush()

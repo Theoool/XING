@@ -27,8 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.tokenize import tsv_source
 from xing.retrieval.service import search_by_vector
 
@@ -43,8 +43,9 @@ async def _dispose_worker_engine():
 
 
 @pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
+async def session(workspace: dict) -> AsyncSession:
+    # 让 session 在 workspace 清理前先提交/关闭。
+    async with privileged_worker_session() as instance:
         yield instance
 
 
@@ -89,7 +90,7 @@ async def _seed_content_atom(
     quote: str | None = "签字不是技术判断，是把风险转嫁给流程。",
     version: int | None = 1,
 ) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         item_id = await session.scalar(
             text(
                 "insert into knowledge_items "
@@ -111,7 +112,7 @@ async def _seed_content_atom(
 
 async def _add_chunk(workspace_id: str, item_id: UUID, content: str, vector: list[float]) -> UUID:
     """内容原子的切片：``asset_id`` 必须为空 —— 它挂不上任何知识资产。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         chunk_id = await session.scalar(
             text(
                 "insert into knowledge_chunks "
@@ -155,7 +156,7 @@ async def test_content_atom_round_trips_through_api(
 
 async def test_atom_without_any_source_is_rejected(workspace: dict) -> None:
     """说不清从哪读出来的东西不该存在 —— 约束在库里，不在服务层。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         with pytest.raises(IntegrityError):
             await session.execute(
                 text(
@@ -173,7 +174,7 @@ async def test_content_atom_without_version_is_rejected(
 ) -> None:
     """有来源却没版本号：改一次稿，引文就再也机检不了。"""
     content = await _create_content(client, workspace["id"])
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         with pytest.raises(IntegrityError):
             await session.execute(
                 text(
@@ -221,7 +222,7 @@ async def test_atom_with_two_sources_is_rejected(
 ) -> None:
     """同时挂资料和内容也不行：检索取文件名、版本号指内容，来源会自相矛盾。"""
     content = await _create_content(client, workspace["id"])
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         asset_id = await session.scalar(
             text(
                 "insert into knowledge_assets "

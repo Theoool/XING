@@ -16,7 +16,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.models.event import ExternalEvent
 from xing.models.topic import TopicEvent
 
@@ -52,27 +52,28 @@ async def load_citable_evidence(
     if not topic_id:
         return []
 
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(
-                    TopicEvent.event_id,
-                    TopicEvent.role,
-                    TopicEvent.quote,
-                    ExternalEvent.title,
-                    ExternalEvent.summary,
-                    ExternalEvent.url,
-                    ExternalEvent.raw_payload,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        TopicEvent.event_id,
+                        TopicEvent.role,
+                        TopicEvent.quote,
+                        ExternalEvent.title,
+                        ExternalEvent.summary,
+                        ExternalEvent.url,
+                        ExternalEvent.raw_payload,
+                    )
+                    .join(ExternalEvent, ExternalEvent.id == TopicEvent.event_id)
+                    .where(
+                        TopicEvent.topic_id == UUID(str(topic_id)),
+                        ExternalEvent.workspace_id == workspace_id,
+                    )
+                    .order_by(TopicEvent.weight.desc(), TopicEvent.created_at, TopicEvent.event_id)
+                    .limit(limit)
                 )
-                .join(ExternalEvent, ExternalEvent.id == TopicEvent.event_id)
-                .where(
-                    TopicEvent.topic_id == UUID(str(topic_id)),
-                    ExternalEvent.workspace_id == workspace_id,
-                )
-                .order_by(TopicEvent.weight.desc(), TopicEvent.created_at, TopicEvent.event_id)
-                .limit(limit)
-            )
-        ).all()
+            ).all()
 
     lines: list[EvidenceLine] = []
     for event_id, role, quote, event_title, summary, url, raw in rows:

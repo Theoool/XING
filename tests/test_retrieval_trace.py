@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from xing.llm.schemas import OpinionQuery
+from xing.schemas.expander import OpinionQuery
 from xing.search.base import SearchDoc
 from xing.search.sources import classify, domain_of, registrable
 from xing.services.trace_service import _doc

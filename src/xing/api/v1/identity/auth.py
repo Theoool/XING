@@ -311,7 +311,7 @@ async def update_me(payload: UpdateProfileRequest, user: CurrentUser) -> MeOut:
             target.display_name = name
         if payload.avatar_url is not None:
             target.avatar_url = payload.avatar_url or None
-        await db.commit()
+        await db.flush()
         return await _build_me(db, target)
 
 

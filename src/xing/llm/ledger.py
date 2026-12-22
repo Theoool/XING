@@ -126,7 +126,7 @@ async def open_run(spec: RunSpec) -> UUID:
         session.add(run)
         await session.flush()
         run_id = run.id
-        await session.commit()
+        await session.flush()
     log.info(
         "graph.run_started",
         run_id=str(run_id),
@@ -149,7 +149,7 @@ async def record_plan(run_id: UUID, plan: dict[str, Any]) -> None:
             .values(plan=plan)
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
 
 async def finish_run(run_id: UUID, *, output: dict[str, Any] | None = None) -> bool:
     """正常收尾。返回 False 表示 run 已经不在 RUNNING（被取消或已收尾）。"""
@@ -166,7 +166,7 @@ async def finish_run(run_id: UUID, *, output: dict[str, Any] | None = None) -> b
             .returning(AgentRun.id)
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
     if ok is not None:
         log.info("graph.run_succeeded", run_id=str(run_id))
     return ok is not None
@@ -187,7 +187,7 @@ async def fail_run(run_id: UUID, *, code: str, message: str) -> bool:
             .returning(AgentRun.id)
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
     if ok is not None:
         log.warning("graph.run_failed", run_id=str(run_id), code=code)
     return ok is not None
@@ -253,7 +253,7 @@ class LedgerCallback(AsyncCallbackHandler):
             or _int_or_none(meta.get("xing_price_max_output"))
             or settings.llm_max_output_tokens
         )
-        # 兼容层（llm/task_runtime.py）由调用方显式 begin_step，并可能带模型端联网
+        # 非图路径（llm/direct.py）由调用方显式 begin_step，并可能带模型端联网
         # 注入的正文。这两个值只能来自调用方，回调自己猜不出来；图路径不传，行为不变。
         overhead = _int_or_none(meta.get("xing_prompt_overhead")) or PROMPT_OVERHEAD_CHARS
         prompt_chars = sum(len(_text_of(item)) for batch in messages for item in batch) + overhead
@@ -476,7 +476,7 @@ async def _reserve_and_step(
             if reserved is None:
                 await session.rollback()
                 await _raise_budget(agent_run_id, amount)
-        await session.commit()
+        await session.flush()
     return int(step_no)
 
 
@@ -568,7 +568,7 @@ async def _settle_success(
                 )
                 session.add(row)
             try:
-                await session.commit()
+                await session.flush()
             except IntegrityError:
                 # call_seq 撞车（同一 run 并发调用）：回滚后重算序号再来。
                 await session.rollback()
@@ -616,7 +616,7 @@ async def _settle_failure(*, pending: _Pending, exc: BaseException) -> None:
                     error={"code": type(exc).__name__, "message": str(exc)[:2000]},
                 )
             )
-            await session.commit()
+            await session.flush()
 
     with contextlib.suppress(BaseException):
         await asyncio.shield(_write())

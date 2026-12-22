@@ -24,6 +24,11 @@ AGENT_NAMES = (
     "voice",
     "expander",
     "deepener",
+    "writer",
+    "illustrator",
+    "planner",
+    "recipe",
+    "orchestrator",
 )
 LEGACY_EVALS = (
     ("editorial", "scripts/eval/eval_run.py"),
@@ -275,6 +280,47 @@ def _sample(agent: str, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
                 "avoid_patterns": ["不要堆形容词"],
             }
         }
+    if agent == "writer":
+        return (
+            {
+                "input": {"brief": f"写一篇关于取舍的短文（{n}）", "content_type": "ARTICLE"},
+                "recent_works": [],
+            },
+            {
+                "draft": f"草稿正文{n}",
+                "result": {"content_id": f"content-{n}", "version_number": 1},
+            },
+        )
+    if agent == "illustrator":
+        return (
+            {
+                "input": {"content_id": f"content-{n}", "version_number": 1, "max_inline": 3},
+                "slot_id": f"slot-{n}",
+            },
+            {
+                "plan": {"slots": [{"role": "COVER", "purpose": "开场画面"}]},
+                "slot_count": 1,
+                "used_fallback": False,
+            },
+        )
+    if agent == "planner":
+        return (
+            {"goal": f"围绕选题 {n} 出一个内容计划"},
+            {
+                "task_ids": [f"task-{n}-brief"],
+                "plan": [{"step": "write", "task_type": "write_content"}],
+            },
+        )
+    if agent == "recipe":
+        return (
+            {"recipe_key": "variant.post", "input": {"source_asset_id": f"asset-{n}"}},
+            {"status": "SUCCEEDED", "step_count": 2, "output": {"text": f"配方输出{n}"}},
+        )
+    if agent == "orchestrator":
+        return (
+            {"query": f"最近有哪些值得写的选题（{n}）", "intent": "LOOKUP", "allow_write": False},
+            {"answer": f"这是第 {n} 条回答", "citations": []},
+        )
     if agent == "expander":
         return {"seed_type": "direction", "direction": f"方向{n}", "count": 3}, {
             "topic_ids": [f"topic-{n}"],

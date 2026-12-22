@@ -17,14 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
-from xing.llm import schemas
-from xing.llm import task_runtime as runtime
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.models.event import ExternalEvent, SourceType
-from xing.models.runtime import LlmPurpose
 from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.models.trace import RetrievalTrace
+from xing.schemas.expander import GroundedCandidates, OpinionQuery, StanceSet
 from xing.schemas.task import TaskCreate
 from xing.search import (
     SearchDoc,
@@ -41,20 +39,11 @@ from xing.worker.graph_expander_prompts import (  # noqa: F401  （回导给 gra
     _SEED_LABEL,
     _SUPPLEMENT_QUERIES,
     ALL_CAMPS,
-    DOCS_IN_PROMPT,
-    MAX_CHARS_PER_DOC,
     SUPPLEMENT_CAMPS,
     SUPPLEMENT_MAX_QUERIES,
-    SYSTEM_CANDIDATES,
-    SYSTEM_QUERIES,
-    SYSTEM_STANCES,
-    SYSTEM_STANCES_SUPPLEMENT,
-    _candidate_prompt,
     _merge_stances,
     _missing_camps,
-    _plan_prompt,
     _seed_core,
-    _stance_prompt,
     _supplement_queries,
 )
 from xing.worker.graph_expander_types import (  # noqa: F401  （回导给 graph_expander / 测试）
@@ -76,10 +65,6 @@ AGENT_NAME = "expander"
 DEFAULT_COUNT = 6
 MIN_COUNT = 3
 MAX_COUNT = 8
-
-MAX_OUTPUT_TOKENS_QUERIES = 600
-MAX_OUTPUT_TOKENS_STANCES = 2200
-MAX_OUTPUT_TOKENS_CANDIDATES = 2400
 
 #: 一题最多收集多少篇材料。每条 query 一次检索，18 条是成本与覆盖的折中。
 MAX_DOCS = 18
@@ -132,7 +117,7 @@ async def _search_one(searcher: Searcher, retrieval: _Retrieval) -> SearchHit | 
         return exc
 
 
-def _plan_retrievals(items: list[schemas.OpinionQuery], core: str) -> list[_Retrieval]:
+def _plan_retrievals(items: list[OpinionQuery], core: str) -> list[_Retrieval]:
     """媒体层照模型给的查，讨论层用模板补两条。
 
     为什么要分层：模型规划的 query 没有「查哪个站」的概念，落到通用检索上就
@@ -268,12 +253,6 @@ async def _search_all(
     return list(seen.values()), traces
 
 
-def _source_mix(stored: list[_Doc]) -> dict[str, int]:
-    """材料池按来源类型的构成，顺序固定（``SOURCE_KINDS``）以便比对。"""
-    counts = Counter(item.source_kind for item in stored)
-    return {kind: counts[kind] for kind in SOURCE_KINDS if counts[kind]}
-
-
 def _merge_mix(*parts: dict[str, int]) -> dict[str, int]:
     total: Counter[str] = Counter()
     for part in parts:
@@ -296,32 +275,33 @@ async def _record_traces(
     if not traces:
         return
     try:
-        async with WorkerSession() as session:
-            for trace in traces:
-                await session.execute(
-                    pg_insert(RetrievalTrace)
-                    .values(
-                        workspace_id=task.workspace_id,
-                        task_id=task.id,
-                        run_id=run_id,
-                        attempt=task.attempt,
-                        round=round_no,
-                        seq=trace.seq,
-                        layer=trace.retrieval.layer,
-                        query=trace.retrieval.text,
-                        target=trace.retrieval.target,
-                        provider=trace.provider,
-                        options=trace.options,
-                        status=trace.status,
-                        latency_ms=trace.latency_ms,
-                        result_count=trace.result_count,
-                        new_count=trace.new_count,
-                        docs=trace.docs,
-                        error=trace.error,
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                for trace in traces:
+                    await session.execute(
+                        pg_insert(RetrievalTrace)
+                        .values(
+                            workspace_id=task.workspace_id,
+                            task_id=task.id,
+                            run_id=run_id,
+                            attempt=task.attempt,
+                            round=round_no,
+                            seq=trace.seq,
+                            layer=trace.retrieval.layer,
+                            query=trace.retrieval.text,
+                            target=trace.retrieval.target,
+                            provider=trace.provider,
+                            options=trace.options,
+                            status=trace.status,
+                            latency_ms=trace.latency_ms,
+                            result_count=trace.result_count,
+                            new_count=trace.new_count,
+                            docs=trace.docs,
+                            error=trace.error,
+                        )
+                        .on_conflict_do_nothing(constraint="retrieval_traces_attempt_seq_key")
                     )
-                    .on_conflict_do_nothing(constraint="retrieval_traces_attempt_seq_key")
-                )
-            await session.commit()
+                await session.flush()
     except Exception:
         log.exception("agent.trace_write_failed", task_id=str(task.id), round=round_no)
 
@@ -333,50 +313,53 @@ async def _persist_docs(task: TaskContext, docs: list[SearchDoc]) -> list[_Doc]:
     ``ON CONFLICT DO NOTHING``，再查回既有行。重跑不会让材料翻倍。
     """
     stored: list[_Doc] = []
-    async with WorkerSession() as session:
-        for doc in docs:
-            kind, _rule = classify(doc.url, doc.source_label)
-            inserted = await session.scalar(
-                pg_insert(ExternalEvent)
-                .values(
-                    workspace_id=task.workspace_id,
-                    source_type=SourceType.SEARCH,
-                    source_kind=kind,
-                    external_id=doc.identity,
-                    title=doc.title[:500],
-                    summary=doc.snippet,
-                    url=doc.url,
-                    source_published_at=doc.published_at,
-                    raw_payload={
-                        **doc.raw,
-                        "source_label": doc.source_label,
-                        "source_kind_rule": _rule,
-                    },
-                )
-                .on_conflict_do_nothing(
-                    index_elements=["workspace_id", "source_type", "external_id"]
-                )
-                .returning(ExternalEvent.id)
-            )
-            if inserted is None:
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            for doc in docs:
+                kind, _rule = classify(doc.url, doc.source_label)
                 inserted = await session.scalar(
-                    select(ExternalEvent.id).where(
-                        ExternalEvent.workspace_id == task.workspace_id,
-                        ExternalEvent.source_type == SourceType.SEARCH,
-                        ExternalEvent.external_id == doc.identity,
+                    pg_insert(ExternalEvent)
+                    .values(
+                        workspace_id=task.workspace_id,
+                        source_type=SourceType.SEARCH,
+                        source_kind=kind,
+                        external_id=doc.identity,
+                        title=doc.title[:500],
+                        summary=doc.snippet,
+                        url=doc.url,
+                        source_published_at=doc.published_at,
+                        raw_payload={
+                            **doc.raw,
+                            "source_label": doc.source_label,
+                            "source_kind_rule": _rule,
+                        },
                     )
+                    .on_conflict_do_nothing(
+                        index_elements=["workspace_id", "source_type", "external_id"]
+                    )
+                    .returning(ExternalEvent.id)
                 )
-            if inserted is None:
-                continue
-            stored.append(_Doc(index=len(stored) + 1, doc=doc, event_id=inserted, source_kind=kind))
-        await session.commit()
+                if inserted is None:
+                    inserted = await session.scalar(
+                        select(ExternalEvent.id).where(
+                            ExternalEvent.workspace_id == task.workspace_id,
+                            ExternalEvent.source_type == SourceType.SEARCH,
+                            ExternalEvent.external_id == doc.identity,
+                        )
+                    )
+                if inserted is None:
+                    continue
+                stored.append(
+                    _Doc(index=len(stored) + 1, doc=doc, event_id=inserted, source_kind=kind)
+                )
+            await session.flush()
     return stored
 
 
 # ------------------------------------------------------------------ 立场
 
 
-def _validate_stances(raw: schemas.StanceSet, stored: list[_Doc]) -> tuple[list[Stance], int]:
+def _validate_stances(raw: StanceSet, stored: list[_Doc]) -> tuple[list[Stance], int]:
     """引文机检：``quote`` 必须是材料片段的子串，否则丢弃。
 
     没有模型参与，所以可复现。这一条挡的是「模型假装材料里有人这么说」——
@@ -413,87 +396,6 @@ def _validate_stances(raw: schemas.StanceSet, stored: list[_Doc]) -> tuple[list[
     return accepted, rejected
 
 
-async def _supplement(
-    task: TaskContext,
-    run_id: UUID,
-    searcher: Searcher,
-    seed_text: str,
-    stances: list[Stance],
-    missing: list[str],
-    *,
-    known: set[str],
-) -> _Supplement:
-    """针对缺失阵营补采一轮，返回新增的立场（不合并，由调用方合并）。
-
-    只有**一次**模型调用：从新材料里抽立场。查询由模板生成 —— 缺口是确定的，
-    措辞有没有覆盖到也是确定的，再让模型规划一遍只是多等 4~5 秒。
-    ``known`` 里的文档不重复喂，抽立场时只给补采到的材料，所以 ``doc_index``
-    天然从 1 开始，不需要换算。
-    """
-    queries = _supplement_queries(seed_text, missing)
-    if not queries:
-        return _Supplement(missing_before=tuple(missing))
-
-    try:
-        docs, traces = await _search_all(
-            searcher,
-            [_Retrieval(text=query, layer="SUPPLEMENT") for query in queries],
-            limit=MAX_SUPPLEMENT_DOCS,
-            exclude=known,
-        )
-        await _record_traces(task, run_id, round_no=1, traces=traces)
-    except SearchError as exc:
-        # 第一轮已经拿到了材料，补采整体失败不该把整个任务判死 ——
-        # 缺阵营是「信息不足」，不是「这一题不能做」。留在案，不重试。
-        log.warning("agent.opinion_supplement_failed", error=str(exc)[:200])
-        return _Supplement(queries=tuple(queries), missing_before=tuple(missing))
-
-    if not docs:
-        # 补不到新东西不是错误：说明这些声音在公开语料里确实稀薄。
-        # 缺口由调用方原样记进 brief，不在这里造数据。
-        log.info("agent.opinion_supplement_empty", queries=list(queries))
-        return _Supplement(queries=tuple(queries), missing_before=tuple(missing))
-
-    stored = await _persist_docs(task, docs)
-    if not stored:
-        return _Supplement(queries=tuple(queries), missing_before=tuple(missing))
-
-    stance_step = await runtime.begin_step(run_id)
-    raw = await runtime.call_structured(
-        run_id,
-        purpose=LlmPurpose.ANALYZE,
-        step_no=stance_step,
-        system=SYSTEM_STANCES_SUPPLEMENT,
-        prompt=_stance_prompt(seed_text, stored),
-        schema=schemas.StanceSet,
-        shape=schemas.STANCE_SET_SHAPE,
-        max_output_tokens=MAX_OUTPUT_TOKENS_STANCES,
-    )
-    accepted, rejected = _validate_stances(raw, stored)
-    merged, duplicates = _merge_stances(stances, accepted)
-
-    log.info(
-        "agent.opinion_supplement",
-        queries=list(queries),
-        missing=list(missing),
-        docs=len(stored),
-        new_stances=len(accepted),
-        duplicate_stances=duplicates,
-        dropped_stances=rejected,
-    )
-    return _Supplement(
-        queries=tuple(queries),
-        docs=len(stored),
-        source_mix=_source_mix(stored),
-        stances=tuple(merged[len(stances) :]),
-        dropped_stances=rejected,
-        duplicate_stances=duplicates,
-        missing_before=tuple(missing),
-    )
-
-
-
-
 async def _persist_stances(task: TaskContext, stances: list[Stance]) -> list[UUID]:
     """立场落库，返回与 ``stances`` 一一对应的 id。
 
@@ -501,40 +403,41 @@ async def _persist_stances(task: TaskContext, stances: list[Stance]) -> list[UUI
     可能重复 —— 调用方按位置取值即可，写关联时再去重。
     """
     ids: list[UUID] = []
-    async with WorkerSession() as session:
-        for item in stances:
-            stmt = pg_insert(OpinionStance).values(
-                workspace_id=task.workspace_id,
-                seed_task_id=task.id,
-                event_id=item.event_id,
-                label=item.label,
-                camp=item.camp,
-                claim=item.claim,
-                audience=item.audience,
-                quote=item.quote,
-            )
-            row_id = await session.scalar(
-                stmt.on_conflict_do_update(
-                    index_elements=["seed_task_id", "event_id", "label"],
-                    set_={
-                        "camp": stmt.excluded.camp,
-                        "claim": stmt.excluded.claim,
-                        "audience": stmt.excluded.audience,
-                        "quote": stmt.excluded.quote,
-                    },
-                ).returning(OpinionStance.id)
-            )
-            if row_id is None:
-                # ON CONFLICT DO UPDATE 必然返回行；真没有说明表结构或权限被改过，
-                # 不是「这次模型发挥不好」，交给 worker 重试并留下清楚的错误。
-                raise RuntimeError(f"立场落库没有返回 id：{item.label!r}")
-            ids.append(row_id)
-        await session.commit()
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            for item in stances:
+                stmt = pg_insert(OpinionStance).values(
+                    workspace_id=task.workspace_id,
+                    seed_task_id=task.id,
+                    event_id=item.event_id,
+                    label=item.label,
+                    camp=item.camp,
+                    claim=item.claim,
+                    audience=item.audience,
+                    quote=item.quote,
+                )
+                row_id = await session.scalar(
+                    stmt.on_conflict_do_update(
+                        index_elements=["seed_task_id", "event_id", "label"],
+                        set_={
+                            "camp": stmt.excluded.camp,
+                            "claim": stmt.excluded.claim,
+                            "audience": stmt.excluded.audience,
+                            "quote": stmt.excluded.quote,
+                        },
+                    ).returning(OpinionStance.id)
+                )
+                if row_id is None:
+                    # ON CONFLICT DO UPDATE 必然返回行；真没有说明表结构或权限被改过，
+                    # 不是「这次模型发挥不好」，交给 worker 重试并留下清楚的错误。
+                    raise RuntimeError(f"立场落库没有返回 id：{item.label!r}")
+                ids.append(row_id)
+            await session.flush()
     return ids
 
 
 def _ground(
-    result: schemas.GroundedCandidates, stances: list[Stance]
+    result: GroundedCandidates, stances: list[Stance]
 ) -> tuple[list[_Grounded], int]:
     """只保留引用了真实立场的候选；引用为空或全部越界的直接丢掉。
 
@@ -575,108 +478,110 @@ async def _persist(
     ``topics_one_per_primary_event`` 是唯一索引，展开阶段占它会让一个事件
     只能展开一个选题 —— 与这一步的目的直接冲突。
     """
-    async with WorkerSession() as session:
-        rows: list[Topic] = []
-        links: list[tuple[Topic, tuple[int, ...]]] = []
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            rows: list[Topic] = []
+            links: list[tuple[Topic, tuple[int, ...]]] = []
 
-        for item in grounded:
-            candidate = item.candidate
-            cited = [stances[index - 1] for index in item.indexes]
-            topic = Topic(
-                workspace_id=task.workspace_id,
-                seed_task_id=task.id,
-                seed_event_id=seed_event_id,
-                title=candidate.title[:500],
-                description=f"{candidate.angle}｜{candidate.audience}",
-                status=TopicStatus.CANDIDATE,
-                brief={
-                    "stage": "EXPANDED",
-                    "angle": candidate.angle,
-                    "audience": candidate.audience,
-                    "thesis": candidate.thesis,
-                    "why_now": candidate.why_now,
-                    # 前端要展示「这个切面建立在什么之上」，所以留一份精简副本；
-                    # 完整证据（quote + 出处）在 opinion_stances 里。
-                    "stances": [
-                        {
-                            "label": stance.label,
-                            "camp": stance.camp,
-                            "claim": stance.claim,
-                            "audience": stance.audience,
-                        }
-                        for stance in cited
-                    ],
-                    "opinion": {"checked": False},
-                    "seed_grounded": True,
-                    "sources": {
-                        "provider": provider,
-                        "doc_count": doc_count,
-                        "stance_count": len(stances),
-                        # 「这些立场是谁说的」：全 MEDIA 时 camp_counts 只是
-                        # 几篇文章站哪边，不是多少人站哪边。
-                        "source_mix": source_mix,
-                        # 补采留痕：补了几轮、补了什么、补完还缺什么。
-                        # 缺口的最终结论在 check_opinion 的 coverage 里再算一遍
-                        # （那里读的是库里全部立场，含补采新增的）。
-                        "supplement": {
-                            "rounds": 1 if supplement.ran else 0,
-                            "queries": list(supplement.queries),
-                            "new_docs": supplement.docs,
-                            "new_stances": len(supplement.stances),
-                            "duplicate_stances": supplement.duplicate_stances,
-                            "missing_before": list(supplement.missing_before),
-                            "missing_after": list(supplement.missing_after),
+            for item in grounded:
+                candidate = item.candidate
+                cited = [stances[index - 1] for index in item.indexes]
+                topic = Topic(
+                    workspace_id=task.workspace_id,
+                    seed_task_id=task.id,
+                    seed_event_id=seed_event_id,
+                    title=candidate.title[:500],
+                    description=f"{candidate.angle}｜{candidate.audience}",
+                    status=TopicStatus.CANDIDATE,
+                    brief={
+                        "stage": "EXPANDED",
+                        "angle": candidate.angle,
+                        "audience": candidate.audience,
+                        "thesis": candidate.thesis,
+                        "why_now": candidate.why_now,
+                        # 前端要展示「这个切面建立在什么之上」，所以留一份精简副本；
+                        # 完整证据（quote + 出处）在 opinion_stances 里。
+                        "stances": [
+                            {
+                                "label": stance.label,
+                                "camp": stance.camp,
+                                "claim": stance.claim,
+                                "audience": stance.audience,
+                            }
+                            for stance in cited
+                        ],
+                        "opinion": {"checked": False},
+                        "seed_grounded": True,
+                        "sources": {
+                            "provider": provider,
+                            "doc_count": doc_count,
+                            "stance_count": len(stances),
+                            # 「这些立场是谁说的」：全 MEDIA 时 camp_counts 只是
+                            # 几篇文章站哪边，不是多少人站哪边。
+                            "source_mix": source_mix,
+                            # 补采留痕：补了几轮、补了什么、补完还缺什么。
+                            # 缺口的最终结论在 check_opinion 的 coverage 里再算一遍
+                            # （那里读的是库里全部立场，含补采新增的）。
+                            "supplement": {
+                                "rounds": 1 if supplement.ran else 0,
+                                "queries": list(supplement.queries),
+                                "new_docs": supplement.docs,
+                                "new_stances": len(supplement.stances),
+                                "duplicate_stances": supplement.duplicate_stances,
+                                "missing_before": list(supplement.missing_before),
+                                "missing_after": list(supplement.missing_after),
+                            },
                         },
+                        "run_id": str(run_id),
                     },
-                    "run_id": str(run_id),
-                },
-            )
-            session.add(topic)
-            rows.append(topic)
-            links.append((topic, item.indexes))
-
-        await session.flush()
-
-        stance_rows: list[dict[str, Any]] = []
-        for topic, indexes in links:
-            seen_ids: set[UUID] = set()
-            for position, index in enumerate(indexes):
-                stance_id = stance_ids[index - 1]
-                if stance_id in seen_ids:
-                    continue
-                seen_ids.add(stance_id)
-                stance_rows.append(
-                    {
-                        "workspace_id": task.workspace_id,
-                        "topic_id": topic.id,
-                        "stance_id": stance_id,
-                        # 第一个引用是主立场：写作时需要知道「这篇主要回应的
-                        # 是哪种声音」，其余是支撑。
-                        "is_primary": position == 0,
-                    }
                 )
-        if stance_rows:
-            await session.execute(pg_insert(TopicStance).values(stance_rows))
+                session.add(topic)
+                rows.append(topic)
+                links.append((topic, item.indexes))
 
-        await session.commit()
-        return [row.id for row in rows]
+            await session.flush()
+
+            stance_rows: list[dict[str, Any]] = []
+            for topic, indexes in links:
+                seen_ids: set[UUID] = set()
+                for position, index in enumerate(indexes):
+                    stance_id = stance_ids[index - 1]
+                    if stance_id in seen_ids:
+                        continue
+                    seen_ids.add(stance_id)
+                    stance_rows.append(
+                        {
+                            "workspace_id": task.workspace_id,
+                            "topic_id": topic.id,
+                            "stance_id": stance_id,
+                            # 第一个引用是主立场：写作时需要知道「这篇主要回应的
+                            # 是哪种声音」，其余是支撑。
+                            "is_primary": position == 0,
+                        }
+                    )
+            if stance_rows:
+                await session.execute(pg_insert(TopicStance).values(stance_rows))
+
+            await session.flush()
+            return [row.id for row in rows]
 
 
 async def _enqueue_opinion_check(task: TaskContext) -> UUID | None:
     """把舆论检测排进队列。``dedup_key`` 让展开重跑不会排第二遍。"""
-    async with WorkerSession() as session:
-        created = await create_task(
-            session,
-            workspace_id=task.workspace_id,
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="check_opinion",
-                input={"seed_task_id": str(task.id)},
-                assigned_agent="opinion",
-                priority=task.priority,
-                dedup_key=f"{task.id}:opinion",
-            ),
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            created = await create_task(
+                session,
+                workspace_id=task.workspace_id,
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="check_opinion",
+                    input={"seed_task_id": str(task.id)},
+                    assigned_agent="opinion",
+                    priority=task.priority,
+                    dedup_key=f"{task.id}:opinion",
+                ),
+            )
     return created.id
 
 
@@ -695,13 +600,14 @@ async def _resolve_seed(task: TaskContext, seed_type: str) -> tuple[str, UUID | 
             raise NonRetryableError("seed_type=event 需要 input.event_id", code="MISSING_EVENT_ID")
         event_id = UUID(str(raw))
 
-        async with WorkerSession() as session:
-            event = await session.scalar(
-                select(ExternalEvent).where(
-                    ExternalEvent.id == event_id,
-                    ExternalEvent.workspace_id == task.workspace_id,
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                event = await session.scalar(
+                    select(ExternalEvent).where(
+                        ExternalEvent.id == event_id,
+                        ExternalEvent.workspace_id == task.workspace_id,
+                    )
                 )
-            )
         if event is None:
             raise NonRetryableError(
                 f"事件不存在或不属于当前工作区: {event_id}", code="EVENT_NOT_FOUND"
@@ -723,18 +629,19 @@ async def _resolve_seed(task: TaskContext, seed_type: str) -> tuple[str, UUID | 
 
 
 async def _existing_topics(task: TaskContext) -> list[UUID]:
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(Topic.id)
-                .where(
-                    Topic.workspace_id == task.workspace_id,
-                    Topic.seed_task_id == task.id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            rows = (
+                await session.execute(
+                    select(Topic.id)
+                    .where(
+                        Topic.workspace_id == task.workspace_id,
+                        Topic.seed_task_id == task.id,
+                    )
+                    .order_by(Topic.created_at)
                 )
-                .order_by(Topic.created_at)
-            )
-        ).scalars()
-        return list(rows)
+            ).scalars()
+            return list(rows)
 
 
 async def _active_strategy_config(workspace_id: UUID) -> dict[str, Any] | None:
@@ -743,19 +650,20 @@ async def _active_strategy_config(workspace_id: UUID) -> dict[str, Any] | None:
     直接 JOIN ``strategy_versions`` 而不是走 ``Strategy.current_version``
     关系：异步会话里访问未 eager load 的关系会抛 ``MissingGreenlet``。
     """
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(StrategyVersion.strategy_config)
-                .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
-                .where(
-                    Strategy.workspace_id == workspace_id,
-                    Strategy.status == StrategyStatus.ACTIVE,
-                    StrategyVersion.version_number == Strategy.current_version_number,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(StrategyVersion.strategy_config)
+                    .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+                    .where(
+                        Strategy.workspace_id == workspace_id,
+                        Strategy.status == StrategyStatus.ACTIVE,
+                        StrategyVersion.version_number == Strategy.current_version_number,
+                    )
+                    .limit(1)
                 )
-                .limit(1)
-            )
-        ).first()
+            ).first()
 
     if row is None:
         # 没有战略不是错误：候选仍然成立，只是相关度打分没有依据。

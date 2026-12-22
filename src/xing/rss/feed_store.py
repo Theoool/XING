@@ -294,7 +294,7 @@ async def purge_feed_cache(
             .where(RssFeedItem.id.in_(ids))
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
         removed_items += int(getattr(result, "rowcount", 0) or 0)
         if len(ids) < size:
             break
@@ -327,7 +327,7 @@ async def purge_feed_cache(
             .where(RssFeed.id.in_(ids))
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
         removed_feeds += int(getattr(result, "rowcount", 0) or 0)
         if len(ids) < size:
             break

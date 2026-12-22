@@ -106,7 +106,7 @@ async def ingest(
             workspace_id=workspace_id,
             rows=[(event.id, event.title, event.summary)],
         )
-    await session.commit()
+    await session.flush()
     return bool(created), EventOut.model_validate(event)
 
 

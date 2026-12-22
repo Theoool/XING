@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
 from xing.models.production import Production
@@ -99,7 +99,7 @@ async def test_single_export_has_front_matter_tags_and_relation(
     assert f"derived_from: {parent['id']}" in markdown
     assert "这是正文第一段。" in markdown
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         events = (
             await session.scalars(
                 select(AssetEvent).where(
@@ -206,7 +206,7 @@ async def test_trash_restore_and_purge_keeps_or_removes_versions(
     assert [row["id"] for row in trash.json()] == [asset["id"]]
 
     # 删除必须让查询快照失效，否则未来的 L1 短路会复用已删资产的结果。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         snapshot = await query_record_service.capture_snapshot(
             session, workspace_id=UUID(workspace_id), scope={"type": "WORKSPACE"}
         )
@@ -237,7 +237,7 @@ async def test_trash_restore_and_purge_keeps_or_removes_versions(
         f"{API}/workspaces/{workspace_id}/assets/{asset['id']}",
         params={"confirm": "true"},
     )
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = await session.get(Content, UUID(asset["id"]))
         assert row is not None
         row.deleted_at = datetime.now(UTC) - timedelta(days=31)
@@ -310,7 +310,7 @@ async def test_purge_requires_trash_first_and_removes_versions(
     )
     assert purged.status_code == 204, purged.text
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await session.get(Content, UUID(asset["id"])) is None
         left = (
             await session.scalars(
@@ -382,7 +382,7 @@ async def test_empty_trash_skips_assets_referenced_by_productions(
         )
         assert trashed.status_code == 200, trashed.text
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Production(
                 workspace_id=UUID(workspace_id),
@@ -425,7 +425,7 @@ async def test_purge_expired_respects_workspace_and_skips_in_use(
         )
 
     old = datetime.now(UTC) - timedelta(days=31)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         for asset in (in_use, expired, other_expired):
             row = await session.get(Content, UUID(asset["id"]))
             assert row is not None

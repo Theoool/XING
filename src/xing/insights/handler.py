@@ -386,7 +386,7 @@ async def analyze_opinion_map(task: TaskContext) -> dict[str, Any]:
             recipe_run_id=result.id,
         )
         session.add(row)
-        await session.commit()
+        await session.flush()
         await session.refresh(row)
     log.info(
         "insights.opinion_map",

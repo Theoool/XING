@@ -9,74 +9,83 @@
 
 from __future__ import annotations
 
-import pytest
-
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.llm import routing
 from xing.models.runtime import LlmPurpose
 from xing.worker import failures
 
 
-@pytest.fixture
-def two_tiers(monkeypatch):
-    """把档位钉成两个不同的模型。默认配置下两者相同，测不出路由是否生效。"""
-    monkeypatch.setattr(settings, "llm_model", "stub-1")
-    monkeypatch.setattr(settings, "llm_model_smart", "gpt-4o")
-    monkeypatch.setattr(settings, "llm_model_fast", "gpt-4o-mini")
-    return "gpt-4o", "gpt-4o-mini"
+def _spec(*, fast: str, smart: str):
+    from xing.llm.factory import ModelSpec
+
+    return ModelSpec(
+        provider="openai",
+        base_url="",
+        api_key="k",
+        fast_model=fast,
+        smart_model=smart,
+    )
 
 
-def test_mechanical_purposes_use_the_cheap_tier(two_tiers):
-    smart, fast = two_tiers
+def test_mechanical_purposes_use_the_cheap_tier():
+    spec = _spec(fast="gpt-4o-mini", smart="gpt-4o")
     # 判断错一次代价是「产出废掉」的，走贵的那档
-    assert routing.model_for(LlmPurpose.PLAN) == smart
-    assert routing.model_for(LlmPurpose.GENERATE) == smart
-    assert routing.model_for(LlmPurpose.REPAIR) == smart
+    assert spec.model_for(LlmPurpose.PLAN) == "gpt-4o"
+    assert spec.model_for(LlmPurpose.GENERATE) == "gpt-4o"
+    assert spec.model_for(LlmPurpose.REPAIR) == "gpt-4o"
     # 判断错一次代价是「多问一次」的，走便宜的那档
-    assert routing.model_for(LlmPurpose.ANALYZE) == fast
-    assert routing.model_for(LlmPurpose.SELF_CHECK) == fast
-    assert routing.model_for(LlmPurpose.TOOL_DECISION) == fast
+    assert spec.model_for(LlmPurpose.ANALYZE) == "gpt-4o-mini"
+    assert spec.model_for(LlmPurpose.SELF_CHECK) == "gpt-4o-mini"
+    assert spec.model_for(LlmPurpose.TOOL_DECISION) == "gpt-4o-mini"
 
 
-def test_unknown_purpose_defaults_to_smart(two_tiers):
+def test_unknown_purpose_defaults_to_smart():
     """新加的用途不该在没人验证过的情况下悄悄降级。"""
-    smart, _ = two_tiers
-    assert routing.model_for("brand_new_purpose") == smart
+    spec = _spec(fast="gpt-4o-mini", smart="gpt-4o")
+    assert spec.model_for("brand_new_purpose") == "gpt-4o"
 
 
-def test_escalate_moves_up_and_stops_at_the_top(two_tiers):
-    smart, fast = two_tiers
-    assert routing.model_for(LlmPurpose.SELF_CHECK, escalate=1) == smart
+def test_escalate_moves_up_and_stops_at_the_top():
+    spec = _spec(fast="gpt-4o-mini", smart="gpt-4o")
+    assert spec.model_for(LlmPurpose.SELF_CHECK, escalate=1) == "gpt-4o"
     # 已经在最贵那档：再升也只是停在原处，不该报错或换到别的模型
-    assert routing.model_for(LlmPurpose.PLAN, escalate=3) == smart
-    assert routing.model_for(LlmPurpose.ANALYZE, escalate=-1) == fast
+    assert spec.model_for(LlmPurpose.PLAN, escalate=3) == "gpt-4o"
+    assert spec.model_for(LlmPurpose.ANALYZE, escalate=-1) == "gpt-4o-mini"
 
 
 def test_unset_tiers_collapse_to_one_model(monkeypatch):
     """两条都留空 = 行为与改造前一致。这是默认部署的形态。"""
+    from xing.llm.factory import platform_spec
+
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
     monkeypatch.setattr(settings, "llm_model", "stub-1")
     monkeypatch.setattr(settings, "llm_model_smart", "")
     monkeypatch.setattr(settings, "llm_model_fast", "")
-    assert routing.model_for(LlmPurpose.PLAN) == "stub-1"
-    assert routing.model_for(LlmPurpose.SELF_CHECK) == "stub-1"
-    # 没有更便宜的档可退
-    assert routing.downgrade("stub-1") is None
+    spec = platform_spec()
+    assert spec.model_for(LlmPurpose.PLAN) == "stub-1"
+    assert spec.model_for(LlmPurpose.SELF_CHECK) == "stub-1"
 
 
 def test_smart_without_fast_falls_back_to_smart(monkeypatch):
+    from xing.llm.factory import platform_spec
+
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
     monkeypatch.setattr(settings, "llm_model", "stub-1")
     monkeypatch.setattr(settings, "llm_model_smart", "gpt-4o")
     monkeypatch.setattr(settings, "llm_model_fast", "")
-    assert routing.model_for(LlmPurpose.SELF_CHECK) == "gpt-4o"
+    assert platform_spec().model_for(LlmPurpose.SELF_CHECK) == "gpt-4o"
 
 
-def test_downgrade_only_from_the_smart_tier(two_tiers):
-    smart, fast = two_tiers
-    assert routing.downgrade(smart) == fast
-    assert routing.downgrade(fast) is None
+def test_downgrade_only_from_the_smart_tier():
+    from xing.llm import direct
+
+    spec = _spec(fast="gpt-4o-mini", smart="gpt-4o")
+    assert direct._downgrade(spec, "gpt-4o") == "gpt-4o-mini"  # noqa: SLF001
+    assert direct._downgrade(spec, "gpt-4o-mini") is None  # noqa: SLF001
     # 不认识的模型名不猜：那可能是调用方显式指定的
-    assert routing.downgrade("some-other-model") is None
+    assert direct._downgrade(spec, "some-other-model") is None  # noqa: SLF001
 
 
 class _RateLimited(Exception):

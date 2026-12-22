@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.services import topic_knowledge_service
 
 API = "/api/v1"
@@ -25,8 +25,9 @@ async def _dispose_worker_engine():
 
 
 @pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
+async def session(workspace: dict) -> AsyncSession:
+    # 让 session 在 workspace 清理前先提交/关闭。
+    async with privileged_worker_session() as instance:
         yield instance
         await instance.rollback()
 

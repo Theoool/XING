@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.graphs import illustrator as ill_graph
 from xing.graphs.runtime import invoke_graph
 from xing.models.runtime import AgentRun
@@ -138,7 +138,7 @@ async def _run(ws: UUID, user: UUID, service: _FakeService) -> dict[str, Any]:
 
 
 async def _last_run(ws: UUID) -> AgentRun:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = list(
             (
                 await session.execute(

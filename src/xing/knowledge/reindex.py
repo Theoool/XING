@@ -13,7 +13,7 @@ from xing.db.worker import WorkerSession
 from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.tokenize import tsv_source
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentVersion
 from xing.worker.context import TaskContext
@@ -58,8 +58,8 @@ async def reindex_content(task: TaskContext) -> dict[str, Any]:
     if not chunks:
         raise NonRetryableError("正文为空，不能建立索引", code="CONTENT_EMPTY")
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
+    run_id = await direct.start_run(
+        direct.RunSpec(
             workspace_id=task.workspace_id,
             agent_name="asset_reindexer",
             goal=f"增量重索资产 {content_id}（v{version.version_number}）",
@@ -105,8 +105,8 @@ async def reindex_content(task: TaskContext) -> dict[str, Any]:
                     },
                 )
             )
-            await session.commit()
-        await runtime.finish_run(
+            await session.flush()
+        await direct.finish_run(
             run_id,
             output={
                 "content_id": str(content_id),
@@ -115,7 +115,7 @@ async def reindex_content(task: TaskContext) -> dict[str, Any]:
             },
         )
     except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
+        await direct.close_run_safely(run_id, exc)
         raise
 
     return {

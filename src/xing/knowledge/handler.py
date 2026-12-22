@@ -47,7 +47,7 @@ from xing.knowledge.chunker import Chunk, TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.parser import ParseFailed, parse_document
 from xing.knowledge.tokenize import tsv_source
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.knowledge import KnowledgeAsset, KnowledgeChunk, KnowledgeItem
 from xing.schemas.task import TaskCreate
 from xing.services.task_service import create_task
@@ -105,7 +105,7 @@ async def parse_knowledge(task: TaskContext) -> dict[str, Any]:
         mime = asset.mime
         asset.status = "PARSING"
         asset.error = None
-        await session.commit()
+        await session.flush()
 
     try:
         data = await get_storage().get(storage_key)
@@ -146,7 +146,7 @@ async def parse_knowledge(task: TaskContext) -> dict[str, Any]:
         # 切片写完才是「能检索」。见模块注释里的状态机说明。
         asset.char_count = len(document.text)
         asset.error = None
-        await session.commit()
+        await session.flush()
 
     # 长文档再排一个抽原子任务。短文档整篇一条 DOCUMENT 就够，调模型只会
     # 把一句原话拆成更碎的句子；阈值与 doc §6.2 一致。
@@ -211,8 +211,8 @@ async def embed_knowledge(task: TaskContext) -> dict[str, Any]:
         await _mark_failed(asset_id, str(exc))
         raise NonRetryableError(str(exc), code="TOO_MANY_CHUNKS") from exc
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
+    run_id = await direct.start_run(
+        direct.RunSpec(
             workspace_id=workspace_id,
             agent_name=AGENT_NAME,
             goal=f"向量化知识资产 {asset_id}（{len(plan)} 块）",
@@ -227,11 +227,11 @@ async def embed_knowledge(task: TaskContext) -> dict[str, Any]:
     try:
         vectors = await embed_chunks(run_id, [planned.chunk for planned in plan])
         chunk_count = await _write_chunks(workspace_id, asset_id, plan, vectors)
-        await runtime.finish_run(run_id, output={"chunks": chunk_count, "asset_id": str(asset_id)})
+        await direct.finish_run(run_id, output={"chunks": chunk_count, "asset_id": str(asset_id)})
     except BaseException as exc:
         if failures.classify(exc).permanent:
             await _mark_failed(asset_id, _reason(exc))
-        await runtime.close_run_safely(run_id, exc)
+        await direct.close_run_safely(run_id, exc)
         raise
 
     log.info(
@@ -299,7 +299,7 @@ async def _write_chunks(
             raise NonRetryableError("对应的文件已被删除", code="ASSET_MISSING")
         asset.status = "READY"
         asset.error = None
-        await session.commit()
+        await session.flush()
     return len(plan)
 
 
@@ -358,7 +358,7 @@ async def _mark_failed(asset_id: UUID, reason: str) -> None:
             return
         asset.status = "FAILED"
         asset.error = reason[:1000]
-        await session.commit()
+        await session.flush()
 
 
 __all__ = ["AGENT_NAME", "EMBED", "embed_knowledge", "parse_knowledge"]

@@ -181,7 +181,7 @@ async def create_asset(
             payload={"asset_type": payload.asset_type, "asset_kind": payload.asset_kind},
         )
     )
-    await session.commit()
+    await session.flush()
     if payload.body:
         from xing.services import reindex_service
 
@@ -348,7 +348,7 @@ async def update_asset(
             payload={"fields": sorted(changed)},
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -399,7 +399,7 @@ async def add_version(
             payload={"version": next_number, "change_summary": change_summary},
         )
     )
-    await session.commit()
+    await session.flush()
     await voice_service.enqueue_capture(
         session,
         workspace_id=workspace_id,
@@ -505,7 +505,7 @@ async def update_brief(
             created_by=None,
         )
     )
-    await session.commit()
+    await session.flush()
     from xing.services import reindex_service
 
     await reindex_service.enqueue_reindex(
@@ -589,7 +589,7 @@ async def create_variant(
             payload={"parent_asset_id": str(parent.id), "asset_type": payload.asset_type},
         )
     )
-    await session.commit()
+    await session.flush()
     from xing.services import reindex_service
 
     await reindex_service.enqueue_reindex(
@@ -661,7 +661,7 @@ async def mark_ready(
             payload={"note": note, "version": content.current_version_number},
         )
     )
-    await session.commit()
+    await session.flush()
     # 定稿的正文才算「他的作品」，这一刻档案里应当多一篇样本。
     try:
         await voice_service.enqueue_rebuild(
@@ -707,7 +707,7 @@ async def restore_asset(
             payload={"status": content.status, "version": content.current_version_number},
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -737,7 +737,7 @@ async def archive_asset(
             payload={"version": content.current_version_number},
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 

@@ -72,7 +72,7 @@ async def purge_terminal_tasks(
             .where(Task.id.in_(ids))
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
         removed += int(getattr(result, "rowcount", 0) or 0)
         if len(ids) < size:
             break
@@ -116,7 +116,7 @@ async def purge_fetch_runs(
             .where(RssFetchRun.id.in_(ids))
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
         removed += int(getattr(result, "rowcount", 0) or 0)
         if len(ids) < size:
             break

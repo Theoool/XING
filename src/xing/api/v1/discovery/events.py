@@ -135,7 +135,7 @@ async def fetch_event(
     event.content_hash = content_hash(result.text) if result.text else None
     event.fetched_at = datetime.now(UTC)
     event.fetch_status = result.status
-    await session.commit()
+    await session.flush()
     return EventFetchOut(
         event_id=event_id,
         status=result.status,

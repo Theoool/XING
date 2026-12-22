@@ -60,8 +60,14 @@ async def invoke_graph(
     metadata: Mapping[str, object] | None = None,
     service: object | None = None,
     tools: Any = None,
+    finish: bool = True,
 ) -> dict[str, Any]:
-    """跑一张图，返回最终的 state（dict）。异常原样抛出，但 run 一定收尾。"""
+    """跑一张图，返回最终的 state（dict）。异常原样抛出，但 run 一定收尾。
+
+    ``finish=False`` 给「图之后还有需要账本上下文的收尾动作」的 handler 用
+    （例如出题后的向量去重）：run 保持 RUNNING，由调用方完成后再
+    :func:`finish_run`，异常时 :func:`close_run_safely`。
+    """
     ws = task.workspace_id if task is not None else workspace_id
     actor = task.created_by if task is not None else user_id
     if ws is None:
@@ -135,10 +141,9 @@ async def invoke_graph(
         # 业务 handler 需要 run_id 把落库记录回指审计行；作为结果元数据返回，
         # 不改变图自己的 state 契约。
         result.setdefault("run_id", str(run_id))
-        if result.get("__interrupt__"):
-            # 图在 interrupt() 处挂起（等人审批）：这不是终态，run 保持 RUNNING，
-            # 等 resume 之后由 resume_chat 收尾。现在收尾会让恢复时的账本回调
-            # 撞上“run 已终结”。
+        if result.get("__interrupt__") or not finish:
+            # interrupt：图挂起等人审批，run 保持 RUNNING 等 resume 收尾。
+            # finish=False：调用方还有带 run_id 的收尾动作（如向量化）要做。
             return result
         await finish_run(run_id, output=result)
         return result
@@ -258,6 +263,9 @@ def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
         if not isinstance(chunk, dict):
             return None
         kind = chunk.get("type")
+        if kind == "delta":
+            text = str(chunk.get("text") or "")
+            return RunEvent.for_delta(text, run_id=run_id) if text else None
         if kind == "tool":
             return RunEvent.for_tool(str(chunk.get("tool") or ""), run_id=run_id)
         if kind == "tool_result":

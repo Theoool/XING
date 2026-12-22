@@ -26,7 +26,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.lead import LeadVerdict
 from xing.services import brief_service, recommendation_service
 from xing.services.ranking_eval import (
@@ -157,7 +157,7 @@ async def main() -> int:
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         cutoff = datetime.now(UTC) - timedelta(hours=args.hours)
         workspace_id = args.workspace or await _pick_workspace(session, cutoff=cutoff)
         if workspace_id is None:

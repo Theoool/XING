@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
 from xing.core.errors import ApiError
+from xing.db.transaction import commit_phase
 from xing.models.author import (
     AuthorSyncJob,
     AuthorSyncJobState,
@@ -97,29 +98,76 @@ def _extract_wechat_biz(url: str) -> str | None:
     return biz or None
 
 
-def _resolve_identity(payload: AuthorCreateIn) -> tuple[str, str]:
-    """从 ``platform_author_id`` 或链接解析出 (platform, author id)。
+#: 公众号作者尚未解析出 fakeid 时的占位前缀（browser-worker 据此触发 searchbiz / 文章页解析）。
+PENDING_AUTHOR_ID_PREFIX = "pending:"
+_WECHAT_NAME_PENDING_PREFIX = "pending:wechat:"
+_WECHAT_URL_PENDING_PREFIX = "pending:url:"
 
-    - 抖音：作者主页链接 ``douyin.com/user/<sec_uid>`` → sec_uid
-    - 公众号：文章链接里的 ``__biz`` → 公众号 fakeid（贴该号任意一篇文章即可）
-    """
-    if payload.platform_author_id:
-        return "douyin", payload.platform_author_id.strip()
-    url = (payload.url or "").strip()
-    if "douyin.com" in url:
-        match = _DOUYIN_AUTHOR_URL.search(url)
-        if match is None:
-            raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法从链接里解析出抖音作者 id")
-        return "douyin", match.group(1)
-    if "mp.weixin.qq.com" in url:
+
+def _hash_placeholder(prefix: str, seed: str) -> str:
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
+    return f"{prefix}{digest}"
+
+
+def _wechat_author_id(platform_author_id: str, url: str, nickname: str) -> str:
+    """公众号 author id：显式 fakeid → 文章链接 __biz → 占位（待 worker 解析）。"""
+    if platform_author_id and not platform_author_id.startswith(PENDING_AUTHOR_ID_PREFIX):
+        return platform_author_id
+    if url and "mp.weixin.qq.com" in url:
         biz = _extract_wechat_biz(url)
-        if biz is None:
-            raise ApiError(
-                422,
-                "AUTHOR_URL_UNRECOGNIZED",
-                "无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接）",
-            )
-        return "wechat_mp", biz
+        if biz is not None:
+            return biz
+        # 短文章链接 / 不带 __biz 的链接：先存占位，browser-worker 打开文章页解析。
+        return _hash_placeholder(_WECHAT_URL_PENDING_PREFIX, url)
+    if nickname:
+        # 只给名称：browser-worker 调 mp 后台 searchbiz 解析 fakeid + 资料快照。
+        return _hash_placeholder(_WECHAT_NAME_PENDING_PREFIX, nickname)
+    raise ApiError(
+        422,
+        "AUTHOR_URL_UNRECOGNIZED",
+        "公众号需要文章链接、fakeid 或名称（链接里没有 __biz 时请改用公众号名称添加）",
+    )
+
+
+def _resolve_identity(payload: AuthorCreateIn) -> tuple[str, str]:
+    """从 ``platform`` + 链接 / id / 名称解析出 (platform, platform_author_id)。
+
+    - 抖音：主页链接 ``douyin.com/user/<sec_uid>`` 或 ``platform_author_id``
+    - 公众号：文章链接里的 ``__biz`` → fakeid；无 ``__biz`` 的短链 → ``pending:url:`` 占位；
+      只有名称 → ``pending:wechat:`` 占位（worker 用 searchbiz 解析）
+    - 未显式给 ``platform``：保持旧行为——有 id 或抖音链接按抖音；mp 链接 / 仅名称按公众号
+    """
+    platform = payload.platform
+    explicit_id = (payload.platform_author_id or "").strip()
+    url = (payload.url or "").strip()
+    nickname = (payload.nickname or "").strip()
+
+    if platform == "wechat_mp":
+        return "wechat_mp", _wechat_author_id(explicit_id, url, nickname)
+
+    if platform == "douyin":
+        if explicit_id:
+            return "douyin", explicit_id
+        match = _DOUYIN_AUTHOR_URL.search(url)
+        if match is not None:
+            return "douyin", match.group(1)
+        raise ApiError(
+            422,
+            "AUTHOR_URL_UNRECOGNIZED",
+            "无法从链接里解析出抖音作者 id（暂不支持按名称添加抖音作者）",
+        )
+
+    if explicit_id:
+        return "douyin", explicit_id
+    if url and "mp.weixin.qq.com" in url:
+        return "wechat_mp", _wechat_author_id("", url, nickname)
+    if url and "douyin.com" in url:
+        match = _DOUYIN_AUTHOR_URL.search(url)
+        if match is not None:
+            return "douyin", match.group(1)
+        raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法从链接里解析出抖音作者 id")
+    if nickname and not url:
+        return "wechat_mp", _wechat_author_id("", url, nickname)
     raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法识别这个链接属于哪个平台")
 
 
@@ -137,6 +185,7 @@ async def create_tracked_author(
 ) -> TrackedAuthor:
     """添加追踪作者；成功后可立即排一次同步（没有绑定平台账号则先搁置）。"""
     platform, platform_author_id = _resolve_identity(payload)
+    nickname = (payload.nickname or "").strip() or None
     cap = get_capability(platform)
     if cap is None:
         raise ApiError(422, "AUTHOR_PLATFORM_UNSUPPORTED", f"暂不支持追踪该平台：{platform}")
@@ -151,6 +200,8 @@ async def create_tracked_author(
         platform=platform,
         platform_author_id=platform_author_id,
         url=(payload.url or "").strip() or None,
+        # 按名称添加时先存搜索词；worker 解析成功后由 profile 覆盖为真实昵称。
+        nickname=nickname,
         status=TrackedAuthorStatus.ACTIVE,
         sync_interval_seconds=interval,
         next_sync_at=now,
@@ -163,7 +214,7 @@ async def create_tracked_author(
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "AUTHOR_ALREADY_TRACKED", "这个作者已经在追踪列表里了") from exc
-    await session.commit()
+    await session.flush()
     await session.refresh(author)
 
     # 立即排一次手动同步（需要已有同平台的 platform account；没有就等调度）。
@@ -212,14 +263,14 @@ async def update_tracked_author(
             author.consecutive_failures = 0
             author.last_error = None
             author.next_sync_at = _now()
-    await session.commit()
+    await session.flush()
     await session.refresh(author)
     return author
 
 
 async def delete_tracked_author(session: AsyncSession, *, author: TrackedAuthor) -> None:
     await session.delete(author)
-    await session.commit()
+    await session.flush()
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +341,7 @@ async def enqueue_author_sync(
     except IntegrityError:
         await session.rollback()
         return None
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job
 
@@ -348,7 +399,7 @@ async def enqueue_due_author_sync(
             seconds=_jitter(author.sync_interval_seconds, str(author.id))
         )
         scheduled += 1
-    await session.commit()
+    await session.flush()
     return scheduled
 
 
@@ -404,13 +455,13 @@ async def claim_next_author_sync(
         .limit(1)
     )
     if row is None:
-        await session.commit()
+        await session.flush()
         return None
 
     author = await session.get(TrackedAuthor, row.author_id)
     account = await session.get(PlatformAccount, row.platform_account_id)
     if author is None or account is None or account.device_id != device.device_id:
-        await session.commit()
+        await session.flush()
         raise ApiError(409, "AUTHOR_SYNC_TARGET_MISMATCH", "同步目标与设备不一致")
 
     lease_id = uuid4()
@@ -422,7 +473,7 @@ async def claim_next_author_sync(
     row.heartbeat_at = now
     row.error_code = None
     row.error_message = None
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
 
     return ClaimedAuthorSyncJobOut(
@@ -432,6 +483,7 @@ async def claim_next_author_sync(
         platform=author.platform,
         platform_author_id=author.platform_author_id,
         author_url=author.url,
+        author_nickname=author.nickname,
         page_limit=row.page_limit,
         cursor=row.cursor,
         lease_id=lease_id,
@@ -484,7 +536,7 @@ async def heartbeat_author_sync(
     now = _now()
     row.heartbeat_at = now
     row.lease_expires_at = now + timedelta(seconds=settings.author_sync_lease_seconds)
-    await session.commit()
+    await session.flush()
     assert row.lease_expires_at is not None
     return row.lease_expires_at
 
@@ -589,33 +641,33 @@ async def _upsert_works(
 async def _auto_chase_new_works(author: TrackedAuthor, new_works: list[AuthorWork]) -> int:
     """auto_chase 开：给本次新作品各建一份追爆款报告。
 
-    走 ``WorkerSession``（xing_worker，BYPASSRLS）——browser-agent 的 RLS 上下文里
-    ``viral_reports`` 没有 agent policy，直接在本会话写会被拒。失败只记日志，不影响同步提交。
+    用独立的 workspace-scoped 会话；失败只记日志，不影响同步提交。
     """
     if author.created_by is None or not new_works:
         return 0
     # 延迟 import：避免模块级循环（viral_service 也引用 author 模型）
-    from xing.db.worker import WorkerSession
+    from xing.db.worker import WorkerSession, bind_worker_tenant
     from xing.services import viral_service
 
     created = 0
-    async with WorkerSession() as wsession:
-        for work in new_works[:AUTO_CHASE_MAX_PER_SYNC]:
-            try:
-                await viral_service.create_report_from_author_work(
-                    wsession,
-                    workspace_id=author.workspace_id,
-                    user_id=author.created_by,
-                    author=author,
-                    work=work,
-                )
-                created += 1
-            except Exception:  # noqa: BLE001 - 自动追爆款失败不能影响同步提交
-                log.warning(
-                    "author.auto_chase_failed",
-                    author_id=str(author.id),
-                    work_id=str(work.id),
-                )
+    with bind_worker_tenant(workspace_id=author.workspace_id, user_id=author.created_by):
+        async with WorkerSession() as wsession:
+            for work in new_works[:AUTO_CHASE_MAX_PER_SYNC]:
+                try:
+                    await viral_service.create_report_from_author_work(
+                        wsession,
+                        workspace_id=author.workspace_id,
+                        user_id=author.created_by,
+                        author=author,
+                        work=work,
+                    )
+                    created += 1
+                except Exception:  # noqa: BLE001 - 自动追爆款失败不能影响同步提交
+                    log.warning(
+                        "author.auto_chase_failed",
+                        author_id=str(author.id),
+                        work_id=str(work.id),
+                    )
     return created
 
 
@@ -636,7 +688,7 @@ async def complete_author_sync(
     now = _now()
     author = await session.get(TrackedAuthor, row.author_id)
     if author is None:
-        await session.commit()
+        await session.flush()
         raise ApiError(409, "AUTHOR_SYNC_TARGET_MISMATCH", "同步目标已不存在")
 
     if payload.outcome != "SUCCEEDED":
@@ -664,9 +716,41 @@ async def complete_author_sync(
                 account.status = PlatformAccountStatus.AUTH_REQUIRED
             elif code == "LAYOUT_CHANGED":
                 account.status = PlatformAccountStatus.LAYOUT_CHANGED
-        await session.commit()
+        await session.flush()
         await session.refresh(row)
         return row
+
+    # 公众号按名称 / 短链添加时，worker 解析出的真实 fakeid 回写到作者记录。
+    resolved_id = (payload.resolved_author_id or "").strip()
+    if resolved_id and resolved_id != author.platform_author_id:
+        conflict = await session.scalar(
+            select(TrackedAuthor.id).where(
+                TrackedAuthor.workspace_id == author.workspace_id,
+                TrackedAuthor.platform == author.platform,
+                TrackedAuthor.platform_author_id == resolved_id,
+                TrackedAuthor.id != author.id,
+            )
+        )
+        if conflict is not None:
+            message = "解析到的公众号已经在追踪列表里"
+            row.state = AuthorSyncJobState.FAILED
+            row.error_code = "AUTHOR_ALREADY_TRACKED"
+            row.error_message = message
+            row.completed_at = now
+            row.lease_id = None
+            row.lease_expires_at = None
+            row.heartbeat_at = None
+            author.status = TrackedAuthorStatus.ERROR
+            author.last_error = {
+                "code": "AUTHOR_ALREADY_TRACKED",
+                "message": message,
+                "at": now.isoformat(),
+            }
+            author.next_sync_at = None
+            await session.flush()
+            await session.refresh(row)
+            return row
+        author.platform_author_id = resolved_id
 
     new_works = await _upsert_works(session, author=author, payload=payload, now=now)
     if payload.profile is not None:
@@ -693,6 +777,8 @@ async def complete_author_sync(
         "new": len(new_works),
         "has_more": payload.has_more,
     }
+    if resolved_id:
+        row.result_summary["resolved_author_id"] = resolved_id
     row.error_code = None
     row.error_message = None
     row.completed_at = now
@@ -736,8 +822,7 @@ async def complete_author_sync(
                 cursor=payload.cursor,
             )
         )
-    await session.commit()
-    await session.refresh(row)
+    await commit_phase(session)
 
     # auto_chase：本次新出现的作品 → 自动各建一份「追爆款」报告。
     if author.auto_chase and new_works:

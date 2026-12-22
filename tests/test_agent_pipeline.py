@@ -22,8 +22,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Approval, ApprovalStatus, Content, ContentStatus
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall
 from xing.models.task import Task, TaskStatus
@@ -77,7 +77,7 @@ async def workspace():
 async def _add_task(
     ws: UUID, task_type: str, payload: dict[str, Any], depends_on: list[UUID] | None = None
 ) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=ws, task_type=task_type, input=payload, depends_on=depends_on or []
         )
@@ -87,12 +87,12 @@ async def _add_task(
 
 
 async def _task(task_id: UUID) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Task).where(Task.id == task_id))).scalar_one()
 
 
 async def _tasks(ws: UUID) -> list[Task]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (await session.execute(select(Task).where(Task.workspace_id == ws))).scalars().all()
         )
@@ -126,7 +126,7 @@ async def test_goal_produces_a_reviewable_draft_end_to_end(workspace):
     ]
 
     # ---- 内容 ----
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         contents = list(
             (await session.execute(select(Content).where(Content.workspace_id == ws)))
             .scalars()
@@ -149,7 +149,7 @@ async def test_goal_produces_a_reviewable_draft_end_to_end(workspace):
     assert content.status == ContentStatus.DRAFT
 
     # ---- 成本树 ----
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws)))
             .scalars()
@@ -192,7 +192,7 @@ async def test_replanning_the_same_task_does_not_duplicate_the_chain(workspace):
     assert all(t.dedup_key is not None for t in tasks if t.id != plan_id)
 
     # 两条 run 各自独立记账，但用的是同一批子任务
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.task_id == plan_id)))
             .scalars()
@@ -230,7 +230,7 @@ async def test_reaper_closes_orphaned_runs_without_touching_spend(workspace):
     await _drain(ws)
     assert (await _task(done_id)).status == TaskStatus.SUCCEEDED
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         orphan = AgentRun(
             workspace_id=ws,
             task_id=done_id,
@@ -253,7 +253,7 @@ async def test_reaper_closes_orphaned_runs_without_touching_spend(workspace):
         reaped = await reaper.reap_stale_runs(session)
         assert reaped == 2
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         for run_id in (orphan_id, lost_id):
             run = (
                 await session.execute(select(AgentRun).where(AgentRun.id == run_id))

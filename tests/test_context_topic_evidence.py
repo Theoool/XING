@@ -29,8 +29,8 @@ from sqlalchemy.pool import NullPool
 
 from xing.context import builder
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.topic import Topic, TopicEvent
 
@@ -86,7 +86,7 @@ async def _seed(workspace_id: UUID) -> dict[str, UUID]:
     必须完全不出现 —— 否则「按时间取最近」的老逻辑就又漏回来了。
     """
     now = datetime.now(UTC)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(workspace_id=workspace_id, title="AI 降低创作门槛")
         other = Topic(workspace_id=workspace_id, title="另一个选题")
         session.add_all([topic, other])
@@ -135,7 +135,7 @@ async def _seed(workspace_id: UUID) -> dict[str, UUID]:
 
 
 async def _build(workspace_id: UUID, **kwargs):
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return await builder.build(session, workspace_id=workspace_id, **kwargs)
 
 
@@ -206,7 +206,7 @@ async def test_self_asset_events_are_not_evidence(workspace) -> None:
     """自有资产引文不是外部事实 —— 两条路径都必须排除它。"""
     now = datetime.now(UTC)
     workspace_id = UUID(workspace["id"])
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(workspace_id=workspace_id, title="自有引文")
         session.add(topic)
         await session.flush()

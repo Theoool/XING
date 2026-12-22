@@ -15,6 +15,13 @@ class EditorialRunCreate(BaseModel):
     max_chars: int | None = Field(default=None, ge=200, le=50000)
 
 
+class EditorChoice(BaseModel):
+    """Managing Editor 的一次受限判断：只从调用方允许的动作里选一个。"""
+
+    action: str = Field(description="选择的下一个动作（必须在允许列表里）")
+    reason: str = Field(default="", description="一句中文理由，不超过 60 字")
+
+
 class GateFindingOut(BaseModel):
     code: str
     severity: str

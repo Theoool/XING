@@ -22,10 +22,12 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import structlog
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,13 +35,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.core.config import settings
 from xing.creative import diversity
 from xing.creative.strategy_config import StrategyContract, strategy_contract
-from xing.llm.provider import get_provider
+from xing.llm import direct
 from xing.models.content import Content
 from xing.models.core import Workspace
 from xing.models.lead import WorkspaceBrief
 from xing.models.profile import IpProfile
+from xing.models.runtime import LlmPurpose
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.models.topic import Topic, TopicStatus
+from xing.prompts.brief_compiler import SYSTEM_PROMPT as BRIEF_COMPILER_SYSTEM
 
 log = structlog.get_logger(__name__)
 
@@ -52,20 +56,27 @@ _TOPIC_SAMPLE = 20
 
 _NEGATION = re.compile(r"^(不|别|勿|禁|避免|不要|不能|不得|拒绝)")
 
-_SHAPE_HINT = """{
-  "identity": "一句话：替谁、用什么口吻、写什么、不写什么，不超过 60 字",
-  "pillars": [
-    {
-      "id": "配置里的 id，原样返回",
-      "name": "配置里的栏目名，原样返回",
-      "must_have": ["2~4 条：这条素材里必须存在什么，要能在原文里指认出来"],
-      "must_not": ["1~3 条：这个栏目明确不要的东西"],
-      "example_angles": ["1~2 个角度：从这个栏目写这条素材会怎么写，不超过 25 字"],
-      "content_terms": ["5~10 个具体的题材词，会出现在标题里的那种，不要栏目名"]
-    }
-  ],
-  "guards": ["全局内容红线，逐条可核对"]
-}"""
+class CompiledPillar(BaseModel):
+    """一个栏目被翻译成的可核对条件。id / name 必须原样返回。"""
+
+    id: str = Field(description="配置里的 id，原样返回")
+    name: str = Field(description="配置里的栏目名，原样返回")
+    must_have: list[str] = Field(description="2~4 条：素材里必须存在什么，要能在原文里指认")
+    must_not: list[str] = Field(default_factory=list, description="1~3 条：这个栏目明确不要的东西")
+    example_angles: list[str] = Field(
+        default_factory=list, description="1~2 个角度：从这个栏目写会怎么写，不超过 25 字"
+    )
+    content_terms: list[str] = Field(
+        default_factory=list, description="5~10 个具体的题材词，不要栏目名或抽象概念"
+    )
+
+
+class CompiledBrief(BaseModel):
+    """账号判据的模型输出契约。"""
+
+    identity: str = Field(description="替谁、用什么口吻、写什么、不写什么，不超过 60 字")
+    pillars: list[CompiledPillar] = Field(description="与配置栏目一一对应")
+    guards: list[str] = Field(default_factory=list, description="全局内容红线，逐条可核对")
 
 
 def _dumps(value: Any) -> str:
@@ -177,8 +188,7 @@ def _compose_prompt(
         lines.extend(f"- {title}" for title in topics)
 
     lines.append("## 输出")
-    lines.append("只输出 JSON，不要解释。结构如下：")
-    lines.append(_SHAPE_HINT)
+    lines.append("按结构化 schema 返回 identity / pillars / guards；字段含义见各字段描述。")
     lines.append(
         "must_have 必须具体到能在原文里指认（例如「有一个地点 + 一个动作」），"
         "不能写「有共鸣」「有价值」「有深度」这类无法核对的空话。"
@@ -189,19 +199,6 @@ def _compose_prompt(
         "不要放栏目名、不要放抽象概念、不要放「有共鸣」这类无法检索的词。"
     )
     return "\n".join(lines)
-
-
-def _parse_json(text: str) -> dict[str, Any] | None:
-    cleaned = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        parsed = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
 
 
 def _merge_pillars(
@@ -334,7 +331,7 @@ async def get_brief(
         if not existing.is_active:
             await _deactivate_all(session, workspace_id)
             existing.is_active = True
-            await session.commit()
+            await session.flush()
         return existing
 
     return await _compile(
@@ -392,7 +389,13 @@ async def _compile(
 
     # 没有生效战略时不去问模型：它只会编一份没有依据的判据。
     if config_pillars and allow_model:
-        parsed = await _ask_model(config=config, profile=profile, assets=assets, topics=topics)
+        parsed = await _ask_model(
+            workspace_id=workspace_id,
+            config=config,
+            profile=profile,
+            assets=assets,
+            topics=topics,
+        )
         if parsed is not None:
             model_name = settings.llm_model
             compiled_by = "llm"
@@ -430,7 +433,7 @@ async def _compile(
     await _deactivate_all(session, workspace_id)
     session.add(brief)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError:
         # 并发编译：另一路已经写进同一版本，复用它。
         await session.rollback()
@@ -469,6 +472,7 @@ def _fallback_identity(
 
 async def _ask_model(
     *,
+    workspace_id: UUID,
     config: dict[str, Any],
     profile: IpProfile | None,
     assets: list[str],
@@ -476,22 +480,32 @@ async def _ask_model(
 ) -> dict[str, Any] | None:
     """问模型要判据。任何失败都返回 None，由调用方退回规则版。"""
     prompt = _compose_prompt(config=config, profile=profile, assets=assets, topics=topics)
-    try:
-        response = await get_provider().complete(
-            model=settings.llm_model,
-            system=(
-                "你是中文非虚构编辑。把账号配置里的写作规则，翻译成可核对的上稿条件。"
-                "只输出 JSON，不要解释。"
-            ),
-            prompt=prompt,
-            max_output_tokens=1400,
-            temperature=0.2,
-            json_object=True,
+    run_id = await direct.start_run(
+        direct.RunSpec(
+            workspace_id=workspace_id,
+            agent_name="brief_compiler",
+            goal="编译账号判据",
+            max_steps=2,
+            max_cost=Decimal("0.2"),
         )
+    )
+    try:
+        step_no = await direct.begin_step(run_id)
+        draft = await direct.call_structured(
+            run_id,
+            purpose=LlmPurpose.ANALYZE,
+            step_no=step_no,
+            system=BRIEF_COMPILER_SYSTEM,
+            prompt=prompt,
+            schema=CompiledBrief,
+            max_output_tokens=1400,
+        )
+        await direct.finish_run(run_id, output=draft.model_dump(mode="json"))
+        return draft.model_dump(mode="json")
     except Exception as exc:  # noqa: BLE001 —— 任何故障都应退回规则版而不是拖垮请求
         log.warning("lead.brief_compile_failed", error=str(exc)[:200])
+        await direct.close_run_safely(run_id, exc)
         return None
-    return _parse_json(response.text)
 
 
 async def workspace_exists(session: AsyncSession, workspace_id: UUID) -> bool:

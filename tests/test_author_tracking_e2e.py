@@ -10,10 +10,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_legacy_recipe_model
 from tests.test_viral_video import ANGLES, DRAFT, GENE_CARD, VIDEO_STRUCTURE, _fake_model
 from xing.core.config import settings
 from xing.db.session import SessionLocal, bind_browser_agent_rls
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.task import Task
 from xing.schemas.browser_author_sync import AuthorSyncCompleteIn, AuthorWorkItem
 from xing.services import author_service
@@ -106,7 +107,7 @@ async def _complete_sync(workspace_id: str, device_id: str) -> None:
 
 
 async def _load_task(task_id: str) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task
@@ -148,7 +149,7 @@ async def test_author_tracking_end_to_end(
     assert ingest_task.task_type == "ingest_author_work"
 
     prompts: list[str] = []
-    monkeypatch.setattr("xing.recipes.runtime.call_model", _fake_model(prompts))
+    patch_legacy_recipe_model(monkeypatch, _fake_model(prompts))
 
     async def fake_download(urls):
         assert list(urls) == ["https://v9-dy-o.zjcdn.com/video.mp4"]

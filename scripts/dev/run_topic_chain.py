@@ -28,7 +28,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent
 from xing.models.runtime import AgentRun, LlmCall
@@ -168,7 +168,7 @@ async def _bootstrap() -> tuple[UUID, UUID]:
 
 
 async def _enqueue(ws: UUID, task_type: str, payload: dict, *, dedup_key: str) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(workspace_id=ws, task_type=task_type, input=payload, dedup_key=dedup_key)
         session.add(task)
         await session.commit()
@@ -184,12 +184,12 @@ async def _drain(limit: int = 20) -> None:
 
 
 async def _task(task_id: UUID) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Task).where(Task.id == task_id))).scalar_one()
 
 
 async def _topic(topic_id: UUID) -> Topic:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Topic).where(Topic.id == topic_id))).scalar_one()
 
 
@@ -209,7 +209,7 @@ def _print_supplement(supplement: dict) -> None:
 
 
 async def _stances(seed_task_id: UUID) -> list[OpinionStance]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (
                 await session.execute(
@@ -222,7 +222,7 @@ async def _stances(seed_task_id: UUID) -> list[OpinionStance]:
 
 
 async def _topics(ws: UUID) -> list[Topic]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(Topic)
@@ -239,7 +239,7 @@ class _Link:
 
 
 async def _evidence(topic_id: UUID) -> list[_Link]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(
@@ -266,7 +266,7 @@ class _Content:
 
 
 async def _content() -> _Content | None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 select(Content, ContentVersion.body)
@@ -279,7 +279,7 @@ async def _content() -> _Content | None:
 
 
 async def _report_costs(ws: UUID) -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(AgentRun.agent_name, AgentRun.total_cost, AgentRun.total_tokens)

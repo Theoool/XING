@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.core import ratelimit, security
 from xing.core.config import settings
 from xing.core.errors import ApiError
+from xing.db.transaction import commit_phase
 from xing.models.auth import AuthMethod, AuthToken, AuthTokenPurpose, UserSession
 from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceRole, WorkspaceStatus
 from xing.services import mail
@@ -176,7 +177,8 @@ async def register(
     issued = await _issue_session(
         db, user, auth_method=AuthMethod.PASSWORD, ip=ip, user_agent=user_agent, remember=True
     )
-    await db.commit()
+    await db.flush()
+    await commit_phase(db)
 
     verification_sent = await _send_verification(db, user)
     return user, issued, verification_sent
@@ -244,7 +246,7 @@ async def authenticate(
         user_agent=user_agent,
         remember=remember,
     )
-    await db.commit()
+    await db.flush()
     return user, issued
 
 
@@ -290,7 +292,7 @@ async def resolve_session(db: AsyncSession, token: str) -> tuple[UserSession, Us
         user_session.last_seen_at = now
         changed = True
     if changed:
-        await db.commit()
+        await db.flush()
 
     return user_session, user
 
@@ -308,7 +310,7 @@ async def revoke_session(db: AsyncSession, *, user_id: UUID, session_id: UUID) -
     )
     if _rowcount(result) == 0:
         raise ApiError(404, "SESSION_NOT_FOUND", "会话不存在")
-    await db.commit()
+    await db.flush()
 
 
 async def revoke_by_token(db: AsyncSession, token: str) -> None:
@@ -323,7 +325,7 @@ async def revoke_by_token(db: AsyncSession, token: str) -> None:
         )
         .values(revoked_at=_now())
     )
-    await db.commit()
+    await db.flush()
 
 
 async def list_sessions(db: AsyncSession, *, user_id: UUID) -> list[UserSession]:
@@ -353,7 +355,7 @@ async def revoke_all(
     if keep_session_id is not None:
         stmt = stmt.where(UserSession.id != keep_session_id)
     result = await db.execute(stmt.values(revoked_at=_now()))
-    await db.commit()
+    await db.flush()
     return _rowcount(result)
 
 
@@ -398,7 +400,7 @@ async def change_password(
             raise ApiError(422, "SAME_PASSWORD", "新密码不能和当前密码相同")
 
     user.password_hash = await to_thread.run_sync(security.hash_password, new_password)
-    await db.commit()
+    await db.flush()
     await revoke_all(db, user_id=user.id, keep_session_id=current_session_id)
 
 
@@ -407,7 +409,7 @@ async def set_password_from_token(db: AsyncSession, *, raw_token: str, new_passw
     security.validate_password(new_password, email=user.email)
     user.password_hash = await to_thread.run_sync(security.hash_password, new_password)
     # 重置密码通常是「账号可能已经被别人拿到」，所以踢掉全部会话。
-    await db.commit()
+    await db.flush()
     await revoke_all(db, user_id=user.id)
     return user
 
@@ -427,7 +429,7 @@ async def _create_token(db: AsyncSession, *, user_id: UUID, purpose: str, ttl: t
             expires_at=now + ttl,
         )
     )
-    await db.commit()
+    await db.flush()
     return raw
 
 
@@ -500,7 +502,7 @@ async def verify_email(db: AsyncSession, *, raw_token: str) -> User:
     user = await _consume_token(db, raw_token=raw_token, purpose=AuthTokenPurpose.VERIFY_EMAIL)
     if user.email_verified_at is None:
         user.email_verified_at = _now()
-    await db.commit()
+    await db.flush()
     return user
 
 
@@ -630,6 +632,6 @@ async def login_with_oauth(
         user_agent=user_agent,
         remember=remember,
     )
-    await db.commit()
+    await db.flush()
     log.info("auth.oauth_login", provider=provider, user_id=str(user.id), login=login)
     return user, issued

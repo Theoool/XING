@@ -19,8 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.knowledge import usage
 from xing.knowledge.tokenize import tsv_source
 from xing.retrieval.service import search_by_vector
@@ -38,8 +38,9 @@ async def _dispose_worker_engine():
 
 
 @pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
+async def session(workspace: dict) -> AsyncSession:
+    # 让 session 在 workspace 清理前先提交/关闭。
+    async with privileged_worker_session() as instance:
         yield instance
 
 
@@ -468,7 +469,7 @@ async def _upload(client: AsyncClient, workspace_id: str, data: bytes, filename:
 
 async def _drain(workspace_id: str, max_tasks: int = 10) -> None:
     for _ in range(max_tasks):
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = await queue.claim_one(
                 session, worker_id="lib-test", workspace_id=workspace_id
             )

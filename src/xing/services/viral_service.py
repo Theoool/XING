@@ -307,7 +307,7 @@ async def create_report(
         ),
     )
     report.analyze_task_id = task.id
-    await session.commit()
+    await session.flush()
     await session.refresh(report)
     return _out(report, {})
 
@@ -405,7 +405,7 @@ async def create_video_report(
         ),
     )
     report.video_task_id = task.id
-    await session.commit()
+    await session.flush()
     await session.refresh(report)
     return _out(report, {})
 
@@ -529,7 +529,7 @@ async def create_report_from_author_work(
             ),
         )
         report.analyze_task_id = task.id
-    await session.commit()
+    await session.flush()
     await session.refresh(report)
     return report, task.id
 
@@ -668,7 +668,7 @@ async def request_generation(
     if report.status in ("FAILED", "DRAFT_READY"):
         report.status = "ANGLES_READY"
     report.error = None
-    await session.commit()
+    await session.flush()
     await session.refresh(report)
     tasks = await _task_map(session, [report])
     return _out(report, tasks)

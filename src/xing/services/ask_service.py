@@ -20,8 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
-from xing.llm import task_runtime as runtime
-from xing.llm.provider import chunk_text
+from xing.db.transaction import commit_phase
+from xing.graphs.content_ask import GRAPH as CONTENT_ASK_GRAPH
+from xing.graphs.runtime import invoke_graph, stream_graph
+from xing.llm.direct import chunk_text
 from xing.models.content import Content
 from xing.models.conversation import (
     ASK,
@@ -32,7 +34,6 @@ from xing.models.conversation import (
     Conversation,
     ConversationMessage,
 )
-from xing.models.runtime import LlmPurpose
 from xing.retrieval import content as content_retrieval
 from xing.retrieval import service as retrieval
 from xing.schemas.ask import AskCitation, AskConversationCreate, AskSendOut
@@ -49,13 +50,6 @@ log = structlog.get_logger(__name__)
 MAX_HISTORY = 10
 MAX_CONTEXT_HITS = 8
 _ASK_MAX_COST = Decimal("1.0")
-
-_SYSTEM = """你是 XING 的内容资产助理。
-只根据用户提供的资料回答，不要使用资料之外的事实。
-每个关键结论后必须标注来源编号，例如 [1]、[2]。
-如果资料不足以回答，直接说「我在你的内容里没有找到足够依据」，不要编造。
-回答用中文，先给结论，再给依据。"""
-
 
 def _conversation_out(conversation: Conversation) -> ConversationOut:
     return ConversationOut.model_validate(conversation)
@@ -112,7 +106,7 @@ async def create_conversation(
         created_by=user_id,
     )
     session.add(conversation)
-    await session.commit()
+    await session.flush()
     await session.refresh(conversation)
     return _conversation_out(conversation)
 
@@ -346,28 +340,19 @@ async def send_message(
             f"问题：{content}\n\n"
             "请先给结论，再列依据。"
         )
-        run_id = await runtime.start_run(
-            runtime.RunSpec(
-                workspace_id=workspace_id,
-                agent_name="content_ask",
-                goal=f"回答内容问题：{content[:300]}",
-                max_steps=1,
-                max_cost=_ASK_MAX_COST,
-            )
+        out = await invoke_graph(
+            CONTENT_ASK_GRAPH,
+            None,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            agent_name="content_ask",
+            input={"prompt": prompt},
+            goal=f"回答内容问题：{content[:300]}",
+            max_steps=1,
+            max_cost=_ASK_MAX_COST,
         )
-        try:
-            response = await runtime.call_model(
-                run_id,
-                purpose=LlmPurpose.GENERATE,
-                step_no=0,
-                system=_SYSTEM,
-                prompt=prompt,
-                max_output_tokens=1200,
-            )
-            answer = response.text.strip()
-        except BaseException as exc:
-            await runtime.close_run_safely(run_id, exc)
-            raise
+        answer = str(out.get("answer") or "").strip()
+        run_id = UUID(str(out["run_id"]))
     else:
         archived_count = await session.scalar(
             select(func.count())
@@ -432,12 +417,9 @@ async def send_message(
         },
         dedupe_key=f"ask:{user_message.id}",
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(user_message)
     await session.refresh(assistant_message)
-
-    if run_id is not None:
-        await runtime.finish_run(run_id, output={"citations": len(citations)})
 
     return AskSendOut(
         user_message=_message_out(user_message),
@@ -539,7 +521,7 @@ async def stream_message(
                 await session.refresh(user_message)
                 user_message_id = user_message.id
                 user_out = _message_out(user_message).model_dump(mode="json")
-                await session.commit()
+                await commit_phase(session)
 
             await emit(
                 {
@@ -550,29 +532,26 @@ async def stream_message(
 
             # ---- 2. 模型调用（流式，不持 DB 连接）-----------------------
             if citations:
-                run_id = await runtime.start_run(
-                    runtime.RunSpec(
-                        workspace_id=workspace_id,
-                        agent_name="content_ask",
-                        goal=f"回答内容问题：{content[:300]}",
-                        max_steps=1,
-                        max_cost=_ASK_MAX_COST,
-                    )
-                )
-
-                async def on_delta(text: str) -> None:
-                    await emit({"type": "delta", "text": text})
-
-                response = await runtime.call_model_stream(
-                    run_id,
-                    purpose=LlmPurpose.GENERATE,
-                    step_no=0,
-                    system=_SYSTEM,
-                    prompt=prompt,
-                    max_output_tokens=1200,
-                    on_delta=on_delta,
-                )
-                answer = response.text.strip()
+                parts: list[str] = []
+                async for event in stream_graph(
+                    CONTENT_ASK_GRAPH,
+                    None,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    agent_name="content_ask",
+                    input={"prompt": prompt},
+                    goal=f"回答内容问题：{content[:300]}",
+                    max_steps=1,
+                    max_cost=_ASK_MAX_COST,
+                ):
+                    if event.run_id and run_id is None:
+                        run_id = UUID(event.run_id)
+                    if event.type == "delta" and event.content:
+                        parts.append(event.content)
+                        await emit({"type": "delta", "text": event.content})
+                    elif event.type == "error":
+                        raise RuntimeError(event.message or "模型调用失败")
+                answer = "".join(parts).strip()
             else:
                 if archived_count:
                     answer = (
@@ -631,12 +610,10 @@ async def stream_message(
                     },
                     dedupe_key=f"ask:{user_message_id}",
                 )
-                await session.commit()
+                await session.flush()
                 await session.refresh(assistant_message)
                 assistant_out = _message_out(assistant_message).model_dump(mode="json")
 
-            if run_id is not None:
-                await runtime.finish_run(run_id, output={"citations": len(citations)})
             finished = True
             await emit(
                 {
@@ -646,8 +623,6 @@ async def stream_message(
                 }
             )
         except BaseException as exc:
-            if run_id is not None and not finished:
-                await runtime.close_run_safely(run_id, exc)
             if isinstance(exc, Exception):
                 await emit({"type": "error", "message": str(exc)[:500]})
             else:
@@ -721,7 +696,7 @@ async def save_answer_as_asset(
             )
             # create_asset 自己 commit 过一次，这行是第二个事务 —— 回填失败
             # 不能影响「资产已经存好」这个事实，所以单独提交、单独吞异常。
-            await session.commit()
+            await session.flush()
         except (ValueError, TypeError):
             log.warning("ask.query_record_id_invalid", raw=str(raw_record_id))
 

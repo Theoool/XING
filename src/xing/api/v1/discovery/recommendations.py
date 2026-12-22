@@ -33,7 +33,7 @@ async def recommendations(
         await recommendation_tracking.record_impressions(
             session, workspace_id=workspace_id, items=items
         )
-        await session.commit()
+        await session.flush()
     except Exception as exc:  # noqa: BLE001 - 曝光埋点失败不影响推荐结果
         await session.rollback()
         log.warning("recommendation.impression_failed", error=str(exc))
@@ -58,7 +58,7 @@ async def recommendation_click(
             item_id=payload.item_id,
             event_id=payload.event_id,
         )
-        await session.commit()
+        await session.flush()
     except Exception as exc:  # noqa: BLE001 - 点击埋点失败不影响前端跳转
         await session.rollback()
         log.warning("recommendation.click_failed", error=str(exc))

@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.graphs import writer as writer_graph
 from xing.graphs.runtime import invoke_graph
 from xing.models.runtime import AgentRun, LlmCall
@@ -150,7 +150,7 @@ class _FakeWriterService:
 
 
 async def _runs(ws: UUID) -> list[AgentRun]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))
         return list(rows.scalars().all())
 
@@ -176,7 +176,7 @@ async def test_writer_graph_drafts_once_and_persists(tenant) -> None:
 
     run = (await _runs(ws))[0]
     assert run.status == "SUCCEEDED"
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == run.id))).scalars()
         )
@@ -219,7 +219,7 @@ async def test_writer_graph_rewrites_similar_opening_then_persists(tenant) -> No
     assert history[0]["part"] == "opening"
     assert out["round"] >= 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         calls = list(
             (
                 await session.execute(

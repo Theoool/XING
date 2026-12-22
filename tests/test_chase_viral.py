@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from uuid import UUID, uuid4
 
+from tests._chat_stub import patch_legacy_recipe_model
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
-from xing.llm.provider import LlmResponse
+from xing.db.worker import privileged_worker_session
+from xing.llm.direct import TaskResponse as LlmResponse
 from xing.models.task import Task
 from xing.worker.context import TaskContext
 from xing.worker.handlers import get_handler
@@ -134,7 +135,7 @@ def _fake_model():
 
 
 async def _load_task(task_id: str) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task
@@ -149,7 +150,7 @@ async def test_chase_viral_full_chain_with_fake_model(client, monkeypatch):
     identity = await ensure_dev_identity()
     assert identity is not None
     base = f"/api/v1/workspaces/{identity.workspace_id}"
-    monkeypatch.setattr("xing.recipes.runtime.call_model", _fake_model())
+    patch_legacy_recipe_model(monkeypatch, _fake_model())
 
     created = await client.post(f"{base}/viral-reports", json=PAYLOAD)
     assert created.status_code == 201, created.text
@@ -262,7 +263,7 @@ async def test_chase_viral_full_chain_with_fake_model(client, monkeypatch):
 
 
 async def test_chase_viral_runs_with_stub_provider(client):
-    """不 mock 模型：靠 definition.stub_shape 过 output_schema 校验。"""
+    """不 mock 模型：stub 按 output_schema 合成合法响应并通过校验。"""
     identity = await ensure_dev_identity()
     assert identity is not None
     base = f"/api/v1/workspaces/{identity.workspace_id}"

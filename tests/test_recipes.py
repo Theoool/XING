@@ -9,10 +9,15 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
+from tests._chat_stub import RespondingChatModel, patch_legacy_recipe_model
 from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
-from xing.llm.provider import LlmResponse
+from xing.db.worker import privileged_worker_session
+from xing.graphs.recipe import model_from_schema
+from xing.llm.direct import TaskResponse as LlmResponse
+from xing.llm.factory import ChatModel
+from xing.llm.ledger import InvalidOutput
+from xing.llm.structured import structured
 from xing.models.capability import ToolCall
 from xing.models.content import ContentVersion
 from xing.models.knowledge import KnowledgeItem
@@ -21,9 +26,7 @@ from xing.models.task import Task
 from xing.models.voice import CreatorVoice, CreatorVoiceVersion
 from xing.recipes.runtime import (
     RecipeInputInvalid,
-    RecipeOutputInvalid,
     ResolvedRecipe,
-    _run_model_step,
     run_recipe,
 )
 from xing.recipes.tool_gateway import ToolDenied, call_tool
@@ -122,7 +125,7 @@ async def test_format_markdown_records_a_tool_call():
     )
     assert output == {"markdown": "# 标题\n\n正文"}
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = await session.scalar(
             select(ToolCall).where(ToolCall.recipe_run_id == result.id)
         )
@@ -240,7 +243,7 @@ async def test_variant_post_generates_child_and_can_detach(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
 
     queued = await client.post(
         f"{base}/assets/{parent_id}/variants/generate",
@@ -249,7 +252,7 @@ async def test_variant_post_generates_child_and_can_detach(client, monkeypatch):
     assert queued.status_code == 202, queued.text
     task_id = queued.json()["task_id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     assert task is not None
     fn = get_handler("write_variant")
@@ -315,8 +318,8 @@ async def test_variant_rejects_quote_not_in_source(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_variant")
     assert fn is not None
@@ -345,62 +348,45 @@ def _schema_recipe() -> ResolvedRecipe:
         tool_allowlist=[],
         model_policy={"purpose": "generate", "temperature": 0},
         budget={"max_output_tokens": 100},
-        definition={"stub_shape": {"body": "str"}},
+        definition={},
     )
 
 
-async def test_schema_violation_repairs_once(monkeypatch):
+def _responding_chat(responder) -> ChatModel:
+    return ChatModel(
+        llm=RespondingChatModel(responder=responder),
+        purpose="generate",
+        provider="stub",
+        model="stub-1",
+        price=None,
+        billing_mode="PLATFORM",
+    )
+
+
+async def test_schema_violation_retries_once_with_structured_output():
     calls: list[str] = []
 
-    async def fake_call_model(*args, **kwargs):
+    def responder(_request):
         body = "x" * 20 if not calls else "short"
         calls.append(body)
-        return LlmResponse(
-            text=json.dumps({"body": body}),
-            input_tokens=10,
-            output_tokens=10,
-            model="stub-1",
-            request={},
-            response={},
-        )
+        return {"body": body}
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    output = await _run_model_step(
-        run_id=uuid4(),
-        step_no=1,
-        recipe=_schema_recipe(),
-        step={},
-        input_data={},
-        previous=None,
-    )
-    assert output == {"body": "short"}
+    model = model_from_schema("RecipeOutput", _schema_recipe().output_schema)
+    output = await structured(_responding_chat(responder), model).ainvoke("Return a short body.")
+    assert output.body == "short"
     assert len(calls) == 2
 
 
-async def test_schema_violation_twice_is_terminal(monkeypatch):
+async def test_schema_violation_twice_is_terminal():
     calls: list[str] = []
 
-    async def fake_call_model(*args, **kwargs):
+    def responder(_request):
         calls.append("x" * 20)
-        return LlmResponse(
-            text=json.dumps({"body": "x" * 20}),
-            input_tokens=10,
-            output_tokens=10,
-            model="stub-1",
-            request={},
-            response={},
-        )
+        return {"body": "x" * 20}
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    with pytest.raises(RecipeOutputInvalid, match="符合 schema"):
-        await _run_model_step(
-            run_id=uuid4(),
-            step_no=1,
-            recipe=_schema_recipe(),
-            step={},
-            input_data={},
-            previous=None,
-        )
+    model = model_from_schema("RecipeOutput", _schema_recipe().output_schema)
+    with pytest.raises(InvalidOutput, match="重试"):
+        await structured(_responding_chat(responder), model).ainvoke("Return a short body.")
     assert len(calls) == 2
 
 
@@ -421,9 +407,8 @@ async def test_variant_formats_have_machine_contracts(client):
         recipe = response.json()
         assert recipe["current_version"] == version
         contract = recipe["version"]
-        assert set(contract["definition"]["stub_shape"]) == set(
-            contract["output_schema"]["properties"]
-        )
+        model = model_from_schema("RecipeOutput", contract["output_schema"])
+        assert set(model.model_fields) == set(contract["output_schema"]["properties"])
         assert "facts_used" in contract["output_schema"]["required"]
         # 提示词正文在代码里（xing.prompts.recipes），版本行只存指针。
         assert contract["prompt_fragments"] == {"builder": key}
@@ -476,7 +461,7 @@ async def test_note_recipe_runs_through_content_read(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     result = await run_recipe(
         workspace_id=identity.workspace_id,
         recipe_key="variant.note",
@@ -529,8 +514,8 @@ async def test_variant_rejects_nested_quote_not_in_facts_used(client, monkeypatc
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_variant")
     assert fn is not None
@@ -552,7 +537,7 @@ async def _seed_content_atoms(workspace_id, content_id, body: str) -> None:
         "最后一句话也要有依据。",
     ]
     assert all(quote in body for quote in quotes)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add_all(
             [
                 KnowledgeItem(
@@ -609,7 +594,7 @@ async def test_content_evidence_prefers_atoms_and_post_v3_uses_it(client, monkey
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     result = await run_recipe(
         workspace_id=identity.workspace_id,
         recipe_key="variant.post",
@@ -659,7 +644,7 @@ async def test_content_evidence_falls_back_to_body(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     result = await run_recipe(
         workspace_id=identity.workspace_id,
         recipe_key="variant.post",
@@ -706,15 +691,15 @@ async def test_variant_persists_fact_check_metadata(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_variant")
     assert fn is not None
     result = await fn(TaskContext.from_task(task))
     await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         version = await session.scalar(
             select(ContentVersion)
             .where(ContentVersion.content_id == result["content_id"])
@@ -819,8 +804,8 @@ async def test_write_article_brief_persists_brief_asset(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_article_brief")
     assert fn is not None
@@ -894,7 +879,7 @@ async def test_style_humanize_runs_after_content_read_and_scan(client, monkeypat
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     result = await run_recipe(
         workspace_id=identity.workspace_id,
         recipe_key="style.humanize",
@@ -958,8 +943,8 @@ async def test_content_humanize_endpoint_persists_a_new_version(client, monkeypa
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("humanize_content")
     assert fn is not None
@@ -988,7 +973,7 @@ async def test_content_humanize_endpoint_persists_a_new_version(client, monkeypa
     assert metadata["changes"] == ["删除无信息量的总结句"]
     assert metadata["fact_check"]["passed"] is True
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         old = await session.scalar(
             select(ContentVersion).where(
                 ContentVersion.content_id == content_id,
@@ -1037,8 +1022,8 @@ async def test_humanize_handler_passes_task_attempt_to_recipe_run(client, monkey
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         assert task is not None
         task.error = {"code": "PROVIDER_UNAVAILABLE", "grace_attempts": 1}
@@ -1054,7 +1039,7 @@ async def test_humanize_handler_passes_task_attempt_to_recipe_run(client, monkey
     await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
     assert result["changed"] is True
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = (
             await session.execute(
                 select(AgentRun).where(AgentRun.task_id == task_id).order_by(AgentRun.started_at)
@@ -1110,8 +1095,8 @@ async def test_humanize_handler_retries_when_scan_still_medium(client, monkeypat
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("humanize_content")
     assert fn is not None
@@ -1156,7 +1141,7 @@ async def _new_workspace(client) -> str:
 
 async def _seed_voice(workspace_id: str, habit: str) -> None:
     """造一份最小可用的作者声音档案：一条习惯就够渲染出【你的表达习惯】。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         voice = CreatorVoice(
             workspace_id=UUID(workspace_id),
             kind="BODY",
@@ -1222,14 +1207,14 @@ async def test_variant_handler_passes_author_voice_to_recipe(client, monkeypatch
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     queued = await client.post(
         f"{base}/assets/{parent_id}/variants/generate",
         json={"recipe_key": "variant.post"},
     )
     assert queued.status_code == 202, queued.text
     task_id = queued.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_variant")
     assert fn is not None
@@ -1285,8 +1270,8 @@ async def test_variant_handler_rejects_copy_of_source(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
-    async with WorkerSession() as session:
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("write_variant")
     assert fn is not None
@@ -1340,12 +1325,12 @@ async def test_style_humanize_receives_author_voice(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     # 走 handler（而不是 run_recipe）：读作者声音是 handler 的活儿。
     queued = await client.post(f"{base}/contents/{content_id}/humanize", json={})
     assert queued.status_code == 202, queued.text
     task_id = queued.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("humanize_content")
     assert fn is not None
@@ -1409,7 +1394,7 @@ async def test_variant_rejects_homogeneous_sibling_structure(client, monkeypatch
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
     fn = get_handler("write_variant")
     assert fn is not None
 
@@ -1418,12 +1403,12 @@ async def test_variant_rejects_homogeneous_sibling_structure(client, monkeypatch
     )
     assert first_q.status_code == 202, first_q.text
     first_tid = first_q.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         first_task = await session.get(Task, first_tid)
     first = await fn(TaskContext.from_task(first_task))
     await client.post(f"{base}/tasks/{first_tid}/cancel", params={"reason": "test cleanup"})
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         first_version = await session.scalar(
             select(ContentVersion).where(ContentVersion.content_id == UUID(first["content_id"]))
         )
@@ -1437,7 +1422,7 @@ async def test_variant_rejects_homogeneous_sibling_structure(client, monkeypatch
     )
     assert second_q.status_code == 202, second_q.text
     second_tid = second_q.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         second_task = await session.get(Task, second_tid)
     with pytest.raises(ValueError, match="同组变体结构过于相似"):
         await fn(TaskContext.from_task(second_task))

@@ -26,11 +26,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
+from xing.graphs.tools import AgentToolContext, execute_tool
 from xing.models.runtime import AgentRun
 from xing.models.task import Task, TaskStatus
-from xing.services.agent_tools import AgentToolContext, execute_tool
 
 API = "/api/v1"
 
@@ -79,7 +79,7 @@ async def _seed_task(
     是外键，审计不是可选项。
     """
     terminal = status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run = AgentRun(
             workspace_id=UUID(workspace_id),
             agent_name="deepener",
@@ -102,7 +102,7 @@ async def _seed_task(
 
 async def _wait(workspace_id: str, run_id: UUID, args: dict):
     """按真实路径调用：过 ``execute_tool``，含参数校验与 ``tool_calls`` 审计。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         ctx = AgentToolContext(
             session=session,
             workspace_id=UUID(workspace_id),
@@ -135,7 +135,7 @@ async def test_waits_until_the_task_finishes(workspaces) -> None:
 
     async def finish() -> None:
         await asyncio.sleep(0.4)
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             await session.execute(
                 text("update tasks set status = 'SUCCEEDED', output = :out where id = :id"),
                 {"id": str(task_id), "out": json.dumps({"ok": True})},

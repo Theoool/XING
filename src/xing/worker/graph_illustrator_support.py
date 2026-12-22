@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -19,8 +18,9 @@ from sqlalchemy import func, select
 from xing.content import segments as segment_tools
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as runtime
+from xing.db.worker import WorkerSession, bind_worker_tenant
+from xing.graphs.state import current_context
+from xing.llm.structured import structured
 from xing.media.base import FetchedImage, ImageSearchResult, MediaError
 from xing.media.fetch import fetch_remote_image
 from xing.media.generate import generate_image
@@ -32,18 +32,12 @@ from xing.media.vision import match_score as _vision_score
 from xing.models.content import Content, ContentVersion
 from xing.models.media import IllustrationCandidate, IllustrationSlot, MediaAsset
 from xing.models.runtime import LlmPurpose
-from xing.schemas.illustration import (
-    ILLUSTRATION_PLAN_SHAPE,
-    SLOT_DECISION_SHAPE,
-    IllustrationPlan,
-    SlotDecision,
-)
+from xing.prompts.illustrator import DECISION_PROMPT, PLAN_PROMPT
+from xing.schemas.illustration import IllustrationPlan, SlotDecision
 from xing.services import media_service
 from xing.storage import get_storage
 from xing.worker.context import TaskContext
 from xing.worker.graph_illustrator_prompts import (  # noqa: F401  （回导给 graph_illustrator / 测试）
-    DECISION_SYSTEM_PROMPT,
-    PLAN_SYSTEM_PROMPT,
     _decision_prompt,
     _ensure_plan_shape,
     _fallback_plan,
@@ -72,51 +66,34 @@ class InspectedWeb:
 
 
 async def _ask_plan(
-    task: TaskContext,
     content: Content,
     version: ContentVersion,
     segments: list[segment_tools.Segment],
     max_inline: int,
     style_key: str = "editorial_film",
 ) -> IllustrationPlan:
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"为《{content.title}》拆配图槽位",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=Decimal("0.4"),
-        )
-    )
+    """配图计划：走图的模型句柄（``current_context().model``），失败回退规则版。"""
+    ctx = current_context()
+    chat = ctx.model(LlmPurpose.GENERATE, max_output_tokens=1600, prompt=PLAN_PROMPT)
+    llm = structured(chat, IllustrationPlan, prompt=PLAN_PROMPT)
     try:
-        step_no = await runtime.begin_step(run_id)
-        result = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=PLAN_SYSTEM_PROMPT,
-            prompt=_plan_prompt(content, version, segments, max_inline, style_key),
-            schema=IllustrationPlan,
-            shape=ILLUSTRATION_PLAN_SHAPE,
-            max_output_tokens=1600,
+        prompt_value = await PLAN_PROMPT.ainvoke(
+            {"prompt": _plan_prompt(content, version, segments, max_inline, style_key)}
         )
-        await runtime.finish_run(run_id, output=result.model_dump(mode="json"))
-        return result
+        return await llm.ainvoke(prompt_value)
     except Exception as exc:  # noqa: BLE001 - 方案失败回退到规则版，不阻断配图
         log.warning("illustrator.plan_failed", error=str(exc)[:300])
-        await runtime.close_run_safely(run_id, exc)
         return _fallback_plan(segments, max_inline)
 
 
 async def _decide(
-    task: TaskContext,
     content: Content,
     slot: IllustrationSlot,
     version: ContentVersion,
     library: list[InspectedLibrary],
     web_results: list[InspectedWeb],
 ) -> SlotDecision:
+    """槽位决策：stub 走启发式；其余走图的模型句柄，失败回退启发式。"""
     usable_library = [
         item
         for item in library
@@ -126,33 +103,16 @@ async def _decide(
     if settings.llm_provider == "stub":
         return _heuristic_decision(usable_library, usable_web, slot)
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"为《{content.title}》的配图槽位选图",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=Decimal("0.3"),
-        )
-    )
+    ctx = current_context()
+    chat = ctx.model(LlmPurpose.GENERATE, max_output_tokens=700, prompt=DECISION_PROMPT)
+    llm = structured(chat, SlotDecision, prompt=DECISION_PROMPT)
     try:
-        step_no = await runtime.begin_step(run_id)
-        result = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.GENERATE,
-            step_no=step_no,
-            system=DECISION_SYSTEM_PROMPT,
-            prompt=_decision_prompt(content, slot, version, usable_library, usable_web),
-            schema=SlotDecision,
-            shape=SLOT_DECISION_SHAPE,
-            max_output_tokens=700,
+        prompt_value = await DECISION_PROMPT.ainvoke(
+            {"prompt": _decision_prompt(content, slot, version, usable_library, usable_web)}
         )
-        await runtime.finish_run(run_id, output=result.model_dump(mode="json"))
-        return result
+        return await llm.ainvoke(prompt_value)
     except Exception as exc:  # noqa: BLE001 - 决策失败回退启发式
         log.warning("illustrator.decision_failed", error=str(exc)[:300])
-        await runtime.close_run_safely(run_id, exc)
         return _heuristic_decision(usable_library, usable_web, slot)
 
 
@@ -160,18 +120,19 @@ async def _ai_budget_exhausted(workspace_id: UUID, content_id: UUID) -> bool:
     cap = settings.illustration_max_ai_per_content
     if cap <= 0:
         return False
-    async with WorkerSession() as session:
-        count = await session.scalar(
-            select(func.count())
-            .select_from(IllustrationCandidate)
-            .join(IllustrationSlot, IllustrationSlot.id == IllustrationCandidate.slot_id)
-            .where(
-                IllustrationCandidate.workspace_id == workspace_id,
-                IllustrationSlot.content_id == content_id,
-                IllustrationCandidate.source_type == "AI",
-                IllustrationCandidate.status.in_(["CANDIDATE", "SELECTED"]),
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(IllustrationCandidate)
+                .join(IllustrationSlot, IllustrationSlot.id == IllustrationCandidate.slot_id)
+                .where(
+                    IllustrationCandidate.workspace_id == workspace_id,
+                    IllustrationSlot.content_id == content_id,
+                    IllustrationCandidate.source_type == "AI",
+                    IllustrationCandidate.status.in_(["CANDIDATE", "SELECTED"]),
+                )
             )
-        )
     return int(count or 0) >= cap
 
 
@@ -327,20 +288,21 @@ async def _search_library(
 ) -> list[media_service.LibraryHit]:
     queries = _queries(slot)
     merged: dict[UUID, media_service.LibraryHit] = {}
-    async with WorkerSession() as session:
-        for query in queries[:4]:
-            hits = await media_service.search_library(
-                session,
-                workspace_id=workspace_id,
-                query=query,
-                limit=6,
-                license_safe_only=False,
-                orientation=_orientation(slot.aspect_ratio),
-            )
-            for hit in hits:
-                current = merged.get(hit.asset.id)
-                if current is None or hit.score > current.score:
-                    merged[hit.asset.id] = hit
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            for query in queries[:4]:
+                hits = await media_service.search_library(
+                    session,
+                    workspace_id=workspace_id,
+                    query=query,
+                    limit=6,
+                    license_safe_only=False,
+                    orientation=_orientation(slot.aspect_ratio),
+                )
+                for hit in hits:
+                    current = merged.get(hit.asset.id)
+                    if current is None or hit.score > current.score:
+                        merged[hit.asset.id] = hit
     return sorted(merged.values(), key=lambda item: item.score, reverse=True)[:6]
 
 
@@ -536,17 +498,18 @@ async def _inspect_web(
 async def _persist_asset_vision(
     workspace_id: UUID, asset_id: UUID, vision: VisionResult
 ) -> None:
-    async with WorkerSession() as session:
-        asset = await session.scalar(
-            select(MediaAsset).where(
-                MediaAsset.id == asset_id,
-                MediaAsset.workspace_id == workspace_id,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            asset = await session.scalar(
+                select(MediaAsset).where(
+                    MediaAsset.id == asset_id,
+                    MediaAsset.workspace_id == workspace_id,
+                )
             )
-        )
-        if asset is None:
-            return
-        _apply_vision(asset, vision)
-        await session.commit()
+            if asset is None:
+                return
+            _apply_vision(asset, vision)
+            await session.flush()
 
 
 def _apply_vision(asset: MediaAsset, vision: VisionResult) -> None:
@@ -582,38 +545,39 @@ async def _save_web_result(
 ) -> tuple[MediaAsset, str, str, VisionResult | None]:
     result = item.result
     try:
-        async with WorkerSession() as session:
-            if item.fetched is not None:
-                asset, _ = await media_service.save_fetched(
-                    session,
-                    workspace_id=task.workspace_id,
-                    user_id=task.created_by,
-                    fetched=item.fetched,
-                    provider=result.provider,
-                    external_id=result.external_id,
-                    source_type="WEB",
-                    source_url=result.image_url,
-                    source_page_url=result.page_url,
-                    source_domain=result.source_domain,
-                    source_title=result.title,
-                    author=result.author,
-                    license_type=result.license_type,
-                    license_url=result.license_url,
-                    attribution_text=result.attribution_text,
-                    caption=result.title,
-                    alt_text=result.title,
-                    tags=[],
-                )
-            else:
-                asset, _ = await media_service.save_web_result(
-                    session,
-                    workspace_id=task.workspace_id,
-                    user_id=task.created_by,
-                    result=result,
-                )
-            if item.vision is not None:
-                _apply_vision(asset, item.vision)
-            await session.commit()
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                if item.fetched is not None:
+                    asset, _ = await media_service.save_fetched(
+                        session,
+                        workspace_id=task.workspace_id,
+                        user_id=task.created_by,
+                        fetched=item.fetched,
+                        provider=result.provider,
+                        external_id=result.external_id,
+                        source_type="WEB",
+                        source_url=result.image_url,
+                        source_page_url=result.page_url,
+                        source_domain=result.source_domain,
+                        source_title=result.title,
+                        author=result.author,
+                        license_type=result.license_type,
+                        license_url=result.license_url,
+                        attribution_text=result.attribution_text,
+                        caption=result.title,
+                        alt_text=result.title,
+                        tags=[],
+                    )
+                else:
+                    asset, _ = await media_service.save_web_result(
+                        session,
+                        workspace_id=task.workspace_id,
+                        user_id=task.created_by,
+                        result=result,
+                    )
+                if item.vision is not None:
+                    _apply_vision(asset, item.vision)
+                await session.flush()
         return asset, "WEB", reason, item.vision
     except MediaError as exc:
         raise NonRetryableError(f"网络图片下载失败：{exc}", code="MEDIA_DOWNLOAD_FAILED") from exc
@@ -639,75 +603,78 @@ async def _generate(
         except Exception as exc:  # noqa: BLE001 - 生成了但复核失败，仍可入库
             log.warning("illustrator.vision_generated_failed", error=str(exc)[:250])
 
-    async with WorkerSession() as session:
-        asset, _ = await media_service.save_fetched(
-            session,
-            workspace_id=task.workspace_id,
-            user_id=task.created_by,
-            fetched=fetched,
-            provider="ai",
-            external_id=None,
-            source_type="AI",
-            source_url=None,
-            source_page_url=None,
-            source_domain=None,
-            source_title=None,
-            author=None,
-            license_type="OWNED",
-            license_url=None,
-            attribution_text="AI 生成插图",
-            caption=slot.purpose,
-            alt_text=slot.purpose,
-            tags=[],
-            ai_generated=True,
-        )
-        if vision is not None:
-            _apply_vision(asset, vision)
-        await session.commit()
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            asset, _ = await media_service.save_fetched(
+                session,
+                workspace_id=task.workspace_id,
+                user_id=task.created_by,
+                fetched=fetched,
+                provider="ai",
+                external_id=None,
+                source_type="AI",
+                source_url=None,
+                source_page_url=None,
+                source_domain=None,
+                source_title=None,
+                author=None,
+                license_type="OWNED",
+                license_url=None,
+                attribution_text="AI 生成插图",
+                caption=slot.purpose,
+                alt_text=slot.purpose,
+                tags=[],
+                ai_generated=True,
+            )
+            if vision is not None:
+                _apply_vision(asset, vision)
+            await session.flush()
     return asset, "AI", vision
 
 async def _load_content(
     workspace_id: UUID, content_id: UUID, version_number: int | None
 ) -> tuple[Content, ContentVersion, list[segment_tools.Segment]]:
-    async with WorkerSession() as session:
-        content = await session.scalar(
-            select(Content).where(
-                Content.id == content_id,
-                Content.workspace_id == workspace_id,
-                Content.deleted_at.is_(None),
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            content = await session.scalar(
+                select(Content).where(
+                    Content.id == content_id,
+                    Content.workspace_id == workspace_id,
+                    Content.deleted_at.is_(None),
+                )
             )
-        )
-        if content is None:
-            raise NonRetryableError("内容不存在", code="CONTENT_NOT_FOUND")
-        number = version_number or content.current_version_number
-        version = await session.scalar(
-            select(ContentVersion).where(
-                ContentVersion.content_id == content.id,
-                ContentVersion.workspace_id == workspace_id,
-                ContentVersion.version_number == number,
+            if content is None:
+                raise NonRetryableError("内容不存在", code="CONTENT_NOT_FOUND")
+            number = version_number or content.current_version_number
+            version = await session.scalar(
+                select(ContentVersion).where(
+                    ContentVersion.content_id == content.id,
+                    ContentVersion.workspace_id == workspace_id,
+                    ContentVersion.version_number == number,
+                )
             )
-        )
-        if version is None:
-            raise NonRetryableError("正文版本不存在", code="VERSION_NOT_FOUND")
-        segments = _segments(version)
-        return content, version, segments
+            if version is None:
+                raise NonRetryableError("正文版本不存在", code="VERSION_NOT_FOUND")
+            segments = _segments(version)
+            return content, version, segments
 
 
 async def _load_slot_context(workspace_id: UUID, slot_id: UUID) -> dict[str, Any]:
-    async with WorkerSession() as session:
-        slot = await session.scalar(
-            select(IllustrationSlot).where(
-                IllustrationSlot.id == slot_id,
-                IllustrationSlot.workspace_id == workspace_id,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            slot = await session.scalar(
+                select(IllustrationSlot).where(
+                    IllustrationSlot.id == slot_id,
+                    IllustrationSlot.workspace_id == workspace_id,
+                )
             )
-        )
-        if slot is None:
-            raise NonRetryableError("配图槽位不存在", code="SLOT_NOT_FOUND")
-        content = await session.get(Content, slot.content_id)
-        version = await session.get(ContentVersion, slot.content_version_id)
-        if content is None or version is None:
-            raise NonRetryableError("槽位关联的内容或版本不存在", code="CONTENT_NOT_FOUND")
-        return {"slot": slot, "content": content, "version": version}
+            if slot is None:
+                raise NonRetryableError("配图槽位不存在", code="SLOT_NOT_FOUND")
+            content = await session.get(Content, slot.content_id)
+            version = await session.get(ContentVersion, slot.content_version_id)
+            if content is None or version is None:
+                raise NonRetryableError("槽位关联的内容或版本不存在", code="CONTENT_NOT_FOUND")
+            return {"slot": slot, "content": content, "version": version}
 
 
 def _pick_inspected_library(

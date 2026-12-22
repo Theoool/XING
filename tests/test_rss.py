@@ -15,6 +15,7 @@ from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.core.errors import NonRetryableError
 from xing.db.session import engine
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 from xing.models.rss import RssFetchRun, RssSource
 from xing.models.task import Task
@@ -25,7 +26,6 @@ from xing.rss.fetcher import MAX_FEED_BYTES, FeedFetchError, FetchedFeed
 from xing.rss.parser import FeedParseError, parse_feed
 from xing.services import rss_service
 from xing.worker.context import TaskContext
-from xing.worker.db import WorkerSession
 from xing.worker.handlers import get_handler
 
 RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -106,7 +106,7 @@ async def _queued_task(client, base: str, source_id: str) -> Task:
     created = await client.post(f"{base}/rss/sources/{source_id}/collect")
     assert created.status_code == 202, created.text
     task_id = created.json()["id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task
@@ -158,7 +158,7 @@ async def test_scheduler_enqueues_due_source_once(client):
     assert via_api.status_code == 200, via_api.text
     assert via_api.json()["enqueued"] >= 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         second = await rss_service.enqueue_due(
             session, workspace_id=workspace_id, limit=50
         )
@@ -218,7 +218,7 @@ async def test_collect_rss_ingests_filtered_items(client, monkeypatch):
     assert result["inserted_count"] == 1
     assert result["skipped_count"] == 2
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         events = (
             await session.execute(
                 ExternalEvent.__table__.select().where(
@@ -273,7 +273,7 @@ async def test_collect_failure_auto_pauses_source(client, monkeypatch):
     with pytest.raises(NonRetryableError):
         await fn(TaskContext.from_task(task))
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         source_row = await session.get(RssSource, source_id)
         run = (
             await session.execute(
@@ -346,7 +346,7 @@ async def test_rss_stats_reports_source_and_run_counts(client, monkeypatch):
     assert runs.status_code == 200, runs.text
     assert any(item["source_id"] == source_id for item in runs.json()["items"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         external_ids = [
             row.external_id
             for row in (
@@ -479,14 +479,14 @@ async def test_scheduled_rss_sources_share_one_batch_task(client, monkeypatch):
     first_id, second_id = UUID(first["id"]), UUID(second["id"])
 
     old = datetime.now(UTC) - timedelta(days=1)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         for source_id in (first_id, second_id):
             source = await session.get(RssSource, source_id)
             assert source is not None
             source.next_run_at = old
         await session.commit()
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         out = await rss_service.enqueue_due(
             session, workspace_id=identity.workspace_id, limit=2
         )
@@ -513,7 +513,7 @@ async def test_scheduled_rss_sources_share_one_batch_task(client, monkeypatch):
         )
 
     monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task_row = await session.get(Task, task.id)
     assert task_row is not None
     result = await rss_handler.collect_rss(TaskContext.from_task(task_row))
@@ -532,7 +532,7 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
     from xing.rss.parser import FeedItem
 
     url = f"https://example.com/feed-{uuid4().hex}.xml"
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         feed = await feed_store.get_or_create_feed(session, url=url)
         await session.commit()
         feed_id = feed.id
@@ -546,7 +546,7 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
         author=None,
         categories=("AI",),
     )
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await feed_store.store_items(session, feed_id=feed_id, items=[item, item]) == 1
         await session.commit()
         row = (
@@ -555,7 +555,7 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
         first_updated = row.updated_at
 
     # 内容没变：last_seen_at 照常刷新，updated_at 不动，避免每次抓取都重分发。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await feed_store.store_items(session, feed_id=feed_id, items=[item]) == 0
         await session.commit()
         row = (
@@ -572,7 +572,7 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
         author=None,
         categories=("AI",),
     )
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await feed_store.store_items(session, feed_id=feed_id, items=[changed])
         await session.commit()
         row = (
@@ -582,18 +582,18 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
         assert row.updated_at > first_updated
 
     # 单飞租约：同一 feed 同时只能有一个 owner。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await feed_store.try_acquire_lease(
             session, feed_id=feed_id, owner="owner-a", lease_seconds=60
         )
         await session.commit()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert not await feed_store.try_acquire_lease(
             session, feed_id=feed_id, owner="owner-b", lease_seconds=60
         )
         await feed_store.release_lease(session, feed_id=feed_id, owner="owner-a")
         await session.commit()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await feed_store.try_acquire_lease(
             session, feed_id=feed_id, owner="owner-b", lease_seconds=60
         )
@@ -601,7 +601,7 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
 
     # 过期清理：条目按 last_seen_at，孤立 feed 按 updated_at。
     old = datetime.now(UTC) - timedelta(days=60)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(RssFeedItem)
             .where(RssFeedItem.feed_id == feed_id)
@@ -611,11 +611,11 @@ async def test_feed_store_dedupes_keeps_updated_at_and_lease() -> None:
             update(RssFeed).where(RssFeed.id == feed_id).values(last_fetched_at=old)
         )
         await session.commit()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         removed_items, removed_feeds = await maintenance.purge_feed_cache(
             session, retention_days=30
         )
     assert removed_items >= 1
     assert removed_feeds >= 1
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await session.get(RssFeed, feed_id) is None

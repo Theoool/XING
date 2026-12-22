@@ -16,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.graphs.planner import AGENT_NAME, PLANNER_GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
@@ -63,13 +63,14 @@ async def _create(task: TaskContext, payload: TaskCreate, max_cost: Decimal) -> 
     """
     payload.input.setdefault("max_cost", str(max_cost))
     payload.priority = task.priority
-    async with WorkerSession() as session:
-        created = await create_task(
-            session,
-            workspace_id=task.workspace_id,
-            created_by=task.created_by,
-            payload=payload,
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            created = await create_task(
+                session,
+                workspace_id=task.workspace_id,
+                created_by=task.created_by,
+                payload=payload,
+            )
     return created.id
 
 

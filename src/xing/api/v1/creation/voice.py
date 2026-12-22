@@ -271,7 +271,7 @@ async def submit_feedback(
         origin=payload.origin,
         content_id=content_id,
     )
-    await session.commit()
+    await session.flush()
     return VoiceFeedbackOut(
         recorded=True,
         edit_type=event.edit_type,

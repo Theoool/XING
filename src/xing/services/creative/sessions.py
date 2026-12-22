@@ -90,7 +90,7 @@ async def create_session(
         status=SessionStatus.DRAFT,
     )
     session.add(row)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return _to_out(row, 0)
 
@@ -210,14 +210,14 @@ async def _mark_running(session: AsyncSession, row: CreativeSession, status: str
     previous = row.status
     row.status = status
     row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     return previous
 
 
 async def _restore_status(session: AsyncSession, row: CreativeSession, status: str) -> None:
     row.status = status
     row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
 
 
 async def enqueue_mining(

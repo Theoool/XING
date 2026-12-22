@@ -243,7 +243,7 @@ async def set_content_permissions(
         grants=grants,
     )
     content.visibility = payload.visibility
-    await session.commit()
+    await session.flush()
     return await get_content_permissions(
         session, workspace_id=workspace_id, content_id=content_id
     )
@@ -310,7 +310,7 @@ async def set_collection_permissions(
         grants=grants,
     )
     collection.visibility = payload.visibility
-    await session.commit()
+    await session.flush()
     return await get_collection_permissions(
         session, workspace_id=workspace_id, collection_id=collection_id
     )

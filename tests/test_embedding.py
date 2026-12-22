@@ -15,9 +15,8 @@ import math
 
 import pytest
 
-from xing.llm import task_runtime as runtime
-from xing.llm.provider import StubProvider, _pseudo_vector
-from xing.llm.task_embed_io import EmbedInvalid, check_vectors
+from xing.llm import direct as runtime
+from xing.llm.embedding import EmbedInvalid, StubEmbedder, _pseudo_vector, check_vectors
 
 
 def test_stub_vector_is_deterministic_and_normalised() -> None:
@@ -39,7 +38,7 @@ def test_different_texts_get_different_vectors() -> None:
 def test_stub_embed_keeps_input_order_and_counts_chars_as_tokens() -> None:
     texts = ["第一段", "第二段", "第三段"]
     response = asyncio.run(
-        StubProvider().embed(model="text-embedding-v3", texts=texts, dimensions=16)
+        StubEmbedder().embed(model="text-embedding-v3", texts=texts, dimensions=16)
     )
 
     assert len(response.vectors) == len(texts)

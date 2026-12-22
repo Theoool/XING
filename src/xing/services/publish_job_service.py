@@ -220,7 +220,7 @@ async def create_publish_job(
         created_by=user_id,
     )
     session.add(job)
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job, True
 
@@ -293,7 +293,7 @@ async def approve_publish_job(
     job.state = PublishJobState.APPROVED
     job.approved_at = datetime.now(UTC)
     job.approved_by = user_id
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job
 
@@ -350,7 +350,7 @@ async def enqueue_publish_job(
     job.failure_category = None
     job.retryable = False
     job.finished_at = None
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job
 
@@ -391,7 +391,7 @@ async def requeue_publish_job_after_review(
     job.failure_category = None
     job.retryable = False
     job.finished_at = None
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job
 
@@ -487,7 +487,7 @@ async def update_publish_job(
         job.max_attempts = payload.max_attempts
     if "scheduled_at" in fields:
         job.scheduled_at = payload.scheduled_at
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job
 
@@ -510,7 +510,7 @@ async def delete_publish_job(session: AsyncSession, *, workspace_id: UUID, job_i
     }:
         raise ApiError(409, "PUBLISH_JOB_NOT_DELETABLE", "运行中、待人工发布或已发布的任务不能删除")
     await session.delete(job)
-    await session.commit()
+    await session.flush()
 
 
 async def cancel_publish_job(
@@ -528,7 +528,7 @@ async def cancel_publish_job(
     if job.state != PublishJobState.CANCELLED:
         job.state = PublishJobState.CANCELLED
         job.finished_at = datetime.now(UTC)
-        await session.commit()
+        await session.flush()
         await session.refresh(job)
     return job
 
@@ -584,12 +584,12 @@ async def claim_next_publish_job(
         .limit(1)
     )
     if job is None:
-        await session.commit()
+        await session.flush()
         return None
 
     account = await session.get(PlatformAccount, job.platform_account_id)
     if account is None or account.device_id != device.device_id:
-        await session.commit()
+        await session.flush()
         raise ApiError(409, "PLATFORM_ACCOUNT_MISMATCH", "任务绑定的平台账号与设备不一致")
 
     max_attempt = await session.scalar(
@@ -602,7 +602,7 @@ async def claim_next_publish_job(
         job.error_message = "任务已达到最大执行次数"
         job.retryable = False
         job.finished_at = datetime.now(UTC)
-        await session.commit()
+        await session.flush()
         return None
     max_fencing = await session.scalar(
         select(func.max(PublishAttempt.fencing_token)).where(PublishAttempt.job_id == job.id)
@@ -624,7 +624,7 @@ async def claim_next_publish_job(
     job.state = PublishJobState.PREPARING
     job.error_code = None
     job.error_message = None
-    await session.commit()
+    await session.flush()
     await session.refresh(attempt)
 
     return ClaimedPublishJobOut(
@@ -688,7 +688,7 @@ async def heartbeat_publish_job(
         attempt.message = payload.message
     attempt.heartbeat_at = now
     attempt.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
-    await session.commit()
+    await session.flush()
     return attempt.lease_expires_at
 
 
@@ -777,7 +777,7 @@ async def complete_publish_job(
         elif outcome == PublishOutcome.LAYOUT_CHANGED:
             account.status = PlatformAccountStatus.LAYOUT_CHANGED
 
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return job, outcome
 

@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import bind_worker_tenant, privileged_worker_session
 from xing.graphs.runtime import RECURSION_SLACK, build_config, invoke_graph
 from xing.graphs.state import GraphContext
 from xing.llm.ledger import (
@@ -120,13 +120,13 @@ def _loop_graph() -> Any:
 
 
 async def _runs(ws: UUID) -> list[AgentRun]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))
         return list(rows.scalars().all())
 
 
 async def _calls(run_id: UUID) -> list[LlmCall]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(
             select(LlmCall).where(LlmCall.run_id == run_id).order_by(LlmCall.call_seq)
         )
@@ -223,24 +223,25 @@ def test_recursion_limit_follows_max_steps() -> None:
 
 async def test_failed_model_call_still_writes_a_ledger_row(tenant) -> None:
     ws, user = tenant
-    run_id = await open_run(
-        RunSpec(workspace_id=ws, agent_name="probe", goal="失败也要记账", max_steps=3)
-    )
-    callback = LedgerCallback()
-    call_id = uuid4()
-    await callback.on_chat_model_start(
-        {},
-        [[HumanMessage(content="会炸的一次调用")]],
-        run_id=call_id,
-        metadata={
-            "run_id": str(run_id),
-            "workspace_id": str(ws),
-            "xing_purpose": LlmPurpose.GENERATE,
-            "xing_model": "stub-1",
-            "xing_provider": "stub",
-        },
-    )
-    await callback.on_llm_error(RuntimeError("供应商 502"), run_id=call_id)
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        run_id = await open_run(
+            RunSpec(workspace_id=ws, agent_name="probe", goal="失败也要记账", max_steps=3)
+        )
+        callback = LedgerCallback()
+        call_id = uuid4()
+        await callback.on_chat_model_start(
+            {},
+            [[HumanMessage(content="会炸的一次调用")]],
+            run_id=call_id,
+            metadata={
+                "run_id": str(run_id),
+                "workspace_id": str(ws),
+                "xing_purpose": LlmPurpose.GENERATE,
+                "xing_model": "stub-1",
+                "xing_provider": "stub",
+            },
+        )
+        await callback.on_llm_error(RuntimeError("供应商 502"), run_id=call_id)
 
     calls = await _calls(run_id)
     assert len(calls) == 1
@@ -250,7 +251,7 @@ async def test_failed_model_call_still_writes_a_ledger_row(tenant) -> None:
     assert failed.cost == Decimal(0)
     assert failed.output_mode == "text"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run = await session.get(AgentRun, run_id)
     assert run is not None
     assert run.reserved_cost == Decimal(0), "失败必须释放预留"

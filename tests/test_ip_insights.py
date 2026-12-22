@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.knowledge import KnowledgeItem
 
 
@@ -21,7 +21,7 @@ async def test_ip_profile_style_and_opinion_map(client):
         assert created.status_code == 201, created.text
         asset_ids.append(created.json()["id"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add_all(
             [
                 KnowledgeItem(

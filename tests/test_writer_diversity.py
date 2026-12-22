@@ -1,94 +1,102 @@
-"""写稿后的重复检查：只重写太像的开头/结尾。"""
+"""写稿后的重复检查：针对 ``graphs/writer.py`` 的 review_draft / rewrite_edge / rewrite_structure。
+
+旧 ``worker/graph_writer_support._reduce_repetition`` 已删除；同样的断言改为对着图
+里的实现跑（节点不碰 DB，用假 runtime 注入模型回复即可）。
+"""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import uuid4
+from typing import Any
 
 import pytest
 
-from xing.context.builder import WritingContext
-from xing.creative.diversity import RecentWork
+from xing.graphs import writer as writer_graph
+from xing.models.runtime import LlmPurpose
 from xing.style import shape as shape_tools
-from xing.worker import graph_writer_support as writer
 
 
-def _context(recent: tuple[RecentWork, ...]) -> WritingContext:
-    return WritingContext(
-        profile_text="作者",
-        pillars=(),
-        knowledge=(),
-        evidence=(),
-        budget=1000,
-        used_tokens=0,
-        dropped={},
-        style="风格",
-        recent_works=recent,
-    )
+class _FakeLLM:
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+        self.calls: list[Any] = []
+
+    async def ainvoke(self, messages: Any, config: Any = None) -> Any:
+        self.calls.append((messages, config))
+        return SimpleNamespace(content=self.reply)
+
+
+class _FakeChat:
+    def __init__(self, llm: _FakeLLM, meta: dict[str, Any]) -> None:
+        self.llm = llm
+        self._meta = meta
+
+    def config(self) -> dict[str, Any]:
+        return {"metadata": self._meta}
+
+
+class _FakeContext:
+    def __init__(self, reply: str) -> None:
+        self.llm = _FakeLLM(reply)
+        self.model_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def model(self, purpose: str, **kwargs: Any) -> _FakeChat:
+        self.model_calls.append((purpose, kwargs))
+        return _FakeChat(self.llm, {"purpose": purpose})
+
+
+class _FakeRuntime:
+    def __init__(self, reply: str) -> None:
+        self.context = _FakeContext(reply)
+
+
+def _recent(
+    *, opening: str, closing: str, shape: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "title": "旧文",
+            "opening": opening,
+            "middle": "",
+            "closing": closing,
+            "shape": shape,
+        }
+    ]
 
 
 @pytest.mark.asyncio
-async def test_reduce_repetition_rewrites_similar_opening(monkeypatch) -> None:
-    calls: list[dict] = []
-
-    async def fake_begin_step(_run_id):
-        return 2
-
-    async def fake_call_model(_run_id, **kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(text="新开头。")
-
-    monkeypatch.setattr(writer.runtime, "begin_step", fake_begin_step)
-    monkeypatch.setattr(writer.runtime, "call_model", fake_call_model)
-
+async def test_review_draft_rewrites_similar_opening() -> None:
     body = "周末去超市，挑了一块不错的五花肉。\n\n第二段。\n\n第三段。"
-    context = _context(
-        (
-            RecentWork(
-                title="旧文",
-                opening="周末去超市，挑了一块不错的五花肉。",
-                middle="",
-                closing="旧结尾。",
-            ),
-        )
+    review = writer_graph.review_draft(
+        body,
+        _recent(opening="周末去超市，挑了一块不错的五花肉。", closing="旧结尾。"),
     )
-    new_body, info = await writer._reduce_repetition(  # noqa: SLF001
-        run_id=uuid4(), body=body, context=context
+    assert review["needs"] == "edge"
+    assert review["part"] == "opening"
+
+    runtime = _FakeRuntime("新开头。")
+    update = await writer_graph.rewrite_edge(
+        {"draft": body, "review": review, "profile": "风格"}, runtime
     )
-    assert new_body.startswith("新开头。")
-    assert info["rewritten"] is True
-    assert info["part"] == "opening"
-    assert calls and calls[0]["purpose"] == "repair"
+    assert str(update["draft"]).startswith("新开头。")
+    record = update["history"][0]
+    assert record["rewritten"] is True
+    assert record["part"] == "opening"
+    assert runtime.context.model_calls[0][0] == LlmPurpose.REPAIR
 
 
-@pytest.mark.asyncio
-async def test_reduce_repetition_keeps_body_when_not_similar(monkeypatch) -> None:
-    async def fail_begin_step(_run_id):
-        raise AssertionError("不应该调用模型")
-
-    monkeypatch.setattr(writer.runtime, "begin_step", fail_begin_step)
-
+def test_review_draft_keeps_body_when_not_similar() -> None:
     body = "地铁里听到两个女生聊天。\n\n第二段。\n\n第三段。"
-    context = _context(
-        (
-            RecentWork(
-                title="旧文",
-                opening="周末去超市，挑了一块不错的五花肉。",
-                middle="",
-                closing="旧结尾。",
-            ),
-        )
+    review = writer_graph.review_draft(
+        body,
+        _recent(opening="周末去超市，挑了一块不错的五花肉。", closing="旧结尾。"),
     )
-    new_body, info = await writer._reduce_repetition(  # noqa: SLF001
-        run_id=uuid4(), body=body, context=context
-    )
-    assert new_body == body
-    assert info["rewritten"] is False
-    assert info["structure_score"] == 0.0
+    assert review["needs"] == "done"
+    assert review["structure_score"] == 0.0
+
 
 @pytest.mark.asyncio
-async def test_reduce_repetition_rewrites_homogeneous_structure(monkeypatch) -> None:
-    calls: list[dict] = []
+async def test_rewrite_structure_rewrites_homogeneous_structure() -> None:
     p1 = (
         "我周一早晨走进巷口那家理发店，玻璃门上还挂着昨夜的雨珠，"
         "老板把收音机开得很小声，镜子里只剩下一张没睡醒的脸。"
@@ -119,40 +127,27 @@ async def test_reduce_repetition_rewrites_homogeneous_structure(monkeypatch) -> 
         "推门出去时风有点大，街边的树影刚好落在脚边。"
         "我知道明天还会经过这里，但不一定还会记得今天坐在哪一张桌子。"
     )
-    candidate = (
-        f"## 早晨\n\n{p1}{p2}\n\n{p3}{o1}\n\n{o2}{o3}"
-    )
-
-    async def fake_begin_step(_run_id):
-        return 2
-
-    async def fake_call_model(_run_id, **kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(text=candidate)
-
-    monkeypatch.setattr(writer.runtime, "begin_step", fake_begin_step)
-    monkeypatch.setattr(writer.runtime, "call_model", fake_call_model)
-
+    candidate = f"## 早晨\n\n{p1}{p2}\n\n{p3}{o1}\n\n{o2}{o3}"
     body = "\n\n".join([p1, p2, p3])
     old_body = "\n\n".join([o1, o2, o3])
-    context = _context(
-        (
-            RecentWork(
-                title="旧文",
-                opening="周二清晨，我又去了另一家早餐店。",
-                middle="",
-                closing="最后我把空碗放回柜台。",
-                shape=shape_tools.signature(old_body),
-            ),
-        )
+    works = _recent(
+        opening="周二清晨，我又去了另一家早餐店。",
+        closing="最后我把空碗放回柜台。",
+        shape=shape_tools.signature(old_body),
     )
-    new_body, info = await writer._reduce_repetition(  # noqa: SLF001
-        run_id=uuid4(), body=body, context=context
+    review = writer_graph.review_draft(body, works)
+    assert review["needs"] == "structure"
+    assert review["part"] == "structure"
+
+    runtime = _FakeRuntime(candidate)
+    update = await writer_graph.rewrite_structure(
+        {"draft": body, "review": review, "recent_works": works, "round": 0, "profile": "风格"},
+        runtime,
     )
-    assert new_body == candidate
-    assert info["rewritten"] is True
-    assert info["part"] == "structure"
-    assert info["structure_rewritten"] is True
-    assert info["structure_before"] == 1.0
-    assert info["structure_after"] < info["structure_before"]
-    assert calls and calls[0]["purpose"] == "repair"
+    assert update["draft"] == candidate
+    record = update["history"][0]
+    assert record["rewritten"] is True
+    assert record["part"] == "structure"
+    assert record["score"] == 1.0
+    assert record["score_after"] < record["score"]
+    assert runtime.context.model_calls[0][0] == LlmPurpose.REPAIR

@@ -15,12 +15,12 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.models.runtime import AgentRun
 from xing.services import agent_notes_service as run_notes
 
@@ -31,12 +31,6 @@ API = "/api/v1"
 async def _dispose_worker_engine():
     yield
     await dispose_worker()
-
-
-@pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
-        yield instance
 
 
 @pytest.fixture
@@ -58,41 +52,43 @@ async def workspace(client: AsyncClient):
     await admin.dispose()
 
 
-async def _seed_run(session: AsyncSession, workspace_id: str) -> UUID:
-    run = AgentRun(
-        workspace_id=UUID(workspace_id),
-        agent_name="orchestrator",
-        goal="测试 run 工作记忆",
-    )
-    session.add(run)
-    await session.commit()
-    return run.id
-
-
-async def test_gap_note_is_deduped(session: AsyncSession, workspace: dict) -> None:
-    run_id = await _seed_run(session, workspace["id"])
-    for _ in range(3):
-        await run_notes.add_note(
-            session,
-            workspace_id=UUID(workspace["id"]),
-            run_id=run_id,
-            kind="GAP",
-            content="knowledge.search: 知识库没有命中",
+async def _seed_run(workspace_id: str) -> UUID:
+    async with privileged_worker_session() as session:
+        run = AgentRun(
+            workspace_id=UUID(workspace_id),
+            agent_name="orchestrator",
+            goal="测试 run 工作记忆",
         )
+        session.add(run)
+        await session.flush()
+        return run.id
 
-    notes = await run_notes.list_notes(
-        session, workspace_id=UUID(workspace["id"]), run_id=run_id
-    )
+
+async def test_gap_note_is_deduped(workspace: dict) -> None:
+    run_id = await _seed_run(workspace["id"])
+    async with privileged_worker_session() as session:
+        for _ in range(3):
+            await run_notes.add_note(
+                session,
+                workspace_id=UUID(workspace["id"]),
+                run_id=run_id,
+                kind="GAP",
+                content="knowledge.search: 知识库没有命中",
+            )
+
+        notes = await run_notes.list_notes(
+            session, workspace_id=UUID(workspace["id"]), run_id=run_id
+        )
     assert len(notes) == 1
     assert notes[0].kind == "GAP"
     assert "[GAP]" in run_notes.render_notes(notes)
 
 
 async def test_api_writes_rejected_and_interrupt_instruction(
-    client: AsyncClient, session: AsyncSession, workspace: dict
+    client: AsyncClient, workspace: dict
 ) -> None:
     workspace_id = workspace["id"]
-    run_id = await _seed_run(session, workspace_id)
+    run_id = await _seed_run(workspace_id)
 
     rejected = await client.post(
         f"{API}/workspaces/{workspace_id}/agent/runs/{run_id}/notes",

@@ -129,13 +129,14 @@ async def record_detached(
         return 0
 
     # 延迟导入：``db.worker`` 在导入时建引擎，而本模块也被测试直接导入。
-    from xing.db.worker import WorkerSession
+    from xing.db.worker import WorkerSession, bind_worker_tenant
 
     rows = _params(workspace_id, list(item_ids), stage, day or _today(), hits)
     try:
-        async with WorkerSession() as session:
-            await session.execute(_UPSERT, rows)
-            await session.commit()
+        with bind_worker_tenant(workspace_id=workspace_id):
+            async with WorkerSession() as session:
+                await session.execute(_UPSERT, rows)
+                await session.flush()
         return len(rows)
     except Exception:  # noqa: BLE001 - 记账不是主路径，不能把检索带崩
         log.warning(

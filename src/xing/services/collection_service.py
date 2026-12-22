@@ -53,7 +53,7 @@ async def create_collection(
     session.add(row)
     try:
         await session.flush()
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "COLLECTION_EXISTS", "集合名称已存在") from exc
@@ -91,7 +91,7 @@ async def update_collection(
     for field, value in changed.items():
         setattr(row, field, value.strip() if isinstance(value, str) else value)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "COLLECTION_EXISTS", "集合名称已存在") from exc
@@ -116,7 +116,7 @@ async def archive_collection(
         resource="集合",
     )
     row.status = "ARCHIVED"
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return _out(row)
 
@@ -155,7 +155,7 @@ async def add_asset(
         )
         .on_conflict_do_nothing(index_elements=["collection_id", "content_id"])
     )
-    await session.commit()
+    await session.flush()
 
 
 async def remove_asset(
@@ -173,7 +173,7 @@ async def remove_asset(
             ContentCollectionItem.content_id == content_id,
         )
     )
-    await session.commit()
+    await session.flush()
 
 
 __all__ = [
@@ -209,4 +209,4 @@ async def delete_collection(
         resource="集合",
     )
     await session.delete(row)
-    await session.commit()
+    await session.flush()

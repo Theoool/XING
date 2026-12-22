@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import ContentVersion
 from xing.models.task import Task
 from xing.models.topic import Topic
@@ -38,7 +38,7 @@ async def workspace(client: AsyncClient):
 
 
 async def _seed_topic(workspace_id: UUID) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=workspace_id,
             title="签字权的真空",
@@ -65,7 +65,7 @@ async def test_topic_run_starts_research_and_waits(client: AsyncClient, workspac
     assert body["task_id"]
 
     run_id = body["run"]["id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(body["task_id"]))
     assert task is not None
     assert task.task_type == "deepen_topic"
@@ -115,7 +115,7 @@ async def test_review_failure_advances_into_revision(client: AsyncClient, worksp
 
     # 模拟评审跑完：FAIL + 一条可执行的 issue。
     # 状态机只允许 READY → RUNNING → SUCCEEDED，跳步会被触发器拒绝。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(Task)
             .where(Task.id == UUID(review_task_id))
@@ -154,7 +154,7 @@ async def test_review_failure_advances_into_revision(client: AsyncClient, worksp
     assert body["action"] == "revise"
     assert body["run"]["attempt"] == 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         tasks = list(
             (
                 await session.execute(
@@ -191,7 +191,7 @@ async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
     content_id = UUID(content.json()["id"])
     ws = UUID(workspace["id"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(ContentVersion)
             .where(ContentVersion.content_id == content_id)
@@ -243,7 +243,7 @@ async def test_run_driven_deepen_leaves_scheduling_to_the_control_plane(
     assert out["write_task_id"] == ""
     assert out["review_task_id"] == ""
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
         )
@@ -275,7 +275,7 @@ async def _stuck_at_review(client: AsyncClient, workspace: dict) -> tuple[str, s
     run_id = created.json()["run"]["id"]
     task_id = created.json()["task_id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(Task)
             .where(Task.id == UUID(task_id))
@@ -354,7 +354,7 @@ async def test_human_reject_starts_revision_with_the_comment(
     assert body["action"] == "revise"
     assert body["run"]["status"] == "RUNNING"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rewrite = await session.scalar(
             select(Task)
             .where(
@@ -366,7 +366,7 @@ async def test_human_reject_starts_revision_with_the_comment(
     assert rewrite is not None
     assert "第二段的论据不成立" in rewrite.input["instruction"]
     # 驳回只排这一条修订：run 内已经负责修订，content 侧不该再排一条旁路
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rewrites = list(
             (
                 await session.execute(
@@ -407,7 +407,7 @@ async def test_content_run_enqueues_title_task_with_review(
     )
     assert created.status_code == 201, created.text
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         title_tasks = list(
             (
                 await session.execute(

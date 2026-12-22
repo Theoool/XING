@@ -1,20 +1,24 @@
-"""worker / agent 运行时专用数据库连接。
+"""Worker / agent 数据库连接与租户执行边界。
 
-与主应用的 ``xing.db.session`` 刻意分开：
+这里有两类完全不同的权限身份：
 
-- 队列领取/运维协程用 ``xing_worker``（BYPASSRLS）跨租户扫描任务；
-- 真正执行业务 handler 时，通过 ``bind_worker_tenant`` 在每个事务里切到
-  ``xing_worker_scoped``（NOBYPASSRLS）并注入当前 workspace RLS 上下文。
-  SQLAlchemy 的 Session 事件是基类级的，因此监听器同时检查连接是否属于
-  worker engine，绝不能误改 API 的 SessionLocal 事务。
+* 队列领取、维护、回收等**显式运维操作**可以跨租户扫描，必须通过
+  :func:`privileged_worker_session` 申请，使用 ``xing_worker``（BYPASSRLS）。
+* 业务 handler / graph / tool 默认使用 :data:`WorkerSession`。它要求调用栈里
+  必须有 :func:`bind_worker_tenant`（或 ``set_worker_tenant``），每个事务都会
+  切换到 ``xing_worker_scoped``（NOBYPASSRLS）并注入 workspace / user 的 RLS
+  上下文。系统任务没有用户时仍然切到 scoped，RLS policy 会把“无用户”视为
+  合法的系统执行者；不再需要用 BYPASSRLS 冒充系统任务。
 
-放在 ``db/`` 而不是 ``worker/``：Agent Runtime 也要用它，若留在 ``worker/``
-就会变成 ``agents → worker`` 的反向依赖，而 ``worker.handlers`` 本身就依赖
-``agents``。``worker/db.py`` 保留为转发模块，不破坏既有引用。
+没绑租户却直接使用 ``WorkerSession`` 会抛错，属于 fail-closed。需要跨租户的
+运维代码必须显式写成 ``async with privileged_worker_session()``，不能靠忘记
+bind 租户“顺便”获得特权。
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from uuid import UUID
@@ -24,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 
 from xing.core.config import settings
+from xing.db.transaction import TransactionalAsyncSession
 
 worker_engine = create_async_engine(
     settings.worker_database_url,
@@ -44,17 +49,17 @@ class WorkerTenant:
 _worker_tenant: ContextVar[WorkerTenant | None] = ContextVar(
     "xing_worker_tenant", default=None
 )
+_PRIVILEGED_INFO_KEY = "xing_worker_privileged"
 
 
 @contextmanager
 def bind_worker_tenant(*, workspace_id: UUID, user_id: UUID | None = None) -> Iterator[None]:
-    """把一次任务执行限制在一个租户内。
+    """把一段业务执行限制在一个 workspace 内。
 
-    队列领取、回收、调度仍然使用 ``xing_worker`` 的 BYPASSRLS 能力；人触发的
-    handler 在每个事务里切到 ``xing_worker_scoped``（继承 worker 的表权限，
-    但不继承 BYPASSRLS）并注入 RLS 上下文。这样既不会扩大 API 角色权限，
-    也能让数据库独立挡住跨租户误读。
+    没有 ``user_id`` 的不是“特权任务”，而是系统执行者：它同样使用 scoped
+    角色，只是 ``app.user_id`` 为空，由 RLS policy 处理系统任务语义。
     """
+
     token = _worker_tenant.set(WorkerTenant(workspace_id=workspace_id, user_id=user_id))
     try:
         yield
@@ -82,16 +87,20 @@ def _scope_worker_transaction(
         # Session 事件注册在 SQLAlchemy 基类上，会同样收到 API SessionLocal 的事件。
         # 只处理 worker 自己的连接，绝不能在 API 会话上切换角色。
         return
+
     tenant = _worker_tenant.get()
-    if tenant is None:
+    privileged = bool(session.info.get(_PRIVILEGED_INFO_KEY))
+    if privileged:
+        # 特权必须由调用方显式写 ``privileged_worker_session``；它不是默认路径。
         return
-    if tenant.user_id is not None:
-        # 人触发的任务切到 NOBYPASSRLS 的 scoped 角色：即使业务代码漏了
-        # 过滤，数据库也会把可见范围收在成员所属工作区内。
-        connection.execute(text("SET LOCAL ROLE xing_worker_scoped"))  # type: ignore[attr-defined]
-    # 系统任务没有 actor（例如历史定时任务）。不能伪造 user_id，否则成员
-    # policy 会把合法的系统数据全部隐藏；保留 worker 身份，但业务 handler
-    # 仍必须显式校验 task.workspace_id / 行归属。
+
+    if tenant is None:
+        raise RuntimeError(
+            "WorkerSession 必须在 bind_worker_tenant / set_worker_tenant 内使用；"
+            "队列、调度、维护等跨租户操作请显式使用 privileged_worker_session()"
+        )
+
+    connection.execute(text("SET LOCAL ROLE xing_worker_scoped"))  # type: ignore[attr-defined]
     connection.execute(  # type: ignore[attr-defined]
         text(
             "select set_config('app.user_id', :user_id, true),"
@@ -104,13 +113,36 @@ def _scope_worker_transaction(
     )
 
 
-WorkerSession = async_sessionmaker(
+WorkerSession: async_sessionmaker[AsyncSession] = async_sessionmaker(
     bind=worker_engine,
-    class_=AsyncSession,
+    class_=TransactionalAsyncSession,
     expire_on_commit=False,
     autoflush=False,
 )
 
 
+@asynccontextmanager
+async def privileged_worker_session() -> AsyncIterator[AsyncSession]:
+    """Explicit BYPASSRLS session for queue/admin/maintenance operations only."""
+
+    async with WorkerSession() as session:
+        # 权限标记挂在 session 本身，而不是 ContextVar：否则 run_task 外层
+        # 的运维 session 会把特权泄露给它调用的业务 handler。
+        session.sync_session.info[_PRIVILEGED_INFO_KEY] = True
+        yield session
+
+
 async def dispose() -> None:
     await worker_engine.dispose()
+
+
+__all__ = [
+    "WorkerSession",
+    "WorkerTenant",
+    "bind_worker_tenant",
+    "dispose",
+    "privileged_worker_session",
+    "reset_worker_tenant",
+    "set_worker_tenant",
+    "worker_engine",
+]

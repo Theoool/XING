@@ -496,7 +496,7 @@ async def _record_export(
                 },
             )
         )
-    await session.commit()
+    await session.flush()
 
 
 async def export_single(

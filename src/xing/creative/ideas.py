@@ -65,9 +65,7 @@ from sqlalchemy import delete, func, select, text, update
 
 from xing.core.errors import NonRetryableError
 from xing.creative.handoff import Handoff, render_topic
-from xing.creative.handoff import load as load_handoff
 from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as runtime
 from xing.models.content import Content
 from xing.models.creative import (
     IDEA_TYPES,
@@ -79,9 +77,6 @@ from xing.models.creative import (
     IdeaStatus,
     SessionStatus,
 )
-from xing.models.runtime import LlmPurpose
-from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -180,91 +175,6 @@ class IdeaDraft(BaseModel):
 
 class IdeaBatch(BaseModel):
     ideas: list[IdeaDraft] = Field(default_factory=list)
-
-
-#: 给 StubProvider 合成确定性响应用。与 ``IdeaBatch`` 漂移由契约用例发现。
-IDEAS_SHAPE = {
-    "ideas": [
-        {
-            "idea_type": "enum:" + "|".join(IDEA_TYPES),
-            "title": "str",
-            "one_liner": "str",
-            "thesis": "str",
-            "angle": "str",
-            "why_now": "str",
-            "why_you": "str",
-            "audience": "str",
-            "format": "str",
-            "evidence": [{"signal_id": "str", "quote": "str"}],
-            "asset_gap": "str",
-            "differentiation": "str",
-            "risk": "str",
-            "first_step": "str",
-            "title_options": "repeat:6:str",
-            "risk_score": "int",
-            "effort_score": "int",
-        }
-    ]
-}
-
-SYSTEM_PROMPT = """你在做「创意下注」：给一个创作者出下一篇值得写的题。
-材料是他过去文章里抽出的信号，每条都带原文引用。你的任务不是总结他写过什么，
-而是找出他还没写、但只有他能写的那个判断。
-
-出题权重是硬规则：
-1. 优先站在 TENSION（自相矛盾）和 GAP（提过没展开）上。这两类来自他自己的盲区，
-   是唯一不会写成「标题换个说法」的来源。
-2. THEME（反复关注的主题）只有在你能说清「哪两篇文章在同一主题上说了不同的话」
-   时才允许用。说不清就不要用。把标题改写成一句判断，不算创意。
-3. 一条创意可以同时站在多条信号上，但至少有一条要是 TENSION 或 GAP。
-
-七种类型（idea_type），按结构选，不要按话题选：
-- CONTRAST：用他 A 文的结论反驳他 B 文的建议（或同一篇的前后半段打架）
-- COMBINE：把两篇里各自成立、合起来才成立的两句话拼成一个新判断
-- ANGLE：换一个提问的角度重看旧结论（从制度看改成从激励看）
-- REVIVE：旧观点遇到新变量（agent、新政策、新数据），旧结论需要重写
-- AUDIENCE：把结论落到某类人的具体处境，说清他们真正卡在哪
-- FORMAT：内容没问题但形态错了（长文改成对照表 / 清单 / 脚本）
-- TOPIC：一个完整的新题，不依赖上面任何一种结构。最多占一半。
-
-每条创意必须给全这些字段，少一个或明显敷衍会被系统丢弃：
-- title：一句可以被反驳的判断，不是「关于 X 的思考」，不超过 40 字
-- one_liner：一句话说清要写什么
-- thesis：核心命题，说清为什么这个判断成立
-- angle：从哪儿切，与常见写法差在哪
-- why_now：为什么是现在，不要写「随着 AI 发展」这种永远成立的话
-- why_you：必须逐字引用他原文里的一句（放在「」里），再说这句话意味着什么。
-  写「你有丰富经验」「你一直关注这个领域」会被丢弃。
-- audience：写给谁看
-- format：做成什么形态（可以比会话设定更具体）
-- differentiation：别人会怎么写，你为什么不一样
-- risk：这篇写砸的最大风险是什么
-- first_step：明天就能做的第一步，要具体到动作（找谁要什么、统计什么）
-- asset_gap：材料里缺什么才能写扎实；不缺就留空字符串
-
-evidence 每条写成 {"signal_id": "S1", "quote": "……"}：
-- signal_id 只能是材料里出现过的标签
-- quote 必须**逐字复制**该信号「原文：」后面的整句，不要改写、不要省略、
-  不要把两句拼在一起、不要自己造
-- 一条创意至少一条 evidence；只要有一条对不上，整条创意作废
-
-另外：
-- 出 8 到 10 条候选，系统会机检后筛掉不合格的；TOPIC 不超过一半。
-- idea_type 只能用 TOPIC / ANGLE / COMBINE / CONTRAST / FORMAT / REVIVE / AUDIENCE
-  这七个英文枚举，不要填 THEME、GAP、POSITION 等信号类型。
-- 不要重复「他拒绝过的角度」（见材料末尾），也不要只换个措辞。
-- 不要出「AI 很重要」「效率与风险并存」这类正确但没信息量的题。
-- risk_score / effort_score 给 0-100 的整数。fit 与 novelty 不要打分，系统会算。
-
-只输出 JSON，形如：
-{"ideas": [{"idea_type": "CONTRAST", "title": "……", "one_liner": "……",
-  "thesis": "……", "angle": "……", "why_now": "……",
-  "why_you": "你在《……》里写「……」，这句话意味着……",
-  "audience": "……", "format": "……",
-  "evidence": [{"signal_id": "S1", "quote": "原文句子"}],
-  "asset_gap": "", "differentiation": "……", "risk": "……",
-  "first_step": "……", "risk_score": 55, "effort_score": 60}]}
-不要 Markdown 代码块，不要任何解释。"""
 
 
 @dataclass(frozen=True)
@@ -670,40 +580,41 @@ async def _load_rejected(workspace_id: UUID, session_id: UUID) -> list[dict[str,
     return [{"title": str(row[0]), "one_liner": str(row[1])} for row in rows]
 
 
-def _build_prompt(
-    context: dict[str, Any],
-    signals: list[SignalRef],
-    titles: dict[UUID, str],
-    rejected: list[dict[str, str]],
-    *,
-    carry: Handoff | None = None,
-) -> str:
+def context_material(context: dict[str, Any]) -> str:
     header = f"目标：{context['goal']}\n受众：{context['audience']}\n形态：{context['format']}\n"
     constraints = context.get("constraints") or {}
     if constraints:
         header += "约束：" + "; ".join(f"{k}={v}" for k, v in constraints.items()) + "\n"
+    return header
 
-    # 选题已定时，创意是在这个判断下找切面，不是另起一题。
-    if carry is not None:
-        topic_block = render_topic(carry)
-        if topic_block:
-            header += "\n" + topic_block + "\n"
-            header += (
-                "\n选题已经定了：不要换题，也不要把标题改写成另一件事。"
-                "每条创意都必须是这个判断下的一个切面。\n"
-            )
-        if carry.strategy_text:
-            header += "\n" + carry.strategy_text + "\n"
-        rule = carry.title_rule
-        bits: list[str] = []
-        if rule.max_chars is not None:
-            bits.append(f"标题不超过 {rule.max_chars} 字")
-        if rule.forbid:
-            bits.append("标题不得包含：" + "、".join(rule.forbid))
-        if bits:
-            header += "标题硬规则：" + "；".join(bits) + "\n"
-        header += "每条创意要附带 6~8 个候选标题（title_options），全部满足上面的规则。\n"
 
+def carry_material(carry: Handoff | None) -> str:
+    """交接板材料：选题已定、战略正文与标题硬规则。"""
+    if carry is None:
+        return ""
+    text = ""
+    topic_block = render_topic(carry)
+    if topic_block:
+        text += "\n" + topic_block + "\n"
+        text += (
+            "\n选题已经定了：不要换题，也不要把标题改写成另一件事。"
+            "每条创意都必须是这个判断下的一个切面。\n"
+        )
+    if carry.strategy_text:
+        text += "\n" + carry.strategy_text + "\n"
+    rule = carry.title_rule
+    bits: list[str] = []
+    if rule.max_chars is not None:
+        bits.append(f"标题不超过 {rule.max_chars} 字")
+    if rule.forbid:
+        bits.append("标题不得包含：" + "、".join(rule.forbid))
+    if bits:
+        text += "标题硬规则：" + "；".join(bits) + "\n"
+    text += "每条创意要附带 6~8 个候选标题（title_options），全部满足上面的规则。\n"
+    return text
+
+
+def render_signals(signals: list[SignalRef], titles: dict[UUID, str]) -> str:
     blocks: list[str] = []
     used = 0
     for signal in signals:
@@ -718,49 +629,31 @@ def _build_prompt(
             break
         blocks.append(block)
         used += len(block)
+    return "".join(blocks)
 
-    parts = [header, "\n以下是材料：", "".join(blocks)]
+
+def render_rejected(rejected: list[dict[str, str]]) -> str:
+    if not rejected:
+        return ""
+    lines = ["他拒绝过的角度（不要重复，也不要只换措辞）："]
+    lines.extend(f"- {item['title']}：{item['one_liner']}" for item in rejected)
+    return "\n".join(lines)
+
+
+def _build_prompt(
+    context: dict[str, Any],
+    signals: list[SignalRef],
+    titles: dict[UUID, str],
+    rejected: list[dict[str, str]],
+    *,
+    carry: Handoff | None = None,
+) -> str:
+    """兼容旧调用方的整段材料；图 handler 用上面几个拆分函数各传一段。"""
+    parts = [context_material(context), carry_material(carry), "\n以下是材料："]
+    parts.append(render_signals(signals, titles))
     if rejected:
-        parts.append("\n\n他拒绝过的角度（不要重复，也不要只换措辞）：")
-        parts.extend(f"- {item['title']}：{item['one_liner']}" for item in rejected)
+        parts.append("\n\n" + render_rejected(rejected))
     return "".join(parts)
-
-
-def _build_repair_prompt(prompt: str, stats: dict[str, int], signals: list[SignalRef]) -> str:
-    """第二遍出题：把机检的具体拒绝原因和「可引用的原文整句」一起放回去。
-
-    第一遍全被拒时直接失败，用户点「重试」只会拿到同一份缓存输出（回放键相同），
-    会话就永远停在 SIGNALS_READY。这里用一条不同的提示词换一次真正的重写，
-    并把允许引用的整句摊开，避免模型继续截短引文。
-    """
-    reasons: list[str] = []
-    if stats.get("evidence_miss"):
-        reasons.append(
-            f"{stats['evidence_miss']} 条创意的 evidence.quote 不是原文整句"
-            "（截短、改写或把两句拼在一起都会作废）"
-        )
-    if stats.get("why_you_generic"):
-        reasons.append(f"{stats['why_you_generic']} 条创意的 why_you 没有逐字引用原文里的一句")
-    if stats.get("field_invalid"):
-        reasons.append(f"{stats['field_invalid']} 条创意有字段缺失或过短")
-    if stats.get("type_invalid"):
-        reasons.append(f"{stats['type_invalid']} 条创意的 idea_type 不在允许范围内")
-    if not reasons:
-        reasons.append("没有一条通过机检")
-
-    quotes = "\n".join(
-        f"- {signal.label} 原文：{item['quote']}" for signal in signals for item in signal.evidences
-    )
-    return (
-        prompt
-        + "\n\n## 上一版被机检全部拒绝\n"
-        + "\n".join(f"- {reason}" for reason in reasons)
-        + "\n\n以下是允许引用的原文整句：evidence.quote 必须与其中一行完全一致，"
-        "一个字都不能改，也不能只截取半句。\n"
-        + quotes
-        + "\n\n请重新输出 5 到 10 条完整创意；不要沿用上一版的标题，"
-        "每条都要有至少一条 evidence，且 why_you 里要原样带上同一句原文。"
-    )
 
 
 _NEAREST_IDEA_SQL = text(
@@ -922,7 +815,7 @@ async def _store(*, workspace_id: UUID, session_id: UUID, ideas: list[VerifiedId
             .where(CreativeSession.id == session_id)
             .values(status=SessionStatus.IDEAS_READY, updated_at=func.now())
         )
-        await session.commit()
+        await session.flush()
 
 
 async def _reset(session_id: UUID, to_status: str) -> None:
@@ -937,7 +830,7 @@ async def _reset(session_id: UUID, to_status: str) -> None:
             )
             .values(status=to_status, updated_at=func.now())
         )
-        await session.commit()
+        await session.flush()
 
 
 async def _resume_generating(session_id: UUID) -> None:
@@ -948,113 +841,10 @@ async def _resume_generating(session_id: UUID) -> None:
             .where(CreativeSession.id == session_id)
             .values(status=SessionStatus.GENERATING, updated_at=func.now())
         )
-        await session.commit()
+        await session.flush()
 
 
-@handler(TASK_TYPE)
-async def generate_ideas(task: TaskContext) -> dict[str, Any]:
-    raw_id = task.input.get("session_id")
-    if not raw_id:
-        raise NonRetryableError("generate_ideas 需要 input.session_id", code="INVALID_INPUT")
-    session_id = UUID(str(raw_id))
 
-    force = bool(task.input.get("force"))
-    from_status = str(task.input.get("from_status") or SessionStatus.SIGNALS_READY)
-    if from_status not in (SessionStatus.SIGNALS_READY, SessionStatus.IDEAS_READY):
-        from_status = SessionStatus.SIGNALS_READY
-
-    context, status, asset_ids, topic_id = await _load_session(session_id, task.workspace_id)
-    if status not in (SessionStatus.GENERATING, SessionStatus.IDEAS_READY):
-        if status == from_status and task.attempt > 1:
-            await _resume_generating(session_id)
-        else:
-            raise NonRetryableError(
-                f"会话当前状态是 {status}，不接受出题", code="SESSION_STATE_INVALID"
-            )
-
-    signals, titles = await _load_signals(task.workspace_id, session_id)
-    if not signals:
-        await _reset(session_id, from_status)
-        raise NonRetryableError("这次会话还没有信号，先挖掘信号", code="NO_SIGNALS")
-
-    rejected = await _load_rejected(task.workspace_id, session_id)
-    carry = await load_handoff(task.workspace_id, topic_id)
-    prompt = _build_prompt(context, signals, titles, rejected, carry=carry)
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"出题：{context['goal'][:60]}",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=MAX_COST,
-            max_steps=3,
-        )
-    )
-
-    try:
-        kept: list[VerifiedIdea] = []
-        stats: dict[str, int] = {}
-        attempt_prompt = prompt
-        for attempt in range(2):
-            step_no = await runtime.begin_step(run_id)
-            batch = await runtime.call_structured(
-                run_id,
-                purpose=LlmPurpose.IDEATE,
-                step_no=step_no,
-                system=SYSTEM_PROMPT,
-                prompt=attempt_prompt,
-                schema=IdeaBatch,
-                shape=IDEAS_SHAPE,
-                max_output_tokens=6000,
-                # 用户重试/强制重生成时不要复读上一轮缓存答案。
-                allow_replay=not force and task.attempt <= 1 and attempt == 0,
-            )
-            kept, stats = verify_ideas(signals, batch.ideas)
-            if kept:
-                break
-            log.info(
-                "creative.ideas_all_rejected",
-                session_id=str(session_id),
-                attempt=attempt + 1,
-                **stats,
-            )
-            if attempt == 0:
-                attempt_prompt = _build_repair_prompt(prompt, stats, signals)
-        if not kept:
-            raise NonRetryableError(
-                "没有一条创意通过机检（字段不全、引文对不上或全是主题复述），换一批信号或重试一次",
-                code="NO_VALID_IDEAS",
-            )
-
-        kept, dedup_stats = await _score_and_dedup(run_id, task.workspace_id, session_id, kept)
-        if not kept:
-            raise NonRetryableError(
-                "这一批创意和近 90 天的旧创意几乎一样，没有可入库的新题",
-                code="ALL_DUPLICATE",
-            )
-
-        await _store(workspace_id=task.workspace_id, session_id=session_id, ideas=kept)
-        output = {
-            "session_id": str(session_id),
-            "count": len(kept),
-            "signals": len(signals),
-            "assets": len(asset_ids),
-            "top_fit": max(idea.fit_score for idea in kept),
-            "type_dist": _count_by(kept, lambda idea: idea.idea_type),
-            "basis_dist": _count_by(kept, lambda idea: "+".join(idea.basis["types"]) or "NONE"),
-            **stats,
-            **dedup_stats,
-        }
-        await runtime.finish_run(run_id, output=output)
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        await _reset(session_id, from_status)
-        raise
-
-    log.info("creative.ideas_generated", **output)
-    return output
 
 
 def _count_by(ideas: list[VerifiedIdea], key: Any) -> dict[str, int]:

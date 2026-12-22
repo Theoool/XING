@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from xing.llm import schemas
+from xing.schemas.expander import GroundedCandidate
 from xing.search import SearchDoc, SearchOptions
 
 #: 每条 query 取几条。展开要的是「不同声音」，不是「同一件事的十篇转载」。
@@ -73,7 +73,7 @@ class Stance:
 class _Grounded:
     """一个引用了真实立场的候选。``indexes`` 已去重、已校验。"""
 
-    candidate: schemas.GroundedCandidate
+    candidate: GroundedCandidate
     indexes: tuple[int, ...] = field(default_factory=tuple)
 
 

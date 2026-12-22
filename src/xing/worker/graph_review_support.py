@@ -17,9 +17,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from xing.content.length import length_guide
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.editorial.packs import ReviewPack
-from xing.llm import schemas
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -28,6 +27,7 @@ from xing.models.content import (
     ContentVersion,
 )
 from xing.models.task import Task
+from xing.schemas.review import ReviewVerdict
 from xing.services import voice_service
 from xing.worker import upstream
 from xing.worker.context import TaskContext
@@ -86,43 +86,44 @@ async def _resolve_content_id(task: TaskContext) -> UUID:
 
 
 async def _load_content(task: TaskContext, content_id: UUID) -> Snapshot:
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(Content).where(
-                    Content.id == content_id,
-                    Content.workspace_id == task.workspace_id,
-                    Content.deleted_at.is_(None),
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(Content).where(
+                        Content.id == content_id,
+                        Content.workspace_id == task.workspace_id,
+                        Content.deleted_at.is_(None),
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            raise NonRetryableError(
-                f"内容不存在、不属于该 workspace 或已进回收站: {content_id}",
-                code="CROSS_TENANT_REFERENCE",
-            )
-
-        version = (
-            await session.execute(
-                select(ContentVersion.body, ContentVersion.extra_metadata).where(
-                    ContentVersion.content_id == content_id,
-                    ContentVersion.version_number == row.current_version_number,
+            ).scalar_one_or_none()
+            if row is None:
+                raise NonRetryableError(
+                    f"内容不存在、不属于该 workspace 或已进回收站: {content_id}",
+                    code="CROSS_TENANT_REFERENCE",
                 )
-            )
-        ).first()
-        if version is None:
-            raise NonRetryableError(f"内容没有正文版本: {content_id}", code="MISSING_BODY")
-        body, meta = version
 
-        return Snapshot(
-            id=row.id,
-            title=row.title,
-            content_type=row.content_type,
-            meta=dict(meta or {}),
-            status=row.status,
-            body=body,
-            topic_id=row.topic_id,
-        )
+            version = (
+                await session.execute(
+                    select(ContentVersion.body, ContentVersion.extra_metadata).where(
+                        ContentVersion.content_id == content_id,
+                        ContentVersion.version_number == row.current_version_number,
+                    )
+                )
+            ).first()
+            if version is None:
+                raise NonRetryableError(f"内容没有正文版本: {content_id}", code="MISSING_BODY")
+            body, meta = version
+
+            return Snapshot(
+                id=row.id,
+                title=row.title,
+                content_type=row.content_type,
+                meta=dict(meta or {}),
+                status=row.status,
+                body=body,
+                topic_id=row.topic_id,
+            )
 
 
 def _check_view(meta: dict[str, Any]) -> dict[str, Any]:
@@ -173,31 +174,33 @@ async def _load_title_candidates(task: TaskContext, content_id: UUID) -> str:
         except ValueError:
             title_task_id = None
         if title_task_id is not None:
-            async with WorkerSession() as session:
-                row = await session.get(Task, title_task_id)
+            with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+                async with WorkerSession() as session:
+                    row = await session.get(Task, title_task_id)
             if row is not None and (
                 row.workspace_id != task.workspace_id or not row.output
             ):
                 row = None
     if row is None:
-        async with WorkerSession() as session:
-            rows = list(
-                (
-                    await session.execute(
-                        select(Task)
-                        .where(
-                            Task.workspace_id == task.workspace_id,
-                            Task.task_type == "generate_titles",
-                            Task.status == "SUCCEEDED",
-                            Task.input["content_id"].astext == str(content_id),
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                rows = list(
+                    (
+                        await session.execute(
+                            select(Task)
+                            .where(
+                                Task.workspace_id == task.workspace_id,
+                                Task.task_type == "generate_titles",
+                                Task.status == "SUCCEEDED",
+                                Task.input["content_id"].astext == str(content_id),
+                            )
+                            .order_by(Task.created_at.desc())
+                            .limit(5)
                         )
-                        .order_by(Task.created_at.desc())
-                        .limit(5)
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
         candidates = [
             item
             for item in rows
@@ -231,13 +234,14 @@ async def _style_gate(task: TaskContext, snapshot: Snapshot) -> dict[str, Any] |
     GENERAL 学出来的声音在写，审核却因为 ARTICLE 档不存在而直接跳过。
     """
     try:
-        async with WorkerSession() as session:
-            report = await voice_service.evaluate_text(
-                session,
-                workspace_id=task.workspace_id,
-                text=snapshot.body,
-                content_type=snapshot.content_type,
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                report = await voice_service.evaluate_text(
+                    session,
+                    workspace_id=task.workspace_id,
+                    text=snapshot.body,
+                    content_type=snapshot.content_type,
+                )
     except Exception as exc:  # noqa: BLE001 —— 风格只是建议
         log.warning(
             "agent.review_style_unavailable",
@@ -251,8 +255,8 @@ async def _style_gate(task: TaskContext, snapshot: Snapshot) -> dict[str, Any] |
 
 
 def _style_note(
-    verdict: schemas.ReviewVerdict, report: dict[str, Any] | None
-) -> schemas.ReviewVerdict:
+    verdict: ReviewVerdict, report: dict[str, Any] | None
+) -> ReviewVerdict:
     """DRIFTED 时追加一条建议，不改分数与结论。"""
     if not report or report.get("verdict") != "DRIFTED":
         return verdict
@@ -266,7 +270,7 @@ def _style_note(
     return verdict.model_copy(update={"issues": [*verdict.issues, note]})
 
 
-def _title_gate(verdict: schemas.ReviewVerdict) -> schemas.ReviewVerdict:
+def _title_gate(verdict: ReviewVerdict) -> ReviewVerdict:
     if verdict.title_promise_ok:
         return verdict
     issue = "标题承诺未被正文兑现"
@@ -282,7 +286,7 @@ def _title_gate(verdict: schemas.ReviewVerdict) -> schemas.ReviewVerdict:
     )
 
 
-def _length_gate(verdict: schemas.ReviewVerdict, snapshot: Snapshot) -> schemas.ReviewVerdict:
+def _length_gate(verdict: ReviewVerdict, snapshot: Snapshot) -> ReviewVerdict:
     """篇幅机检：字数算得出来，不该交给 judge 估。
 
     规则刻意轻于旧版：低于下限的 70% 才直接 FAIL；只是收尾偏短只扣 8 分。
@@ -334,38 +338,39 @@ async def _request_approval(task: TaskContext, *, content_id: UUID) -> UUID:
     待审记录，重跑会复用那条记录并补上状态推进；反过来则会留下一条 REVIEW
     状态却没有待办的内容，没人看得见。
     """
-    async with WorkerSession() as session:
-        approval_id = await session.scalar(
-            pg_insert(Approval)
-            .values(
-                workspace_id=task.workspace_id,
-                content_id=content_id,
-                stage=ApprovalStage.CONTENT,
-                status=ApprovalStatus.PENDING,
-            )
-            .on_conflict_do_nothing(
-                index_elements=["content_id", "stage"],
-                index_where=text("status = 'PENDING'"),
-            )
-            .returning(Approval.id)
-        )
-        if approval_id is None:
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
             approval_id = await session.scalar(
-                select(Approval.id).where(
-                    Approval.content_id == content_id,
-                    Approval.stage == ApprovalStage.CONTENT,
-                    Approval.status == ApprovalStatus.PENDING,
+                pg_insert(Approval)
+                .values(
+                    workspace_id=task.workspace_id,
+                    content_id=content_id,
+                    stage=ApprovalStage.CONTENT,
+                    status=ApprovalStatus.PENDING,
                 )
+                .on_conflict_do_nothing(
+                    index_elements=["content_id", "stage"],
+                    index_where=text("status = 'PENDING'"),
+                )
+                .returning(Approval.id)
             )
-        if approval_id is None:
-            # 插入被冲突挡下却查不到 PENDING：说明并发下别人正好把它批了。
-            # 这不是错误，但本次执行也不该谎报成功。
-            raise NonRetryableError(
-                f"待审记录状态已变化，未建立新的待审: {content_id}", code="APPROVAL_RACED"
-            )
+            if approval_id is None:
+                approval_id = await session.scalar(
+                    select(Approval.id).where(
+                        Approval.content_id == content_id,
+                        Approval.stage == ApprovalStage.CONTENT,
+                        Approval.status == ApprovalStatus.PENDING,
+                    )
+                )
+            if approval_id is None:
+                # 插入被冲突挡下却查不到 PENDING：说明并发下别人正好把它批了。
+                # 这不是错误，但本次执行也不该谎报成功。
+                raise NonRetryableError(
+                    f"待审记录状态已变化，未建立新的待审: {content_id}", code="APPROVAL_RACED"
+                )
 
-        await session.commit()
-        return approval_id
+            await session.flush()
+            return approval_id
 
 
 def _decimal(raw: Any, default: str) -> Decimal:

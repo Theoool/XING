@@ -27,7 +27,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.services import event_embedding
 
@@ -54,7 +54,7 @@ async def backfill(
     if workspace is not None:
         stmt = stmt.where(ExternalEvent.workspace_id == workspace)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (await session.execute(stmt)).all()
 
     by_workspace: dict[UUID, list[tuple[UUID, str, str | None]]] = defaultdict(list)
@@ -71,7 +71,7 @@ async def backfill(
     written = 0
     batch = max(1, settings.embedding_batch)
     for workspace_id, items in by_workspace.items():
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             for start in range(0, len(items), batch):
                 count = await event_embedding.embed_rows(
                     session,

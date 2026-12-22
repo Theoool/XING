@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
-
-Shape = Any
 
 
 class BriefSection(BaseModel):
@@ -19,7 +16,7 @@ class BriefSection(BaseModel):
     #: 指向正文里可用的证据编号（``[n]``）。空列表是合法的：过渡段不需要证据，
     #: 但要它明确写出来，而不是让模型「想不起来就跳过」。
     evidence_refs: list[int] = Field(description="可引用的证据编号", default_factory=list)
-    #: 期望字数。只是给写作者的比例尺，不做强校验（见下方 BRIEF_SHAPE 注释）。
+    #: 期望字数。只是给写作者的比例尺，不做强校验。
     est_chars: int = Field(description="预估字数", default=300, ge=0)
 
 
@@ -86,45 +83,9 @@ class ArticleDraftCreate(BaseModel):
     target_chars: int | None = Field(default=None, ge=800, le=20000)
 
 
-#: ``BriefDoc`` 的形状镜像，供 ``StubProvider`` 合成合法响应与契约测试比对。
-#:
-#: ``title_options`` 用 ``repeat:8:`` 而不是默认的 3 个元素：模型要求 8~12 条，
-#: 3 个会直接校验失败，让 stub 链路永远走 repair 分支。
-#:
-#: ``est_chars`` 刻意**没有**上下界约束（只有 ``ge=0``）：``fill("int")`` 给的是 1，
-#: 而一个「每节 300 字」的上界对这个字段没有保护作用 —— 它不参与任何判断，
-#: 只是给写作者的比例尺。有约束只会让 stub 假红。
-BRIEF_SHAPE: dict[str, Shape] = {
-    "working_title": "str",
-    "goal": "str",
-    "audience": "str",
-    "audience_state": "str",
-    "angle": "str",
-    "thesis": "str",
-    "keywords": ["str"],
-    "title_options": "repeat:8:str",
-    "hook": "str",
-    "outline": [
-        {
-            "heading": "str",
-            "purpose": "str",
-            "key_points": ["str"],
-            "evidence_refs": ["int"],
-            "est_chars": "int",
-        }
-    ],
-    "story_beats": ["str"],
-    "style": "str",
-    "cta": "str",
-    "risks": ["str"],
-    "evidence_gaps": ["str"],
-}
-
-
 __all__ = [
     "ArticleBriefCreate",
     "ArticleDraftCreate",
-    "BRIEF_SHAPE",
     "BriefDoc",
     "BriefDocDraft",
     "BriefSection",

@@ -111,7 +111,7 @@ async def trash_asset(
             payload={"status": content.status, "version": content.current_version_number},
         )
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(content)
     return content
 
@@ -152,7 +152,7 @@ async def restore_asset(
             payload={"status": content.status, "version": content.current_version_number},
         )
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(content)
     return content
 
@@ -201,7 +201,7 @@ async def purge_asset(
                 Content.workspace_id == workspace_id,
             )
         )
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(
@@ -230,7 +230,7 @@ async def _delete_each(
                     purged.append(content_id)
         except IntegrityError:
             skipped.append(content_id)
-    await session.commit()
+    await session.flush()
     return purged, skipped
 
 

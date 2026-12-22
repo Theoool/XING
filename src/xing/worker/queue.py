@@ -150,7 +150,7 @@ async def heartbeat(
             .values(lease_expires_at=_now() + timedelta(seconds=lease_seconds))
         ),
     )
-    await session.commit()
+    await session.flush()
     return result.rowcount == 1
 
 
@@ -206,7 +206,7 @@ async def reclaim_expired(
         ),
     )
 
-    await session.commit()
+    await session.flush()
     return retryable.rowcount, exhausted.rowcount
 
 
@@ -223,7 +223,7 @@ async def promote_retrying(session: AsyncSession) -> int:
             .values(status=TaskStatus.READY)
         ),
     )
-    await session.commit()
+    await session.flush()
     return result.rowcount
 
 
@@ -270,5 +270,5 @@ async def finalize(
         .execution_options(synchronize_session=False)
     )
     result = cast("CursorResult[Any]", await session.execute(stmt))
-    await session.commit()
+    await session.flush()
     return result.rowcount == 1

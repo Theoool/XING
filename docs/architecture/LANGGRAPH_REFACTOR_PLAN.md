@@ -102,7 +102,7 @@ worker ──▶ graphs ───┘
 
 ## 5. 迁移策略（已收口）
 
-- 原双轨开关 `settings.agent_backend` / `AGENT_BACKEND` 与 `use_langgraph()` 已删除；`get_handler()` 先找旧 handler，旧实现删除后直接走 `graph_handler`。
+- 原双轨开关 `settings.agent_backend` / `AGENT_BACKEND` 与 `use_langgraph()` 已删除；`get_handler()` **图优先**，只有没有图实现的 task_type 才回落到旧 handler。
 - 迁移按 task_type 逐个完成：契约测试 + golden set 通过 + 对照实跑 → 删旧文件；`src/xing/agents/` 已清空。
 - `invoke_graph`（`graphs/runtime.py`）是唯一入口：起 `agent_runs`、设 contextvar、挂 `LedgerCallback`、填 LangSmith config、`recursion_limit`、收尾。
 
@@ -210,7 +210,7 @@ worker ──▶ graphs ───┘
 | LangChain/LangGraph 版本迭代快 | `uv.lock` 钉死；只引 `langchain-core` `langchain-openai` `langgraph` 最小集 |
 | BYOK 网关不支持 `json_schema` / tool calling | B1 降级链 + 实测（DashScope/Qwen 先测）；`output_mode` 指标 |
 | 账本/预算被框架绕过 | 模型客户端只允许 `llm/factory.py`（lint） |
-| 迁移后旧 handler 残留 | `get_handler()` 只在旧实现仍存在时用旧路径；图路径用 `get_graph_handler()` 显式取用，契约测试覆盖两条注册 |
+| 迁移后旧 handler 残留 | `get_handler()` 图优先：同一 task_type 有图实现就只走图；旧 handler 只在无图实现时兜底，契约测试断言 `get_handler() is get_graph_handler()` |
 | 旧测试 1300+ 行绑定旧 runtime | G2 专项；先写新测试再删旧测试 |
 | 进度滑 | 每阶段结束评审；滑期只砍 R3 的非关键 agent，不砍 R0/R1 |
 
@@ -220,12 +220,19 @@ worker ──▶ graphs ───┘
 
 ```
 ruff check · mypy · pytest · alembic check · contract-check
-import-linter（依赖边界）
-grep 门禁：ChatOpenAI( 只允许在 llm/ ｜ 禁止 *_SHAPE ｜ 禁止 graphs/ 内 SYSTEM_PROMPT 字面量
-prompt lint：ChatPromptTemplate 文本不得含 JSON 示例
-schema 快照测试
-eval gate（LangSmith experiment 阈值）
+grep 门禁（CI 已接入）：ChatOpenAI( 只允许在 llm/ ｜ 禁止 *_SHAPE / schema_to_shape / stub_shape
+                    ｜ recipes/worker/graphs 禁止 json_object=True ｜ graphs/ 禁止 SYSTEM_PROMPT 字面量
+schema 快照测试（tests/schemas）
+eval gate（离线；LangSmith experiment 阈值需凭据）
 ```
+
+已接入 CI：`scripts/dev/check_architecture.py` + `tests/test_architecture.py` 守依赖方向（历史债务基线只减不增）；
+prompt JSON-example lint 由 `tests/test_prompt_lint.py` 覆盖（随 pytest 跑）。
+`services/brief_service.py` / `services/lead_service.py` / `search/qwen.py` /
+`media/vision.py` / `services/ask_service.py` 已清掉旧 JSON prompt 并迁到结构化 schema；
+worker / editorial / search / media / services 的独立提示词已迁入 `prompts/`
+（illustrator / managing_editor / search_qwen / vision / ask）；`lead_service` /
+`digest_service` / `brief_service` / `editorial/compiler` 仍有一句话 system 串内联。
 
 ---
 
@@ -242,11 +249,17 @@ eval gate（LangSmith experiment 阈值）
 |---|---|
 | ✅ 已落地 | A1–A5、B1/B2、C1/C2、D1–D5、E1–E3（含 `POST /agent/runs/{id}/resume`）、F1–F3（离线门禁；datasets 上传需 `LANGSMITH_API_KEY`） |
 | ✅ 已落地（续） | **C3**：`graphs/recipe.py` 通用配方图模板（`run_recipe` → 15 个 recipe key 共用：resolve → step 自环 → validate）；`illustrate_content`（D4 的另一半，`ILLUSTRATOR_PLAN_GRAPH`） |
-| ✅ 已落地（C3 收口） | 8 个 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `humanize_content` / `write_variant` / `analyze_viral` / `generate_viral_draft` / `viral_angles` / `viral_video_structure`）已有图版本；开关删除后 `recipes.runtime.run_recipe` 只服务无 task_type 的直接调用，图路径由 `worker/graph_recipe.py` 注册 |
-| ✅ G1 已完成 | Batch 1–5 逐个删空 `agents/`：`legacy_runtime.py` 已删，测试迁到 `task_runtime` / `StubChatModel` / 图栈；`get_handler()` 在旧 handler 缺失时直接走图 |
-| ✅ G2 已完成 | 旧 replay / 手写 JSON 解析用例删除；`BriefDocDraft` 契约与快照就位；三个 worker support 拆到 800 行以内通过 ratchet |
+| ✅ 已落地（C3 收口） | `recipes.runtime.run_recipe()` **始终**经 `worker/graph_recipe.py::run_recipe_via_graph()` 走 `graphs/recipe.py`；8 个 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `humanize_content` / `write_variant` / `analyze_viral` / `generate_viral_draft` / `viral_angles` / `viral_video_structure`）是旧 handler 包装器，内部调 `run_recipe`，因此同样走图 —— 它们本身**没有**独立的 `@graph_handler` |
+| ✅ G1/G2 收口（2026-12-21） | `get_handler()` 改为图优先；`mine_signals` / `generate_ideas` / `extract_atoms` 删除旧 `@handler`，测试迁到图 handler + `tests/_chat_stub.py` 模型接缝；`*_SHAPE` / `schema_to_shape` / `stub_shape` 全删；recipe 手写 JSON 解析/修复循环删除；recipe 图补 step_count、预算与 FAILED 收尾 |
+| ✅ G1/G2 收口补齐（2026-12-22） | `brief_service` / `lead_service` / `qwen` / `vision` 迁到结构化 schema；`digest_service` / `memory_service` 移除 shape 与 JSON prompt 示例；`provider` / `task_runtime` 删除 `fill` / `json_object` 兼容；worker / editorial 提示词去掉 JSON 示例 |
 | ✅ G3 已完成 | `AGENT_DESIGN.md` 归档；本文与 `as-built.md` / `LANGGRAPH_AGENT_SPEC.md` 按现状更新；`agent_backend` 死开关与 `use_langgraph()` 删除 |
 | ⏳ 需要凭据 | LangSmith Dataset 上传与 experiment 跑分（`LANGSMITH_API_KEY` + `XING_ALLOW_PAID_EVALS=1`） |
+| ✅ 收口（2026-12-22 续） | illustrator / managing_editor 提示词迁入 `prompts/`；删除 expander / deepener 无调用方的旧提示词常量与 `_supplement` 死路径；`tests/test_prompt_lint.py` 接入 prompt JSON-example lint |
+| ✅ 收口（2026-12-22 续 2） | illustrator `_ask_plan`/`_decide` 改走 `current_context().model()`（不再嵌套 task_runtime run）；writer 旧 `_reduce_repetition`/`_rewrite_structure` 删除，`tests/test_writer_diversity.py` 改测 `graphs/writer.py` 节点；`search/qwen.py` / `media/vision.py` / `services/ask_service.py` 提示词迁入 `prompts/`；golden dataset 补 writer / illustrator / planner / recipe / orchestrator（25 datasets / 415 examples） |
+| ✅ 收口（2026-12-22 续 3） | `llm/task_runtime.py` / `task_embed_io.py` 删除 → 非图调用迁到 `llm/direct.py`、向量化迁到 `llm/embedding.py`（14 个调用方改名 + 测试同步）；`llm/provider.py` / `routing.py` / `schemas.py` 删除（embedding 客户端在 `llm/embedding.py`，连接检测走 `factory.chat_model` / `OpenAIEmbedder`；契约统一到 `xing/schemas/*`）；16 个工具迁到 `graphs/tools/`（`registry.py` + `read_tools.py` + `write_tools.py` + `RegistryToolBridge`，删 `services/agent_tools` 与 `legacy_bridge.py`）；4 处内联 system 串迁入 `prompts/` |
+| ✅ 收口（2026-12-22 续 4） | managing_editor 迁到 `graphs/managing_editor.py` 单节点图（`EditorChoice` 进 `xing/schemas/editorial.py`，`consult` 经 `invoke_graph`，节点测 + consult 降级分支测试） |
+| ✅ 收口（2026-12-22 续 5） | 剩余 3 个单发调用迁图：`graphs/content_ask.py`（ask_service 走 invoke_graph / stream_graph，delta 经 stream_writer → RunEvent）、`graphs/chat.py`（conversation_service._chat_reply）、`graphs/lead_judge.py`（Send 扇出，事件一次 structured(LeadJudge)，LeadClue/LeadJudge 进 `xing/schemas/lead.py`）；`graphs/runtime._to_event` 支持 custom delta；相应测试改走图模型接缝 |
+| ⏳ 唯一剩余 | LangSmith Dataset 上传与 experiment 跑分（需 `LANGSMITH_API_KEY`）；`llm/direct.py` 仍服务 embedding / brief 编译 / 摘要兜底 / 记忆抽取 / qwen 检索等非图调用 |
 
 已迁到 LangGraph 的 task_type（`@graph_handler`）：`check_opinion` `score_topics` `generate_titles`
 `generate_brief` `research_topic` `review_content` `rewrite_content` `rewrite_segment`

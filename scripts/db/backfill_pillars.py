@@ -29,7 +29,7 @@ import asyncio
 from sqlalchemy import select, text
 
 from xing.db.session import SessionLocal, bind_rls
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.core import Workspace
 from xing.models.profile import IpContentPillar, IpProfile
 from xing.schemas.knowledge import BulkArchive
@@ -119,7 +119,7 @@ async def _load(workspace_name: str) -> tuple[Workspace, IpProfile, dict[str, in
     真实用户的工作区，档案会被策略过滤成「不存在」—— 报错是
     ``PROFILE_NOT_FOUND``，看起来像数据丢了。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 select(Workspace).where(Workspace.name == workspace_name)
@@ -228,7 +228,7 @@ async def run(workspace_name: str, apply: bool) -> int:
         for title, pillar_name in ARTICLE_TO_PILLAR.items():
             if title not in by_title:
                 continue
-            async with WorkerSession() as wsession:
+            async with privileged_worker_session() as wsession:
                 ids = [
                     row[0]
                     for row in (

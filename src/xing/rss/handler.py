@@ -71,7 +71,7 @@ async def _collect_one(
         source_name = source.name
         source_status = source.status
         started_at = datetime.now(UTC)
-        await session.commit()
+        await session.flush()
         run_id = await rss_service.start_run(
             session,
             workspace_id=workspace_id,
@@ -284,7 +284,7 @@ async def _collect_one(
                 if feed.fetch_lease_owner == lease_owner:
                     feed.fetch_lease_until = None
                     feed.fetch_lease_owner = None
-                await session.commit()
+                await session.flush()
         except Exception as exc:  # noqa: BLE001
             await release_feed_lease(feed_id, lease_owner)
             await record_source_failure(
@@ -399,7 +399,7 @@ async def _collect_one(
                 feed.last_item_at is None or latest_item_at > feed.last_item_at
             ):
                 feed.last_item_at = latest_item_at
-            await session.commit()
+            await session.flush()
     except Exception as exc:  # noqa: BLE001
         await release_feed_lease(feed_id, lease_owner)
         await record_source_failure(

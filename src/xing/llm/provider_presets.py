@@ -1,7 +1,8 @@
 """模型厂商预设。
 
 只收录 OpenAI-compatible 端点。它们共享同一套 ``/chat/completions`` 与
-``/embeddings`` 协议，因此现有 ``OpenAIProvider`` 可以直接复用；接入
+``/embeddings`` 协议，因此 ``llm/factory.py``（chat）与 ``llm/embedding.py``
+可以直接对接；接入
 Anthropic/Gemini 原生协议是后续独立适配器的事，不塞进这张表假装兼容。
 """
 

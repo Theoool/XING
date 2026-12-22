@@ -272,7 +272,7 @@ async def create_source(
                 )
                 .on_conflict_do_nothing()
             )
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
@@ -351,7 +351,7 @@ async def sync_user_sources_to_workspace(
     if not values:
         return 0
     await session.execute(pg_insert(RssSource).values(values).on_conflict_do_nothing())
-    await session.commit()
+    await session.flush()
     return len(values)
 
 
@@ -467,7 +467,7 @@ async def update_source(
                     sibling.next_run_at = now + timedelta(minutes=sibling.fetch_interval_minutes)
 
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
@@ -493,10 +493,10 @@ async def delete_source(
                     RssSource.workspace_id.in_(editable_ids),
                 )
             )
-            await session.commit()
+            await session.flush()
             return
     await session.delete(source)
-    await session.commit()
+    await session.flush()
 
 
 async def enqueue_source(
@@ -700,7 +700,7 @@ async def start_run(
         status="RUNNING",
     )
     session.add(run)
-    await session.commit()
+    await session.flush()
     await session.refresh(run)
     return run.id
 
@@ -731,7 +731,7 @@ async def finish_run_success(
     if run is None or source is None:
         # 源可能在采集途中被删除；事件已经写进本事务，仍然要提交，
         # 否则用户刚看到的新材料会被一起回滚。
-        await session.commit()
+        await session.flush()
         return
     run.status = "SUCCEEDED"
     run.finished_at = now
@@ -767,7 +767,7 @@ async def finish_run_success(
         source.status = "ACTIVE"
         source.auto_paused = False
         source.next_run_at = now + timedelta(minutes=source.fetch_interval_minutes)
-    await session.commit()
+    await session.flush()
 
 
 async def finish_run_failure(
@@ -801,7 +801,7 @@ async def finish_run_failure(
     if auto_pause_after > 0 and source.consecutive_failures >= auto_pause_after:
         source.status = "PAUSED"
         source.auto_paused = True
-    await session.commit()
+    await session.flush()
 
 
 async def mark_run_skipped(
@@ -819,7 +819,7 @@ async def mark_run_skipped(
     run.status = "SKIPPED"
     run.finished_at = now
     run.detail = {"reason": reason}
-    await session.commit()
+    await session.flush()
 
 
 async def fail_stale_runs(session: AsyncSession, *, older_than_minutes: int = 30) -> int:
@@ -843,7 +843,7 @@ async def fail_stale_runs(session: AsyncSession, *, older_than_minutes: int = 30
             )
         ),
     )
-    await session.commit()
+    await session.flush()
     return int(result.rowcount or 0)
 
 
@@ -981,7 +981,7 @@ async def enqueue_due(
         .all()
     )
     if not sources:
-        await session.commit()
+        await session.flush()
         return RssCollectDueOut(enqueued=0, due=0)
 
     grouped: dict[UUID, list[RssSource]] = {}
@@ -1042,7 +1042,7 @@ async def enqueue_due(
         if inserted is not None:
             enqueued += len(group)
 
-    await session.commit()
+    await session.flush()
     return RssCollectDueOut(enqueued=enqueued, due=len(sources))
 
 
@@ -1189,7 +1189,7 @@ async def import_item(
         )
 
     event.imported_content_id = result.asset.id
-    await session.commit()
+    await session.flush()
     return result
 
 

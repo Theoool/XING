@@ -537,17 +537,117 @@ async def test_create_author_from_wechat_article_link(env: AuthorEnv) -> None:
         assert author.platform_author_id == "MzA3NDk1NjY4NQ=="
 
 
-async def test_wechat_link_without_biz_is_rejected(env: AuthorEnv) -> None:
+async def test_wechat_link_without_biz_creates_pending_author(env: AuthorEnv) -> None:
+    """短文章链接（无 __biz）不再直接 422：存 pending:url 占位，worker 打开文章页解析。"""
     async with SessionLocal() as session:
         await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
-        with pytest.raises(ApiError) as exc:
-            await author_service.create_tracked_author(
+        author = await author_service.create_tracked_author(
+            session,
+            workspace_id=env.workspace_id,
+            user_id=env.user_id,
+            payload=AuthorCreateIn(url="https://mp.weixin.qq.com/s/AbCdEf"),
+        )
+        assert author.platform == "wechat_mp"
+        assert author.platform_author_id.startswith("pending:url:")
+        assert author.url == "https://mp.weixin.qq.com/s/AbCdEf"
+
+
+async def test_wechat_author_by_name_resolves_fakeid_on_complete(env: AuthorEnv) -> None:
+    """只给公众号名称 → 占位；claim 带搜索词；complete 回写解析出的 fakeid + profile。"""
+    admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "delete from platform_accounts"
+                " where workspace_id = :w and platform = 'WECHAT'"
+            ),
+            {"w": env.workspace_id},
+        )
+        wechat_account_id = (
+            await conn.execute(
+                text(
+                    "insert into platform_accounts"
+                    " (workspace_id, device_id, platform, profile_key, display_name)"
+                    " values (:w, :d, 'WECHAT', :pk, '公众号测试号') returning id"
+                ),
+                {
+                    "w": env.workspace_id,
+                    "d": env.device_id,
+                    "pk": f"wechat-{uuid4().hex[:8]}",
+                },
+            )
+        ).scalar_one()
+
+    try:
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+            author = await author_service.create_tracked_author(
                 session,
                 workspace_id=env.workspace_id,
                 user_id=env.user_id,
-                payload=AuthorCreateIn(url="https://mp.weixin.qq.com/s/AbCdEf"),
+                payload=AuthorCreateIn(nickname="某公众号"),
             )
-        assert exc.value.code == "AUTHOR_URL_UNRECOGNIZED"
+            author_id = author.id
+            assert author.platform == "wechat_mp"
+            assert author.platform_author_id.startswith("pending:wechat:")
+            assert author.nickname == "某公众号"
+
+        claimed = await _claim(env)
+        assert claimed is not None
+        assert claimed.platform == "wechat_mp"
+        assert claimed.platform_author_id.startswith("pending:")
+        assert claimed.author_nickname == "某公众号"
+
+        resolved = await _complete(
+            env,
+            claimed,
+            AuthorSyncCompleteIn(
+                lease_id=claimed.lease_id,
+                fencing_token=claimed.fencing_token,
+                outcome="SUCCEEDED",
+                profile=AuthorProfileSnapshot(
+                    nickname="某公众号",
+                    avatar_url="https://mmbiz.qpic.cn/a.jpg",
+                    signature="每天一篇",
+                ),
+                resolved_author_id="MzA3NDk1NjY4NQ==",
+                items=[
+                    AuthorWorkItem(
+                        work_id="wx-1",
+                        url="https://mp.weixin.qq.com/s?__biz=MzA3NDk1NjY4NQ==&mid=1",
+                        title="公众号文章一",
+                        description="摘要",
+                        media_kind="article",
+                        stats={},
+                    )
+                ],
+                has_more=False,
+            ),
+        )
+        assert resolved.state == "SUCCEEDED"
+
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=env.user_id, workspace_id=env.workspace_id)
+            author = await session.get(TrackedAuthor, author_id)
+            assert author is not None
+            assert author.platform_author_id == "MzA3NDk1NjY4NQ=="
+            assert author.nickname == "某公众号"
+            assert author.avatar_url == "https://mmbiz.qpic.cn/a.jpg"
+            assert author.signature == "每天一篇"
+            job = await session.get(AuthorSyncJob, claimed.id)
+            assert job is not None
+            assert job.result_summary["resolved_author_id"] == "MzA3NDk1NjY4NQ=="
+    finally:
+        async with admin.begin() as conn:
+            await conn.execute(
+                text("delete from tracked_authors where workspace_id = :w"),
+                {"w": env.workspace_id},
+            )
+            await conn.execute(
+                text("delete from platform_accounts where id = :a"),
+                {"a": wechat_account_id},
+            )
+        await admin.dispose()
 
 
 async def test_auto_chase_creates_reports_for_new_works(env: AuthorEnv) -> None:

@@ -10,7 +10,6 @@ from xing.core.errors import NonRetryableError
 from xing.graphs.deepener import AGENT_NAME, GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
-from xing.llm import schemas as legacy_schemas
 from xing.schemas.deepener import DeepenResult, EvidenceItem, SearchPlan
 from xing.schemas.search_doc import SearchDocState
 from xing.search import SearchDoc, build_searcher
@@ -107,8 +106,7 @@ class DeepenerOps:
     async def search(self, plan: SearchPlan) -> dict[str, object]:
         ctx = current_context()
         searcher = build_searcher(run_id=ctx.run_id, step_no=0)
-        lplan = legacy_schemas.SearchPlan.model_validate(plan.model_dump())
-        docs = await legacy._search_all(searcher, lplan)
+        docs = await legacy._search_all(searcher, plan)
         stored = await legacy._persist_docs(self.task, docs)
         return {"docs": [_doc_state(item) for item in stored], "provider": searcher.name}
 
@@ -132,14 +130,13 @@ class DeepenerOps:
             if isinstance(raw_plan, SearchPlan)
             else SearchPlan.model_validate(raw_plan or {})
         )
-        lplan = legacy_schemas.SearchPlan.model_validate(plan.model_dump())
         provider = str(state.get("provider") or "unknown")
         run_id = current_context().run_id
         brief = legacy._build_brief(
             topic=topic,
             digest=digest,  # type: ignore[arg-type]
             evidence=evidence,
-            plan=lplan,
+            plan=plan,
             provider=provider,
             doc_count=len(docs),
             run_id=run_id,

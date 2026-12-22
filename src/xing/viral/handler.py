@@ -193,7 +193,7 @@ async def ingest_author_work(task: TaskContext) -> dict[str, Any]:
             session, report=report, user_id=created_by
         )
         report.video_task_id = transcribe_task.id
-        await session.commit()
+        await session.flush()
         transcribe_task_id = str(transcribe_task.id)
 
     log.info(
@@ -230,7 +230,7 @@ async def transcribe_viral_video(task: TaskContext) -> dict[str, Any]:
             raise ValueError("视频报告缺少 media_key")
         report.status = "TRANSCRIBING"
         report.error = None
-        await session.commit()
+        await session.flush()
 
     try:
         data = await get_storage().get(media_key)
@@ -266,7 +266,7 @@ async def transcribe_viral_video(task: TaskContext) -> dict[str, Any]:
             session, report=report, user_id=created_by
         )
         report.structure_task_id = structure_task.id
-        await session.commit()
+        await session.flush()
         structure_task_id = str(structure_task.id)
 
     try:
@@ -299,7 +299,7 @@ async def viral_video_structure(task: TaskContext) -> dict[str, Any]:
             raise ValueError("视频字幕尚未就绪，不能生成视频结构卡")
         report.status = "STRUCTURING"
         report.error = None
-        await session.commit()
+        await session.flush()
         platform = report.platform
         title = report.title
         transcript = dict(report.transcript)
@@ -340,7 +340,7 @@ async def viral_video_structure(task: TaskContext) -> dict[str, Any]:
             session, report=report, user_id=created_by
         )
         report.analyze_task_id = analyze_task.id
-        await session.commit()
+        await session.flush()
         analyze_task_id = str(analyze_task.id)
 
     log.info(
@@ -365,7 +365,7 @@ async def analyze_viral(task: TaskContext) -> dict[str, Any]:
         report = await _load_report(session, task, report_id)
         report.status = "ANALYZING"
         report.error = None
-        await session.commit()
+        await session.flush()
         platform = report.platform
         title = report.title
         body = report.body
@@ -417,7 +417,7 @@ async def analyze_viral(task: TaskContext) -> dict[str, Any]:
         report.error = None
         angles_task = await viral_service.queue_angles(session, report=report, user_id=created_by)
         report.angles_task_id = angles_task.id
-        await session.commit()
+        await session.flush()
         angles_task_id = str(angles_task.id)
 
     log.info(
@@ -447,7 +447,7 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
             raise ValueError("viral_angles 需要先完成基因卡拆解")
         report.status = "ANGLING"
         report.error = None
-        await session.commit()
+        await session.flush()
         platform = report.platform
         title = report.title
         gene_card = dict(report.gene_card)
@@ -498,7 +498,7 @@ async def viral_angles(task: TaskContext) -> dict[str, Any]:
             )
             report.draft_task_id = draft_task.id
             draft_task_id = str(draft_task.id)
-        await session.commit()
+        await session.flush()
 
     log.info(
         "viral.angles_ready",
@@ -572,7 +572,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
             report.content_id = content.id
             if angle_id:
                 report.selected_angle_id = angle_id
-            await session.commit()
+            await session.flush()
             return {
                 "report_id": str(report_id),
                 "content_id": str(content.id),
@@ -589,7 +589,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
         report.status = "GENERATING"
         report.error = None
         report.selected_angle_id = str(angle["id"])
-        await session.commit()
+        await session.flush()
         platform = report.platform
         title = report.title
         body = report.body
@@ -691,7 +691,7 @@ async def generate_viral_draft(task: TaskContext) -> dict[str, Any]:
         report.content_id = child.id
         report.selected_angle_id = str(angle_snapshot["id"])
         report.error = None
-        await session.commit()
+        await session.flush()
         content_id = child.id
 
     log.info(

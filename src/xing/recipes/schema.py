@@ -134,31 +134,4 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def schema_to_shape(schema: dict[str, Any]) -> Any:
-    """Best-effort shape for the stub provider's synthetic JSON.
-
-    This is only for offline tests. A real provider receives the schema in the
-    prompt; the shape is never treated as the output contract.
-    """
-    if not schema:
-        return "str"
-    schema_type = schema.get("type")
-    if isinstance(schema_type, list):
-        schema_type = schema_type[0] if schema_type else None
-    if schema_type == "object":
-        properties = schema.get("properties", {})
-        return {key: schema_to_shape(child) for key, child in properties.items()}
-    if schema_type == "array":
-        return [schema_to_shape(schema.get("items", {}))]
-    if schema_type == "integer":
-        return "int"
-    if schema_type == "number":
-        return "float"
-    if schema_type == "boolean":
-        return "bool"
-    if schema_type == "null":
-        return "null"
-    return "str"
-
-
-__all__ = ["SchemaError", "schema_to_shape", "validate"]
+__all__ = ["SchemaError", "validate"]

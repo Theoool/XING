@@ -19,15 +19,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
+from xing.graphs.tools import AgentToolContext, execute_tool
 from xing.models.runtime import AgentRun
 from xing.schemas.knowledge import (
     TopicKnowledgeCreate,
     TopicKnowledgeUpdate,
 )
 from xing.services import topic_knowledge_service
-from xing.services.agent_tools import AgentToolContext, execute_tool
 
 API = "/api/v1"
 
@@ -39,8 +39,9 @@ async def _dispose_worker_engine():
 
 
 @pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
+async def session(workspace: dict) -> AsyncSession:
+    # 依赖 workspace 让 teardown 顺序变成 session 先提交/关闭、workspace 再清理。
+    async with privileged_worker_session() as instance:
         yield instance
 
 
@@ -65,13 +66,15 @@ async def workspace(client: AsyncClient):
 
 
 async def _seed_topic(session: AsyncSession, workspace_id: str, *, title: str = "定价") -> UUID:
-    return await session.scalar(
+    topic_id = await session.scalar(
         text(
             "insert into topics (workspace_id, title, status) "
             "values (:ws, :title, 'CANDIDATE') returning id"
         ),
         {"ws": workspace_id, "title": title},
     )
+    await session.commit()
+    return topic_id
 
 
 async def _seed_item(
@@ -275,8 +278,9 @@ async def test_context_tool_trims_to_budget_and_admits_it(
             payload=TopicKnowledgeCreate(item_id=item_id),
             created_by=uuid4(),
         )
+    await session.commit()
 
-    async with WorkerSession() as tool_session:
+    async with privileged_worker_session() as tool_session:
         ctx = AgentToolContext(
             session=tool_session,
             workspace_id=UUID(workspace_id),
@@ -304,7 +308,7 @@ async def test_knowledge_link_tool_writes_pending(
     item_id = await _seed_item(session, workspace_id)
     run_id = await _seed_run(session, workspace_id)
 
-    async with WorkerSession() as tool_session:
+    async with privileged_worker_session() as tool_session:
         ctx = AgentToolContext(
             session=tool_session,
             workspace_id=UUID(workspace_id),

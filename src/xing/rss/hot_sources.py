@@ -190,7 +190,7 @@ async def provision_hot_sources(
         if not reachable:
             failed += 1
         source_rows.append(source)
-    await session.commit()
+    await session.flush()
     out: list[RssSourceOut] = []
     for row in source_rows:
         await session.refresh(row)

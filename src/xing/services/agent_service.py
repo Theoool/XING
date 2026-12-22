@@ -19,12 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
 from xing.db.session import SessionLocal, bind_rls
-from xing.db.worker import WorkerSession
+from xing.db.transaction import commit_phase
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.graphs import orchestrator as orchestrator_graph
 from xing.graphs.events import RunEvent
 from xing.graphs.runtime import invoke_graph, stream_graph
+from xing.graphs.tools.bridge import RegistryToolBridge
 from xing.graphs.tools.delegate import DelegatingToolBridge
-from xing.graphs.tools.legacy_bridge import LegacyToolBridge
 from xing.models.conversation import (
     AGENT,
     ASSISTANT,
@@ -55,7 +56,7 @@ from xing.services import (
 )
 
 #: 对话图的工具桥：16 个旧注册表工具 + agent.delegate（E3）。
-_TOOL_BRIDGE = DelegatingToolBridge(LegacyToolBridge())
+_TOOL_BRIDGE = DelegatingToolBridge(RegistryToolBridge())
 
 
 @dataclass(slots=True)
@@ -128,6 +129,7 @@ async def _stream_graph_message(
         )
         session.add(user_message)
         await session.flush()
+        await commit_phase(session)
         yield {"type": "intent", "intent": intent.intent, "confidence": intent.confidence}
 
         started = time.perf_counter()
@@ -190,7 +192,7 @@ async def _stream_graph_message(
         conversation.updated_at = datetime.now(UTC)
         if not conversation.title:
             conversation.title = payload.content[:30]
-        await session.commit()
+        await session.flush()
         await session.refresh(assistant)
         await queue_record_agent(
             session,
@@ -315,7 +317,7 @@ async def create_conversation(
         created_by=user_id,
     )
     session.add(conversation)
-    await session.commit()
+    await session.flush()
     await session.refresh(conversation)
     return ConversationOut.model_validate(conversation)
 
@@ -468,7 +470,7 @@ async def send_message(
         ],
         latency_ms=int((time.perf_counter() - started) * 1000),
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(user_message)
     await session.refresh(assistant_message)
 
@@ -528,7 +530,7 @@ async def resume_run(
             run_id=run_id,
         )
         session.add(message)
-        await session.commit()
+        await session.flush()
     return AgentResumeOut(
         run_id=run_id,
         approved=payload.approved,
@@ -538,22 +540,23 @@ async def resume_run(
     )
 
 async def get_run(*, workspace_id: UUID, run_id: UUID) -> AgentRunOut:
-    async with WorkerSession() as session:
-        run = await session.get(AgentRun, run_id)
-        if run is None or run.workspace_id != workspace_id:
-            raise ApiError(404, "AGENT_RUN_NOT_FOUND", "执行记录不存在")
-        return AgentRunOut(
-            id=run.id,
-            status=run.status,
-            goal=run.goal,
-            plan=run.plan,
-            output=run.output,
-            step_count=run.step_count,
-            max_steps=run.max_steps,
-            total_cost=float(run.total_cost),
-            started_at=run.started_at,
-            completed_at=run.completed_at,
-        )
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            run = await session.get(AgentRun, run_id)
+            if run is None or run.workspace_id != workspace_id:
+                raise ApiError(404, "AGENT_RUN_NOT_FOUND", "执行记录不存在")
+            return AgentRunOut(
+                id=run.id,
+                status=run.status,
+                goal=run.goal,
+                plan=run.plan,
+                output=run.output,
+                step_count=run.step_count,
+                max_steps=run.max_steps,
+                total_cost=float(run.total_cost),
+                started_at=run.started_at,
+                completed_at=run.completed_at,
+            )
 
 
 async def list_run_notes(

@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-21 04:22 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-22 23:04 中国标准时间
 > **覆盖范围** 303 条路径 · 376 个操作 · 362 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -171,7 +171,7 @@
 | 42501 | 403 | `WORKSPACE_FORBIDDEN` | RLS 拒绝写入 |
 | 其他 | 500 | `DATABASE_ERROR` | `details.sqlstate` 便于排查 |
 
-全部业务错误码（当前共 329 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
+全部业务错误码（当前共 332 条）按状态码列在[附录 B](#sec-errors)。各业务域开头另有本域高频错误表。
 
 ### 1.6 分页
 
@@ -722,86 +722,32 @@ Electron 窗口的 127.0.0.1:<随机端口> origin 收不到。
 | 403 | `EMAIL_NOT_VERIFIED` | 请先验证邮箱后再创建新的工作区 / 请先验证邮箱后再邀请成员 |
 | 403 | `FORBIDDEN` | 只有 OWNER 能管理 OWNER / 只有 OWNER 能转让所有权 |
 | 403 | `INVITE_EMAIL_MISMATCH` | 这张邀请不是发给当前账号的 |
-| 404 | `ASSET_NOT_FOUND` | 资产不存在 |
-| 404 | `ASSET_VERSION_NOT_FOUND` | 资产还没有正文版本 |
-| 404 | `CANDIDATE_NOT_FOUND` | 候选图不存在 |
-| 404 | `COLLECTION_NOT_FOUND` | 集合不存在 / 集合不存在或已归档 |
 | 404 | `CONTENT_NOT_FOUND` | 内容不存在 |
 | 404 | `EVENT_NOT_FOUND` | 事件不存在 |
-| 404 | `IMPORT_JOB_NOT_FOUND` | 导入批次不存在 |
 | 404 | `INVITE_NOT_FOUND` | 邀请不存在或已被处理 / 邀请不存在或已被撤销 |
-| 404 | `MEDIA_NOT_FOUND` | 素材不存在 |
 | 404 | `MEMBER_NOT_FOUND` | 你不是这个工作区的成员 / 该用户不是这个工作区的成员 |
-| 404 | `OPINION_ANALYSIS_NOT_FOUND` | 还没有观点分析结果 |
-| 404 | `PARENT_ASSET_NOT_FOUND` | 父资产不存在 |
-| 404 | `PILLAR_NOT_FOUND` | 内容支柱不存在 |
-| 404 | `PROFILE_NOT_FOUND` | IP Profile 不存在 / 还没有建立 IP Profile |
-| 404 | `RESOURCE_NOT_FOUND` | 资源不存在或无权访问 |
-| 404 | `RSS_ITEM_NOT_FOUND` | 这条内容不存在或不属于 RSS 采集 / 部分 RSS 条目不存在或不属于当前工作区 |
-| 404 | `RSS_SOURCE_NOT_FOUND` | RSS 源不存在 |
 | 404 | `RUN_NOT_FOUND` | 流程不存在 |
-| 404 | `SLOT_NOT_FOUND` | 配图槽位不存在 |
 | 404 | `TASK_NOT_FOUND` | 任务不存在 |
 | 404 | `TOPIC_NOT_FOUND` | 选题不存在 |
 | 404 | `USER_NOT_FOUND` | 用户不存在 |
 | 404 | `VERDICT_NOT_FOUND` | 线索判定不存在 |
-| 404 | `VERSION_NOT_FOUND` | 正文版本不存在 |
-| 404 | `VIRAL_REPORT_NOT_FOUND` | 爆款报告不存在 |
-| 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
 | 404 | `WORKSPACE_NOT_FOUND` | 工作区不存在或无权访问 |
 | 409 | `ALREADY_MEMBER` | 这个邮箱已经是工作区成员了 |
-| 409 | `ASSET_ARCHIVED` | 已归档的资产不能修改 |
-| 409 | `ASSET_EMPTY` | 母资产还没有正文版本，不能生成变体 / 资产还没有正文版本，不能标记 READY |
-| 409 | `ASSET_NOT_ARCHIVED` | 资产未归档 |
-| 409 | `CANDIDATE_FAILED` | 这张候选图不可用 |
-| 409 | `IMPORT_JOB_CANCELLED` | 已取消的批次不能重试失败项 |
-| 409 | `IMPORT_JOB_NOT_CANCELLABLE` | 批次已经结束，无法取消 |
-| 409 | `IMPORT_JOB_NO_FAILED_ITEMS` | 没有失败项需要重试 |
-| 409 | `IMPORT_JOB_RUNNING` | 批次仍在进行中 |
 | 409 | `INVITE_ACCEPTED` | 这张邀请已经被使用过了 |
 | 409 | `INVITE_PENDING` | 这个邮箱已经有一张待接受的邀请了 |
 | 409 | `LAST_OWNER` | 工作区至少要有一个 OWNER / 工作区至少要有一个 OWNER；请先转让所有权或删除工作区 |
-| 409 | `NOT_A_BRIEF` | 这不是一份可编辑的 Brief 资产 |
 | 409 | `NO_ACTIVE_STRATEGY` | 没有生效中的战略（或其当前版本不存在），无法记录决策 / 没有生效中的战略，无法评估选题相关性；请先创建并激活一条战略 |
-| 409 | `PILLAR_EXISTS` | 已经有同名支柱了 |
-| 409 | `PROFILE_EXISTS` | 这个工作区已经有 IP Profile 了 |
-| 409 | `PROFILE_VERSION_MISSING` | 当前版本快照缺失，无法增量修改，请整体提交一次 |
-| 409 | `RSS_SOURCE_COOLDOWN` | 刚抓取过，请稍后再试 |
-| 409 | `RSS_SOURCE_EXISTS` | 这个 RSS 地址已经添加过了 |
 | 409 | `RUN_CANCELLED` | 作品已中断，请重新开始一条作品 |
 | 409 | `TASK_NOT_CANCELLABLE` | 任务已结束，无法取消 |
 | 409 | `TASK_NOT_DELETABLE` | 只有已结束的历史任务可以删除 |
 | 409 | `TASK_NOT_EDITABLE` | 只有尚未执行的排队/重试任务可以修改 |
 | 409 | `TASK_NOT_RETRYABLE` | 只有失败或已取消的任务可以重试；成功任务请新建任务 |
 | 409 | `TOPIC_IN_USE` | 这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产 |
-| 409 | `UPLOAD_MISSING` | 上传未完成或已过期 |
-| 409 | `VIRAL_NOT_READY` | 没有可用角度 / 爆款拆解尚未完成，暂时不能生成成稿 |
-| 409 | `VOICE_NOT_READY` | 当前风格版本不存在，请先重新学习 / 还没有可编辑的风格档案，请先导入正文并重算 |
 | 410 | `INVITE_EXPIRED` | 邀请已过期，请让管理员重新发送 |
 | 410 | `WORKSPACE_ARCHIVED` | 工作区已归档，无法加入 |
-| 422 | `ACL_DUPLICATE_GRANT` | 同一主体和权限不能重复授权 |
-| 422 | `ACL_GRANTS_REQUIRED` | 共享资源至少需要一条授权 / 共享集合至少需要一条授权 |
-| 422 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
-| 422 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
-| 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `CANNOT_REMOVE_SELF` | 不能移除自己 |
-| 422 | `EMPTY_IMPORT` | 没有可导入的文件 |
-| 422 | `EMPTY_TEXT` | 文本为空，无法建立索引 |
-| 422 | `EMPTY_ZIP` | ZIP 里没有可导入的文件 |
-| 422 | `FIELD_REQUIRED` | name 不能为空 |
-| 422 | `FILE_TOO_LARGE` | 图片超过大小上限 |
-| 422 | `INVALID_ANCHOR` | 内文配图不能落在相邻段落 / 锚点越界 |
-| 422 | `INVALID_PLAN` | 内文配图需要 2~4 个槽位 / 配图方案必须且只能有一个封面 |
-| 422 | `INVALID_ZIP` | ZIP 文件为空 / 不是有效的 ZIP 文件 |
-| 422 | `NOTHING_TO_CHANGE` | 没有提供任何要修改的字段 |
-| 422 | `OPML_EMPTY` | OPML 里没有可导入的订阅源 |
 | 422 | `RUN_SOURCE_REQUIRED` | 必须且只能指定 topic_id 或 content_id |
 | 422 | `TASK_INPUT_REQUIRED` | input 不能设为 null |
-| 422 | `VIRAL_CONTENT_REQUIRED` | 需要标题和正文，或者一个可以抓取的爆款链接 |
-| 422 | `VIRAL_VIDEO_EMPTY` | 上传的视频是空文件 |
-| 422 | `VIRAL_VIDEO_TYPE_INVALID` | 只支持 mp4 / mov / webm / mkv 视频，或 mp3 / m4a / wav 音频 |
-| 422 | `VOICE_NO_SAMPLES` | 还没有可用来学习风格的正文（导入或定稿后会自动学习） |
-| 422 | `ZIP_ENCRYPTED` | 不支持加密的 ZIP 文件 |
 | 502 | `MAIL_DELIVERY_FAILED` | 邮件发送失败，请稍后重试 |
 
 **端点索引**
@@ -3050,49 +2996,20 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 
 | HTTP | code | 说明 |
 |---|---|---|
-| 404 | `ASSET_NOT_FOUND` | 资产不存在 |
-| 404 | `ASSET_VERSION_NOT_FOUND` | 资产还没有正文版本 |
-| 404 | `CANDIDATE_NOT_FOUND` | 候选图不存在 |
-| 404 | `COLLECTION_NOT_FOUND` | 集合不存在 / 集合不存在或已归档 |
 | 404 | `CONTENT_NOT_FOUND` | 内容不存在 |
 | 404 | `EVENT_NOT_FOUND` | 事件不存在 |
-| 404 | `IMPORT_JOB_NOT_FOUND` | 导入批次不存在 |
-| 404 | `MEDIA_NOT_FOUND` | 素材不存在 |
-| 404 | `OPINION_ANALYSIS_NOT_FOUND` | 还没有观点分析结果 |
-| 404 | `PARENT_ASSET_NOT_FOUND` | 父资产不存在 |
-| 404 | `PILLAR_NOT_FOUND` | 内容支柱不存在 |
-| 404 | `PROFILE_NOT_FOUND` | IP Profile 不存在 / 还没有建立 IP Profile |
-| 404 | `RESOURCE_NOT_FOUND` | 资源不存在或无权访问 |
-| 404 | `RSS_ITEM_NOT_FOUND` | 这条内容不存在或不属于 RSS 采集 / 部分 RSS 条目不存在或不属于当前工作区 |
-| 404 | `RSS_SOURCE_NOT_FOUND` | RSS 源不存在 |
 | 404 | `RUN_NOT_FOUND` | 流程不存在 |
-| 404 | `SLOT_NOT_FOUND` | 配图槽位不存在 |
 | 404 | `TASK_NOT_FOUND` | 任务不存在 |
 | 404 | `TOPIC_NOT_FOUND` | 选题不存在 |
 | 404 | `VERDICT_NOT_FOUND` | 线索判定不存在 |
-| 404 | `VERSION_NOT_FOUND` | 正文版本不存在 |
-| 404 | `VIRAL_REPORT_NOT_FOUND` | 爆款报告不存在 |
 | 404 | `VOICE_FEEDBACK_NOT_FOUND` | 反馈事件不存在 |
 | 404 | `WORKFLOW_NOT_FOUND` | 工作流不存在 |
 | 404 | `WORKFLOW_STEP_NOT_FOUND` | 工作流步骤不存在 |
 | 409 | `ACTION_NOT_SUPPORTED` | 只有作品工作流支持该动作 / 该工作流不支持放弃选题 / 该工作流不支持重试 / 该工作流已经进入制作阶段 |
-| 409 | `ASSET_ARCHIVED` | 已归档的资产不能修改 |
-| 409 | `ASSET_EMPTY` | 母资产还没有正文版本，不能生成变体 / 资产还没有正文版本，不能标记 READY |
-| 409 | `ASSET_NOT_ARCHIVED` | 资产未归档 |
-| 409 | `CANDIDATE_FAILED` | 这张候选图不可用 |
+| 409 | `CONTENT_ARCHIVED` | 已归档的内容不能审核 / 已归档的内容不能新增版本 |
 | 409 | `CONTENT_HAS_NO_BODY` | 这篇内容还没有正文，先写点什么再提取 |
 | 409 | `CONTENT_NOT_READY` | 还没有可终审的稿件 |
-| 409 | `IMPORT_JOB_CANCELLED` | 已取消的批次不能重试失败项 |
-| 409 | `IMPORT_JOB_NOT_CANCELLABLE` | 批次已经结束，无法取消 |
-| 409 | `IMPORT_JOB_NO_FAILED_ITEMS` | 没有失败项需要重试 |
-| 409 | `IMPORT_JOB_RUNNING` | 批次仍在进行中 |
-| 409 | `NOT_A_BRIEF` | 这不是一份可编辑的 Brief 资产 |
 | 409 | `NO_ACTIVE_STRATEGY` | 没有生效中的战略（或其当前版本不存在），无法记录决策 / 没有生效中的战略，无法评估选题相关性；请先创建并激活一条战略 |
-| 409 | `PILLAR_EXISTS` | 已经有同名支柱了 |
-| 409 | `PROFILE_EXISTS` | 这个工作区已经有 IP Profile 了 |
-| 409 | `PROFILE_VERSION_MISSING` | 当前版本快照缺失，无法增量修改，请整体提交一次 |
-| 409 | `RSS_SOURCE_COOLDOWN` | 刚抓取过，请稍后再试 |
-| 409 | `RSS_SOURCE_EXISTS` | 这个 RSS 地址已经添加过了 |
 | 409 | `RUN_CANCELLED` | 作品已中断，请重新开始一条作品 |
 | 409 | `STEP_NOT_FOUND` | 上游环节还没有成功，不能重跑这一步 |
 | 409 | `STEP_NOT_RETRYABLE` | 当前没有可重试的失败任务 / 当前没有可重试的失败步骤 |
@@ -3104,45 +3021,25 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | 409 | `TOPIC_NOT_IN_WORKFLOW` | 这条选题不属于当前工作流 |
 | 409 | `TOPIC_NOT_SELECTABLE` | 这个选题当前不能选定 |
 | 409 | `TOPIC_NOT_SELECTED` | 选题还没选定，不能重跑后续环节 |
-| 409 | `UPLOAD_MISSING` | 上传未完成或已过期 |
-| 409 | `VIRAL_NOT_READY` | 没有可用角度 / 爆款拆解尚未完成，暂时不能生成成稿 |
 | 409 | `VOICE_NOT_READY` | 当前风格版本不存在，请先重新学习 / 还没有可编辑的风格档案，请先导入正文并重算 |
 | 409 | `WORKFLOW_NOT_CANCELLABLE` | 工作流当前状态不能中断 |
 | 409 | `WORKFLOW_NOT_CANCELLED` | 只有已中断的工作流可以重新开始 |
 | 409 | `WORKFLOW_NOT_WAITING_HUMAN` | 当前工作流不在人工终审阶段 |
 | 409 | `WORK_NOT_CANCELLABLE` | 作品当前状态不能中断 |
 | 409 | `WORK_NOT_CANCELLED` | 只有已中断的作品可以重新开始 |
-| 422 | `ACL_DUPLICATE_GRANT` | 同一主体和权限不能重复授权 |
-| 422 | `ACL_GRANTS_REQUIRED` | 共享资源至少需要一条授权 / 共享集合至少需要一条授权 |
-| 422 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
-| 422 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
 | 422 | `BAD_CONTENT_ID` | content_id 不是合法 UUID |
 | 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `BAD_VERSION_SOURCE` | API 新增版本的 source 只接受 human: 前缀（机器版本由 worker 写入） |
 | 422 | `COMMENT_REQUIRED` | 驳回修订需要填写修改意见 |
-| 422 | `EMPTY_IMPORT` | 没有可导入的文件 |
-| 422 | `EMPTY_TEXT` | 文本为空，无法建立索引 |
-| 422 | `EMPTY_ZIP` | ZIP 里没有可导入的文件 |
 | 422 | `EVALUATE_INPUT_REQUIRED` | text 与 content_id 至少要给一个 |
-| 422 | `FIELD_REQUIRED` | name 不能为空 |
-| 422 | `FILE_TOO_LARGE` | 图片超过大小上限 |
-| 422 | `INVALID_ANCHOR` | 内文配图不能落在相邻段落 / 锚点越界 |
-| 422 | `INVALID_PLAN` | 内文配图需要 2~4 个槽位 / 配图方案必须且只能有一个封面 |
-| 422 | `INVALID_ZIP` | ZIP 文件为空 / 不是有效的 ZIP 文件 |
-| 422 | `NOTHING_TO_CHANGE` | 没有提供任何要修改的字段 |
-| 422 | `OPML_EMPTY` | OPML 里没有可导入的订阅源 |
 | 422 | `RUN_SOURCE_REQUIRED` | 必须且只能指定 topic_id 或 content_id |
 | 422 | `TASK_INPUT_REQUIRED` | input 不能设为 null |
 | 422 | `TOPIC_REQUIRED` | 放弃动作需要 topic_id / 选定动作需要 topic_id |
 | 422 | `UNKNOWN_ACTION` | 未知的工作流动作 |
-| 422 | `VIRAL_CONTENT_REQUIRED` | 需要标题和正文，或者一个可以抓取的爆款链接 |
-| 422 | `VIRAL_VIDEO_EMPTY` | 上传的视频是空文件 |
-| 422 | `VIRAL_VIDEO_TYPE_INVALID` | 只支持 mp4 / mov / webm / mkv 视频，或 mp3 / m4a / wav 音频 |
 | 422 | `VOICE_NO_SAMPLES` | 还没有可用来学习风格的正文（导入或定稿后会自动学习） |
 | 422 | `VOICE_PATCH_EMPTY` | 至少提交一个规则字段或 locked_fields |
 | 422 | `WORKFLOW_SOURCE_MISSING` | 这条工作流没有可重启的来源 |
 | 422 | `WORK_TOPIC_MISSING` | 这条作品没有选题，无法重新开始 |
-| 422 | `ZIP_ENCRYPTED` | 不支持加密的 ZIP 文件 |
 
 **端点索引**
 
@@ -5144,6 +5041,7 @@ strategy_version_id 由服务端按当前生效战略解析，请求体里没有
 | `fencing_token` | integer | 是 | — | 取值：1.0–+∞ |
 | `outcome` | string | 是 | — | 枚举：`SUCCEEDED` / `FAILED` |
 | `profile` | [AuthorProfileSnapshot](#schema-AuthorProfileSnapshot) \| null | 否 | — | — |
+| `resolved_author_id` | string \| null | 否 | — | — |
 | `items` | [AuthorWorkItem](#schema-AuthorWorkItem)[] | 否 | — | — |
 | `has_more` | boolean | 否 | `false` | — |
 | `cursor` | string \| null | 否 | — | — |
@@ -6973,6 +6871,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 409 | `AUTHOR_SYNC_NOT_QUEUED` | 已有进行中的同步任务，或还没有绑定对应的平台账号 |
 | 409 | `AUTHOR_SYNC_TARGET_MISMATCH` | 同步目标与设备不一致 / 同步目标已不存在 |
 | 409 | `BRIEF_UNREADABLE` | 这条消息里没有可用的简报 |
+| 409 | `CONTENT_ARCHIVED` | 已归档的内容不能审核 / 已归档的内容不能新增版本 |
 | 409 | `IDEA_ARCHIVED` | 已归档的创意不能拒绝 / 已归档的创意不能编辑 / 已归档的创意不能采纳 |
 | 409 | `IDEA_HAS_BRIEF` | 这条创意已经写了简报，删掉会连带删掉简报；先处理简报再删 |
 | 409 | `IDEA_NOT_SELECTED` | 先采纳这个创意，再生成简报 |
@@ -7003,7 +6902,7 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 422 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
 | 422 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
 | 422 | `AUTHOR_CURSOR_INVALID` | 无效的分页游标 |
-| 422 | `AUTHOR_URL_UNRECOGNIZED` | 无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接） / 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
+| 422 | `AUTHOR_URL_UNRECOGNIZED` | 公众号需要文章链接、fakeid 或名称（链接里没有 __biz 时请改用公众号名称添加） / 无法从链接里解析出抖音作者 id / 无法从链接里解析出抖音作者 id（暂不支持按名称添加抖音作者） / 无法识别这个链接属于哪个平台 |
 | 422 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | 422 | `BRIEF_PATCH_EMPTY` | 没有提交任何要改的字段 |
 | 422 | `BROWSER_DEVICE_NOT_ACTIVE` | 请先完成设备配对 |
@@ -8320,7 +8219,9 @@ P0 先支持粘贴文本；文件/URL 复用同一套分块与向量化链路。
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `url` | string \| null | 否 | — | — |
+| `platform` | string \| null | 否 | — | — |
 | `platform_author_id` | string \| null | 否 | — | — |
+| `nickname` | string \| null | 否 | — | — |
 | `sync_interval_seconds` | integer \| null | 否 | — | — |
 | `auto_chase` | boolean | 否 | `false` | — |
 
@@ -11205,12 +11106,14 @@ Request an article draft from an existing BRIEF asset.
 <a id="schema-AuthorCreateIn"></a>
 ### AuthorCreateIn
 
-添加一个追踪作者：``url`` 或 ``platform_author_id`` 至少给一个。 - 抖音主页链接：``https://www.douyin.com/user/<sec_uid>`` - 公众号：文章链接（``__biz``）或公众号名称由 adapter 解析（Phase 2）
+添加一个追踪作者：``url`` / ``platform_author_id`` / ``nickname`` 至少给一个。 - 抖音：主页链接 ``https://www.douyin.com/user/<sec_uid>`` 或 ``platform_author_id`` - 公众号：文章链接（带 ``__biz``）、不带 ``__biz`` 的短文章链接、 ``platform_author_id``（fakeid），或 ``nickname``（worker 调 mp 后台 searchbiz 解析） - 只给 ``nickname`` 且未指定 ``platform`` 时默认按公众号处理
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `url` | string \| null | 否 | — | — |
+| `platform` | string \| null | 否 | — | — |
 | `platform_author_id` | string \| null | 否 | — | — |
+| `nickname` | string \| null | 否 | — | — |
 | `sync_interval_seconds` | integer \| null | 否 | — | — |
 | `auto_chase` | boolean | 否 | `false` | — |
 
@@ -11296,6 +11199,7 @@ Request an article draft from an existing BRIEF asset.
 | `fencing_token` | integer | 是 | — | 取值：1.0–+∞ |
 | `outcome` | string | 是 | — | 枚举：`SUCCEEDED` / `FAILED` |
 | `profile` | [AuthorProfileSnapshot](#schema-AuthorProfileSnapshot) \| null | 否 | — | — |
+| `resolved_author_id` | string \| null | 否 | — | — |
 | `items` | [AuthorWorkItem](#schema-AuthorWorkItem)[] | 否 | — | — |
 | `has_more` | boolean | 否 | `false` | — |
 | `cursor` | string \| null | 否 | — | — |
@@ -11715,6 +11619,7 @@ Request an article draft from an existing BRIEF asset.
 | `platform` | string | 是 | — | — |
 | `platform_author_id` | string | 是 | — | — |
 | `author_url` | string \| null | 否 | — | — |
+| `author_nickname` | string \| null | 否 | — | — |
 | `page_limit` | integer | 是 | — | — |
 | `cursor` | string \| null | 否 | — | — |
 | `lease_id` | string | 是 | — | 格式：uuid |
@@ -15703,7 +15608,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 <a id="sec-errors"></a>
 ## 附录 B：错误码目录
 
-当前源码中可直接静态提取的业务错误共 329 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
+当前源码中可直接静态提取的业务错误共 332 条（同状态码同 code 只列一次）。数据库与校验错误另见 1.5。
 
 ### HTTP 400
 
@@ -15827,6 +15732,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 | `COLLECTION_JOB_RUNNING` | 采样任务正在执行，不能修改 / 采样任务正在执行，不能删除 |
 | `COLLECTION_LEASE_LOST` | 采样租约已失效 |
 | `COLLECTION_TARGET_MISMATCH` | 采样目标与设备不一致 |
+| `CONTENT_ARCHIVED` | 已归档的内容不能审核 / 已归档的内容不能新增版本 |
 | `CONTENT_HAS_NO_BODY` | 这篇内容还没有正文，先写点什么再提取 |
 | `CONTENT_NOT_READY` | 还没有可终审的稿件 |
 | `DECISION_NOT_PROPOSED` | 只有 PROPOSED 状态的决策可以审核 |
@@ -15918,7 +15824,7 @@ POST /viral-reports：粘贴一条爆款，一键追。 ``title`` + ``body`` 与
 | `ACL_SUBJECT_INVALID` | ROLE 授权必须且只能提供 role / USER 授权必须且只能提供 user_id |
 | `ACL_SUBJECT_NOT_MEMBER` | 只能授权给工作区成员 |
 | `AUTHOR_CURSOR_INVALID` | 无效的分页游标 |
-| `AUTHOR_URL_UNRECOGNIZED` | 无法从文章链接里解析出公众号 __biz（请用带 __biz 参数的文章链接） / 无法从链接里解析出抖音作者 id / 无法识别这个链接属于哪个平台 |
+| `AUTHOR_URL_UNRECOGNIZED` | 公众号需要文章链接、fakeid 或名称（链接里没有 __biz 时请改用公众号名称添加） / 无法从链接里解析出抖音作者 id / 无法从链接里解析出抖音作者 id（暂不支持按名称添加抖音作者） / 无法识别这个链接属于哪个平台 |
 | `BAD_CONTENT_ID` | content_id 不是合法 UUID |
 | `BAD_FEEDBACK_ACTION` | action 只能是 CONSUME 或 REJECT |
 | `BAD_VERSION_SOURCE` | API 新增版本的 source 只接受 human: 前缀 / API 新增版本的 source 只接受 human: 前缀（机器版本由 worker 写入） |

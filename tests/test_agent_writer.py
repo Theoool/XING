@@ -23,12 +23,12 @@ from sqlalchemy.pool import NullPool
 from xing.content.evidence import EvidenceLine
 from xing.content.length import guide_for
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import schemas
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall
 from xing.models.task import Task, TaskStatus
+from xing.schemas.review import ReviewVerdict
 from xing.worker import graph_review_support as reviewer
 from xing.worker import graph_writer_support as writer
 from xing.worker import handlers, runner
@@ -79,7 +79,7 @@ async def workspace():
 
 
 async def _add_task(ws: UUID, payload: dict[str, Any]) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=ws,
             task_type="write_content",
@@ -91,12 +91,12 @@ async def _add_task(ws: UUID, payload: dict[str, Any]) -> UUID:
 
 
 async def _task(task_id: UUID) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Task).where(Task.id == task_id))).scalar_one()
 
 
 async def _runs(task_id: UUID) -> list[AgentRun]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (await session.execute(select(AgentRun).where(AgentRun.task_id == task_id)))
             .scalars()
@@ -105,7 +105,7 @@ async def _runs(task_id: UUID) -> list[AgentRun]:
 
 
 async def _contents(ws: UUID) -> list[Content]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (await session.execute(select(Content).where(Content.workspace_id == ws)))
             .scalars()
@@ -140,7 +140,7 @@ async def test_write_content_leaves_a_complete_audit_trail(workspace):
     # Agent 不是人：created_by 必须挂到真实用户（这里是 OWNER）
     assert contents[0].created_by == user_id
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         version = (
             await session.execute(
                 select(ContentVersion).where(ContentVersion.content_id == content_id)
@@ -161,7 +161,7 @@ async def test_write_content_leaves_a_complete_audit_trail(workspace):
     assert run.reserved_cost == 0
     assert run.output["content_id"] == str(content_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == run.id))).scalars().all()
         )
@@ -272,7 +272,7 @@ def test_reviewer_length_gate_catches_short_body():
         meta={"length_floor": 1400},
     )
     verdict = reviewer._length_gate(
-        schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), short
+        ReviewVerdict(verdict="PASS", score=88, issues=[], title_promise_ok=True), short
     )
     assert verdict.verdict == "FAIL"
     assert verdict.score == 0
@@ -288,7 +288,7 @@ def test_reviewer_length_gate_catches_short_body():
         meta={"length_floor": 1400},
     )
     verdict = reviewer._length_gate(
-        schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), almost
+        ReviewVerdict(verdict="PASS", score=88, issues=[], title_promise_ok=True), almost
     )
     assert verdict.verdict == "PASS"
     assert verdict.score == 80
@@ -303,7 +303,9 @@ def test_reviewer_length_gate_catches_short_body():
         body="字" * 1500,
         meta={"length_floor": 1400},
     )
-    verdict = reviewer._length_gate(schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), ok)
+    verdict = reviewer._length_gate(
+        ReviewVerdict(verdict="PASS", score=88, issues=[], title_promise_ok=True), ok
+    )
     assert verdict.verdict == "PASS"
     assert verdict.score == 88
     assert verdict.issues == []
@@ -319,7 +321,7 @@ def test_reviewer_length_gate_catches_short_body():
     )
     assert (
         reviewer._length_gate(
-            schemas.ReviewVerdict(verdict="PASS", score=80, issues=[]), legacy
+            ReviewVerdict(verdict="PASS", score=80, issues=[], title_promise_ok=True), legacy
         ).verdict
         == "FAIL"
     )
@@ -340,7 +342,7 @@ def test_reviewer_length_gate_warns_instead_of_failing_on_overrun():
         meta={"length_floor": 1400, "length_ceiling": 1300},
     )
     verdict = reviewer._length_gate(
-        schemas.ReviewVerdict(verdict="PASS", score=88, issues=[]), long_body
+        ReviewVerdict(verdict="PASS", score=88, issues=[], title_promise_ok=True), long_body
     )
     assert verdict.verdict == "PASS"
     assert verdict.score == 80
@@ -442,7 +444,7 @@ async def test_attribution_ratio_counts_unsupported_paragraphs(monkeypatch):
         assert len(texts) == 3
         return [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
 
-    monkeypatch.setattr(writer.runtime, "embed_texts", fake_embed)
+    monkeypatch.setattr(writer.direct, "embed_texts", fake_embed)
     ratio = await writer._attribute_paragraphs(run_id=uuid4(), body=body, evidence=evidence)
     assert ratio == 0.5
 
@@ -455,7 +457,7 @@ async def test_attribution_disabled_skips_embedding(monkeypatch):
         called.append(True)
         return []
 
-    monkeypatch.setattr(writer.runtime, "embed_texts", fake_embed)
+    monkeypatch.setattr(writer.direct, "embed_texts", fake_embed)
     ratio = await writer._attribute_paragraphs(
         run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
     )
@@ -469,7 +471,7 @@ async def test_attribution_failure_does_not_block_writing(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("embedding down")
 
-    monkeypatch.setattr(writer.runtime, "embed_texts", boom)
+    monkeypatch.setattr(writer.direct, "embed_texts", boom)
     ratio = await writer._attribute_paragraphs(
         run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
     )

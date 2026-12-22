@@ -45,8 +45,10 @@ from xing.content import intent
 from xing.content import segments as segment_tools
 from xing.content.length import VALID_CONTENT_TYPES
 from xing.core.errors import ApiError
-from xing.db.session import SessionLocal, bind_rls
-from xing.llm import task_runtime as runtime
+from xing.db.session import SessionLocal, bind_rls, commit_phase
+from xing.graphs.chat import GRAPH as CHAT_GRAPH
+from xing.graphs.runtime import invoke_graph, stream_graph
+from xing.llm.direct import DeltaCallback
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import (
     ARCHIVED,
@@ -59,7 +61,6 @@ from xing.models.conversation import (
     Conversation,
     ConversationMessage,
 )
-from xing.models.runtime import LlmPurpose
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic
 from xing.prompts import compose, render
@@ -137,7 +138,7 @@ async def create(
         created_by=user_id,
     )
     session.add(conversation)
-    await session.commit()
+    await session.flush()
     await session.refresh(conversation)
     return _to_out(conversation)
 
@@ -216,7 +217,7 @@ async def archive(
         session, workspace_id=workspace_id, conversation_id=conversation_id
     )
     conversation.status = ARCHIVED
-    await session.commit()
+    await session.flush()
     await session.refresh(conversation)
     return _to_out(conversation)
 
@@ -228,7 +229,7 @@ async def rename(
         session, workspace_id=workspace_id, conversation_id=conversation_id
     )
     conversation.title = title.strip()[:200] or None
-    await session.commit()
+    await session.flush()
     await session.refresh(conversation)
     return _to_out(conversation)
 
@@ -266,7 +267,7 @@ async def add_message(
     session.add(user_message)
     if conversation.title is None:
         conversation.title = payload.content.strip()[:TITLE_CHARS]
-    await session.commit()
+    await commit_phase(session)
     await session.refresh(user_message)
 
     reply = await _act_or_chat(
@@ -276,7 +277,7 @@ async def add_message(
         payload=payload,
     )
     session.add(reply)
-    await session.commit()
+    await session.flush()
     await session.refresh(reply)
     return [_message_out(user_message), _message_out(reply)]
 
@@ -318,7 +319,7 @@ async def stream_add_message(
                 session.add(user_message)
                 if conversation.title is None:
                     conversation.title = payload.content.strip()[:TITLE_CHARS]
-                await session.commit()
+                await commit_phase(session)
                 await session.refresh(user_message)
                 user_out = _message_out(user_message).model_dump(mode="json")
 
@@ -333,7 +334,7 @@ async def stream_add_message(
                     on_delta=on_delta,
                 )
                 session.add(reply)
-                await session.commit()
+                await session.flush()
                 await session.refresh(reply)
                 await emit(
                     {
@@ -370,7 +371,7 @@ async def _act_or_chat(
     conversation: Conversation,
     user_id: UUID,
     payload: MessageCreate,
-    on_delta: runtime.DeltaCallback | None = None,
+    on_delta: DeltaCallback | None = None,
 ) -> ConversationMessage:
     """一句话要么落成动作，要么就是聊天。
 
@@ -590,49 +591,49 @@ async def _chat_reply(
     conversation: Conversation,
     user_id: UUID,
     prompt: str,
-    on_delta: runtime.DeltaCallback | None = None,
+    on_delta: DeltaCallback | None = None,
 ) -> ConversationMessage:
-    """一次对话调用。历史取最近 20 条，含刚插进去的那条用户消息。"""
+    """一次对话调用（``graphs/chat.py`` 单节点图）。历史取最近 20 条，含刚插进去的那条用户消息。"""
     history = await _recent_history(session, conversation.id)
+    system, text = compose.compose_chat(history=history)
+    run_id: UUID | None = None
     try:
-        run_id = await runtime.start_run(
-            runtime.RunSpec(
+        if on_delta is None:
+            out = await invoke_graph(
+                CHAT_GRAPH,
+                None,
                 workspace_id=conversation.workspace_id,
+                user_id=user_id,
                 agent_name="chat",
+                input={"system": system, "prompt": text},
                 goal=prompt[:500],
-                # 没有任务：这一轮不来自队列。task_id=None 是 RunSpec 支持的形态，
-                # 审计里表现为「一次没有对应任务的人工触发」。
-                task_id=None,
                 max_cost=_CHAT_MAX_COST,
             )
-        )
-        step_no = await runtime.begin_step(run_id)
-        system, text = compose.compose_chat(history=history)
-        # 没有 CHAT 这个用途：成本要能按用途拆，而「对话」与「按简报写正文」
-        # 在账单上是同一件事（一次生成）。为它新开一类只会让成本表多一档空值。
-        if on_delta is None:
-            response = await runtime.call_model(
-                run_id,
-                purpose=LlmPurpose.GENERATE,
-                step_no=step_no,
-                system=system,
-                prompt=text,
-                max_output_tokens=1200,
-            )
+            run_id = UUID(str(out["run_id"]))
+            answer = str(out.get("answer") or "").strip()
         else:
-            response = await runtime.call_model_stream(
-                run_id,
-                purpose=LlmPurpose.GENERATE,
-                step_no=step_no,
-                system=system,
-                prompt=text,
-                max_output_tokens=1200,
-                on_delta=on_delta,
-            )
-        await runtime.finish_run(run_id, output={"chars": len(response.text)})
-        content = response.text.strip() or "（模型没有返回内容）"
+            parts: list[str] = []
+            async for event in stream_graph(
+                CHAT_GRAPH,
+                None,
+                workspace_id=conversation.workspace_id,
+                user_id=user_id,
+                agent_name="chat",
+                input={"system": system, "prompt": text},
+                goal=prompt[:500],
+                max_cost=_CHAT_MAX_COST,
+            ):
+                if event.run_id and run_id is None:
+                    run_id = UUID(event.run_id)
+                if event.type == "delta" and event.content:
+                    parts.append(event.content)
+                    await on_delta(event.content)
+                elif event.type == "error":
+                    raise RuntimeError(event.message or "模型调用失败")
+            answer = "".join(parts).strip()
+        content = answer or "（模型没有返回内容）"
         kind = TEXT
-        metadata: dict[str, Any] = {"run_id": str(run_id)}
+        metadata: dict[str, Any] = {"run_id": str(run_id) if run_id else None}
     except Exception as exc:  # noqa: BLE001  —— 聊天失败不该把用户消息一起丢掉
         log.warning("chat.turn_failed", conversation_id=str(conversation.id), error=str(exc)[:200])
         content = f"这一轮没能答上来：{exc}"[:1000]
@@ -648,7 +649,6 @@ async def _chat_reply(
         extra_metadata=metadata,
         created_by=user_id,
     )
-
 
 _CHAT_MAX_COST = Decimal("0.2")
 
@@ -758,7 +758,7 @@ async def edit_brief(
     session.add(message)
     await session.flush()
     conversation.current_brief_message_id = message.id
-    await session.commit()
+    await session.flush()
     await session.refresh(message)
     return _message_out(message)
 

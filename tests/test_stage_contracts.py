@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.editorial.compiler import compile_review_pack
 from xing.models.task import Task
 from xing.models.topic import Topic
@@ -43,7 +43,7 @@ async def workspace(client: AsyncClient):
 async def _seed_topic(
     workspace_id: UUID, *, counterpoints: list[str] | None = None
 ) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         expand_task = Task(
             workspace_id=workspace_id,
             task_type="expand_topics",
@@ -102,7 +102,7 @@ async def test_research_plan_prompt_consumes_stances_and_missing_camps(
     ws = UUID(workspace["id"])
     topic_id = await _seed_topic(ws)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = await session.get(Topic, topic_id)
     assert topic is not None
 

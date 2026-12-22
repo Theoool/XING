@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from xing.media.base import ImageSearchResult
-from xing.media.vision import VisionResult, _extract_json
+from xing.media.vision import VisionResult, _parse_assessment
 from xing.schemas.illustration import SlotDecision
 from xing.worker.graph_illustrator_support import (
     InspectedWeb,
@@ -35,10 +35,36 @@ def _result(**overrides) -> VisionResult:
     return VisionResult(**values)
 
 
-def test_extract_json_handles_code_fence() -> None:
-    parsed = _extract_json('```json\n{"caption":"厨房","matches_brief":0.9}\n```')
+def test_parse_assessment_reads_tool_call_and_normalizes() -> None:
+    parsed = _parse_assessment(
+        {
+            "tool_calls": [
+                {
+                    "function": {
+                        "name": "assess_image",
+                        "arguments": (
+                            '{"caption":"厨房","matches_brief":1.4,'
+                            '"people_count":-2,"safety":"pass"}'
+                        ),
+                    }
+                }
+            ]
+        }
+    )
     assert parsed is not None
-    assert parsed["caption"] == "厨房"
+    assert parsed.caption == "厨房"
+    assert parsed.matches_brief == 1.0
+    assert parsed.people_count == 0
+    assert parsed.safety == "PASS"
+
+
+def test_parse_assessment_accepts_json_content_and_rejects_garbage() -> None:
+    parsed = _parse_assessment({"content": '{"caption":"厨房","matches_brief":0.9}'})
+    assert parsed is not None
+    assert parsed.caption == "厨房"
+    assert parsed.matches_brief == 0.9
+    assert _parse_assessment({"content": "不是 JSON"}) is None
+    assert _parse_assessment({"content": ""}) is None
 
 
 def test_vision_allows_rejects_watermark_and_text() -> None:

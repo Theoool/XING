@@ -17,10 +17,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_graph_model
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.knowledge import extractor
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.extractor import Atom, AtomBatch
 from xing.worker import queue, runner
 
@@ -75,7 +75,7 @@ async def _upload(client: AsyncClient, workspace_id: str, data: bytes, filename:
 
 async def _drain(workspace_id: str, max_tasks: int = 20) -> None:
     for _ in range(max_tasks):
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = await queue.claim_one(
                 session, worker_id="atoms-test", workspace_id=workspace_id
             )
@@ -92,7 +92,7 @@ async def test_long_import_creates_atoms_that_quote_the_source(
     workspace_id = workspace["id"]
     body, paragraphs = _long_body()
 
-    async def fake_call(_run_id, **_: object) -> AtomBatch:
+    def responder(_request: object) -> AtomBatch:
         return AtomBatch(
             atoms=[
                 Atom(kind="KNOWLEDGE", statement=f"判断{i}", quote=paragraph[:60])
@@ -100,11 +100,11 @@ async def test_long_import_creates_atoms_that_quote_the_source(
             ]
         )
 
-    monkeypatch.setattr(extractor.runtime, "call_structured", fake_call)
+    patch_graph_model(monkeypatch, responder)
     await _upload(client, workspace_id, body.encode(), "report.md")
     await _drain(workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 text(
@@ -134,7 +134,7 @@ async def test_short_import_stays_a_single_document(
     await _upload(client, workspace_id, body.encode(), "short.md")
     await _drain(workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 text(

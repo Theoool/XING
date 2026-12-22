@@ -1,46 +1,42 @@
-"""Task Runtime：旧 ``agents.runtime`` 的同形兼容层（G2 迁移期）。
+"""非图路径的模型调用（直接调用，与图共用同一本账）。
 
-旧 Runtime 自己实现 provider 调用、回放缓存与账本；这里保留它的**全部调用签名**，
-内部换成 ``llm/factory``（模型解析 + 唯一实例化点）、``llm/ledger``（run 生命周期 +
-``llm_calls``）与 ``llm/structured``（结构化输出 + 降级）。于是 14 个仍按旧 API 写的
-模块只需要改一行 import，就能跟图栈共用同一套账本和模型网关。
+图路径（``graph.invoke``）由 ``graphs/runtime.invoke_graph`` 开 run、设 contextvar、
+挂 ``LedgerCallback``，节点里用 ``runtime.context.model(...)`` 取模型句柄；
+服务层 / 领域层那些「不在 StateGraph 里的一次调用」（ASK 问答、线索判定、摘要
+兜底、brief 编译等）用这里的 API：
 
-与旧实现的差别（迁移期刻意接受）：
+    run_id = await direct.start_run(direct.RunSpec(workspace_id=..., agent_name=..., ...))
+    try:
+        step_no = await direct.begin_step(run_id)
+        draft = await direct.call_structured(run_id, purpose=..., step_no=step_no, ...)
+        await direct.finish_run(run_id, output=...)
+    except Exception as exc:
+        await direct.close_run_safely(run_id, exc)
+        raise
 
-- **不再有回放缓存**。回放属于 provider 层，图栈从来不做；同一个 prompt 会真的
-  再问一次模型。stub 下结果仍然确定，所以离线测试不受影响。
-- **步数由调用方 ``begin_step`` 记**，回调只占额度并沿用传入的 ``step_no``；
-  图路径不传，仍由 ``LedgerCallback`` 自己原子递增。
-- ``shape`` 只用于让 stub 合成合法 JSON；真实模型靠 schema / prompt 约束。
+两边共用 ``llm/factory``（模型解析 + 唯一客户端实例化）、``llm/structured``
+（结构化输出 + 降级）与 ``llm/ledger``（``agent_runs`` / ``llm_calls``）。
+向量化走 ``llm/embedding.py``（这里为了老调用方再导出一次 ``embed_texts``）。
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
-import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any, cast
 from uuid import UUID
 
 import structlog
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import (
-    AIMessage,
-    AIMessageChunk,
-    BaseMessage,
-    HumanMessage,
-    SystemMessage,
-)
-from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.runnables import Runnable, RunnableConfig
+from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from xing.core.actor import get_model_actor
 from xing.core.config import settings
 from xing.db.worker import WorkerSession
+from xing.llm.embedding import EmbedInvalid, embed_texts
 from xing.llm.factory import ChatModel, ModelSpec, chat_model, resolve_model
 from xing.llm.ledger import (
     BudgetExceeded,
@@ -52,31 +48,11 @@ from xing.llm.ledger import (
     StepBudgetExceeded,
     open_run,
 )
-from xing.llm.ledger import (
-    close_run_safely as _close_run_safely,
-)
-from xing.llm.ledger import (
-    fail_run as _fail_run,
-)
-from xing.llm.ledger import (
-    finish_run as _finish_run,
-)
-from xing.llm.ledger import (
-    record_plan as _record_plan,
-)
-from xing.llm.model_resolver import resolve_embedding
-from xing.llm.pricing import cost_of, cost_with, reserve_upper_bound, reserve_with
-from xing.llm.provider import EmbeddingProvider, LlmProvider, chunk_text, fill
-from xing.llm.routing import downgrade
+from xing.llm.ledger import close_run_safely as _close_run_safely
+from xing.llm.ledger import fail_run as _fail_run
+from xing.llm.ledger import finish_run as _finish_run
+from xing.llm.ledger import record_plan as _record_plan
 from xing.llm.structured import structured
-from xing.llm.stub import StubChatModel
-from xing.llm.task_embed_io import (
-    EmbedInvalid,
-    check_vectors,
-    reserve_cost,
-    settle_failure,
-    settle_success,
-)
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmPurpose
 
 log = structlog.get_logger(__name__)
@@ -88,7 +64,7 @@ PROMPT_OVERHEAD_CHARS = 32
 
 @dataclass(frozen=True, slots=True)
 class TaskResponse:
-    """与旧 ``LlmResponse`` 同形的最小结果：调用方只读 ``text`` / ``model``。"""
+    """直接调用的最小结果：调用方只读 ``text`` / ``model``。"""
 
     text: str
     model: str
@@ -96,8 +72,6 @@ class TaskResponse:
     output_tokens: int = 0
     request: dict[str, Any] | None = None
     response: dict[str, Any] | None = None
-    replayed: bool = False
-    replay_key: str | None = None
     workspace_id: UUID | None = None
 
 
@@ -106,72 +80,19 @@ class TaskResponse:
 _RUNS: dict[UUID, tuple[UUID, ModelSpec]] = {}
 
 
-async def resolve_chat(session: Any, run: AgentRun) -> Any | None:
-    """测试注入钩子：返回非 None 的旧 ``ResolvedChat`` 时绕过工厂，用它自己的 provider。
-
-    生产路径恒为 None（一次 DB/密钥解析也不多做）。兼容它是因为一部分契约测试
-    用假 provider 精确控制模型输出，而 stub 的合成值过不了业务机检。
-    """
-    return None
-
-
-_DEFAULT_RESOLVE_CHAT = resolve_chat
+def chunk_text(text: str, *, size: int = 24) -> Iterator[str]:
+    """把完整文本切成固定大小的增量（stub / 非真流式网关的逐段下发）。"""
+    if not text:
+        return
+    for start in range(0, len(text), size):
+        yield text[start : start + size]
 
 
 def _text(message: BaseMessage | None) -> str:
     if message is None:
         return ""
     content = message.content
-    return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-
-
-class _LegacyProviderChat(BaseChatModel):
-    """把旧 ``LlmProvider`` 包成 ``BaseChatModel``，只为兼容显式传 provider 的调用。"""
-
-    provider: Any
-    model_name: str
-    shape: dict[str, Any] | None = None
-    web_search: bool = False
-
-    @property
-    def _llm_type(self) -> str:
-        return "xing-legacy-provider-compat"
-
-    async def _agenerate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        system = "\n".join(_text(item) for item in messages if item.type == "system")
-        prompt = "\n".join(_text(item) for item in messages if item.type == "human")
-        response = await self.provider.complete(
-            model=self.model_name,
-            system=system,
-            prompt=prompt,
-            max_output_tokens=int(kwargs.get("max_tokens") or 2048),
-            shape=self.shape,
-            web_search=self.web_search,
-        )
-        message = AIMessage(
-            content=response.text,
-            usage_metadata={
-                "input_tokens": response.input_tokens,
-                "output_tokens": response.output_tokens,
-                "total_tokens": response.input_tokens + response.output_tokens,
-            },
-        )
-        return ChatResult(generations=[ChatGeneration(message=message)])
-
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        raise NotImplementedError("旧 provider 只能异步调用；请用 _agenerate")
+    return content if isinstance(content, str) else str(content)
 
 
 async def start_run(spec: RunSpec) -> UUID:
@@ -206,7 +127,7 @@ async def begin_step(run_id: UUID) -> int:
             .returning(AgentRun.step_count)
             .execution_options(synchronize_session=False)
         )
-        await session.commit()
+        await session.flush()
     if value is None:
         await _explain_step_rejection(run_id)
     return int(value)  # type: ignore[arg-type]
@@ -268,42 +189,11 @@ def _chat_for(
     )
 
 
-async def _injected_chat(
-    run_id: UUID,
-    *,
-    purpose: str,
-    model: str | None,
-    escalate: int,
-    shape: dict[str, Any] | None,
-    web_search: bool,
-) -> tuple[UUID, ChatModel] | None:
-    """``resolve_chat`` 被测试替换过时，用注入的旧 provider 组一次模型调用。"""
-    if resolve_chat is _DEFAULT_RESOLVE_CHAT:
+def _downgrade(spec: ModelSpec, model: str) -> str | None:
+    """预算不够时可以退到的更便宜模型：只有「当前是 smart 档且 fast 档确实不同」才成立。"""
+    if model != spec.smart_model or spec.fast_model == spec.smart_model:
         return None
-    async with WorkerSession() as session:
-        run = await session.get(AgentRun, run_id)
-        if run is None:
-            raise RunNotRunning(f"run 不存在: {run_id}")
-        resolved = await resolve_chat(session, run)
-    if resolved is None:
-        return None
-    chosen = model or resolved.model_for(purpose, escalate=escalate)
-    provider = resolved.provider
-    chat = ChatModel(
-        llm=_LegacyProviderChat(
-            provider=provider,
-            model_name=chosen,
-            shape=shape,
-            web_search=web_search,
-        ),
-        purpose=purpose,
-        provider=getattr(provider, "name", "legacy"),
-        model=chosen,
-        price=getattr(resolved, "price", None),
-        billing_mode=getattr(resolved, "billing_mode", "PLATFORM"),
-        connection_id=getattr(resolved, "connection_id", None),
-    )
-    return run.workspace_id, chat
+    return spec.fast_model
 
 
 def _config(
@@ -339,22 +229,6 @@ def _config(
     )
 
 
-def _with_shape(
-    chat: ChatModel, shape: dict[str, Any] | None, json_object: bool
-) -> Runnable[Any, Any]:
-    """stub 按旧 shape 合成合法 JSON；真实网关只有 JSON 模式这一维需要显式打开。"""
-    llm = chat.llm
-    if shape and chat.provider == "stub":
-        # 旧 shape 是 "str" / "repeat:8:str" 这套描述词，不是 JSON Schema。
-        # 直接用 llm.bind(json_schema=shape) 会得到 null，所以沿用 fill()。
-        stub = cast(StubChatModel, llm).model_copy(deep=True)
-        stub.script = [json.dumps(fill(shape), ensure_ascii=False)]
-        return stub
-    if json_object and chat.provider == "openai":
-        return llm.bind(response_format={"type": "json_object"})
-    return llm
-
-
 def _response(
     text: str, chat: ChatModel, message: BaseMessage | None, workspace_id: UUID
 ) -> TaskResponse:
@@ -384,64 +258,26 @@ async def call_model(
     step_no: int,
     prompt: str,
     system: str = "",
-    provider: LlmProvider | None = None,
     model: str | None = None,
     max_output_tokens: int | None = None,
-    allow_replay: bool = True,
-    shape: dict[str, Any] | None = None,
     web_search: bool = False,
     prompt_overhead: int | None = None,
     temperature: float | None = None,
-    json_object: bool = False,
     escalate: int = 0,
 ) -> TaskResponse:
-    """选模型 → 调用一次；预算不够时降一档再试一次。
-
-    ``allow_replay`` / ``provider`` 保留在签名里只为兼容旧调用方；前者在兼容层
-    没有意义（不做回放），后者会包成 LangChain 模型走同一套账本。
-    """
-    del allow_replay
+    """选模型 → 调用一次；预算不够时降一档再试一次。"""
     overhead = (
         settings.search_context_chars if web_search and prompt_overhead is None else prompt_overhead
     )
-
-    injected = await _injected_chat(
-        run_id,
+    workspace_id, spec = await _context_for(run_id)
+    chat = _chat_for(
+        spec,
         purpose=purpose,
         model=model,
         escalate=escalate,
-        shape=shape,
-        web_search=web_search,
+        temperature=temperature,
+        max_output_tokens=max_output_tokens,
     )
-    if injected is not None:
-        workspace_id, chat = injected
-        spec = None
-    else:
-        workspace_id, spec = await _context_for(run_id)
-        if provider is not None:
-            chosen = model or spec.model_for(purpose, escalate=escalate)
-            chat = ChatModel(
-                llm=_LegacyProviderChat(
-                    provider=provider,
-                    model_name=chosen,
-                    shape=shape,
-                    web_search=web_search,
-                ),
-                purpose=purpose,
-                provider=getattr(provider, "name", "legacy"),
-                model=chosen,
-                price=None,
-                billing_mode="PLATFORM",
-            )
-        else:
-            chat = _chat_for(
-                spec,
-                purpose=purpose,
-                model=model,
-                escalate=escalate,
-                temperature=temperature,
-                max_output_tokens=max_output_tokens,
-            )
 
     async def ask(chat: ChatModel) -> TaskResponse:
         config = _config(
@@ -459,22 +295,21 @@ async def call_model(
             if system
             else [HumanMessage(content=prompt)]
         )
-        llm = _with_shape(chat, shape, json_object)
-        message = await llm.ainvoke(messages, config=config)
+        message = await chat.llm.ainvoke(messages, config=config)
         return _response(_text(message), chat, message, workspace_id)
 
-    if injected is not None or provider is not None:
-        return await ask(chat)
     try:
         return await ask(chat)
     except BudgetExceeded as exc:
         cheaper = (
-            None if exc.code != "BUDGET_EXCEEDED" or model is not None else downgrade(chat.model)
+            None
+            if exc.code != "BUDGET_EXCEEDED" or model is not None
+            else _downgrade(spec, chat.model)
         )
-        if cheaper is None or spec is None:
+        if cheaper is None:
             raise
         log.warning(
-            "task_runtime.budget_downgrade",
+            "llm.direct.budget_downgrade",
             run_id=str(run_id),
             purpose=purpose,
             from_model=chat.model,
@@ -499,18 +334,14 @@ async def call_model_stream(
     prompt: str,
     on_delta: DeltaCallback | None = None,
     system: str = "",
-    provider: LlmProvider | None = None,
     model: str | None = None,
     max_output_tokens: int | None = None,
-    allow_replay: bool = True,
-    shape: dict[str, Any] | None = None,
     web_search: bool = False,
     prompt_overhead: int | None = None,
     temperature: float | None = None,
     escalate: int = 0,
 ) -> TaskResponse:
     """流式版：增量交给 ``on_delta``，返回值与结算路径与非流式同形。"""
-    del allow_replay, shape
     workspace_id, spec = await _context_for(run_id)
     overhead = (
         settings.search_context_chars if web_search and prompt_overhead is None else prompt_overhead
@@ -523,8 +354,6 @@ async def call_model_stream(
         temperature=temperature,
         max_output_tokens=max_output_tokens,
     )
-    if provider is not None:
-        raise ValueError("call_model_stream 不支持显式 provider；请用 call_model")
 
     config = _config(
         run_id=run_id,
@@ -585,13 +414,25 @@ async def call_structured[ModelT: BaseModel](
     system: str,
     prompt: str,
     schema: type[ModelT],
-    shape: dict[str, Any] | None = None,
     max_output_tokens: int | None = None,
-    allow_replay: bool = True,
+    web_search: bool = False,
+    prompt_overhead: int | None = None,
 ) -> ModelT:
     """要一个能通过 schema 校验的结构化输出；失败只给一次升档修复。"""
-    del shape, allow_replay
+    overhead = (
+        settings.search_context_chars
+        if web_search and prompt_overhead is None
+        else prompt_overhead
+    )
     workspace_id, spec = await _context_for(run_id)
+    chat = _chat_for(
+        spec,
+        purpose=purpose,
+        model=None,
+        escalate=0,
+        temperature=0.2,
+        max_output_tokens=max_output_tokens,
+    )
 
     async def ask(chat: ChatModel, text: str, purpose_name: str) -> ModelT:
         config = _config(
@@ -602,26 +443,18 @@ async def call_structured[ModelT: BaseModel](
             system=system,
             prompt=text,
             max_output_tokens=max_output_tokens,
-            prompt_overhead=PROMPT_OVERHEAD_CHARS,
+            prompt_overhead=overhead if overhead is not None else PROMPT_OVERHEAD_CHARS,
         )
         messages = [SystemMessage(content=system), HumanMessage(content=text)]
         runner = structured(chat, schema)
         return cast(ModelT, await runner.ainvoke(messages, config=config))
 
-    chat = _chat_for(
-        spec,
-        purpose=purpose,
-        model=None,
-        escalate=0,
-        temperature=0.2,
-        max_output_tokens=max_output_tokens,
-    )
     try:
         return await ask(chat, prompt, purpose)
     except InvalidOutput:
         repair = (
             f"{prompt}\n\n上一次输出无法解析为约定结构。"
-            "请只输出一个合法 JSON 对象，不要 Markdown 代码块，不要任何解释。"
+            "请严格按约定结构重新输出，不要 Markdown 代码块，不要任何解释。"
         )
         smarter = _chat_for(
             spec,
@@ -632,95 +465,6 @@ async def call_structured[ModelT: BaseModel](
             max_output_tokens=max_output_tokens,
         )
         return await ask(smarter, repair, LlmPurpose.REPAIR)
-
-
-async def embed_texts(
-    run_id: UUID,
-    *,
-    texts: list[str],
-    step_no: int = 0,
-    provider: EmbeddingProvider | None = None,
-) -> list[list[float]]:
-    """一次批量向量化：预留 → 调用（事务外）→ 结算，与对话调用共用预算。"""
-    if not texts:
-        return []
-    async with WorkerSession() as session:
-        run = await session.get(AgentRun, run_id)
-        if run is None:
-            raise RunNotRunning(f"run 不存在: {run_id}")
-        workspace_id = run.workspace_id
-        resolved = (
-            await resolve_embedding(session, workspace_id=workspace_id)
-            if provider is None
-            else None
-        )
-
-    if provider is None:
-        assert resolved is not None
-        prov = resolved.provider
-        model = resolved.model
-        dimensions = resolved.dimensions
-        price = resolved.price
-        connection_id = resolved.connection_id
-        billing_mode = resolved.billing_mode
-    else:
-        prov = provider
-        model = settings.embedding_model
-        dimensions = settings.embedding_dim
-        price = None
-        connection_id = None
-        billing_mode = "PLATFORM"
-
-    prompt_chars = sum(len(text) for text in texts)
-    amount = (
-        reserve_with(price, prompt_chars, None)
-        if price is not None
-        else reserve_upper_bound(model, prompt_chars, None)
-    )
-    async with WorkerSession() as session:
-        await reserve_cost(session, run_id, amount)
-        await session.commit()
-
-    started = time.perf_counter()
-    try:
-        response = await prov.embed(model=model, texts=texts, dimensions=dimensions)
-    except BaseException as exc:
-        await settle_failure(
-            run_id=run_id,
-            workspace_id=workspace_id,
-            amount=amount,
-            purpose=LlmPurpose.EMBED,
-            step_no=step_no,
-            provider=prov.name,
-            model=model,
-            exc=exc,
-            connection_id=connection_id,
-            billing_mode=billing_mode,
-        )
-        raise
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    check_vectors(response.vectors, expected=len(texts), dimensions=dimensions)
-    actual = (
-        cost_with(price, response.input_tokens, 0)
-        if price is not None
-        else cost_of(model, response.input_tokens, 0)
-    )
-    await settle_success(
-        run_id=run_id,
-        workspace_id=workspace_id,
-        amount=amount,
-        purpose=LlmPurpose.EMBED,
-        step_no=step_no,
-        provider=prov.name,
-        model=model,
-        input_tokens=response.input_tokens,
-        output_tokens=0,
-        actual=actual,
-        latency_ms=latency_ms,
-        connection_id=connection_id,
-        billing_mode=billing_mode,
-    )
-    return response.vectors
 
 
 async def record_plan(run_id: UUID, plan: dict[str, Any]) -> None:
@@ -744,8 +488,10 @@ async def close_run_safely(run_id: UUID, exc: BaseException) -> None:
 
 __all__ = [
     "BudgetExceeded",
+    "DeltaCallback",
     "EmbedInvalid",
     "InvalidOutput",
+    "PROMPT_OVERHEAD_CHARS",
     "RunError",
     "RunNotRunning",
     "RunSpec",
@@ -755,6 +501,7 @@ __all__ = [
     "call_model",
     "call_model_stream",
     "call_structured",
+    "chunk_text",
     "close_run_safely",
     "embed_texts",
     "fail_run",

@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.services import lead_relevance, lead_service
 from xing.services.hotlist_candidates import HotlistCandidateEvent
@@ -437,7 +437,7 @@ async def main() -> int:
         print(f"report: {out_path}")
         return 0
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         cutoff = datetime.now(UTC) - timedelta(hours=args.hours)
         workspace_id = args.workspace or await _pick_workspace(session, cutoff=cutoff)
         if workspace_id is None:

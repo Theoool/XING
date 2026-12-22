@@ -22,6 +22,7 @@ from xing.core import realtime
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.creative.strategy_config import StrategyGates, strategy_gates
+from xing.db.worker import privileged_worker_session
 from xing.editorial import control
 from xing.editorial.registry import FIRST_STAGE, STAGES
 from xing.editorial.state import EditorialState, GateFinding, GateResult, TaskView
@@ -34,7 +35,6 @@ from xing.models.task import Task
 from xing.models.topic import Topic
 from xing.schemas.task import TaskCreate
 from xing.services import activity_service, task_service
-from xing.worker.db import WorkerSession
 
 log = structlog.get_logger(__name__)
 
@@ -129,7 +129,7 @@ async def create_run(
         payload={"origin": origin, "stage": run.stage},
         dedupe_key=f"editorial:{run.id}:created",
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(run)
     await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return run, decision, task_id
@@ -221,7 +221,7 @@ async def advance(
         payload={"stage": run.stage, "reason": decision.reason},
         dedupe_key=f"editorial:{run.id}:{decision.action}:{run.stage}:{run.attempt}",
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(run)
     await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return run, decision, task_id
@@ -231,7 +231,7 @@ async def auto_advance(run_id: UUID) -> bool:
     """任务成功后的自动推进；实现见 ``editorial_recovery``。"""
     from xing.services import editorial_recovery
 
-    return await editorial_recovery.auto_advance(run_id, worker_session=WorkerSession)
+    return await editorial_recovery.auto_advance(run_id, worker_session=privileged_worker_session)
 
 
 async def recover_completed_stages(*, limit: int = 20) -> int:
@@ -239,7 +239,7 @@ async def recover_completed_stages(*, limit: int = 20) -> int:
     from xing.services import editorial_recovery
 
     return await editorial_recovery.recover_completed_stages(
-        limit=limit, worker_session=WorkerSession
+        limit=limit, worker_session=privileged_worker_session
     )
 
 

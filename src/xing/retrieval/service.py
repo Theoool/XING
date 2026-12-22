@@ -41,7 +41,7 @@ from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.knowledge import usage
 from xing.knowledge.tokenize import to_tsquery
-from xing.llm.provider import get_embedder
+from xing.llm.embedding import get_embedder
 from xing.retrieval.fusion import BOTH, FTS, RRF_K, VEC, HitPath
 from xing.schemas.knowledge import SearchHit
 

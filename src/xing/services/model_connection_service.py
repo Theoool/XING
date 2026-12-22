@@ -24,9 +24,11 @@ from xing.core.model_secrets import (
     secret_fingerprint,
     secret_last4,
 )
-from xing.llm.provider import OpenAIProvider
+from xing.llm.embedding import OpenAIEmbedder
+from xing.llm.factory import ModelSpec, chat_model
 from xing.llm.provider_presets import get_preset
 from xing.models.model_connection import ModelConnection, WorkspaceModelSetting
+from xing.models.runtime import LlmPurpose
 from xing.schemas.model_connection import (
     ModelConnectionCheckOut,
     ModelConnectionCreate,
@@ -282,7 +284,7 @@ async def create_connection(
     )
     session.add(row)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "MODEL_CONNECTION_NAME_TAKEN", "同名模型连接已存在") from exc
@@ -372,7 +374,7 @@ async def update_connection(
 
     row.updated_at = datetime.now(UTC)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "MODEL_CONNECTION_NAME_TAKEN", "同名模型连接已存在") from exc
@@ -396,7 +398,7 @@ async def delete_connection(
         .where(WorkspaceModelSetting.embedding_connection_id == connection_id)
         .values(embedding_connection_id=None, embedding_model=None, embedding_dim=None)
     )
-    await session.commit()
+    await session.flush()
 
     if was_default:
         replacement = (
@@ -409,7 +411,7 @@ async def delete_connection(
         ).scalar_one_or_none()
         if replacement is not None:
             replacement.is_default = True
-            await session.commit()
+            await session.flush()
     log.info("model_connection.deleted", connection_id=str(connection_id), owner_type=owner_type)
 
 
@@ -422,7 +424,7 @@ async def set_default(
     await _clear_defaults(session, owner_type=owner_type, owner_id=owner_id, exclude=row.id)
     row.is_default = True
     row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return to_out(row)
 
@@ -445,18 +447,26 @@ def _error_code(exc: BaseException) -> str:
     return "TEST_FAILED"
 
 
-async def _check_chat(provider: OpenAIProvider, model: str) -> None:
-    await provider.complete(
-        model=model,
-        system="",
-        prompt="ping",
-        max_output_tokens=8,
-        temperature=0,
+async def _check_chat(
+    *, provider: str, base_url: str, api_key: str, model: str
+) -> None:
+    """用一次 8 token 的 ping 确认 /chat/completions 可用（走唯一的模型工厂）。"""
+    spec = ModelSpec(
+        provider=provider,
+        base_url=base_url or "",
+        api_key=api_key,
+        fast_model=model,
+        smart_model=model,
+        billing_mode="BYOK",
+        enable_thinking=settings.llm_enable_thinking if provider == "dashscope" else None,
     )
+    chat = chat_model(spec, purpose=LlmPurpose.TOOL_DECISION, max_output_tokens=8)
+    await chat.llm.ainvoke("ping", config=chat.config())
 
 
-async def _check_embedding(provider: OpenAIProvider, model: str, dimensions: int) -> None:
-    response = await provider.embed(model=model, texts=["ping"], dimensions=dimensions)
+async def _check_embedding(*, api_key: str, base_url: str, model: str, dimensions: int) -> None:
+    embedder = OpenAIEmbedder(api_key=api_key, base_url=base_url or "")
+    response = await embedder.embed(model=model, texts=["ping"], dimensions=dimensions)
     if len(response.vectors) != 1 or len(response.vectors[0]) != dimensions:
         raise RuntimeError(f"Embedding 返回维度不符: 期望 {dimensions}")
 
@@ -478,12 +488,6 @@ async def test_connection(
     except RuntimeError as exc:
         raise ApiError(500, "MODEL_KEY_DECRYPT_FAILED", str(exc)) from exc
 
-    thinking = settings.llm_enable_thinking if row.provider == "dashscope" else None
-    provider = OpenAIProvider(
-        api_key=api_key,
-        base_url=row.base_url,
-        enable_thinking=thinking,
-    )
     checks: list[ModelConnectionCheckOut] = []
     capabilities = list(row.capabilities or [])
     if payload.capability:
@@ -507,11 +511,22 @@ async def test_connection(
         try:
             if capability == "CHAT":
                 await asyncio.wait_for(
-                    _check_chat(provider, model), timeout=settings.model_connection_test_timeout
+                    _check_chat(
+                        provider=row.provider,
+                        base_url=row.base_url,
+                        api_key=api_key,
+                        model=model,
+                    ),
+                    timeout=settings.model_connection_test_timeout,
                 )
             else:
                 await asyncio.wait_for(
-                    _check_embedding(provider, model, row.embedding_dim or 1024),
+                    _check_embedding(
+                        api_key=api_key,
+                        base_url=row.base_url,
+                        model=model,
+                        dimensions=row.embedding_dim or 1024,
+                    ),
                     timeout=settings.model_connection_test_timeout,
                 )
             checks.append(
@@ -544,7 +559,7 @@ async def test_connection(
     elif row.status == "ACTIVE":
         row.status = "INVALID"
     row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     log.info(
         "model_connection.tested",
@@ -616,7 +631,7 @@ async def update_workspace_settings(
 
     row.updated_by = user_id
     row.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return WorkspaceModelSettingsOut(
         workspace_id=row.workspace_id,

@@ -23,14 +23,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import bind_worker_tenant, privileged_worker_session
 from xing.db.worker import dispose as dispose_worker
 from xing.graphs import orchestrator as orch
 from xing.graphs.events import RunEvent
 from xing.graphs.runtime import invoke_graph, stream_graph
 from xing.graphs.state import GraphContext
+from xing.graphs.tools.bridge import RegistryToolBridge
 from xing.graphs.tools.delegate import DELEGATE_TOOL, DelegatingToolBridge, run_delegate
-from xing.graphs.tools.legacy_bridge import LegacyToolBridge
 from xing.models.runtime import AgentApproval, AgentRun, LlmCall
 from xing.models.task import Task
 from xing.services import agent_approval_service
@@ -83,11 +83,11 @@ async def tenant():
 
 
 def _tools() -> DelegatingToolBridge:
-    return DelegatingToolBridge(LegacyToolBridge())
+    return DelegatingToolBridge(RegistryToolBridge())
 
 
 async def _runs(ws: UUID) -> list[AgentRun]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))
         return list(rows.scalars().all())
 
@@ -145,7 +145,7 @@ async def test_graph_runs_agent_tool_loop_and_writes_ledger(tenant, monkeypatch)
     assert run.conversation_id == conv
     assert run.step_count == out["steps"], "步数 = 模型调用次数"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == run.id))).scalars()
         )
@@ -234,90 +234,92 @@ def _pause_graph() -> Any:
 
 async def test_interrupt_leaves_run_running_and_resume_finishes_it(tenant) -> None:
     ws, user, conv = tenant
-    saver = InMemorySaver()
-    graph = _pause_graph().compile(checkpointer=saver)
-    thread_id = str(conv)
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        saver = InMemorySaver()
+        graph = _pause_graph().compile(checkpointer=saver)
+        thread_id = str(conv)
 
-    out = await invoke_graph(
-        graph,
-        agent_name="pause-test",
-        workspace_id=ws,
-        user_id=user,
-        conversation_id=conv,
-        thread_id=thread_id,
-        input={"value": "hi"},
-        goal="中断测试",
-    )
-    assert out.get("__interrupt__"), "图应停在 interrupt()"
-    run = (await _runs(ws))[0]
-    assert run.status == "RUNNING", "挂起的 run 不是终态，必须保持 RUNNING"
+        out = await invoke_graph(
+            graph,
+            agent_name="pause-test",
+            workspace_id=ws,
+            user_id=user,
+            conversation_id=conv,
+            thread_id=thread_id,
+            input={"value": "hi"},
+            goal="中断测试",
+        )
+        assert out.get("__interrupt__"), "图应停在 interrupt()"
+        run = (await _runs(ws))[0]
+        assert run.status == "RUNNING", "挂起的 run 不是终态，必须保持 RUNNING"
 
-    # 人批准 → 从同一点恢复（Command(resume=...)），走完收尾
-    from xing.llm.ledger import finish_run
-    from xing.llm.observability import trace_metadata, trace_tags
+        # 人批准 → 从同一点恢复（Command(resume=...)），走完收尾
+        from xing.llm.ledger import finish_run
+        from xing.llm.observability import trace_metadata, trace_tags
 
-    config = {
-        "configurable": {"thread_id": thread_id},
-        "run_name": "pause-test",
-        "tags": trace_tags(agent_name="pause-test"),
-        "metadata": trace_metadata(run_id=run.id, workspace_id=ws),
-    }
-    resumed = await graph.ainvoke(
-        Command(resume={"approved": True}),
-        config=config,
-        context=GraphContext(workspace_id=ws, run_id=run.id, agent_name="pause-test"),
-    )
-    assert resumed["ok"] is True
-    assert resumed["steps"] == ["paused", "finished"]
-    await finish_run(run.id, output={"ok": True})
-    async with WorkerSession() as session:
-        refreshed = await session.get(AgentRun, run.id)
-    assert refreshed is not None and refreshed.status == "SUCCEEDED"
+        config = {
+            "configurable": {"thread_id": thread_id},
+            "run_name": "pause-test",
+            "tags": trace_tags(agent_name="pause-test"),
+            "metadata": trace_metadata(run_id=run.id, workspace_id=ws),
+        }
+        resumed = await graph.ainvoke(
+            Command(resume={"approved": True}),
+            config=config,
+            context=GraphContext(workspace_id=ws, run_id=run.id, agent_name="pause-test"),
+        )
+        assert resumed["ok"] is True
+        assert resumed["steps"] == ["paused", "finished"]
+        await finish_run(run.id, output={"ok": True})
+        async with privileged_worker_session() as session:
+            refreshed = await session.get(AgentRun, run.id)
+        assert refreshed is not None and refreshed.status == "SUCCEEDED"
 
 
 async def test_approval_service_is_idempotent(tenant) -> None:
     ws, user, conv = tenant
-    run_id = await _runs(ws)
-    run_id = None
-    from xing.llm.ledger import RunSpec, open_run
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        run_id = await _runs(ws)
+        run_id = None
+        from xing.llm.ledger import RunSpec, open_run
 
-    run_id = await open_run(RunSpec(workspace_id=ws, agent_name="a", goal="审批"))
-    async with WorkerSession() as session:
-        first = await agent_approval_service.open_pending(
-            session,
-            workspace_id=ws,
-            run_id=run_id,
-            thread_id=str(conv),
-            payload={"calls": []},
-        )
-        again = await agent_approval_service.open_pending(
-            session,
-            workspace_id=ws,
-            run_id=run_id,
-            thread_id=str(conv),
-            payload={"calls": []},
-        )
-    assert first == again, "节点重放不能建出第二张 PENDING 单"
-
-    async with WorkerSession() as session:
-        decided = await agent_approval_service.decide(
-            session, workspace_id=ws, run_id=run_id, approved=True, user_id=user
-        )
-        assert decided is not None and decided.status == "APPROVED"
-        # 再结一次：已有结论不被改写
-        assert (
-            await agent_approval_service.decide(
-                session, workspace_id=ws, run_id=run_id, approved=False, user_id=user
+        run_id = await open_run(RunSpec(workspace_id=ws, agent_name="a", goal="审批"))
+        async with privileged_worker_session() as session:
+            first = await agent_approval_service.open_pending(
+                session,
+                workspace_id=ws,
+                run_id=run_id,
+                thread_id=str(conv),
+                payload={"calls": []},
             )
-            is None
-        )
-    async with WorkerSession() as session:
-        rows = list(
-            (await session.execute(select(AgentApproval).where(AgentApproval.run_id == run_id)))
-            .scalars()
-            .all()
-        )
-    assert len(rows) == 1 and rows[0].status == "APPROVED"
+            again = await agent_approval_service.open_pending(
+                session,
+                workspace_id=ws,
+                run_id=run_id,
+                thread_id=str(conv),
+                payload={"calls": []},
+            )
+        assert first == again, "节点重放不能建出第二张 PENDING 单"
+
+        async with privileged_worker_session() as session:
+            decided = await agent_approval_service.decide(
+                session, workspace_id=ws, run_id=run_id, approved=True, user_id=user
+            )
+            assert decided is not None and decided.status == "APPROVED"
+            # 再结一次：已有结论不被改写
+            assert (
+                await agent_approval_service.decide(
+                    session, workspace_id=ws, run_id=run_id, approved=False, user_id=user
+                )
+                is None
+            )
+        async with privileged_worker_session() as session:
+            rows = list(
+                (await session.execute(select(AgentApproval).where(AgentApproval.run_id == run_id)))
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1 and rows[0].status == "APPROVED"
 
 
 # ---------------------------------------------------------------- E3 流式 + delegate
@@ -355,30 +357,33 @@ async def test_stream_graph_maps_events_to_run_events(tenant) -> None:
 
 async def test_delegate_creates_task_with_parent_run(tenant) -> None:
     ws, user, conv = tenant
-    from xing.llm.ledger import RunSpec, open_run
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        from xing.llm.ledger import RunSpec, open_run
 
-    run_id = await open_run(RunSpec(workspace_id=ws, agent_name="orchestrator", goal="委派"))
-    ctx = GraphContext(
-        workspace_id=ws,
-        run_id=run_id,
-        agent_name="orchestrator",
-        user_id=user,
-        conversation_id=conv,
-    )
-    result = await run_delegate(ctx, {"task_type": "write_content", "input": {"brief": "写一篇"}})
-    assert result["ok"] is True
-    task_id = UUID(result["data"]["task_id"])
+        run_id = await open_run(RunSpec(workspace_id=ws, agent_name="orchestrator", goal="委派"))
+        ctx = GraphContext(
+            workspace_id=ws,
+            run_id=run_id,
+            agent_name="orchestrator",
+            user_id=user,
+            conversation_id=conv,
+        )
+        result = await run_delegate(
+            ctx, {"task_type": "write_content", "input": {"brief": "写一篇"}}
+        )
+        assert result["ok"] is True
+        task_id = UUID(result["data"]["task_id"])
 
-    async with WorkerSession() as session:
-        task = await session.get(Task, task_id)
-    assert task is not None
-    assert task.task_type == "write_content"
-    assert task.input["parent_run_id"] == str(run_id), "子任务要记住父 run，成本才能一起看"
-    assert task.agent_run_id == run_id
+        async with privileged_worker_session() as session:
+            task = await session.get(Task, task_id)
+        assert task is not None
+        assert task.task_type == "write_content"
+        assert task.input["parent_run_id"] == str(run_id), "子任务要记住父 run，成本才能一起看"
+        assert task.agent_run_id == run_id
 
-    # 白名单外的东西不能被委派
-    denied = await run_delegate(ctx, {"task_type": "publish_external"})
-    assert denied["ok"] is False
+        # 白名单外的东西不能被委派
+        denied = await run_delegate(ctx, {"task_type": "publish_external"})
+        assert denied["ok"] is False
 
 
 # ---------------------------------------------------------- service 层对话图
@@ -415,7 +420,7 @@ async def test_agent_service_send_message_uses_graph(tenant, monkeypatch) -> Non
     assert out.assistant_message.content, "图路径也要落一条助手消息"
     assert out.run_id is not None
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run = await session.get(AgentRun, out.run_id)
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == out.run_id)))
@@ -461,7 +466,7 @@ async def test_postgres_checkpointer_uses_migrated_tables(tenant) -> None:
             goal="checkpointer 落库",
             tools=_tools(),
         )
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             count = (
                 await session.execute(
                     text("select count(*) from checkpoints where thread_id = :t"),
@@ -483,48 +488,49 @@ async def test_resume_run_completes_and_persists_assistant_message(tenant, monke
     from xing.services import agent_service
 
     ws, user, conv = tenant
-    run_id = await open_run(
-        RunSpec(
-            workspace_id=ws,
-            agent_name=orch.AGENT_NAME,
-            goal="挂起的一轮",
-            conversation_id=conv,
-            created_by=user,
-        )
-    )
-
-    async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
-        assert kwargs["approved"] is True
-        assert kwargs["conversation_id"] == conv
-        return {"answer": "已批准并执行", "citations": [{"type": "task", "id": "t1"}]}
-
-    monkeypatch.setattr(orch, "resume_chat", _fake_resume)
-    async with SessionLocal() as session:
-        await bind_rls(session, user_id=user, workspace_id=ws)
-        out = await agent_service.resume_run(
-            session,
-            workspace_id=ws,
-            run_id=run_id,
-            user_id=user,
-            payload=AgentResumeCreate(approved=True),
-        )
-    assert out.status == "COMPLETED"
-    assert out.answer == "已批准并执行"
-    assert out.citations == [{"type": "task", "id": "t1"}]
-
-    async with WorkerSession() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(ConversationMessage).where(ConversationMessage.run_id == run_id)
-                )
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        run_id = await open_run(
+            RunSpec(
+                workspace_id=ws,
+                agent_name=orch.AGENT_NAME,
+                goal="挂起的一轮",
+                conversation_id=conv,
+                created_by=user,
             )
-            .scalars()
-            .all()
         )
-    assert len(rows) == 1
-    assert rows[0].content == "已批准并执行"
-    assert rows[0].extra_metadata.get("resumed") is True
+
+        async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
+            assert kwargs["approved"] is True
+            assert kwargs["conversation_id"] == conv
+            return {"answer": "已批准并执行", "citations": [{"type": "task", "id": "t1"}]}
+
+        monkeypatch.setattr(orch, "resume_chat", _fake_resume)
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=user, workspace_id=ws)
+            out = await agent_service.resume_run(
+                session,
+                workspace_id=ws,
+                run_id=run_id,
+                user_id=user,
+                payload=AgentResumeCreate(approved=True),
+            )
+        assert out.status == "COMPLETED"
+        assert out.answer == "已批准并执行"
+        assert out.citations == [{"type": "task", "id": "t1"}]
+
+        async with privileged_worker_session() as session:
+            rows = list(
+                (
+                    await session.execute(
+                        select(ConversationMessage).where(ConversationMessage.run_id == run_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1
+        assert rows[0].content == "已批准并执行"
+        assert rows[0].extra_metadata.get("resumed") is True
 
 
 async def test_resume_run_reports_pending_when_paused_again(tenant, monkeypatch) -> None:
@@ -535,28 +541,29 @@ async def test_resume_run_reports_pending_when_paused_again(tenant, monkeypatch)
     from xing.services import agent_service
 
     ws, user, conv = tenant
-    run_id = await open_run(
-        RunSpec(
-            workspace_id=ws,
-            agent_name=orch.AGENT_NAME,
-            goal="又挂起",
-            conversation_id=conv,
-            created_by=user,
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        run_id = await open_run(
+            RunSpec(
+                workspace_id=ws,
+                agent_name=orch.AGENT_NAME,
+                goal="又挂起",
+                conversation_id=conv,
+                created_by=user,
+            )
         )
-    )
 
-    async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
-        return {"__interrupt__": [{"value": {"type": "approval_request"}}]}
+        async def _fake_resume(**kwargs: Any) -> dict[str, Any]:
+            return {"__interrupt__": [{"value": {"type": "approval_request"}}]}
 
-    monkeypatch.setattr(orch, "resume_chat", _fake_resume)
-    async with SessionLocal() as session:
-        await bind_rls(session, user_id=user, workspace_id=ws)
-        out = await agent_service.resume_run(
-            session,
-            workspace_id=ws,
-            run_id=run_id,
-            user_id=user,
-            payload=AgentResumeCreate(approved=False),
-        )
-    assert out.status == "PENDING"
-    assert out.answer is None
+        monkeypatch.setattr(orch, "resume_chat", _fake_resume)
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=user, workspace_id=ws)
+            out = await agent_service.resume_run(
+                session,
+                workspace_id=ws,
+                run_id=run_id,
+                user_id=user,
+                payload=AgentResumeCreate(approved=False),
+            )
+        assert out.status == "PENDING"
+        assert out.answer is None

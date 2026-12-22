@@ -1,4 +1,4 @@
-﻿"""内容服务（ORM 版）。
+"""内容服务（ORM 版）。
 
 审批的唯一写入口是 approvals 表：
     approve / reject 只插入审批记录，``contents.status`` 由数据库触发器推导。
@@ -136,7 +136,7 @@ async def create_content(
         payload={"title": content.title, "content_type": content.content_type},
         dedupe_key=f"content:{content.id}:created",
     )
-    await session.commit()
+    await session.flush()
     return await get_content(session, workspace_id=workspace_id, content_id=content.id)
 
 
@@ -442,7 +442,7 @@ async def select_title(
         payload={"title": content.title},
         dedupe_key=f"content:{content_id}:title:{content.title}",
     )
-    await session.commit()
+    await session.flush()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -706,7 +706,7 @@ async def add_version(
         extra_metadata=extra_metadata or {},
     )
 
-    await session.commit()
+    await session.flush()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 
 
@@ -867,7 +867,7 @@ async def approve_content(
         payload={"stage": "CONTENT", "comment": (comment or "")[:500]},
         dedupe_key=f"content:{content_id}:approved:{user_id}",
     )
-    await session.commit()
+    await session.flush()
     # 审批通过后触发器把正文推到 READY，这篇就从「模型稿」变成「他签过字的稿」，
     # 可以进风格样本了。失败不阻断审批结果。
     try:
@@ -961,7 +961,7 @@ async def reject_content(
             ),
         )
 
-    await session.commit()
+    await session.flush()
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 
 

@@ -1,10 +1,15 @@
-"""Managing Editor：受限判断的边界。"""
+"""Managing Editor：受限判断的边界（consult 的降级语义）。
+
+模型调用走 ``graphs/managing_editor.py`` 的单节点图；这里把 ``invoke_graph`` 换成
+脚本化的假函数，只测 consult 自己的「合法 / 越权 / 失败 / 超时 / 预算」分支。
+节点本身见 ``tests/graphs/test_managing_editor.py``。
+"""
 
 from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from xing.editorial import managing_editor
 from xing.editorial.managing_editor import EditorChoice, EditorVerdict, build_prompt, consult
@@ -27,36 +32,25 @@ def _gate(**kwargs) -> GateResult:
     return GateResult(**base)
 
 
-def _patch_runtime(monkeypatch, *, choice=None, error: Exception | None = None):
-    calls: dict[str, object] = {"closed": None, "finished": None}
+def _patch_graph(
+    monkeypatch, *, choice=None, error: Exception | None = None, delay: float = 0.0
+) -> dict[str, object]:
+    calls: dict[str, object] = {"calls": 0}
 
-    async def start_run(spec):
-        calls["goal"] = spec.goal
-        calls["max_steps"] = spec.max_steps
-        calls["max_cost"] = spec.max_cost
-        return uuid4()
-
-    async def begin_step(run_id):
-        return 1
-
-    async def call_structured(run_id, **kwargs):
-        calls["schema"] = kwargs.get("schema")
-        calls["purpose"] = kwargs.get("purpose")
+    async def fake_invoke_graph(graph, task=None, **kwargs):
+        calls["calls"] = int(calls["calls"]) + 1
+        for key in ("agent_name", "goal", "max_steps", "max_cost", "input", "workspace_id"):
+            calls[key] = kwargs.get(key)
+        if delay:
+            await asyncio.sleep(delay)
         if error is not None:
             raise error
-        return choice
+        payload = (
+            choice.model_dump() if choice is not None else {"action": "ask_human", "reason": ""}
+        )
+        return {"choice": payload, "run_id": str(uuid4())}
 
-    async def finish_run(run_id, output=None, **kwargs):
-        calls["finished"] = output
-
-    async def close_run_safely(run_id, exc):
-        calls["closed"] = exc
-
-    monkeypatch.setattr(managing_editor.runtime, "start_run", start_run)
-    monkeypatch.setattr(managing_editor.runtime, "begin_step", begin_step)
-    monkeypatch.setattr(managing_editor.runtime, "call_structured", call_structured)
-    monkeypatch.setattr(managing_editor.runtime, "finish_run", finish_run)
-    monkeypatch.setattr(managing_editor.runtime, "close_run_safely", close_run_safely)
+    monkeypatch.setattr(managing_editor, "invoke_graph", fake_invoke_graph)
     return calls
 
 
@@ -75,57 +69,54 @@ async def _run_consult(**overrides) -> EditorVerdict:
 
 
 async def test_legal_action_is_accepted(monkeypatch):
-    calls = _patch_runtime(monkeypatch, choice=EditorChoice(action="revise", reason="补引证即可"))
+    calls = _patch_graph(
+        monkeypatch, choice=EditorChoice(action="revise", reason="补引证即可")
+    )
     verdict = await _run_consult()
     assert verdict.action == "revise"
     assert verdict.consulted is True
     assert verdict.degraded is False
+    assert calls["agent_name"] == "managing_editor"
     assert calls["max_steps"] == 1
     assert calls["max_cost"] == Decimal("0.10")
-    assert calls["finished"]["accepted"] is True
+    assert isinstance(calls["workspace_id"], UUID)
 
 
 async def test_action_outside_allowed_is_rejected(monkeypatch):
-    calls = _patch_runtime(monkeypatch, choice=EditorChoice(action="finish", reason="我觉得可以"))
+    _patch_graph(monkeypatch, choice=EditorChoice(action="finish", reason="我觉得可以"))
     verdict = await _run_consult()
     assert verdict.action == "ask_human"
     assert verdict.degraded is True
-    assert calls["finished"]["accepted"] is False
 
 
 async def test_parse_failure_degrades(monkeypatch):
-    calls = _patch_runtime(monkeypatch, error=ValueError("bad json"))
+    _patch_graph(monkeypatch, error=ValueError("bad json"))
     verdict = await _run_consult()
     assert verdict.action == "ask_human"
     assert verdict.degraded is True
-    assert isinstance(calls["closed"], ValueError)
 
 
 async def test_timeout_degrades(monkeypatch):
-    async def slow(run_id, **kwargs):
-        await asyncio.sleep(0.5)
-
-    calls = _patch_runtime(monkeypatch, choice=EditorChoice(action="revise", reason=""))
-    monkeypatch.setattr(managing_editor.runtime, "call_structured", slow)
+    _patch_graph(monkeypatch, choice=EditorChoice(action="revise", reason=""), delay=0.5)
     monkeypatch.setattr(managing_editor, "CONSULT_TIMEOUT_SECONDS", 0.01)
     verdict = await _run_consult()
     assert verdict.action == "ask_human"
-    assert calls["closed"] is not None
+    assert verdict.degraded is True
 
 
 async def test_budget_exceeded_degrades(monkeypatch):
-    calls = _patch_runtime(monkeypatch, error=BudgetExceeded("budget"))
+    _patch_graph(monkeypatch, error=BudgetExceeded("budget"))
     verdict = await _run_consult()
     assert verdict.action == "ask_human"
-    assert calls["closed"] is not None
+    assert verdict.degraded is True
 
 
 async def test_no_allowed_actions_skips_model(monkeypatch):
-    calls = _patch_runtime(monkeypatch, choice=EditorChoice(action="revise", reason=""))
+    calls = _patch_graph(monkeypatch, choice=EditorChoice(action="revise", reason=""))
     verdict = await _run_consult(allowed=())
     assert verdict.action == "ask_human"
     assert verdict.consulted is False
-    assert "goal" not in calls
+    assert calls["calls"] == 0
 
 
 def test_prompt_carries_gate_and_options_only():

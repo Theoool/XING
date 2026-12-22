@@ -1,8 +1,8 @@
 """B 泳道洞察/知识/记忆单发图的 worker handler（C2）。
 
 统一模式：既有 helper 准备输入 → ``invoke_graph`` → 既有校验/落库 helper 应用。
-G1 收口后这些 handler 直接注册；仅当同 task_type 仍有旧 handler 时
-由 get_handler 优先选旧实现。
+``get_handler`` 现在图优先，这些 handler 是 ``mine_signals`` / ``generate_ideas`` /
+``extract_atoms`` 等 task_type 的唯一执行路径。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import structlog
 from sqlalchemy import select
 
 from xing.core.errors import ApiError, NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.graphs.atom_extractor import AGENT_NAME as ATOM_AGENT
 from xing.graphs.atom_extractor import GRAPH as ATOM_GRAPH
 from xing.graphs.daily_digest import AGENT_NAME as DIGEST_AGENT
@@ -28,7 +28,7 @@ from xing.graphs.voice import AGENT_NAME as VOICE_AGENT
 from xing.graphs.voice import GRAPH as VOICE_GRAPH
 from xing.knowledge import extractor as legacy_atoms
 from xing.knowledge.embedding import embed_texts_batched
-from xing.llm import task_runtime
+from xing.llm import direct
 from xing.models.voice import CreatorVoice, CreatorVoiceVersion, StyleExemplar
 from xing.schemas.digest import DigestDraft
 from xing.schemas.knowledge import AtomBatch
@@ -90,7 +90,6 @@ async def handle_extract_atoms(task: TaskContext) -> dict[str, Any]:
             "discarded": discarded,
             "over_cap": over_cap,
             "truncated": truncated,
-            "run_id": str(out["run_id"]),
         }
     raw_id = task.input.get("content_id")
     if not raw_id:
@@ -133,7 +132,6 @@ async def handle_extract_atoms(task: TaskContext) -> dict[str, Any]:
         "discarded": discarded,
         "over_cap": over_cap,
         "truncated": truncated,
-        "run_id": str(out["run_id"]),
     }
 
 
@@ -314,67 +312,68 @@ async def _voice_embed_exemplars(
     task: TaskContext, *, kind: str, content_type: str
 ) -> None:
     """给当前版本的范文补 embedding。失败不影响档案，只留 NULL 等下次。"""
-    async with WorkerSession() as session:
-        voice = await session.scalar(
-            select(CreatorVoice).where(
-                CreatorVoice.workspace_id == task.workspace_id,
-                CreatorVoice.kind == kind,
-                CreatorVoice.content_type == content_type,
-            )
-        )
-        if voice is None:
-            return
-        version = await session.scalar(
-            select(CreatorVoiceVersion).where(
-                CreatorVoiceVersion.voice_id == voice.id,
-                CreatorVoiceVersion.version_number == voice.current_version_number,
-            )
-        )
-        if version is None:
-            return
-        rows = list(
-            (
-                await session.execute(
-                    select(StyleExemplar).where(
-                        StyleExemplar.version_id == version.id,
-                        StyleExemplar.embedding.is_(None),
-                    )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            voice = await session.scalar(
+                select(CreatorVoice).where(
+                    CreatorVoice.workspace_id == task.workspace_id,
+                    CreatorVoice.kind == kind,
+                    CreatorVoice.content_type == content_type,
                 )
-            ).scalars()
-        )
-        if not rows:
-            return
+            )
+            if voice is None:
+                return
+            version = await session.scalar(
+                select(CreatorVoiceVersion).where(
+                    CreatorVoiceVersion.voice_id == voice.id,
+                    CreatorVoiceVersion.version_number == voice.current_version_number,
+                )
+            )
+            if version is None:
+                return
+            rows = list(
+                (
+                    await session.execute(
+                        select(StyleExemplar).where(
+                            StyleExemplar.version_id == version.id,
+                            StyleExemplar.embedding.is_(None),
+                        )
+                    )
+                ).scalars()
+            )
+            if not rows:
+                return
 
-        run_id = await task_runtime.start_run(
-            task_runtime.RunSpec(
-                workspace_id=task.workspace_id,
-                agent_name="voice_embedder",
-                goal=f"向量化 {len(rows)} 段范文（task {task.id}）",
-                # 副 run 不占用主 run 的 (task_id, attempt) 唯一键。向量化是
-                # derive_voice 的附带步骤，不能因为主流程已经开过 run 就插不进去。
-                task_id=None,
-                attempt=1,
-                max_cost=Decimal("0.2"),
+            run_id = await direct.start_run(
+                direct.RunSpec(
+                    workspace_id=task.workspace_id,
+                    agent_name="voice_embedder",
+                    goal=f"向量化 {len(rows)} 段范文（task {task.id}）",
+                    # 副 run 不占用主 run 的 (task_id, attempt) 唯一键。向量化是
+                    # derive_voice 的附带步骤，不能因为主流程已经开过 run 就插不进去。
+                    task_id=None,
+                    attempt=1,
+                    max_cost=Decimal("0.2"),
+                )
             )
-        )
-        try:
-            vectors = await embed_texts_batched(run_id, [row.text for row in rows])
-            for row, vector in zip(rows, vectors, strict=True):
-                row.embedding = vector
-            await session.commit()
-            await task_runtime.finish_run(
-                run_id,
-                output={
-                    "exemplars": len(rows),
-                    "dimensions": len(vectors[0]) if vectors else 0,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 —— 向量化失败不挡档案
-            await session.rollback()
-            await task_runtime.close_run_safely(run_id, exc)
-            log.warning(
-                "voice.exemplar_embedding_failed",
-                kind=kind,
-                content_type=content_type,
-                error=str(exc)[:200],
-            )
+            try:
+                vectors = await embed_texts_batched(run_id, [row.text for row in rows])
+                for row, vector in zip(rows, vectors, strict=True):
+                    row.embedding = vector
+                await session.flush()
+                await direct.finish_run(
+                    run_id,
+                    output={
+                        "exemplars": len(rows),
+                        "dimensions": len(vectors[0]) if vectors else 0,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 —— 向量化失败不挡档案
+                await session.rollback()
+                await direct.close_run_safely(run_id, exc)
+                log.warning(
+                    "voice.exemplar_embedding_failed",
+                    kind=kind,
+                    content_type=content_type,
+                    error=str(exc)[:200],
+                )

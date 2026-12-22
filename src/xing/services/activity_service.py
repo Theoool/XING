@@ -104,7 +104,7 @@ async def record(
             )
         )
     if commit:
-        await session.commit()
+        await session.flush()
     else:
         await session.flush()
     assert inserted is not None

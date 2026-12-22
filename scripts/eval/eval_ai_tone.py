@@ -22,7 +22,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.content import Content, ContentVersion
 from xing.style import quality
 
@@ -34,7 +34,7 @@ TEXT_SUFFIXES = {".md", ".txt"}
 
 
 async def _pick_workspace() -> UUID | None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return await session.scalar(
             select(Content.workspace_id)
             .where(
@@ -49,7 +49,7 @@ async def _pick_workspace() -> UUID | None:
 
 
 async def _load_workspace_texts(workspace_id: UUID, limit: int) -> list[str]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(
             select(ContentVersion.body)
             .join(Content, Content.id == ContentVersion.content_id)

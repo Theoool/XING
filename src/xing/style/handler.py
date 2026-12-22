@@ -53,7 +53,7 @@ async def capture_style_feedback(task: TaskContext) -> dict[str, Any]:
             origin=str(task.input.get("origin") or "USER_REVISION"),
             content_id=content_id,
         )
-        await session.commit()
+        await session.flush()
         event_id = event.id
 
     log.info(

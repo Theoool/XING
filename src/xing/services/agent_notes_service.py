@@ -115,7 +115,7 @@ async def add_note(
             if pinned and not existing.pinned:
                 existing.pinned = True
                 if commit:
-                    await session.commit()
+                    await session.flush()
             return existing
 
     note = AgentRunNote(
@@ -129,7 +129,7 @@ async def add_note(
     )
     session.add(note)
     if commit:
-        await session.commit()
+        await session.flush()
         await session.refresh(note)
     else:
         await session.flush()

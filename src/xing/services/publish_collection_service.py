@@ -145,7 +145,7 @@ async def mark_publish_job_published(
                 )
             )
 
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     await session.refresh(publication)
     return job, publication, schedule
@@ -200,13 +200,13 @@ async def claim_next_collection(
         .limit(1)
     )
     if row is None:
-        await session.commit()
+        await session.flush()
         return None
 
     publication = await session.get(Publication, row.publication_id)
     account = await session.get(PlatformAccount, row.platform_account_id)
     if publication is None or account is None or account.device_id != device.device_id:
-        await session.commit()
+        await session.flush()
         raise ApiError(409, "COLLECTION_TARGET_MISMATCH", "采样目标与设备不一致")
 
     lease_id = uuid4()
@@ -218,7 +218,7 @@ async def claim_next_collection(
     row.heartbeat_at = now
     row.error_code = None
     row.error_message = None
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
 
     # publication 的客户端配置在 publish job payload 中；采集器只需要标题与链接。
@@ -287,7 +287,7 @@ async def heartbeat_collection(
     now = datetime.now(UTC)
     row.heartbeat_at = now
     row.lease_expires_at = now + timedelta(seconds=COLLECTION_LEASE_SECONDS)
-    await session.commit()
+    await session.flush()
     return row.lease_expires_at
 
 
@@ -319,7 +319,7 @@ async def complete_collection(
         row.lease_id = None
         row.lease_expires_at = None
         row.heartbeat_at = None
-        await session.commit()
+        await session.flush()
         return row, row.state
 
     interactions = payload.likes + payload.comments + payload.shares + payload.saves
@@ -365,7 +365,7 @@ async def complete_collection(
     row.lease_id = None
     row.lease_expires_at = None
     row.heartbeat_at = None
-    await session.commit()
+    await session.flush()
     return row, row.state
 
 
@@ -424,7 +424,7 @@ async def create_collection_job(
         state=CollectionJobState.SCHEDULED,
     )
     session.add(row)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return row
 
@@ -510,7 +510,7 @@ async def update_collection_job(
             row.error_message = None
             row.lease_id = None
             row.lease_expires_at = None
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return row
 
@@ -531,7 +531,7 @@ async def delete_collection_job(
     if row.state == CollectionJobState.COLLECTING:
         raise ApiError(409, "COLLECTION_JOB_RUNNING", "采样任务正在执行，不能删除")
     await session.delete(row)
-    await session.commit()
+    await session.flush()
 
 
 async def list_collection_jobs_for_job(

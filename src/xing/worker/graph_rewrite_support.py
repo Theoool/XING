@@ -17,7 +17,7 @@ from xing.content import segments as segment_tools
 from xing.content.evidence import load_citable_evidence
 from xing.content.length import guide_for
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.editorial.gates import check_grounding
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import ASSISTANT, SEGMENT, TEXT, ConversationMessage
@@ -35,15 +35,16 @@ AGENT_NAME = "rewriter"
 async def _style_block(task: TaskContext, content_type: str) -> str:
     """改写时的作者档案 + 风格三段。取不到就空串，不阻断改写。"""
     try:
-        async with WorkerSession() as session:
-            return (
-                await voice_service.style_section(
-                    session,
-                    workspace_id=task.workspace_id,
-                    content_type=content_type,
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                return (
+                    await voice_service.style_section(
+                        session,
+                        workspace_id=task.workspace_id,
+                        content_type=content_type,
+                    )
+                    or ""
                 )
-                or ""
-            )
     except Exception as exc:  # noqa: BLE001 —— 风格取不到不能挡住改写
         log.warning(
             "agent.rewrite_style_unavailable",
@@ -71,23 +72,24 @@ async def _capture_rewrite_style(
     改写已经落库，学习是附带的。
     """
     try:
-        async with WorkerSession() as session:
-            await task_service.create_task(
-                session,
-                workspace_id=task.workspace_id,
-                created_by=actor_id,
-                payload=TaskCreate(
-                    task_type="capture_style_feedback",
-                    priority=30,
-                    input={
-                        "content_id": str(content_id),
-                        "base_version": base_version,
-                        "new_version": new_version,
-                        "origin": "SELECTION",
-                    },
-                    dedup_key=f"{content_id}:v{new_version}:rewrite-style",
-                ),
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                await task_service.create_task(
+                    session,
+                    workspace_id=task.workspace_id,
+                    created_by=actor_id,
+                    payload=TaskCreate(
+                        task_type="capture_style_feedback",
+                        priority=30,
+                        input={
+                            "content_id": str(content_id),
+                            "base_version": base_version,
+                            "new_version": new_version,
+                            "origin": "SELECTION",
+                        },
+                        dedup_key=f"{content_id}:v{new_version}:rewrite-style",
+                    ),
+                )
     except Exception as exc:  # noqa: BLE001 —— 学习失败不能挡住改写
         log.warning(
             "agent.rewrite_style_skipped",
@@ -132,19 +134,20 @@ async def _existing_rewrite(
     task: TaskContext, *, content_id: UUID, segment_index: int | None
 ) -> dict[str, Any] | None:
     """租约失代重跑时复用同一任务已提交的版本，不重复调模型/发消息。"""
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(
-                    ContentVersion.version_number,
-                    ContentVersion.extra_metadata,
-                ).where(
-                    ContentVersion.workspace_id == task.workspace_id,
-                    ContentVersion.content_id == content_id,
-                    ContentVersion.source_task_id == task.id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(
+                        ContentVersion.version_number,
+                        ContentVersion.extra_metadata,
+                    ).where(
+                        ContentVersion.workspace_id == task.workspace_id,
+                        ContentVersion.content_id == content_id,
+                        ContentVersion.source_task_id == task.id,
+                    )
                 )
-            )
-        ).first()
+            ).first()
     if row is None:
         return None
     meta = row.extra_metadata or {}
@@ -168,24 +171,25 @@ async def _load_snapshot(
     返回 ``row`` 而不是 ORM 对象：会话一关，ORM 实例的可访问属性就是
     「碰巧还没过期的那些」—— 那种依赖在加一个字段时立刻变成 MissingGreenlet。
     """
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(
-                    ContentVersion.version_number,
-                    ContentVersion.body,
-                    ContentVersion.extra_metadata,
-                    Content.content_type,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(
+                        ContentVersion.version_number,
+                        ContentVersion.body,
+                        ContentVersion.extra_metadata,
+                        Content.content_type,
+                    )
+                    .join(Content, Content.id == ContentVersion.content_id)
+                    .where(
+                        ContentVersion.content_id == content_id,
+                        ContentVersion.workspace_id == task.workspace_id,
+                        ContentVersion.version_number == version_number,
+                        Content.deleted_at.is_(None),
+                    )
                 )
-                .join(Content, Content.id == ContentVersion.content_id)
-                .where(
-                    ContentVersion.content_id == content_id,
-                    ContentVersion.workspace_id == task.workspace_id,
-                    ContentVersion.version_number == version_number,
-                    Content.deleted_at.is_(None),
-                )
-            )
-        ).first()
+            ).first()
     if row is None:
         raise NonRetryableError(
             f"版本不存在: {content_id} v{version_number}", code="VERSION_NOT_FOUND"
@@ -211,12 +215,13 @@ async def _grounding_metadata(task: TaskContext, *, content_id: UUID, body: str)
     注定再触发一轮修订 —— 两轮额度烧完，稿子却没被真正检查过。指标必须跟着
     正文一起写进版本，而不是只在初稿上算一次。
     """
-    async with WorkerSession() as session:
-        topic_id = await session.scalar(
-            select(Content.topic_id).where(
-                Content.id == content_id, Content.workspace_id == task.workspace_id
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            topic_id = await session.scalar(
+                select(Content.topic_id).where(
+                    Content.id == content_id, Content.workspace_id == task.workspace_id
+                )
             )
-        )
     evidence = await load_citable_evidence(workspace_id=task.workspace_id, topic_id=topic_id)
     report = check_grounding(
         body=body,
@@ -242,34 +247,35 @@ async def _save_version(
     """新版本走 ``content_service.add_version``：版本号必须在行锁内递增。"""
     parsed = segment_tools.split(body)
     grounding = await _grounding_metadata(task, content_id=content_id, body=body)
-    async with WorkerSession() as session:
-        updated = await content_service.add_version(
-            session,
-            workspace_id=task.workspace_id,
-            content_id=content_id,
-            user_id=actor_id,
-            body=body,
-            title=None,
-            change_summary=f"改写第 {index + 1} 段：{instruction}"[:200],
-            source_task_id=task.id,
-            extra_metadata={
-                "task_id": str(task.id),
-                "run_id": str(run_id),
-                "agent": AGENT_NAME,
-                # 沿用上一版的溯源信息：只改一段不该丢掉「这版照哪份简报写的」。
-                "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
-                "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
-                "char_count": len("".join(body.split())),
-                "rewritten_segment": index,
-                "base_version": previous.version_number,
-                "grounding": grounding,
-                # 段落快照：前端据此渲染「每段的铅笔」，也用它的 hash 做漂移检测。
-                "segments": [
-                    {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
-                    for s in parsed
-                ],
-            },
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            updated = await content_service.add_version(
+                session,
+                workspace_id=task.workspace_id,
+                content_id=content_id,
+                user_id=actor_id,
+                body=body,
+                title=None,
+                change_summary=f"改写第 {index + 1} 段：{instruction}"[:200],
+                source_task_id=task.id,
+                extra_metadata={
+                    "task_id": str(task.id),
+                    "run_id": str(run_id),
+                    "agent": AGENT_NAME,
+                    # 沿用上一版的溯源信息：只改一段不该丢掉「这版照哪份简报写的」。
+                    "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
+                    "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
+                    "char_count": len("".join(body.split())),
+                    "rewritten_segment": index,
+                    "base_version": previous.version_number,
+                    "grounding": grounding,
+                    # 段落快照：前端据此渲染「每段的铅笔」，也用它的 hash 做漂移检测。
+                    "segments": [
+                        {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+                        for s in parsed
+                    ],
+                },
+            )
     return updated.current_version_number
 
 
@@ -289,36 +295,37 @@ async def _save_revised(
     """
     parsed = segment_tools.split(body)
     grounding = await _grounding_metadata(task, content_id=content_id, body=body)
-    async with WorkerSession() as session:
-        updated = await content_service.add_version(
-            session,
-            workspace_id=task.workspace_id,
-            content_id=content_id,
-            user_id=actor_id,
-            body=body,
-            title=None,
-            change_summary=f"整篇改写：{instruction}"[:200],
-            source_task_id=task.id,
-            extra_metadata={
-                "task_id": str(task.id),
-                "run_id": str(run_id),
-                "agent": AGENT_NAME,
-                "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
-                "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
-                "char_count": len("".join(body.split())),
-                "length_floor": guide_for(content_type, _max_chars(task)).floor,
-                "length_target": guide_for(content_type, _max_chars(task)).target,
-                "length_ceiling": guide_for(content_type, _max_chars(task)).ceiling,
-                "max_chars": _max_chars(task),
-                "rewritten_scope": "document",
-                "base_version": previous.version_number,
-                "grounding": grounding,
-                "segments": [
-                    {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
-                    for s in parsed
-                ],
-            },
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            updated = await content_service.add_version(
+                session,
+                workspace_id=task.workspace_id,
+                content_id=content_id,
+                user_id=actor_id,
+                body=body,
+                title=None,
+                change_summary=f"整篇改写：{instruction}"[:200],
+                source_task_id=task.id,
+                extra_metadata={
+                    "task_id": str(task.id),
+                    "run_id": str(run_id),
+                    "agent": AGENT_NAME,
+                    "brief_doc": (previous.extra_metadata or {}).get("brief_doc"),
+                    "evidence_event_ids": (previous.extra_metadata or {}).get("evidence_event_ids"),
+                    "char_count": len("".join(body.split())),
+                    "length_floor": guide_for(content_type, _max_chars(task)).floor,
+                    "length_target": guide_for(content_type, _max_chars(task)).target,
+                    "length_ceiling": guide_for(content_type, _max_chars(task)).ceiling,
+                    "max_chars": _max_chars(task),
+                    "rewritten_scope": "document",
+                    "base_version": previous.version_number,
+                    "grounding": grounding,
+                    "segments": [
+                        {"index": s.index, "kind": s.kind, "hash": s.hash, "text": s.text}
+                        for s in parsed
+                    ],
+                },
+            )
     return updated.current_version_number
 
 
@@ -345,31 +352,32 @@ async def _note_in_conversation(
         return
     whole = index is None
     shown = ordinal if ordinal is not None else (None if index is None else index + 1)
-    async with WorkerSession() as session:
-        session.add(
-            ConversationMessage(
-                workspace_id=task.workspace_id,
-                conversation_id=conversation_id,
-                role=ASSISTANT,
-                kind=TEXT if whole else SEGMENT,
-                content=(
-                    f"已按你的要求整篇改了一版，存为 v{version_number}。"
-                    if whole
-                    else f"已改第 {shown} 段，存为 v{version_number}。旧版留在版本历史里。"
-                ),
-                extra_metadata={
-                    "content_id": str(content_id),
-                    "version_number": version_number,
-                    "segment_index": index,
-                    "segment_ordinal": None if whole else shown,
-                    "scope": "document" if whole else "segment",
-                    "preview": str(text)[:280],
-                    "task_id": str(task.id),
-                },
-                task_id=task.id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            session.add(
+                ConversationMessage(
+                    workspace_id=task.workspace_id,
+                    conversation_id=conversation_id,
+                    role=ASSISTANT,
+                    kind=TEXT if whole else SEGMENT,
+                    content=(
+                        f"已按你的要求整篇改了一版，存为 v{version_number}。"
+                        if whole
+                        else f"已改第 {shown} 段，存为 v{version_number}。旧版留在版本历史里。"
+                    ),
+                    extra_metadata={
+                        "content_id": str(content_id),
+                        "version_number": version_number,
+                        "segment_index": index,
+                        "segment_ordinal": None if whole else shown,
+                        "scope": "document" if whole else "segment",
+                        "preview": str(text)[:280],
+                        "task_id": str(task.id),
+                    },
+                    task_id=task.id,
+                )
             )
-        )
-        await session.commit()
+            await session.flush()
 
 
 async def _resolve_actor(task: TaskContext) -> UUID:
@@ -382,13 +390,14 @@ async def _resolve_actor(task: TaskContext) -> UUID:
     if raw:
         return UUID(str(raw))
 
-    async with WorkerSession() as session:
-        owner = await session.scalar(
-            select(WorkspaceMember.user_id).where(
-                WorkspaceMember.workspace_id == task.workspace_id,
-                WorkspaceMember.role == WorkspaceRole.OWNER,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            owner = await session.scalar(
+                select(WorkspaceMember.user_id).where(
+                    WorkspaceMember.workspace_id == task.workspace_id,
+                    WorkspaceMember.role == WorkspaceRole.OWNER,
+                )
             )
-        )
     if owner is None:
         raise NonRetryableError("工作区没有 OWNER，无法记录改写人", code="NO_ACTOR")
     return owner
@@ -416,12 +425,13 @@ def _max_chars(task: TaskContext) -> int | None:
 async def _citable_evidence(
     task: TaskContext, *, content_id: UUID
 ) -> list[Any]:
-    async with WorkerSession() as session:
-        topic_id = await session.scalar(
-            select(Content.topic_id).where(
-                Content.id == content_id, Content.workspace_id == task.workspace_id
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            topic_id = await session.scalar(
+                select(Content.topic_id).where(
+                    Content.id == content_id, Content.workspace_id == task.workspace_id
+                )
             )
-        )
     return await load_citable_evidence(
         workspace_id=task.workspace_id, topic_id=topic_id
     )

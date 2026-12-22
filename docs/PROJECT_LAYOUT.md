@@ -25,6 +25,16 @@ api  ──▶  schemas
 - `api/v1/` 按业务域分包（identity / discovery / creation / production / knowledge / platform），
   每个子包只有一个 `router.py` 做聚合，域内模块平铺、不嵌套第三层。
 
+依赖方向由 `make architecture-check`（`scripts/dev/check_architecture.py`）在 CI 中强制；
+新增越层依赖直接失败，历史债务登记在 `scripts/dev/architecture_baseline.json`，只减不增。
+
+## 1.1 事务与租户会话
+
+- `async with SessionLocal()` / `async with WorkerSession()` 是事务边界：session context 正常退出 commit，异常 rollback。
+- service 正常写库只 `flush()`，不裸 `commit()`；确实要在外部 I/O 前结束事务的少量入口使用 `commit_phase()`，并由架构检查维护白名单。
+- 业务 `WorkerSession` 必须处于 `bind_worker_tenant` / `set_worker_tenant` 上下文，默认使用 `xing_worker_scoped`（含无 actor 的系统任务）。
+- 只有队列领取、调度、维护等跨租户运维操作可以显式使用 `privileged_worker_session()`（`xing_worker` / BYPASSRLS）。
+
 ## 2. 新文件放哪（决策表）
 
 | 你要写的东西 | 放哪 | 命名 |
@@ -42,6 +52,7 @@ api  ──▶  schemas
 | 离线评测、实验 | `scripts/eval/` | `eval_*`、`audit_*` |
 | 本地联调、冒烟、文档生成 | `scripts/dev/` | `check_*`、`smoke_*`、`generate_*` |
 | 设计、架构、决策记录 | `docs/` | 大写下划线，如 `AUTH_DESIGN.md` |
+| 官方网站 / 产品落地页 | `website/` | 独立静态站：`index.html` + `styles.css` + `main.js`，不 import 后端或桌面端代码 |
 
 **仓库根目录不放任何 `.py`**（`pyproject.toml` 除外）。临时脚本一律进 `.workbuddy/tmp/`（已 gitignore），
 验证完要么合并进 `scripts/` 对应子目录，要么删除，不允许留在源码树里。

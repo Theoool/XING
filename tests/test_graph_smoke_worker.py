@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.models.runtime import AgentRun, LlmCall
 from xing.models.task import Task
 from xing.worker import runner
@@ -61,7 +61,7 @@ async def tenant():
 
 
 async def _add_task(ws: UUID, user: UUID, payload: dict) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(workspace_id=ws, task_type="agent_smoke", input=payload, created_by=user)
         session.add(task)
         await session.commit()
@@ -76,14 +76,14 @@ async def test_agent_smoke_task_runs_end_to_end(tenant) -> None:
     assert outcome is not None
     assert outcome.status == "SUCCEEDED", outcome.detail
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     assert task is not None
     assert task.status == "SUCCEEDED"
     assert task.output is not None
     assert task.output["answer"]["answer"], "handler 的返回值应落进 tasks.output"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))).scalars()
         )
@@ -94,7 +94,7 @@ async def test_agent_smoke_task_runs_end_to_end(tenant) -> None:
     assert run.status == "SUCCEEDED"
     assert run.step_count == 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == run.id))).scalars()
         )

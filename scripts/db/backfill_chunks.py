@@ -34,7 +34,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.tokenize import tsv_source
 from xing.llm.model_resolver import embedding_for
@@ -79,7 +79,7 @@ async def _pending(session: AsyncSession, only: UUID | None) -> list[tuple[UUID,
 async def run(*, apply: bool, only: UUID | None) -> int:
     stats: Counter[str] = Counter()
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         pending = await _pending(session, only)
 
     by_workspace: dict[UUID, list[tuple[UUID, str]]] = defaultdict(list)
@@ -129,7 +129,7 @@ async def run(*, apply: bool, only: UUID | None) -> int:
             stats["dim_mismatch"] += 1
             continue
 
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             await session.execute(
                 delete(KnowledgeChunk).where(
                     KnowledgeChunk.item_id.in_([item_id for item_id, _ in items])
@@ -176,7 +176,7 @@ def chunk_tokens(text: str) -> int:
 
 async def embedding_for_detached(workspace_id: UUID):
     """单独开会话解析连接：解析结果要跨多次写事务复用，不能挂在一个会话上。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         resolved = await embedding_for(session, workspace_id=workspace_id)
     return resolved.provider, resolved.model, resolved.dimensions
 

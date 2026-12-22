@@ -1,4 +1,4 @@
-﻿"""统一工作流交互：快照派生、选定动作、人工终审与 SSE。"""
+"""统一工作流交互：快照派生、选定动作、人工终审与 SSE。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.decision import Decision, DecisionType
 from xing.models.editorial import EditorialRun
 from xing.models.task import Task, TaskStatus
@@ -56,7 +56,7 @@ async def _seed_discovery(
     workspace_id: UUID, seed_task_id: UUID
 ) -> tuple[UUID, UUID]:
     """把展开/检测/评分三环写成已成功，并造一个通过 + 一个被拒候选。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         seed = await session.get(Task, seed_task_id)
         assert seed is not None
         await session.execute(
@@ -146,7 +146,7 @@ async def test_create_discovery_with_event_seed_serializes_uuid(
     workflow_id = created.json()["workflow_id"]
     seed_task_id = UUID(workflow_id.removeprefix("seed_"))
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, seed_task_id)
         assert task is not None
         assert task.input["seed_type"] == "event"
@@ -209,7 +209,7 @@ async def test_discovery_snapshot_and_select_action_is_idempotent(
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["redirect_workflow_id"] == f"work_{run_id}"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = await session.scalar(
             select(func.count()).select_from(EditorialRun).where(EditorialRun.topic_id == good_id)
         )
@@ -267,7 +267,7 @@ async def _content_run_ready_for_human(
     assert created.status_code == 201, created.text
     run_id = created.json()["run"]["id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run = await session.get(EditorialRun, UUID(run_id))
         assert run is not None
         tasks = list(
@@ -345,7 +345,7 @@ async def test_request_revision_enqueues_one_rewrite(
     assert snap["status"] == "RUNNING"
     assert snap["phase"] == "revise"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rewrites = list(
             (
                 await session.execute(
@@ -406,7 +406,7 @@ async def test_failed_discovery_step_can_retry(
     workflow_id = created.json()["workflow_id"]
     seed_id = UUID(workflow_id.removeprefix("seed_"))
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(Task).where(Task.id == seed_id).values(status=TaskStatus.RUNNING)
         )

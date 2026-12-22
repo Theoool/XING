@@ -129,7 +129,7 @@ async def presign(
     # 永远等不到上传的 PENDING 行。
     url = await store.presign_put(key)
     session.add(asset)
-    await session.commit()
+    await session.flush()
 
     return AssetPresignOut(
         asset_id=asset_id,
@@ -207,7 +207,7 @@ async def commit(
             existing.status = "PENDING"
             existing.error = None
         await session.delete(asset)
-        await session.commit()
+        await session.flush()
         await _discard(store, discarded_key)
         if existing_status in {"FAILED", "PENDING"}:
             # 占位行已经存在但解析任务没跑成（进程中断、失败后重传等）。
@@ -248,7 +248,7 @@ async def commit(
         loser = await session.get(KnowledgeAsset, asset_id)
         if loser is not None:
             await session.delete(loser)
-            await session.commit()
+            await session.flush()
         await _discard(store, key)
         return AssetCommitOut(asset=AssetOut.model_validate(winner), duplicate=True)
 
@@ -308,7 +308,7 @@ async def import_url(
         if existing.status == "FAILED":
             existing.status = "PENDING"
             existing.error = None
-            await session.commit()
+            await session.flush()
             await _enqueue_parse_task(
                 session, workspace_id=workspace_id, asset_id=existing_id
             )
@@ -380,7 +380,7 @@ async def cancel_upload(
         raise ApiError(409, "ASSET_NOT_PENDING", "只有等待上传的文件可以取消")
     key = asset.storage_key
     await session.delete(asset)
-    await session.commit()
+    await session.flush()
     await _discard(storage or get_storage(), key)
 
 
@@ -409,7 +409,7 @@ async def purge_stale_pending(
         return 0
     ids = [row.id for row in rows]
     await session.execute(delete(KnowledgeAsset).where(KnowledgeAsset.id.in_(ids)))
-    await session.commit()
+    await session.flush()
     store = storage or get_storage()
     for row in rows:
         await _discard_storage(store, row.storage_key)
@@ -459,7 +459,7 @@ async def delete_asset(
 
     key = asset.storage_key
     await session.delete(asset)
-    await session.commit()
+    await session.flush()
     await _discard_storage(storage or get_storage(), key)
 
 
@@ -563,7 +563,7 @@ async def update_item(
             )
         item.confirmed_by_user = True
 
-    await session.commit()
+    await session.flush()
     await session.refresh(item)
     return ItemOut.model_validate(item)
 
@@ -773,7 +773,7 @@ async def bulk_archive(
         .values(**values)
         .returning(KnowledgeItem.id)
     )
-    await session.commit()
+    await session.flush()
     #: 用 RETURNING 数命中行，而不是 ``rowcount``：``rowcount`` 在 ORM 的
     #: ``Result`` 上类型不保证存在，也依赖驱动的实现细节。
     updated = len(result.all())
@@ -827,7 +827,7 @@ async def create_template(
     )
     session.add(row)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "TEMPLATE_NAME_TAKEN", "同名模板已存在") from exc
@@ -852,7 +852,7 @@ async def update_template(
         if value is None and field != "example_content_id":
             continue
         setattr(row, field, value)
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return KnowledgeTemplateOut.model_validate(row)
 
@@ -864,7 +864,7 @@ async def delete_template(
     if row is None or row.workspace_id != workspace_id:
         raise ApiError(404, "TEMPLATE_NOT_FOUND", "没有这个模板")
     await session.delete(row)
-    await session.commit()
+    await session.flush()
 
 
 async def use_template(
@@ -874,7 +874,7 @@ async def use_template(
     if row is None or row.workspace_id != workspace_id:
         raise ApiError(404, "TEMPLATE_NOT_FOUND", "没有这个模板")
     row.use_count += 1
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return KnowledgeTemplateOut.model_validate(row)
 

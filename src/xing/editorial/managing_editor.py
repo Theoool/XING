@@ -22,11 +22,11 @@ from decimal import Decimal
 from uuid import UUID
 
 import structlog
-from pydantic import BaseModel
 
 from xing.editorial.state import GateResult
-from xing.llm import task_runtime as runtime
-from xing.models.runtime import LlmPurpose
+from xing.graphs.managing_editor import GRAPH
+from xing.graphs.runtime import invoke_graph
+from xing.schemas.editorial import EditorChoice
 
 log = structlog.get_logger(__name__)
 
@@ -36,26 +36,6 @@ AGENT_NAME = "managing_editor"
 CONSULT_TIMEOUT_SECONDS = 60.0
 #: 单次咨询的金额上限。结构化小输出的真实成本远低于此，这里只是护栏。
 MAX_CONSULT_COST = Decimal("0.10")
-
-SYSTEM_PROMPT = """你是 XING 的责任编辑（Managing Editor）。你只做一个决定：
-当一个阶段没通过门禁、但规则又判不了该不该返工时，下一步做什么。
-
-判断原则：
-1. 问题只出在「证据密度偏低」（LOW_BANDWIDTH），说明稿子有出处但偏薄 ——
-   优先 revise（在现有材料上补引证、删无支撑的段落）。
-2. 问题只出在「没有记录反例」（NO_COUNTER），说明研究还没做够 ——
-   优先 research_more（补一轮取证）。
-3. 如果问题本身已经越过了「小修」的范围，或者你看不出该选哪个，选 ask_human。
-   不要为了显得能干而硬选一个会花钱的动作。
-4. reason 用一句中文说明理由，不超过 60 字。不要复述问题和选项。
-
-只输出 JSON：{"action": "revise", "reason": "..."}
-不要输出解释、不要 Markdown 代码块。"""
-
-
-class EditorChoice(BaseModel):
-    action: str
-    reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,19 +79,14 @@ async def consult(
     max_rounds: int,
     allowed: Sequence[str],
 ) -> EditorVerdict:
-    """问一次 Managing Editor。任何异常都降级为 ``ask_human``。"""
+    """问一次 Managing Editor（``graphs/managing_editor.py`` 单节点图）。
+
+    任何异常都降级为 ``ask_human``：宁可多问人一次，也不让一个坏判断把流程
+    推向错误的分支。
+    """
     if not allowed:
         return EditorVerdict("ask_human", "没有可执行的动作，转人工", consulted=False)
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"编辑判断：{stage}/{gate.name}"[:2000],
-            max_steps=1,
-            max_cost=MAX_CONSULT_COST,
-        )
-    )
     prompt = build_prompt(
         stage=stage,
         gate=gate,
@@ -120,21 +95,21 @@ async def consult(
         allowed=allowed,
     )
     try:
-        step_no = await runtime.begin_step(run_id)
-        choice = await asyncio.wait_for(
-            runtime.call_structured(
-                run_id,
-                purpose=LlmPurpose.TOOL_DECISION,
-                step_no=step_no,
-                system=SYSTEM_PROMPT,
-                prompt=prompt,
-                schema=EditorChoice,
-                max_output_tokens=300,
+        out = await asyncio.wait_for(
+            invoke_graph(
+                GRAPH,
+                None,
+                workspace_id=workspace_id,
+                agent_name=AGENT_NAME,
+                input={"prompt": prompt},
+                goal=f"编辑判断：{stage}/{gate.name}"[:2000],
+                max_steps=1,
+                max_cost=MAX_CONSULT_COST,
             ),
             timeout=CONSULT_TIMEOUT_SECONDS,
         )
+        choice = EditorChoice.model_validate(out.get("choice") or {})
     except Exception as exc:  # noqa: BLE001 —— 任何失败都不该把流程卡死
-        await runtime.close_run_safely(run_id, exc)
         log.warning(
             "editor.consult_failed",
             editorial_run_id=str(editorial_run_id),
@@ -152,10 +127,6 @@ async def consult(
     action = choice.action.strip().lower()
     reason = choice.reason.strip()[:200]
     if action not in allowed:
-        await runtime.finish_run(
-            run_id,
-            output={"action": choice.action, "reason": reason, "accepted": False},
-        )
         log.warning(
             "editor.consult_invalid_action",
             editorial_run_id=str(editorial_run_id),
@@ -169,10 +140,6 @@ async def consult(
             degraded=True,
         )
 
-    await runtime.finish_run(
-        run_id,
-        output={"action": action, "reason": reason, "accepted": True},
-    )
     log.info(
         "editor.consulted",
         editorial_run_id=str(editorial_run_id),

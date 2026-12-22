@@ -41,12 +41,12 @@ worker ──▶ graphs ───┘
              prompts（纯文本模板，无 IO）
 ```
 
-**依赖规则（import-linter 强制）**
+**依赖规则（`scripts/dev/check_architecture.py` + `tests/test_architecture.py` 强制）**
 
 | 模块 | 允许 import | 禁止 import |
 |---|---|---|
 | `xing.graphs.*` | `xing.llm` `xing.prompts` `xing.schemas` `xing.services` `xing.models` `xing.core` | `xing.api`、`xing.worker` |
-| `xing.llm` | `xing.models.runtime` `xing.core.config` `xing.agents.pricing`（过渡期保留） | `xing.services` `xing.graphs` |
+| `xing.llm` | `xing.models.runtime` `xing.core.config` | `xing.services` `xing.graphs` |
 | `xing.prompts` | `langchain_core.prompts`、标准库 | 任何 DB / service / network |
 | `xing.services` | `xing.models`、`xing.<domain>` | `xing.graphs`、`xing.llm`、`langchain*` |
 | `xing.worker` | `xing.graphs` `xing.services` | `xing.api` |
@@ -64,11 +64,13 @@ src/xing/
     structured.py     structured(llm, Schema, *, mode)                      # 结构化输出 + 能力降级
     ledger.py         LedgerCallback（on_llm_start/end/error → 预算 + llm_calls）
     capabilities.py   provider 能力表（json_schema / function_calling / json_mode / tools）
+    direct.py         非图路径的模型调用（start_run / begin_step / call_model / call_structured）
+    embedding.py      向量化（StubEmbedder / OpenAIEmbedder）+ embed_texts 账本
   graphs/
     state.py          公共 State 片段 + GraphContext（workspace_id, user_id, run_id, session 工厂）
     runtime.py        invoke_graph(graph, task_ctx, *, input, agent_name, ...) -> dict
     events.py         RunEvent 枚举（SSE 契约）
-    tools/            @tool 定义 + ALL_TOOLS + 审计包装
+    tools/            内置 16 工具（read_tools / write_tools）+ ALL_TOOLS + tool_calls 审计
     <agent>.py        一个 agent 一张图
   prompts/
     <agent>.py        ChatPromptTemplate（PROMPT_ID / PROMPT_VERSION / PROMPT）
@@ -280,7 +282,7 @@ async def check_opinion(task: TaskContext) -> dict[str, Any]:
 2. handler 只做三件事：**取输入 → `invoke_graph` → 用 service 落结果**。禁止 prompt、禁止 LLM 调用、禁止业务规则。
 3. 幂等沿用：`tasks.attempt` + `agent_runs(task_id, attempt)` 唯一；`dedupe_key`。
 4. `invoke_graph` 负责：起 `agent_runs`、设 contextvar、注入 `LedgerCallback`、填 `run_name/tags`、`recursion_limit`、收尾 `finish_run/fail_run`。
-5. G1 收口后无迁移期开关：`get_handler()` 先找旧 handler，旧实现已删的 task_type 直接走图；需要绕过旧 handler 时用 `get_graph_handler()`。
+5. G1/G2 收口后无迁移期开关：`get_handler()` **图优先**，有图实现的 task_type 只走图；没有图实现才回落旧 handler。需要显式取图实现时用 `get_graph_handler()`。
 
 ---
 
@@ -384,8 +386,8 @@ config = {
 
 1. `src/xing/agents/` 已清空：旧 runtime / provider / tools registry 全部删除，提示词与图实现在 `prompts/` / `graphs/` / `llm/`。
 2. `settings.agent_backend` / `AGENT_BACKEND` 与 `graphs.runtime.use_langgraph()` 已删除；不再有配置切流。
-3. `worker.handlers.get_handler()` 先找旧 handler，没有旧实现的 task_type 走 `graph_handler`；仍保留旧 handler 的少数类型（如 `run_recipe`）维持原行为，图路径用 `get_graph_handler()` 显式取用。
-4. `recipes/runtime.py` 只服务无 `task_type` 的直接调用；图版本由 `worker/graph_recipe.py` 独立注册。
+3. `worker.handlers.get_handler()` 图优先：有 `@graph_handler` 的 task_type 只走图，没有图实现的确定性任务才回落旧 handler；`get_graph_handler()` 显式取图实现。
+4. `recipes/runtime.py::run_recipe()` 统一调 `worker/graph_recipe.py::run_recipe_via_graph()` 走 `graphs/recipe.py`；旧实现只剩解析/审计 helper 与兼容入口。
 5. 后续新增 Agent 只写 `graphs/` / `llm/` / `prompts/`，不再恢复第二实现。
 
 ---
@@ -406,7 +408,7 @@ config = {
 
 ```
 ruff check · mypy · pytest · alembic check · contract-check
-import-linter（§2 依赖表）
+architecture-check（§2 依赖表；历史债务在 baseline，禁止新增）
 grep 门禁：ChatOpenAI( 只允许在 llm/ ｜ 禁止 *_SHAPE ｜ 禁止 graphs/ 内 SYSTEM_PROMPT 字面量
 prompt lint：ChatPromptTemplate 文本不得含 JSON 示例（正则 {" 或 "verdicts":）
 schema 快照测试

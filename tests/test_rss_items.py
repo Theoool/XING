@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 
 API = "/api/v1"
@@ -55,7 +55,7 @@ async def _event(
     url: str | None = None,
 ) -> str:
     """直接落库。走采集链路会真的发 HTTP 请求，测试不该依赖网络。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = ExternalEvent(
             workspace_id=UUID(workspace_id),
             source_type="RSS",

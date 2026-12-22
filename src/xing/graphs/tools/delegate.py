@@ -97,7 +97,7 @@ async def run_delegate(context: Any, args: dict[str, Any]) -> dict[str, Any]:
             agent_run_id=context.run_id,
             action_kind="agent_delegate",
         )
-        await session.commit()
+        await session.flush()
     return {
         "ok": True,
         "data": {

@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.session import SessionLocal
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.core import User
 from xing.models.editorial import EditorialRun
 from xing.models.topic import Topic
@@ -49,7 +49,7 @@ async def test_today_aggregates_works_topics_and_leads_in_one_response(
     assert me.status_code == 200, me.text
     user_id = UUID(me.json()["user"]["id"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=workspace_id,
             title="为什么团队需要可撤销的 AI 审批",
@@ -116,7 +116,7 @@ async def test_today_is_tenant_scoped_and_rejects_non_members(
     other = await client.post(f"{API}/workspaces", json={"name": f"today-other-{uuid4().hex[:8]}"})
     assert other.status_code == 201, other.text
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Topic(
                 workspace_id=UUID(other.json()["id"]),

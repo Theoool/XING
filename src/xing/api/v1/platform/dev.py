@@ -59,7 +59,7 @@ async def create_dev_user(payload: DevUserCreate) -> DevUserOut:
             user = User(email=email, display_name=payload.display_name)
             session.add(user)
 
-        await session.commit()
+        await session.flush()
         # flush 发生在 commit 内，uuidv7() 生成的主键此时已回填到对象上
         return DevUserOut(id=str(user.id), email=email, display_name=payload.display_name)
 

@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import pytest
 
-from xing.llm.provider import LlmResponse
+from xing.schemas.lead import LeadJudge
 from xing.services import brief_service, lead_service
 
 
@@ -237,27 +237,12 @@ def test_fingerprint_changes_when_config_changes() -> None:
 # ---------------------------------------------------------------- 判定（假 provider）
 
 
-class _FakeProvider:
-    name = "fake"
-
-    def __init__(self, payload: str) -> None:
-        self.payload = payload
-        self.calls = 0
-
-    async def complete(self, **_: Any) -> LlmResponse:
-        self.calls += 1
-        return LlmResponse(text=self.payload, input_tokens=1, output_tokens=1, model="fake")
-
-
-def _patch_runtime_model(monkeypatch: pytest.MonkeyPatch, payload: str) -> None:
-    async def fake_begin_step(_run_id: Any) -> int:
-        return 1
-
-    async def fake_call_model(_run_id: Any, **_: Any) -> LlmResponse:
-        return LlmResponse(text=payload, input_tokens=1, output_tokens=1, model="fake")
-
-    monkeypatch.setattr(lead_service.runtime, "begin_step", fake_begin_step)
-    monkeypatch.setattr(lead_service.runtime, "call_model", fake_call_model)
+def _judge_payload(brief: Any, event: Any, payload: str) -> list[Any]:
+    """模型 JSON → schema 校验 → model_dump → 纯函数建 verdict。"""
+    judge = LeadJudge.model_validate(json.loads(payload))
+    return lead_service._verdicts_from_judge(
+        brief, event, judge.model_dump(exclude_none=True, exclude_unset=True)
+    )
 
 
 @pytest.fixture
@@ -282,32 +267,26 @@ def brief() -> Any:
 
 
 @pytest.mark.asyncio
-async def test_judge_one_drops_unverifiable_evidence(
-    monkeypatch: pytest.MonkeyPatch, brief: Any
-) -> None:
+async def test_judge_one_drops_unverifiable_evidence(brief: Any) -> None:
     payload = (
         '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
         '"evidence":"原文里没有这句话","evidence_field":"summary","confidence":0.9}'
     )
-    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
+    verdicts = _judge_payload(brief, event, payload)
     assert verdicts == []
 
 
 @pytest.mark.asyncio
-async def test_judge_one_keeps_verifiable_verdict(
-    monkeypatch: pytest.MonkeyPatch, brief: Any
-) -> None:
+async def test_judge_one_keeps_verifiable_verdict(brief: Any) -> None:
     payload = (
         '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
         '"evidence":"我把交接确认单投到大屏幕","evidence_field":"summary","confidence":0.8}'
     )
-    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
+    verdicts = _judge_payload(brief, event, payload)
     assert len(verdicts) == 1
     verdict = verdicts[0]
     assert verdict.tier == "topic"
@@ -317,24 +296,19 @@ async def test_judge_one_keeps_verifiable_verdict(
 
 
 @pytest.mark.asyncio
-async def test_judge_one_rejects_unknown_pillar(
-    monkeypatch: pytest.MonkeyPatch, brief: Any
-) -> None:
+async def test_judge_one_rejects_unknown_pillar(brief: Any) -> None:
     payload = (
         '{"tier":"topic","pillar_id":"p9","headline":"投屏自证","angle":"写边界",'
         '"evidence":"我把交接确认单投到大屏幕","evidence_field":"summary","confidence":0.8}'
     )
-    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
+    verdicts = _judge_payload(brief, event, payload)
     assert verdicts == []
 
 
 @pytest.mark.asyncio
-async def test_judge_one_returns_multiple_clues_with_indexes(
-    monkeypatch: pytest.MonkeyPatch, brief: Any
-) -> None:
+async def test_judge_one_returns_multiple_clues_with_indexes(brief: Any) -> None:
     payload = (
         '{"clues":['
         '{"tier":"topic","pillar_id":"p1","headline":"投屏自证","angle":"写边界",'
@@ -343,10 +317,9 @@ async def test_judge_one_returns_multiple_clues_with_indexes(
         '"evidence":"离职四个月","evidence_field":"title","confidence":0.6}'
         ']}'
     )
-    _patch_runtime_model(monkeypatch, payload)
     event = _event("离职四个月", summary="我把交接确认单投到大屏幕")
 
-    verdicts = await lead_service._judge_one(brief, event, asyncio.Semaphore(1), uuid4())
+    verdicts = _judge_payload(brief, event, payload)
     assert [verdict.clue_index for verdict in verdicts] == [0, 1]
     assert [verdict.tier for verdict in verdicts] == ["topic", "material"]
 

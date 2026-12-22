@@ -20,7 +20,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.retrieval.fetch import fetch_full_text
 from xing.services import brief_service, lead_service
@@ -36,7 +36,7 @@ def percentile(values: list[float], ratio: float) -> float:
 
 async def load_events(workspace_id: UUID, hours: int) -> list[ExternalEvent]:
     cutoff = datetime.now(UTC) - timedelta(hours=hours)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(ExternalEvent)
@@ -97,7 +97,7 @@ async def fallback_judge(events: list[ExternalEvent], workspace_id: UUID, limit:
     """无全文时，验证 title/summary 能否产出可核验线索。"""
     if not events:
         return []
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         brief = await brief_service.get_brief(session, workspace_id)
     sem = asyncio.Semaphore(3)
     picked = events[:limit]

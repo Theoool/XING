@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
 from xing.services.voice_samples import sample_origin
 from xing.worker import runner
@@ -356,7 +356,7 @@ async def test_machine_written_ready_draft_never_becomes_a_voice_sample(
     )
     assert machine.status_code == 201, machine.text
     machine_id = machine.json()["id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         content = await session.get(Content, UUID(machine_id))
         assert content is not None
         session.add(

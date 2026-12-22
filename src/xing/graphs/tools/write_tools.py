@@ -10,10 +10,10 @@ import hashlib
 import json
 from typing import Any
 
+from xing.graphs.tools.registry import AgentToolContext, ToolResult, agent_tool
 from xing.schemas.knowledge import TopicKnowledgeCreate
 from xing.schemas.task import TaskCreate
 from xing.services import task_service, topic_knowledge_service
-from xing.services.agent_tools.registry import AgentToolContext, ToolResult, agent_tool
 
 #: Only internal production tasks. Publishing/external writes stay behind
 #: approvals and are intentionally not exposed to the agent yet.

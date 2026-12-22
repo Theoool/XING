@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 LeadKind = Literal["hot", "match"]
 LeadTier = Literal["topic", "material", "none"]
@@ -127,3 +127,30 @@ class JudgeResult(BaseModel):
     topic: int
     material: int
     none: int
+
+class LeadClue(BaseModel):
+    """模型对一条线索的判断；字段说明就是给模型的契约。"""
+
+    tier: str = Field(description="topic / material / none")
+    kind: str | None = Field(default=None, description="scene / phrase")
+    pillar_id: str | None = Field(default=None, description="栏目 id，例如 p1")
+    headline: str | None = Field(default=None, description="按账号语气改写的标题")
+    angle: str | None = Field(default=None, description="从哪写进去，一句话")
+    evidence: str | None = Field(default=None, description="从标题/摘要/正文逐字复制的原文")
+    evidence_field: str | None = Field(default=None, description="title / summary / full_text")
+    confidence: float = Field(default=0.0, ge=0, le=1)
+    reason: str | None = Field(default=None, description="不超过 20 字")
+
+
+class LeadJudge(BaseModel):
+    """一次判定最多三条线索；``clues=[]`` 表示都不值得写。
+
+    兼容两种历史输出：``{"clues": [...]}`` 与直接给一条线索的对象
+    （顶层 ``tier`` / ``evidence`` / ...）。后者用 ``extra="allow"`` 保留字段。
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    clues: list[LeadClue] = Field(default_factory=list, max_length=3)
+    tier: str | None = Field(default=None, description="没有 clues 时给 none")
+    reason: str | None = Field(default=None, description="没有 clues 时的理由")

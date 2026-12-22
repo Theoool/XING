@@ -114,7 +114,7 @@ async def create_decision(
         ]
     )
 
-    await session.commit()
+    await session.flush()
     return await get_decision(session, workspace_id=workspace_id, decision_id=decision.id)
 
 
@@ -228,5 +228,5 @@ async def review_decision(
         },
         dedupe_key=f"decision:{decision_id}:{decision.status}",
     )
-    await session.commit()
+    await session.flush()
     return await get_decision(session, workspace_id=workspace_id, decision_id=decision_id)

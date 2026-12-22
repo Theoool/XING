@@ -38,7 +38,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -50,16 +49,18 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from xing.core.actor import get_model_actor
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.creative import diversity
+from xing.graphs.lead_judge import GRAPH as LEAD_JUDGE_GRAPH
+from xing.graphs.runtime import invoke_graph
 from xing.hotlist.event_momentum import load_event_momentum
-from xing.llm import task_runtime as runtime
 from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.lead import LeadVerdict, WorkspaceBrief
 from xing.models.rss import RssSource
-from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic
+from xing.schemas.lead import LeadClue, LeadJudge  # noqa: F401
 from xing.services import brief_service, lead_relevance
 from xing.services.hotlist_candidates import (
     HotlistCandidateEvent,
@@ -420,27 +421,7 @@ def _compose_judge_prompt(brief: WorkspaceBrief, title: str, summary: str, body:
   不得翻译、不得改写、不得自己造句。某条找不到证据就丢掉那条，不要丢掉整个事件。
 - headline 用他的语气，不超过 {rules.get('max_chars', 12)} 字，不用问号感叹号。
 - angle 一句话说清从哪写进去，不超过 30 字。
-
-只输出 JSON：
-{{"clues": [
-  {{"tier": "topic|material|none", "kind": "scene|phrase", "pillar_id": "p1",
-    "headline": "...", "angle": "...", "evidence": "...",
-    "evidence_field": "title|summary|full_text",
-    "confidence": 0.0, "reason": "不超过 20 字"}}
-]}}
-如果一条都不值得写，输出 {{"clues": []}}。"""
-
-
-def _parse_json(text: str) -> dict[str, Any] | None:
-    cleaned = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        parsed = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+- 一条都不值得写时返回空 clues；输出形状由结构化 schema 约束。"""
 
 
 def _pick_evidence(
@@ -581,43 +562,21 @@ def _verdict_from_payload(
     )
 
 
-async def _judge_one(
-    brief: WorkspaceBrief,
-    event: ExternalEvent,
-    semaphore: asyncio.Semaphore,
-    run_id: UUID,
-) -> list[LeadVerdict]:
+def _judge_prompt_text(brief: WorkspaceBrief, event: ExternalEvent) -> str:
     title = (event.title or "").strip()
     summary = (event.summary or "").strip()
     body = (event.full_text or "").strip()[:1800]
-    prompt = _compose_judge_prompt(brief, title, summary, body)
+    return _compose_judge_prompt(brief, title, summary, body)
 
-    async with semaphore:
-        try:
-            step_no = await runtime.begin_step(run_id)
-            response = await runtime.call_model(
-                run_id,
-                purpose=LlmPurpose.ANALYZE,
-                step_no=step_no,
-                system=(
-                    "你是这本刊物的责任编辑，只判断「这条能不能写成这个号的一篇稿」。"
-                    "只输出 JSON。"
-                ),
-                prompt=prompt,
-                max_output_tokens=900,
-                temperature=0.2,
-                json_object=True,
-            )
-        except runtime.RunError:
-            # 预算/步数耗尽必须让整批停手，不能伪装成“这条没线索”。
-            raise
-        except Exception as exc:  # noqa: BLE001 —— 单条供应商失败不该拖垮整批
-            log.warning("lead.judge_failed", event_id=str(event.id), error=str(exc)[:160])
-            return []
 
-    parsed = _parse_json(response.text)
-    if parsed is None:
-        return []
+def _verdicts_from_judge(
+    brief: WorkspaceBrief, event: ExternalEvent, parsed: dict[str, Any]
+) -> list[LeadVerdict]:
+    """模型给的 judge payload → LeadVerdict 行（证据机检 / pillar / clue_index 都在这里）。"""
+    title = (event.title or "").strip()
+    summary = (event.summary or "").strip()
+    body = (event.full_text or "").strip()[:1800]
+    model_name = settings.llm_model
 
     raw_clues = parsed.get("clues")
     payloads: list[dict[str, Any]]
@@ -635,7 +594,7 @@ async def _judge_one(
                     brief,
                     event,
                     str(parsed.get("reason") or ""),
-                    model=response.model,
+                    model=model_name,
                 )
             ]
         return []
@@ -650,7 +609,7 @@ async def _judge_one(
             title=title,
             summary=summary,
             body=body,
-            model=response.model,
+            model=model_name,
         )
         if verdict is None or verdict.tier == TIER_NONE:
             continue
@@ -671,7 +630,7 @@ async def _judge_one(
                     brief,
                     event,
                     str(parsed.get("reason") or ""),
-                    model=response.model,
+                    model=model_name,
                 )
             ]
         return []
@@ -687,68 +646,56 @@ async def _judge_with_runtime(
     brief: WorkspaceBrief,
     events: list[ExternalEvent],
     timeout_seconds: float | None = None,
-) -> tuple[UUID, list[list[LeadVerdict]]]:
-    """显式判定批次统一走 Agent Runtime；由调用方在 verdict 落库后收尾 run。"""
+) -> list[list[LeadVerdict]]:
+    """显式判定批次走 ``graphs/lead_judge.py``（Send 扇出每个事件一次判定）。
+
+    返回与 ``events`` 同序的 verdict 列表；超时（``timeout_seconds``）按「整批没判完」
+    处理：取消图调用、记日志、返回空结果 —— 与旧 deadline 语义一致（不拖住请求）。
+    """
     if not events:
         raise ValueError("events 不能为空")
     max_cost = Decimal(str(settings.lead_judge_max_cost)) * Decimal(len(events))
     max_cost = max(max_cost, Decimal(str(settings.lead_judge_max_cost)))
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=workspace_id,
-            agent_name="lead_judge",
-            goal=f"线索判定批次：{len(events)} 条",
-            max_steps=len(events) + 2,
-            max_tokens=max(20_000, len(events) * 4_000),
-            max_cost=max_cost,
-        )
-    )
-    semaphore = asyncio.Semaphore(max(1, settings.llm_max_concurrency))
-    tasks = [
-        asyncio.create_task(_judge_one(brief, event, semaphore, run_id))
+    actor = get_model_actor()
+    items = [
+        {"event_id": str(event.id), "prompt": _judge_prompt_text(brief, event)}
         for event in events
     ]
+    graph_call = invoke_graph(
+        LEAD_JUDGE_GRAPH,
+        None,
+        workspace_id=workspace_id,
+        user_id=actor.user_id if actor else None,
+        agent_name="lead_judge",
+        input={"items": items},
+        goal=f"线索判定批次：{len(events)} 条",
+        max_steps=len(events) + 2,
+        max_tokens=max(20_000, len(events) * 4_000),
+        max_cost=max_cost,
+    )
     try:
         if timeout_seconds is None:
-            judged = list(await asyncio.gather(*tasks))
+            out = await graph_call
         else:
-            done_tasks, still_running = await asyncio.wait(
-                tasks, timeout=max(0.1, timeout_seconds)
-            )
-            for task in still_running:
-                task.cancel()
-            await asyncio.gather(*still_running, return_exceptions=True)
-            if still_running:
-                log.warning(
-                    "lead.judge_deadline",
-                    workspace_id=str(workspace_id),
-                    requested=len(events),
-                    completed=len(done_tasks),
-                    timeout_seconds=timeout_seconds,
-                )
-            judged = []
-            for task in done_tasks:
-                if task.cancelled():
-                    continue
-                exc = task.exception()
-                if isinstance(exc, runtime.RunError):
-                    raise exc
-                if exc is not None:
-                    log.warning(
-                        "lead.judge_task_failed",
-                        workspace_id=str(workspace_id),
-                        error=str(exc)[:160],
-                    )
-                    continue
-                judged.append(task.result())
-    except BaseException as exc:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await runtime.close_run_safely(run_id, exc)
-        raise
-    return run_id, judged
+            out = await asyncio.wait_for(graph_call, timeout=max(0.1, timeout_seconds))
+    except TimeoutError:
+        log.warning(
+            "lead.judge_deadline",
+            workspace_id=str(workspace_id),
+            requested=len(events),
+            timeout_seconds=timeout_seconds,
+        )
+        return [[] for _ in events]
+
+    results = {
+        str(item.get("event_id")): item.get("judge") or {}
+        for item in out.get("judged") or []
+        if isinstance(item, dict)
+    }
+    return [
+        _verdicts_from_judge(brief, event, dict(results.get(str(event.id)) or {}))
+        for event in events
+    ]
 
 
 async def judge_events(
@@ -781,7 +728,7 @@ async def judge_events(
     if not pending_events:
         return existing
 
-    run_id, judged = await _judge_with_runtime(
+    judged = await _judge_with_runtime(
         workspace_id=workspace_id,
         brief=brief,
         events=pending_events,
@@ -789,23 +736,12 @@ async def judge_events(
     )
 
     fresh = [verdict for group in judged for verdict in group]
-    try:
-        if fresh:
-            session.add_all(fresh)
-            await session.commit()
-            for verdict in fresh:
-                if verdict.clue_index == 0:
-                    existing[verdict.event_id] = verdict
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-    await runtime.finish_run(
-        run_id,
-        output={
-            "requested": len(pending_events),
-            "accepted_events": len({verdict.event_id for verdict in fresh}),
-        },
-    )
+    if fresh:
+        session.add_all(fresh)
+        await session.flush()
+        for verdict in fresh:
+            if verdict.clue_index == 0:
+                existing[verdict.event_id] = verdict
 
     log.info(
         "lead.judged",
@@ -1185,25 +1121,17 @@ async def judge_event_on_demand(
     if existing:
         return [verdict for verdict in existing if verdict.tier != TIER_NONE]
 
-    run_id, judged = await _judge_with_runtime(
+    judged = await _judge_with_runtime(
         workspace_id=workspace_id,
         brief=brief,
         events=[event],
     )
     verdicts = judged[0] if judged else []
-    try:
-        if verdicts:
-            session.add_all(verdicts)
-            await session.commit()
-            for verdict in verdicts:
-                await session.refresh(verdict)
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-    await runtime.finish_run(
-        run_id,
-        output={"requested": 1, "accepted_events": 1 if verdicts else 0},
-    )
+    if verdicts:
+        session.add_all(verdicts)
+        await session.flush()
+        for verdict in verdicts:
+            await session.refresh(verdict)
     return [verdict for verdict in verdicts if verdict.tier != TIER_NONE]
 
 
@@ -1219,6 +1147,6 @@ async def update_verdict_status(
     if verdict is None:
         raise ApiError(404, "VERDICT_NOT_FOUND", "线索判定不存在")
     verdict.status = status
-    await session.commit()
+    await session.flush()
     await session.refresh(verdict)
     return verdict

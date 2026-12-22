@@ -212,7 +212,7 @@ async def recommend(
             updates,
         )
 
-    await session.commit()
+    await session.flush()
 
     results.sort(key=lambda item: item.overall_score, reverse=True)
     return results[:limit]
@@ -400,7 +400,7 @@ async def select_topic(
         },
         dedupe_key=f"topic.selected:{decision.id}",
     )
-    await session.commit()
+    await session.flush()
 
     # 选定之后链条自己往下走：排一个深入任务（检索 → 证据 → 完整 brief →
     # 写 + 审）。dedup_key 建在 topic 上，所以重复点「选定」、或者这次请求
@@ -501,7 +501,7 @@ async def reject_topic(
         },
         dedupe_key=f"topic.rejected:{decision.id}",
     )
-    await session.commit()
+    await session.flush()
 
     return await get_topic(session, workspace_id=workspace_id, topic_id=topic_id)
 
@@ -572,4 +572,4 @@ async def delete_topic(session: AsyncSession, *, workspace_id: UUID, topic_id: U
             "这篇选题已经选定并在写作中，不能直接删除；先处理它对应的资产",
         )
     await session.delete(topic)
-    await session.commit()
+    await session.flush()

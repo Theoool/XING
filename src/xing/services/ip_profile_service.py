@@ -168,23 +168,22 @@ async def create_profile(
     # 先物化再 flush：display_name 是 NOT NULL，不先填好会在 flush 时炸，
     # 而那个 IntegrityError 长得和「已经存在」一模一样（都是 23502/23505）。
     _materialize(profile, snapshot)
-    session.add(profile)
-
     try:
-        await session.flush()
-        _write_version(
-            session,
-            profile,
-            snapshot,
-            version_number=1,
-            user_id=user_id,
-            change_summary=payload.change_summary,
-            evidence=evidence,
-            evidence_gaps=evidence_gaps,
-        )
-        await session.commit()
+        async with session.begin_nested():
+            session.add(profile)
+            await session.flush()
+            _write_version(
+                session,
+                profile,
+                snapshot,
+                version_number=1,
+                user_id=user_id,
+                change_summary=payload.change_summary,
+                evidence=evidence,
+                evidence_gaps=evidence_gaps,
+            )
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         if _is_unique_violation(exc):
             raise ApiError(409, "PROFILE_EXISTS", "这个工作区已经有 IP Profile 了") from exc
         # NOT NULL / FK 违反照原样抛：把它们伪装成 409 会让「代码写错了」
@@ -299,7 +298,7 @@ async def add_version(
         },
         evidence_gaps=payload.evidence_gaps,
     )
-    await session.commit()
+    await session.flush()
     return await get_profile(session, workspace_id=workspace_id, profile_id=profile_id)
 
 
@@ -376,7 +375,7 @@ async def patch_profile(
         evidence=merged_evidence,
         evidence_gaps=sorted(merged_gaps),
     )
-    await session.commit()
+    await session.flush()
     return await get_profile(session, workspace_id=workspace_id, profile_id=profile_id)
 
 
@@ -427,6 +426,15 @@ async def add_pillar(
     payload: PillarCreate,
 ) -> PillarOut:
     await _assert_profile(session, workspace_id, profile_id)
+    duplicate = await session.scalar(
+        select(IpContentPillar.id).where(
+            IpContentPillar.workspace_id == workspace_id,
+            IpContentPillar.profile_id == profile_id,
+            IpContentPillar.name == payload.name,
+        )
+    )
+    if duplicate is not None:
+        raise ApiError(409, "PILLAR_EXISTS", f"已经有一个叫「{payload.name}」的支柱了")
 
     pillar = IpContentPillar(
         workspace_id=workspace_id,
@@ -436,11 +444,11 @@ async def add_pillar(
         weight=payload.weight,
         status=PillarStatus.ACTIVE,
     )
-    session.add(pillar)
     try:
-        await session.commit()
+        async with session.begin_nested():
+            session.add(pillar)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         # 同一个 Profile 下重名。名字是用户识别支柱的唯一方式，允许重名
         # 会让「fit_reason 指向哪个支柱」变得没有答案。
         if _is_unique_violation(exc):
@@ -472,16 +480,30 @@ async def update_pillar(
     ).scalar_one_or_none()
     if pillar is None:
         raise ApiError(404, "PILLAR_NOT_FOUND", "内容支柱不存在")
+    changes = payload.changes()
+    new_name = changes.get("name")
+    if new_name is not None and new_name != pillar.name:
+        duplicate = await session.scalar(
+            select(IpContentPillar.id).where(
+                IpContentPillar.workspace_id == workspace_id,
+                IpContentPillar.profile_id == profile_id,
+                IpContentPillar.name == new_name,
+                IpContentPillar.id != pillar.id,
+            )
+        )
+        if duplicate is not None:
+            raise ApiError(409, "PILLAR_EXISTS", "已经有同名支柱了")
 
-    for name, value in payload.changes().items():
+    for name, value in changes.items():
         if name == "name" and value is None:
             raise ApiError(422, "FIELD_REQUIRED", "name 不能为空")
-        setattr(pillar, name, value)
 
     try:
-        await session.commit()
+        async with session.begin_nested():
+            for name, value in changes.items():
+                setattr(pillar, name, value)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         if _is_unique_violation(exc):
             raise ApiError(409, "PILLAR_EXISTS", "已经有同名支柱了") from exc
         raise
@@ -521,7 +543,7 @@ async def archive_pillar(
 
     if pillar.status != PillarStatus.ARCHIVED:
         pillar.status = PillarStatus.ARCHIVED
-        await session.commit()
+        await session.flush()
 
 
 __all__ = [

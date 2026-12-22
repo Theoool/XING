@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.creative import CreativeIdea, CreativeSession
 
 API = "/api/v1"
@@ -107,7 +107,7 @@ async def test_delete_session_removes_children_but_not_asset(
     )
     assert deleted.status_code == 204, deleted.text
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         assert await db.get(CreativeSession, UUID(session_id)) is None
         ideas = (
             await db.scalars(
@@ -141,7 +141,7 @@ async def test_delete_idea_refuses_when_brief_exists(
     )
     session_id = created.json()["id"]
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         idea = CreativeIdea(
             workspace_id=UUID(workspace_id),
             session_id=UUID(session_id),
@@ -198,5 +198,5 @@ async def test_delete_idea_refuses_when_brief_exists(
     assert refused.status_code == 409, refused.text
     assert refused.json()["code"] == "IDEA_HAS_BRIEF"
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         assert await db.get(CreativeIdea, UUID(idea_id)) is not None

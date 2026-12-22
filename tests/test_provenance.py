@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.content.provenance import build_span, claim_kind, locate
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 from xing.models.evidence import Claim, EvidenceSpan
 from xing.models.topic import Topic
@@ -78,7 +78,7 @@ def _ctx(workspace_id: UUID) -> TaskContext:
 
 
 async def _seed(workspace_id: UUID, *, full_text: str | None) -> tuple[UUID, UUID]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = ExternalEvent(
             workspace_id=workspace_id,
             source_type="SEARCH",
@@ -112,7 +112,7 @@ async def test_provenance_falls_back_to_snippet(workspace: dict) -> None:
     count = await deepener._write_provenance(_ctx(ws), topic_id, [_evidence(event_id)])  # noqa: SLF001
     assert count == 0
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         span = await session.scalar(
             select(EvidenceSpan).where(EvidenceSpan.event_id == event_id)
         )
@@ -130,7 +130,7 @@ async def test_provenance_upgrades_to_fulltext(workspace: dict) -> None:
     count = await deepener._write_provenance(_ctx(ws), topic_id, [_evidence(event_id)])  # noqa: SLF001
     assert count == 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         span = await session.scalar(
             select(EvidenceSpan).where(EvidenceSpan.event_id == event_id)
         )
@@ -145,7 +145,7 @@ async def test_relocate_upgrades_snippet_span_after_fetch(workspace: dict) -> No
     await deepener._write_provenance(_ctx(ws), topic_id, [_evidence(event_id)])  # noqa: SLF001
 
     body = "抓到的全文开头。\n" + QUOTE + "\n全文结尾。"
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await _relocate_spans(session, ws, event_id, body)
         await session.commit()
         span = await session.scalar(

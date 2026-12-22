@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.task import Task
 
 API = "/api/v1"
@@ -46,7 +46,7 @@ async def _content(client: AsyncClient, workspace_id: str) -> dict:
 
 
 async def _tasks(workspace_id: str) -> list[Task]:
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         return list(
             (
                 await db.execute(

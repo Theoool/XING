@@ -30,12 +30,12 @@ import structlog
 from xing.core import realtime
 from xing.core.actor import set_model_actor
 from xing.core.config import settings
-from xing.db.worker import bind_worker_tenant
+from xing.db.transaction import commit_phase
+from xing.db.worker import bind_worker_tenant, privileged_worker_session
 from xing.models.task import Task, TaskStatus
 from xing.services import activity_service
 from xing.worker import failures, queue
 from xing.worker.context import TaskContext
-from xing.worker.db import WorkerSession
 from xing.worker.handlers import get_handler
 
 log = structlog.get_logger(__name__)
@@ -69,7 +69,7 @@ async def _heartbeat_loop(
     while True:
         await asyncio.sleep(HEARTBEAT_INTERVAL)
         try:
-            async with WorkerSession() as session:
+            async with privileged_worker_session() as session:
                 ok = await queue.heartbeat(
                     session,
                     task_id,
@@ -122,7 +122,7 @@ async def run_task(
     lost = asyncio.Event()
 
     try:
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = await session.get(Task, task_id)
             if task is None or task.locked_by != worker_id or task.status != TaskStatus.RUNNING:
                 return Outcome("SKIPPED", "租约不属于本 worker")
@@ -139,7 +139,7 @@ async def run_task(
             # 空闲事务等 handler（批量抓全文可能跑几分钟）会被服务端掐断连接，
             # 收尾时 finalize 拿到的就是一条已关闭的连接。先提交掉，handler
             # 期间不占连接，finalize 时再按需取一条新的。
-            await session.commit()
+            await commit_phase(session)
 
             hb = asyncio.create_task(
                 _heartbeat_loop(task_id, worker_id, generation, lease_seconds, lost)
@@ -236,7 +236,7 @@ async def _maybe_auto_advance(task: Task) -> None:
 
     1. 只有任务输入里带 ``editorial_run_id`` 才触发 —— 队列是全租户共享的，
        「猜」某条 run 属于这个任务会把它推到别人身上。
-    2. 用新的 WorkerSession：当前连接刚 finalize 过，另开一条比赌可见性便宜。
+    2. 用新的 privileged_worker_session：当前连接刚 finalize 过，另开一条比赌可见性便宜。
     3. 任何异常只记 ``editorial.auto_advance_failed``，绝不影响任务结果 ——
        稿子已经写出来了，流程没推进是流程的事。
     """
@@ -272,7 +272,7 @@ async def _maybe_auto_advance(task: Task) -> None:
             error=str(exc)[:200],
         )
         try:
-            async with WorkerSession() as session:
+            async with privileged_worker_session() as session:
                 await activity_service.record(
                     session,
                     workspace_id=task.workspace_id,
@@ -314,7 +314,7 @@ async def _record_failure(
     退避统一走 ``retry_delay``：指数 + 抖动。原来是 ``10 * n``，
     一批任务同时失败就会同时醒来，把刚恢复的供应商再打一遍。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         if task is None or task.locked_by != worker_id or task.lease_generation != generation:
             return Outcome("LEASE_LOST")
@@ -385,6 +385,7 @@ async def _record_failure(
                 task_id=str(task_id),
                 retry=next_retry,
                 code=disposition.code,
+                detail=str(exc)[:400],
                 delay_s=round(delay, 1),
             )
             return Outcome("RETRYING", str(exc))
@@ -466,7 +467,7 @@ async def claim_and_run(
     ``workspace_id`` 透传给 :func:`queue.claim_one`：默认全租户共享，
     需要隔离（或测试里只跑自己的队列）时收紧。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await queue.claim_one(
             session,
             worker_id=worker_id,
@@ -478,7 +479,7 @@ async def claim_and_run(
             return None
         task_id = task.id
         task_type = task.task_type
-        await session.commit()
+        await session.flush()
 
     log.info("worker.task_claimed", task_id=str(task_id), task_type=task_type)
     return await run_task(task_id, worker_id=worker_id, lease_seconds=lease_seconds)

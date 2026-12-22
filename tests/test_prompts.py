@@ -20,14 +20,19 @@ from uuid import uuid4
 from xing.content.evidence import EvidenceLine
 from xing.context.builder import EvidenceLine as BackgroundLine
 from xing.context.builder import PillarLine, WritingContext
-from xing.llm.provider import fill
+from xing.llm.stub import synthesize
 from xing.prompts import blocks, compose, render
-from xing.schemas.brief import BRIEF_SHAPE, BriefDoc
+from xing.schemas.brief import BriefDoc, BriefDocDraft
 from xing.worker.graph_writer_support import _build_prompt
 
 
 def _brief() -> BriefDoc:
-    return BriefDoc.model_validate(fill(BRIEF_SHAPE))
+    # 用草稿契约合成：title_options 要求 8~12 条，落库文档允许更少。
+    schema = BriefDocDraft.model_json_schema()
+    doc = BriefDoc.model_validate(synthesize(schema, schema.get("$defs") or {}))
+    for section in doc.outline:
+        section.evidence_refs = [1]
+    return doc
 
 
 def _citable(index: int = 1) -> EvidenceLine:
@@ -227,12 +232,11 @@ def test_no_context_means_no_extra_sections():
         assert absent not in prompt
 
 
-# --- 5. fill() 的 repeat 形状 ---------------------------------------------
+# --- 5. stub 按 schema 合成 ------------------------------------------------
 
 
-def test_repeat_shape_makes_brief_shape_satisfiable():
-    """``title_options`` 要 8~12 条，默认 ``fill`` 只给 3 个，stub 链路会
-    必然 ``INVALID_OUTPUT``。``repeat:N`` 就是为这个加的。"""
+def test_schema_synthesis_satisfies_brief_constraints():
+    """``title_options`` 要 8~12 条，stub 的 ``minItems`` 合成要一次命中。"""
     doc = _brief()
     assert 8 <= len(doc.title_options) <= 12
     assert 3 <= len(doc.outline) <= 6

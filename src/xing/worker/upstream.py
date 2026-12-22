@@ -21,7 +21,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.models.task import Task, TaskStatus
 from xing.worker.context import TaskContext
 
@@ -38,15 +38,16 @@ async def load(task: TaskContext) -> tuple[Upstream, ...]:
     if not task.depends_on:
         return ()
 
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(Task.id, Task.task_type, Task.status, Task.output).where(
-                    Task.id.in_(task.depends_on),
-                    Task.workspace_id == task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            rows = (
+                await session.execute(
+                    select(Task.id, Task.task_type, Task.status, Task.output).where(
+                        Task.id.in_(task.depends_on),
+                        Task.workspace_id == task.workspace_id,
+                    )
                 )
-            )
-        ).all()
+            ).all()
 
     if len(rows) != len(task.depends_on):
         raise NonRetryableError(

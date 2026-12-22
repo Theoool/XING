@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from xing.content.evidence import load_citable_evidence
 from xing.context import builder as context_builder
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.editorial.compiler import compile_review_pack
 from xing.graphs.briefer import AGENT_NAME as BRIEFER_AGENT
 from xing.graphs.briefer import GRAPH as BRIEFER_GRAPH
@@ -38,6 +38,7 @@ from xing.models.event import ExternalEvent, SourceType
 from xing.prompts import compose
 from xing.schemas.brief import BriefDoc
 from xing.schemas.research import ResearchResult
+from xing.schemas.review import ReviewVerdict
 from xing.schemas.titles import TitleCandidate, TitleCandidates
 from xing.services import voice_service
 from xing.worker import graph_review_support as legacy_reviewer
@@ -227,7 +228,7 @@ async def handle_review_content(task: TaskContext) -> dict[str, Any]:
         max_steps=2,
         max_cost=legacy_reviewer._decimal(task.input.get("max_cost"), "0.2"),
     )
-    verdict = legacy_reviewer.schemas.ReviewVerdict.model_validate(out["verdict"])
+    verdict = ReviewVerdict.model_validate(out["verdict"])
     verdict = legacy_reviewer._title_gate(verdict)
     verdict = legacy_reviewer._length_gate(verdict, snapshot)
     style_report = await legacy_reviewer._style_gate(task, snapshot)
@@ -256,44 +257,47 @@ RESEARCHER_AGENT_NAME = "researcher"
 async def _researcher_upsert_event(task: TaskContext, result: ResearchResult, run_id: UUID) -> UUID:
     """把一条调研结论写进 ``external_events``（``external_id = task:{id}``，重跑幂等）。"""
     external_id = f"task:{task.id}"
-    async with WorkerSession() as session:
-        inserted = await session.scalar(
-            pg_insert(ExternalEvent)
-            .values(
-                workspace_id=task.workspace_id,
-                source_type=SourceType.OTHER,
-                external_id=external_id,
-                title=_researcher_title(task, result),
-                summary=result.summary,
-                raw_payload={
-                    "agent": RESEARCHER_AGENT_NAME,
-                    "run_id": str(run_id),
-                    "brief": str(task.input.get("brief") or ""),
-                    "keywords": result.keywords,
-                    "source_notes": result.source_notes,
-                },
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            inserted = await session.scalar(
+                pg_insert(ExternalEvent)
+                .values(
+                    workspace_id=task.workspace_id,
+                    source_type=SourceType.OTHER,
+                    external_id=external_id,
+                    title=_researcher_title(task, result),
+                    summary=result.summary,
+                    raw_payload={
+                        "agent": RESEARCHER_AGENT_NAME,
+                        "run_id": str(run_id),
+                        "brief": str(task.input.get("brief") or ""),
+                        "keywords": result.keywords,
+                        "source_notes": result.source_notes,
+                    },
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["workspace_id", "source_type", "external_id"]
+                )
+                .returning(ExternalEvent.id)
             )
-            .on_conflict_do_nothing(index_elements=["workspace_id", "source_type", "external_id"])
-            .returning(ExternalEvent.id)
-        )
-        if inserted is not None:
-            await session.commit()
-            return inserted
+            if inserted is not None:
+                await session.flush()
+                return inserted
 
-        existing = await session.scalar(
-            select(ExternalEvent.id).where(
-                ExternalEvent.workspace_id == task.workspace_id,
-                ExternalEvent.source_type == SourceType.OTHER,
-                ExternalEvent.external_id == external_id,
+            existing = await session.scalar(
+                select(ExternalEvent.id).where(
+                    ExternalEvent.workspace_id == task.workspace_id,
+                    ExternalEvent.source_type == SourceType.OTHER,
+                    ExternalEvent.external_id == external_id,
+                )
             )
-        )
-        await session.commit()
-        if existing is None:
-            # 冲突了却查不到：只可能是同事务内被删或跨租户撞键，两种都不该继续。
-            raise NonRetryableError(
-                f"调研记录插入失败且查不到既有行: {external_id}", code="EVENT_UPSERT_FAILED"
-            )
-        return existing
+            await session.flush()
+            if existing is None:
+                # 冲突了却查不到：只可能是同事务内被删或跨租户撞键，两种都不该继续。
+                raise NonRetryableError(
+                    f"调研记录插入失败且查不到既有行: {external_id}", code="EVENT_UPSERT_FAILED"
+                )
+            return existing
 
 
 def _researcher_title(task: TaskContext, result: ResearchResult) -> str:
@@ -328,34 +332,35 @@ async def _titles_load_content(
     content_id: UUID | None,
     upstream_task_id: UUID | None,
 ) -> tuple[Content, str]:
-    async with WorkerSession() as session:
-        content: Content | None = None
-        if content_id is not None:
-            content = await session.scalar(
-                select(Content).where(
-                    Content.id == content_id,
-                    Content.workspace_id == task.workspace_id,
-                    Content.deleted_at.is_(None),
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            content: Content | None = None
+            if content_id is not None:
+                content = await session.scalar(
+                    select(Content).where(
+                        Content.id == content_id,
+                        Content.workspace_id == task.workspace_id,
+                        Content.deleted_at.is_(None),
+                    )
+                )
+            if content is None and upstream_task_id is not None:
+                content = await session.scalar(
+                    select(Content).where(
+                        Content.workspace_id == task.workspace_id,
+                        Content.source_task_id == upstream_task_id,
+                        Content.deleted_at.is_(None),
+                    )
+                )
+            if content is None:
+                raise NonRetryableError("找不到写作任务对应的内容", code="CONTENT_NOT_FOUND")
+            body = await session.scalar(
+                select(ContentVersion.body).where(
+                    ContentVersion.content_id == content.id,
+                    ContentVersion.version_number == content.current_version_number,
                 )
             )
-        if content is None and upstream_task_id is not None:
-            content = await session.scalar(
-                select(Content).where(
-                    Content.workspace_id == task.workspace_id,
-                    Content.source_task_id == upstream_task_id,
-                    Content.deleted_at.is_(None),
-                )
-            )
-        if content is None:
-            raise NonRetryableError("找不到写作任务对应的内容", code="CONTENT_NOT_FOUND")
-        body = await session.scalar(
-            select(ContentVersion.body).where(
-                ContentVersion.content_id == content.id,
-                ContentVersion.version_number == content.current_version_number,
-            )
-        )
-        if body is None:
-            raise NonRetryableError("内容没有正文版本", code="MISSING_BODY")
+            if body is None:
+                raise NonRetryableError("内容没有正文版本", code="MISSING_BODY")
     return content, body
 
 
@@ -367,24 +372,25 @@ async def _titles_set_packaging(
     *,
     expected_version: int | None = None,
 ) -> None:
-    async with WorkerSession() as session:
-        content = await session.get(Content, content_id)
-        if content is None or content.workspace_id != workspace_id:
-            return
-        if expected_version is not None and content.current_version_number != expected_version:
-            # 生成期间正文已经换了版本：这组标题是对旧版正文的承诺，写回去会张冠李戴。
-            log.info(
-                "agent.titles_discarded_stale",
-                content_id=str(content_id),
-                expected_version=expected_version,
-                current_version=content.current_version_number,
-            )
-            return
-        content.title = title[:120]
-        if summary:
-            content.summary = summary[:300]
-        content.updated_at = datetime.now(UTC)
-        await session.commit()
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            content = await session.get(Content, content_id)
+            if content is None or content.workspace_id != workspace_id:
+                return
+            if expected_version is not None and content.current_version_number != expected_version:
+                # 生成期间正文已经换了版本：这组标题是对旧版正文的承诺，写回去会张冠李戴。
+                log.info(
+                    "agent.titles_discarded_stale",
+                    content_id=str(content_id),
+                    expected_version=expected_version,
+                    current_version=content.current_version_number,
+                )
+                return
+            content.title = title[:120]
+            if summary:
+                content.summary = summary[:300]
+            content.updated_at = datetime.now(UTC)
+            await session.flush()
 
 
 def _titles_normalize(result: TitleCandidates) -> tuple[list[TitleCandidate], int]:
@@ -469,15 +475,16 @@ def _titles_fallback(
 async def _titles_title_style(task: TaskContext, content_type: str) -> str:
     """标题档案。取不到就空串，不阻断标题生成。"""
     try:
-        async with WorkerSession() as session:
-            return (
-                await voice_service.title_section(
-                    session,
-                    workspace_id=task.workspace_id,
-                    content_type=content_type,
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                return (
+                    await voice_service.title_section(
+                        session,
+                        workspace_id=task.workspace_id,
+                        content_type=content_type,
+                    )
+                    or ""
                 )
-                or ""
-            )
     except Exception as exc:  # noqa: BLE001 —— 标题偏好是增强，不是前置条件
         log.warning(
             "agent.title_style_unavailable",
@@ -495,13 +502,14 @@ _BRIEFER_AGENT_NAME = "briefer"
 
 async def _briefer_find_existing(task: TaskContext) -> tuple[UUID, BriefDoc] | None:
     """这道任务是否已经产出过简报。按 ``task_id`` 查，不按内容查。"""
-    async with WorkerSession() as session:
-        row = await session.scalar(
-            select(ConversationMessage).where(
-                ConversationMessage.task_id == task.id,
-                ConversationMessage.kind == BRIEF,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            row = await session.scalar(
+                select(ConversationMessage).where(
+                    ConversationMessage.task_id == task.id,
+                    ConversationMessage.kind == BRIEF,
+                )
             )
-        )
     if row is None:
         return None
     raw = (row.extra_metadata or {}).get("brief")
@@ -515,13 +523,14 @@ async def _briefer_find_existing(task: TaskContext) -> tuple[UUID, BriefDoc] | N
 
 
 async def _briefer_load_conversation(task: TaskContext, conversation_id: UUID) -> Conversation:
-    async with WorkerSession() as session:
-        conversation = await session.scalar(
-            select(Conversation).where(
-                Conversation.id == conversation_id,
-                Conversation.workspace_id == task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            conversation = await session.scalar(
+                select(Conversation).where(
+                    Conversation.id == conversation_id,
+                    Conversation.workspace_id == task.workspace_id,
+                )
             )
-        )
     if conversation is None:
         raise NonRetryableError(
             f"会话不存在或不属于该工作区: {conversation_id}", code="CONVERSATION_NOT_FOUND"
@@ -533,31 +542,32 @@ async def _briefer_save_brief(
     task: TaskContext, *, conversation_id: UUID, brief: BriefDoc, run_id: UUID
 ) -> UUID:
     """插一条 BRIEF 消息并把会话指针移过去（同一事务）。"""
-    async with WorkerSession() as session:
-        message = ConversationMessage(
-            workspace_id=task.workspace_id,
-            conversation_id=conversation_id,
-            role=ASSISTANT,
-            kind=BRIEF,
-            content=brief.working_title,
-            extra_metadata={
-                "brief": brief.model_dump(mode="json"),
-                "agent": _BRIEFER_AGENT_NAME,
-                "run_id": str(run_id),
-                "task_id": str(task.id),
-            },
-            task_id=task.id,
-            run_id=run_id,
-        )
-        session.add(message)
-        await session.flush()
-        message_id = message.id
-        await session.execute(
-            update(Conversation)
-            .where(Conversation.id == conversation_id)
-            .values(current_brief_message_id=message_id)
-        )
-        await session.commit()
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            message = ConversationMessage(
+                workspace_id=task.workspace_id,
+                conversation_id=conversation_id,
+                role=ASSISTANT,
+                kind=BRIEF,
+                content=brief.working_title,
+                extra_metadata={
+                    "brief": brief.model_dump(mode="json"),
+                    "agent": _BRIEFER_AGENT_NAME,
+                    "run_id": str(run_id),
+                    "task_id": str(task.id),
+                },
+                task_id=task.id,
+                run_id=run_id,
+            )
+            session.add(message)
+            await session.flush()
+            message_id = message.id
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(current_brief_message_id=message_id)
+            )
+            await session.flush()
     return message_id
 
 
@@ -570,15 +580,16 @@ async def _briefer_load_context(
 ) -> Any:
     """写简报时也要知道「我是谁」。失败降级 —— 简报比背景材料重要。"""
     try:
-        async with WorkerSession() as session:
-            return await context_builder.build(
-                session,
-                workspace_id=task.workspace_id,
-                query=goal,
-                purpose="brief",
-                topic_id=_briefer_uuid(str(topic_id)) if topic_id else None,
-                exclude_event_ids=cited_event_ids,
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                return await context_builder.build(
+                    session,
+                    workspace_id=task.workspace_id,
+                    query=goal,
+                    purpose="brief",
+                    topic_id=_briefer_uuid(str(topic_id)) if topic_id else None,
+                    exclude_event_ids=cited_event_ids,
+                )
     except Exception as exc:  # noqa: BLE001
         log.warning("agent.brief_context_unavailable", task_id=str(task.id), error=str(exc)[:200])
         return None

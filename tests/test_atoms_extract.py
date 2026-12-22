@@ -9,8 +9,8 @@
 3. **空结果也是一次成功。** 全部引文被丢弃时，任务 SUCCEEDED 但 ``count=0``、
    ``discarded=n``；谎报成功与假装失败都不对。
 
-模型调用被替换成固定输出（``runtime.call_structured``），因为 stub provider 只会
-合成 ``"str"`` 这种占位符 —— 拿它验引文机检等于验「所有引文都会被丢弃」。
+模型调用被替换成图里唯一的模型入口（``xing.graphs.state.chat_model``），因为 stub
+的默认合成值过不了引文机检，而这里要验的正是机检本身。
 真实模型下的抽取质量由 ``docs/H1_VALIDATION.md`` 那套人工流程负责，两边不重叠。
 """
 
@@ -26,16 +26,17 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_graph_model
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.knowledge import extractor
-from xing.knowledge.extractor import ATOMS_SHAPE, Atom, AtomBatch, verify_atoms
-from xing.llm import task_runtime as runtime
-from xing.llm.provider import fill
+from xing.knowledge.extractor import Atom, AtomBatch, verify_atoms
+from xing.llm.stub import synthesize
 from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
 from xing.worker.context import TaskContext
+from xing.worker.graph_insights import handle_extract_atoms
 
 API = "/api/v1"
 
@@ -78,10 +79,10 @@ async def _create_content(client: AsyncClient, workspace_id: str, body: str = BO
 
 
 def _patch_model(monkeypatch: pytest.MonkeyPatch, atoms: list[Atom]) -> None:
-    async def fake_call_structured(run_id: UUID, **_: Any) -> AtomBatch:
+    def responder(_request: Any) -> AtomBatch:
         return AtomBatch(atoms=atoms)
 
-    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    patch_graph_model(monkeypatch, responder)
 
 
 async def _add_task(workspace_id: str, content_id: str) -> UUID:
@@ -91,7 +92,7 @@ async def _add_task(workspace_id: str, content_id: str) -> UUID:
     「每次执行各自删旧插新」。生产里的重跑来自重试（attempt+1）或 ``force``，
     它们最终都落到同一个 handler。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=UUID(workspace_id),
             task_type=extractor.TASK_TYPE,
@@ -103,14 +104,14 @@ async def _add_task(workspace_id: str, content_id: str) -> UUID:
 
 
 async def _task_context(task_id: UUID) -> TaskContext:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         assert task is not None
         return TaskContext.from_task(task)
 
 
 async def _atoms(workspace_id: str) -> list[KnowledgeItem]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (
                 await session.execute(
@@ -125,9 +126,10 @@ async def _atoms(workspace_id: str) -> list[KnowledgeItem]:
 # ---------------------------------------------------------------- 契约与机检
 
 
-def test_shape_matches_model() -> None:
-    """``ATOMS_SHAPE`` 与 ``AtomBatch`` 漂移时，stub 会在运行期炸而不是这里。"""
-    AtomBatch.model_validate(fill(ATOMS_SHAPE))
+def test_schema_synthesizes_a_valid_stub_payload() -> None:
+    """stub 直接按 ``AtomBatch.model_json_schema()`` 合成，不再维护 shape 镜像。"""
+    schema = AtomBatch.model_json_schema()
+    AtomBatch.model_validate(synthesize(schema, schema.get("$defs") or {}))
 
 
 def test_verify_keeps_exact_quote() -> None:
@@ -252,7 +254,7 @@ async def test_extracts_and_stores_verified_atoms(
     assert enqueued.status_code == 202, enqueued.text
     task_id = UUID(enqueued.json()["task_id"])
 
-    result = await extractor.extract_atoms(await _task_context(task_id))
+    result = await handle_extract_atoms(await _task_context(task_id))
     assert result["count"] == 3
     assert result["discarded"] == 0
 
@@ -282,7 +284,7 @@ async def test_second_run_replaces_instead_of_duplicating(
     counts = []
     for _ in range(3):
         task_id = await _add_task(workspace["id"], content["id"])
-        result = await extractor.extract_atoms(await _task_context(task_id))
+        result = await handle_extract_atoms(await _task_context(task_id))
         counts.append(result["count"])
         assert len(await _atoms(workspace["id"])) == 1, "重跑不能叠加原子"
 
@@ -308,7 +310,7 @@ async def test_all_fabricated_quotes_is_a_visible_empty_result(
     )
     task_id = UUID(enqueued.json()["task_id"])
 
-    result = await extractor.extract_atoms(await _task_context(task_id))
+    result = await handle_extract_atoms(await _task_context(task_id))
     assert result == {
         "content_id": content["id"],
         "version": 1,

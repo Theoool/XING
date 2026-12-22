@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 import structlog
@@ -54,13 +54,9 @@ from sqlalchemy import delete, select
 
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as runtime
 from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentVersion
 from xing.models.knowledge import KnowledgeAsset, KnowledgeItem
-from xing.models.runtime import LlmPurpose
-from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -112,35 +108,6 @@ class Atom(BaseModel):
 
 class AtomBatch(BaseModel):
     atoms: list[Atom] = Field(default_factory=list)
-
-
-#: 给 StubProvider 合成确定性响应用（见 ``agents/schemas.py`` 的约定）。
-#: 与 ``AtomBatch`` 漂移由 ``tests/test_atoms_extract.py`` 的契约用例发现。
-ATOMS_SHAPE = {
-    "atoms": [
-        {"kind": "enum:OPINION|KNOWLEDGE|CASE|EXPERIENCE", "statement": "str", "quote": "str"}
-    ]
-}
-
-SYSTEM_PROMPT = """你在做「原子提取」：从作者自己写的文章里，找出可复用的最小判断单元。
-
-一条原子是以下四种之一：
-- OPINION：作者的判断、主张、反常识结论
-- KNOWLEDGE：可验证的事实、数据、机制解释
-- CASE：具体的人/公司/项目/事件，以及它的结果
-- EXPERIENCE：作者亲身做过、亲历过的事
-
-规则，按重要性排序：
-1. 只从原文抽。不补全、不推论、不把两处文字合并成一句。
-2. 每条必须带 quote，且 quote 必须是原文里**连续的一段**，逐字照抄。不要改标点、
-   不要省略中间的字、不要用自己的话重写。quote 至少 6 个字，且要能独立成意。
-3. statement 是你对这条的压缩陈述，60 字以内。可以转述，但不能引入原文没有的信息。
-4. 跳过：过渡句、口号、没有信息量的判断（例如「AI 很重要」）、纯修辞。
-5. 抽 3 到 12 条。宁少勿多 —— 一条站不住的原子会污染后面所有的信号。
-
-只输出 JSON，形如：
-{"atoms": [{"kind": "OPINION", "statement": "...", "quote": "..."}]}
-不要 Markdown 代码块，不要任何解释。"""
 
 
 def _squash(text: str) -> str:
@@ -266,7 +233,7 @@ async def _store(
                 },
             )
         )
-        await session.commit()
+        await session.flush()
 
 
 async def _load_asset_source(
@@ -338,7 +305,7 @@ async def _store_asset_atoms(
                 for atom in atoms
             ]
         )
-        await session.commit()
+        await session.flush()
     log.info(
         "knowledge.asset_atoms_stored",
         asset_id=str(asset_id),
@@ -347,180 +314,3 @@ async def _store_asset_atoms(
         over_cap=over_cap,
         truncated=truncated,
     )
-
-
-
-
-async def _extract_asset_atoms(task: TaskContext, asset_id: UUID) -> dict[str, Any]:
-    filename, title, body, source_grade = await _load_asset_source(
-        asset_id, task.workspace_id
-    )
-    if not body.strip():
-        raise NonRetryableError("导入资料正文为空，没有可提取的内容", code="CONTENT_EMPTY")
-
-    truncated = len(body) > MAX_INPUT_CHARS
-    excerpt = body[:MAX_INPUT_CHARS]
-    display = str(title or filename or asset_id)
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"提取导入资料原子：{display[:80]}（asset）",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=MAX_COST,
-            max_steps=2,
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        batch = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.EXTRACT,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=(
-                f"标题：{display}\n\n导入资料正文"
-                f"{f'（前 {MAX_INPUT_CHARS} 字）' if truncated else ''}：\n{excerpt}"
-            ),
-            schema=AtomBatch,
-            shape=ATOMS_SHAPE,
-            max_output_tokens=3000,
-        )
-        kept, discarded, over_cap = verify_atoms(
-            body, batch.atoms, max_atoms=MAX_ATOMS_PER_ASSET
-        )
-
-        await _store_asset_atoms(
-            workspace_id=task.workspace_id,
-            asset_id=asset_id,
-            run_id=run_id,
-            atoms=kept,
-            discarded=discarded,
-            over_cap=over_cap,
-            truncated=truncated,
-            source_grade=source_grade,
-        )
-        await runtime.finish_run(
-            run_id,
-            output={
-                "asset_id": str(asset_id),
-                "count": len(kept),
-                "discarded": discarded,
-                "over_cap": over_cap,
-                "truncated": truncated,
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    log.info(
-        "knowledge.asset_atoms_extracted",
-        asset_id=str(asset_id),
-        count=len(kept),
-        discarded=discarded,
-        over_cap=over_cap,
-        truncated=truncated,
-    )
-    return {
-        "asset_id": str(asset_id),
-        "count": len(kept),
-        "discarded": discarded,
-        "over_cap": over_cap,
-        "truncated": truncated,
-    }
-
-
-@handler(TASK_TYPE)
-async def extract_atoms(task: TaskContext) -> dict[str, Any]:
-    raw_asset = task.input.get("asset_id")
-    if raw_asset:
-        try:
-            asset_id = UUID(str(raw_asset))
-        except ValueError as exc:
-            raise NonRetryableError("asset_id 不是 UUID", code="INVALID_INPUT") from exc
-        return await _extract_asset_atoms(task, asset_id)
-
-    raw_id = task.input.get("content_id")
-    if not raw_id:
-        raise NonRetryableError("extract_atoms 需要 input.content_id", code="INVALID_INPUT")
-    content_id = UUID(str(raw_id))
-
-    title, version, body = await _load_source(content_id, task.workspace_id)
-    truncated = len(body) > MAX_INPUT_CHARS
-    excerpt = body[:MAX_INPUT_CHARS]
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"提取原子：{title[:80] or content_id}（v{version}）",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=MAX_COST,
-            max_steps=2,
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        batch = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.EXTRACT,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=(
-                f"标题：{title}\n\n正文（第 {version} 版"
-                f"{f'，前 {MAX_INPUT_CHARS} 字' if truncated else ''}）：\n{excerpt}"
-            ),
-            schema=AtomBatch,
-            shape=ATOMS_SHAPE,
-            max_output_tokens=3000,
-        )
-        kept, discarded, over_cap = verify_atoms(body, batch.atoms)
-
-        await _store(
-            workspace_id=task.workspace_id,
-            content_id=content_id,
-            version=version,
-            run_id=run_id,
-            atoms=kept,
-            discarded=discarded,
-            over_cap=over_cap,
-            truncated=truncated,
-        )
-        await runtime.finish_run(
-            run_id,
-            output={
-                "content_id": str(content_id),
-                "version": version,
-                "count": len(kept),
-                "discarded": discarded,
-                "over_cap": over_cap,
-                "truncated": truncated,
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        raise
-
-    log.info(
-        "knowledge.atoms_extracted",
-        content_id=str(content_id),
-        version=version,
-        count=len(kept),
-        discarded=discarded,
-        over_cap=over_cap,
-        truncated=truncated,
-    )
-    return {
-        "content_id": str(content_id),
-        "version": version,
-        "count": len(kept),
-        "discarded": discarded,
-        "over_cap": over_cap,
-        "truncated": truncated,
-    }

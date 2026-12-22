@@ -93,7 +93,7 @@ async def create_pairing_code(
             created_by=user_id,
         )
         session.add(device)
-    await session.commit()
+    await session.flush()
     await session.refresh(device)
     return PairingCodeOut(device_id=device.id, code=raw, expires_at=expires_at)
 
@@ -132,7 +132,7 @@ async def revoke_browser_device(
         )
         for account in accounts:
             account.status = PlatformAccountStatus.DISABLED
-    await session.commit()
+    await session.flush()
     await session.refresh(device)
     return device
 
@@ -177,7 +177,7 @@ async def exchange_pairing_code(payload: BrowserAgentPairIn) -> BrowserAgentPair
             device.last_seen_at = now
             device.pairing_code_hash = None
             device.pairing_expires_at = None
-            await session.commit()
+            await session.flush()
             return BrowserAgentPairOut(
                 device_id=device.id,
                 workspace_id=device.workspace_id,
@@ -224,7 +224,7 @@ async def heartbeat_device(
         row.os = payload.os
     if payload.capabilities:
         row.capabilities = payload.capabilities
-    await session.commit()
+    await session.flush()
     return now
 
 
@@ -266,7 +266,7 @@ async def create_platform_account(
         status=PlatformAccountStatus.UNKNOWN,
     )
     session.add(account)
-    await session.commit()
+    await session.flush()
     await session.refresh(account)
     return account
 

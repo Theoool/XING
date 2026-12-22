@@ -98,7 +98,7 @@ async def detach_variant(
         raise ApiError(409, "NOT_A_VARIANT", "这篇资产不在任何变体组里")
     content.variant_group_id = None
     content.detached_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(content)
     return AssetOut.model_validate(content)
 

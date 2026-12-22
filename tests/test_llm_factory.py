@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession, bind_worker_tenant
+from xing.db.worker import WorkerSession, bind_worker_tenant, privileged_worker_session
 from xing.llm.factory import ModelSpec, chat_model, platform_spec, resolve_model
 from xing.llm.stub import StubChatModel
 from xing.models.runtime import LlmPurpose
@@ -72,7 +72,7 @@ async def _connection(owner_type: str, owner_id: UUID, user_id: UUID, **override
         "is_default": True,
     }
     payload.update(overrides)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return await model_connection_service.create_connection(
             session,
             owner_type=owner_type,
@@ -84,7 +84,7 @@ async def _connection(owner_type: str, owner_id: UUID, user_id: UUID, **override
 
 async def test_platform_default_uses_stub_without_any_connection(tenant) -> None:
     ws, user = tenant
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         spec = await resolve_model(session, workspace_id=ws, user_id=user)
     # conftest 把 LLM_PROVIDER 钉成 stub：没有 BYOK 连接时落回平台默认
     assert spec.provider == "stub"
@@ -100,7 +100,7 @@ async def test_platform_default_uses_stub_without_any_connection(tenant) -> None
 async def test_user_default_connection_wins(tenant) -> None:
     ws, user = tenant
     conn = await _connection("USER", user, user)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         spec = await resolve_model(session, workspace_id=ws, user_id=user)
     assert spec.billing_mode == "BYOK"
     assert spec.connection_id == conn.id
@@ -115,7 +115,7 @@ async def test_user_default_connection_wins(tenant) -> None:
 async def test_workspace_default_connection_is_used_when_no_user_default(tenant) -> None:
     ws, user = tenant
     conn = await _connection("WORKSPACE", ws, user)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         spec = await resolve_model(session, workspace_id=ws, user_id=user)
     assert spec.billing_mode == "BYOK"
     assert spec.connection_id == conn.id
@@ -142,7 +142,7 @@ async def test_workspace_connection_is_visible_under_the_worker_tenant(tenant) -
     ws, user = tenant
     shared = await _connection("WORKSPACE", ws, user, is_default=False)
     # 同名默认连接不能有两个：把工作区连接设为默认后，用户没有个人连接时应命中它
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text("update model_connections set is_default = true where id = :id"),
             {"id": shared.id},
@@ -169,7 +169,7 @@ async def test_connection_of_another_user_is_not_usable(tenant) -> None:
             )
         ).scalar_one()
     foreign = await _connection("USER", other, other)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         spec = await resolve_model(session, workspace_id=ws, user_id=user, connection_id=foreign.id)
     assert spec.connection_id is None, "别人的连接不能被钉进来"
     assert spec.billing_mode == "PLATFORM"

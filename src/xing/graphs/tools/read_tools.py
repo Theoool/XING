@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from xing.core.authz import Perm, has_permission
 from xing.db.worker import WorkerSession
+from xing.graphs.tools.registry import AgentToolContext, ToolResult, agent_tool
 from xing.models.content import Approval
 from xing.models.core import WorkspaceMember
 from xing.models.profile import IpProfile
@@ -30,7 +31,6 @@ from xing.services import (
     memory_service,
     topic_knowledge_service,
 )
-from xing.services.agent_tools.registry import AgentToolContext, ToolResult, agent_tool
 
 
 @agent_tool(

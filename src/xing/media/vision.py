@@ -7,33 +7,49 @@
 from __future__ import annotations
 
 import base64
-import json
-import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from xing.core.config import settings
 from xing.media.base import MediaError
+from xing.prompts.vision import SYSTEM_PROMPT as _SYSTEM
 
-_SYSTEM = """你是微信公众号的配图编辑。看这张图，判断它是否适合作为下面槽位的配图。
+_ASSESSMENT_TOOL = "assess_image"
 
-只输出一个 JSON 对象，不要 Markdown 代码块：
-{
-  "caption": "中文一句话描述画面",
-  "scene": "主体 + 环境 + 光线",
-  "matches_brief": 0.0,
-  "people_count": 0,
-  "text_in_image": false,
-  "watermark": false,
-  "safety": "PASS|REVIEW|BLOCK",
-  "composition": "构图是否适合横版/留白",
-  "reason": "为什么适合/不适合这个槽位"
-}
 
-matches_brief 是 0~1 的匹配度：主体、场景、情绪三者都对上才给 0.8 以上。
-有文字水印、社交媒体截图、可识别人脸特写、品牌 logo、政治符号、暴力血腥时降低评分，
-并在 safety 里标 REVIEW 或 BLOCK。"""
+class VisionAssessment(BaseModel):
+    """视觉模型的输出契约（字段描述就是给模型的说明）。"""
+
+    caption: str = Field(default="", description="中文一句话描述画面")
+    scene: str = Field(default="", description="主体 + 环境 + 光线")
+    matches_brief: float = Field(
+        default=0.35,
+        description="0~1 的匹配度：主体、场景、情绪三者都对上才给 0.8 以上",
+    )
+    people_count: int = Field(default=0, description="画面中的人数")
+    text_in_image: bool = Field(default=False, description="画面中是否有文字")
+    watermark: bool = Field(default=False, description="是否有水印")
+    safety: str = Field(default="UNKNOWN", description="PASS / REVIEW / BLOCK")
+    composition: str = Field(default="", description="构图是否适合横版/留白")
+    reason: str = Field(default="", description="为什么适合/不适合这个槽位")
+
+    @field_validator("matches_brief", mode="before")
+    @classmethod
+    def _normalize_match(cls, value: object) -> float:
+        return _clamp(value)
+
+    @field_validator("people_count", mode="before")
+    @classmethod
+    def _normalize_people(cls, value: object) -> int:
+        return _int(value)
+
+    @field_validator("safety", mode="before")
+    @classmethod
+    def _normalize_safety(cls, value: object) -> str:
+        return _safety(value)
 
 
 @dataclass(slots=True)
@@ -100,7 +116,7 @@ async def inspect_image(
     prompt = f"槽位要求：{brief.strip()[:800]}"
     if caption_hint:
         prompt += f"\n候选标题：{caption_hint[:120]}"
-    payload = {
+    payload: dict[str, Any] = {
         "model": settings.vision_model,
         "enable_thinking": False,
         "messages": [
@@ -113,6 +129,20 @@ async def inspect_image(
                 ],
             },
         ],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": _ASSESSMENT_TOOL,
+                    "description": "提交配图评估结果",
+                    "parameters": VisionAssessment.model_json_schema(),
+                },
+            }
+        ],
+        "tool_choice": {
+            "type": "function",
+            "function": {"name": _ASSESSMENT_TOOL},
+        },
         "max_tokens": settings.vision_max_tokens,
     }
     try:
@@ -134,12 +164,14 @@ async def inspect_image(
         )
     try:
         body = response.json()
-        content = body["choices"][0]["message"].get("content") or ""
+        message = body["choices"][0]["message"]
+        if not isinstance(message, dict):
+            raise TypeError("message 不是对象")
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise MediaError("视觉复核返回格式异常") from exc
 
-    parsed = _extract_json(str(content))
-    if parsed is None:
+    assessment = _parse_assessment(message)
+    if assessment is None:
         return VisionResult(
             caption="",
             scene="",
@@ -149,38 +181,50 @@ async def inspect_image(
             watermark=False,
             safety="UNKNOWN",
             composition="",
-            reason="视觉模型没有返回可解析的 JSON",
+            reason="视觉模型没有返回可解析的结构化结果",
             model=settings.vision_model,
-            raw={"content": str(content)[:500]},
+            raw={"content": str(message.get("content") or "")[:500]},
         )
     return VisionResult(
-        caption=str(parsed.get("caption") or "").strip()[:500],
-        scene=str(parsed.get("scene") or "").strip()[:500],
-        matches_brief=_clamp(parsed.get("matches_brief")),
-        people_count=_int(parsed.get("people_count")),
-        text_in_image=bool(parsed.get("text_in_image")),
-        watermark=bool(parsed.get("watermark")),
-        safety=_safety(parsed.get("safety")),
-        composition=str(parsed.get("composition") or "").strip()[:300],
-        reason=str(parsed.get("reason") or "").strip()[:800],
+        caption=assessment.caption.strip()[:500],
+        scene=assessment.scene.strip()[:500],
+        matches_brief=assessment.matches_brief,
+        people_count=assessment.people_count,
+        text_in_image=assessment.text_in_image,
+        watermark=assessment.watermark,
+        safety=assessment.safety,
+        composition=assessment.composition.strip()[:300],
+        reason=assessment.reason.strip()[:800],
         model=settings.vision_model,
-        raw=parsed,
+        raw=assessment.model_dump(mode="json"),
     )
 
 
-def _extract_json(text: str) -> dict[str, object] | None:
-    cleaned = text.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        value = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return value if isinstance(value, dict) else None
+def _parse_assessment(message: dict[str, Any]) -> VisionAssessment | None:
+    """从工具调用参数（或兼容网关返回的 JSON content）解析结构化评估。"""
+    calls = message.get("tool_calls")
+    if isinstance(calls, list):
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict):
+                continue
+            arguments = function.get("arguments")
+            try:
+                if isinstance(arguments, str):
+                    return VisionAssessment.model_validate_json(arguments)
+                if isinstance(arguments, dict):
+                    return VisionAssessment.model_validate(arguments)
+            except (ValidationError, ValueError):
+                continue
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        try:
+            return VisionAssessment.model_validate_json(content)
+        except (ValidationError, ValueError):
+            return None
+    return None
 
 
 def _clamp(value: object) -> float:
@@ -207,4 +251,4 @@ def _safety(value: object) -> str:
     return text if text in {"PASS", "REVIEW", "BLOCK", "UNKNOWN"} else "UNKNOWN"
 
 
-__all__ = ["VisionResult", "inspect_image", "match_score"]
+__all__ = ["VisionAssessment", "VisionResult", "inspect_image", "match_score"]

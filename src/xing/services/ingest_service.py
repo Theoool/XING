@@ -19,7 +19,7 @@ from xing.knowledge.chunker import TooManyChunks, split_text
 from xing.knowledge.embedding import embed_chunks
 from xing.knowledge.parser import ParseFailed, fetch_html, parse_document
 from xing.knowledge.tokenize import tsv_source
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection
@@ -123,8 +123,8 @@ async def import_text(
         )
     )
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
+    run_id = await direct.start_run(
+        direct.RunSpec(
             workspace_id=workspace_id,
             agent_name="asset_indexer",
             goal=f"索引资产 {content.id}（{len(chunks)} 块）",
@@ -159,13 +159,13 @@ async def import_text(
                 payload={"chunks": len(chunks), "version": 1},
             )
         )
-        await session.commit()
+        await session.flush()
     except BaseException as exc:
         await session.rollback()
-        await runtime.close_run_safely(run_id, exc)
+        await direct.close_run_safely(run_id, exc)
         raise
 
-    await runtime.finish_run(
+    await direct.finish_run(
         run_id, output={"asset_id": str(content.id), "chunks": len(chunks)}
     )
     # 导入完成就重算一次档案：存量文章是风格学习最主要的信源，等用户

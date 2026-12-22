@@ -107,6 +107,26 @@ jobs:
           uv run ruff check src tests scripts/eval/eval_gate.py
           uv run mypy src/xing
 
+      - name: Architecture boundary gate
+        run: uv run python scripts/dev/check_architecture.py
+
+      - name: Refactor guards (single source of truth)
+        run: |
+          fail=0
+          if rg -n "ChatOpenAI\\(" src/xing -g '!src/xing/llm/**'; then
+            echo "::error::ChatOpenAI must only be instantiated in src/xing/llm/"; fail=1
+          fi
+          if rg -n "^[A-Z][A-Z0-9_]*_SHAPE\\s*(:|=)|schema_to_shape|stub_shape" src/xing; then
+            echo "::error::shape mirrors are gone; use Pydantic JSON Schema"; fail=1
+          fi
+          if rg -n "json_object=True" src/xing/recipes src/xing/worker src/xing/graphs; then
+            echo "::error::graph/recipe paths must use structured(), not json_object"; fail=1
+          fi
+          if rg -n "^SYSTEM_PROMPT\\s*=" src/xing/graphs; then
+            echo "::error::prompt literals belong in src/xing/prompts/"; fail=1
+          fi
+          exit $fail
+
       - name: Offline AI quality gate
         run: uv run python scripts/eval/eval_gate.py
 

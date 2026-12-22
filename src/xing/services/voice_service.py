@@ -271,7 +271,7 @@ async def rebuild(
     if consumed_event_ids:
         await session.execute(_consume_events(consumed_event_ids))
 
-    await session.commit()
+    await session.flush()
     log.info(
         "voice.rebuilt",
         workspace_id=str(workspace_id),
@@ -402,7 +402,7 @@ async def resolve_feedback(
         event.status = "REJECTED"
     else:
         raise ApiError(422, "BAD_FEEDBACK_ACTION", "action 只能是 CONSUME 或 REJECT")
-    await session.commit()
+    await session.flush()
     await session.refresh(event)
     return event
 
@@ -634,7 +634,7 @@ async def update_rules(
 
     if changed_fields or locks_changed:
         voice.lock_version = CreatorVoice.lock_version + 1
-        await session.commit()
+        await session.flush()
     return await voice_detail(
         session, workspace_id=workspace_id, kind=kind, content_type=content_type
     )

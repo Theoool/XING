@@ -159,7 +159,7 @@ async def _candidate_atoms(
             )
             existing.add(quote)
             added += 1
-    await session.commit()
+    await session.flush()
     return added
 
 
@@ -325,7 +325,7 @@ async def build_weekly_review(
         )
         .returning(DailyDigest.id)
     )
-    await session.commit()
+    await session.flush()
     row = await session.get(DailyDigest, digest_id)
 
     assert row is not None

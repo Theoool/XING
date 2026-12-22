@@ -216,7 +216,7 @@ async def materialize_hotlist_events(
         if candidate is not None:
             mapping[candidate.id] = event
     if commit:
-        await session.commit()
+        await session.flush()
     return mapping
 
 

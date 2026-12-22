@@ -7,8 +7,8 @@
   ``_build_prompt``，一字不改，保证 prompt 与旧路径逐字相同）；
 - ``persist``：段落归因（embedding）→ ``_write_draft`` → 回挂会话 → 打 grounding 标记。
 
-这些 helper 还在 ``agents/writer.py``（冻结中）；G1 时把它们搬进
-``services/writer_service.py``，本文件的 ``WriterGraphService`` 换成直接调 service。
+这些 helper 在 ``worker/graph_writer_support.py``（原 ``agents/writer.py`` 的 helper
+部分，G1 收口时搬来）；本文件的 ``WriterGraphService`` 继续复用它们。
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from xing.worker.handlers import graph_handler
 
 
 class WriterGraphService:
-    """:class:`xing.graphs.writer.WriterService` 的实现（迁移期复用旧 helper）。"""
+    """:class:`xing.graphs.writer.WriterService` 的实现（复用 graph_writer_support 的 helper）。"""
 
     def __init__(self, task: TaskContext) -> None:
         self._task = task

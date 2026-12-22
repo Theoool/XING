@@ -36,7 +36,7 @@ _V2 = "\n".join(
         "  rewritten_not_copied / new_angle_added / no_fabricated_facts。",
         "- INPUT.instruction 是用户的额外要求，在不与以上优先级冲突时遵守。",
         "",
-        "只输出符合 OUTPUT_SCHEMA 的 JSON。",
+        "输出形状由结构化 schema 约束。",
     ]
 )
 

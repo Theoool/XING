@@ -25,14 +25,14 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import schemas
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicEvent, TopicStatus
 from xing.prompts import compose
+from xing.schemas.deepener import DeepenResult, EvidenceItem
 from xing.search import SearchDoc
 from xing.services import topic_service
 from xing.worker import graph_deepener_support as deepener
@@ -85,7 +85,7 @@ async def workspace():
 
 
 async def _add_topic(ws: UUID, *, title: str = "AI 审批失误之后，谁签字") -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=ws,
             title=title,
@@ -105,7 +105,7 @@ async def _add_topic(ws: UUID, *, title: str = "AI 审批失误之后，谁签�
 
 
 async def _add_task(ws: UUID, task_type: str, payload: dict[str, Any]) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(workspace_id=ws, task_type=task_type, input=payload)
         session.add(task)
         await session.commit()
@@ -113,19 +113,19 @@ async def _add_task(ws: UUID, task_type: str, payload: dict[str, Any]) -> UUID:
 
 
 async def _task(task_id: UUID) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Task).where(Task.id == task_id))).scalar_one()
 
 
 async def _topics(ws: UUID) -> list[Topic]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (await session.execute(select(Topic).where(Topic.workspace_id == ws))).scalars()
         )
 
 
 async def _pending(ws: UUID) -> int:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return int(
             await session.scalar(
                 select(func.count())
@@ -188,7 +188,7 @@ async def test_deepen_grounds_brief_in_retrieved_evidence(workspace):
     assert brief["search"]["doc_count"] >= 3
 
     # 检索材料真的落进了 external_events，而不是只活在 prompt 里
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         events = list(
             (
                 await session.execute(
@@ -212,7 +212,7 @@ async def test_deepen_grounds_brief_in_retrieved_evidence(workspace):
     assert topic.primary_event_id in {link.event_id for link in links}
 
     # 链条自己走到成稿：写作、审核都已建好且跑完
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         tasks = list((await session.execute(select(Task).where(Task.workspace_id == ws))).scalars())
         content = (
             await session.execute(select(Content).where(Content.workspace_id == ws))
@@ -226,7 +226,7 @@ async def test_deepen_grounds_brief_in_retrieved_evidence(workspace):
     assert by_type["review_content"].dedup_key == f"{topic_id}:review"
 
     assert content is not None
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         version = (
             await session.execute(
                 select(ContentVersion).where(ContentVersion.content_id == content.id)
@@ -244,7 +244,7 @@ async def test_rerun_reuses_deepened_brief(workspace):
     task_id = await _add_task(ws, "deepen_topic", {"topic_id": str(topic_id)})
     await _drain(ws)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         before = len(
             (await session.execute(select(TopicEvent).where(TopicEvent.topic_id == topic_id)))
             .scalars()
@@ -257,7 +257,7 @@ async def test_rerun_reuses_deepened_brief(workspace):
     out = await fn(TaskContext.from_task(task))
 
     assert out["reused"] is True
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         after = len(
             (await session.execute(select(TopicEvent).where(TopicEvent.topic_id == topic_id)))
             .scalars()
@@ -279,19 +279,19 @@ def test_quote_must_be_a_substring_of_the_material():
             event_id=event_id,
         )
     ]
-    digest = schemas.DeepenResult(
+    digest = DeepenResult(
         thesis="责任无法界定时，机构会选择不做",
         differentiator="把责任链当作落地瓶颈",
         outline=["现象", "成因", "代价"],
         counterpoints=["有机构靠流程改造解决了"],
         evidence=[
-            schemas.EvidenceItem(
+            EvidenceItem(
                 doc_index=1,
                 role="PRIMARY",
                 quote="因 AI 审批误判形成不良贷款 12 亿元",
                 claim="误判带来了真实损失",
             ),
-            schemas.EvidenceItem(
+            EvidenceItem(
                 doc_index=1,
                 role="SUPPORTING",
                 quote="坏账高达十二个亿",  # 改写：意思对，但原文里没有这句
@@ -411,10 +411,11 @@ async def test_select_topic_enqueues_deepen(workspace):
             selected_option=None,
             rationale="论点和受众都对得上",
         )
+        await session.commit()
     assert topic.status == TopicStatus.SELECTED
     assert decision_id is not None
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         tasks = list(
             (
                 await session.execute(
@@ -443,7 +444,7 @@ async def test_select_topic_enqueues_deepen(workspace):
                 rationale="重复点击",
             )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         again = list(
             (
                 await session.execute(

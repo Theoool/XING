@@ -101,6 +101,20 @@ async def _complete_one_sync(workspace_id: str, device_id: str) -> None:
         )
 
 
+async def test_create_wechat_author_by_name(client: AsyncClient, workspace: dict) -> None:
+    """不需要 __biz：直接按公众号名称创建，worker 后续用 searchbiz 解析。"""
+    ws = workspace["id"]
+    created = await client.post(
+        f"{API}/workspaces/{ws}/authors",
+        json={"platform": "wechat_mp", "nickname": "某公众号"},
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["platform"] == "wechat_mp"
+    assert body["platform_author_id"].startswith("pending:wechat:")
+    assert body["nickname"] == "某公众号"
+
+
 async def test_authors_api_full_flow(client: AsyncClient, workspace: dict) -> None:
     ws = workspace["id"]
     device_id, _ = await _pair(client, ws)

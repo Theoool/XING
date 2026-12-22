@@ -12,12 +12,12 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
+from xing.db.worker import privileged_worker_session
 from xing.insights import handler as insight_handler
 from xing.models.capability import Recipe, RecipeVersion, Tool, ToolVersion
 from xing.models.task import Task
 from xing.worker import queue, runner
 from xing.worker.context import TaskContext
-from xing.worker.db import WorkerSession
 
 API = "/api/v1"
 
@@ -44,7 +44,7 @@ async def _content(client, workspace_id: str, title: str, body: str) -> str:
 
 
 async def _task(client, workspace_id: str, task_id: str) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task
@@ -283,7 +283,7 @@ async def test_task_retry_resets_and_audits(client, temp_workspace):
         json={"task_type": "echo", "input": {"sleep": 1}},
     )
     assert running.status_code == 201
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(
             session, worker_id="retry-test", workspace_id=UUID(workspace_id)
         )
@@ -327,7 +327,7 @@ async def test_insight_recipes_reference_registered_tools():
     ``content.evidence_multi``。只 mock ``run_recipe`` 的测试抓不到这种错误，
     所以这里直接校验注册表。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(

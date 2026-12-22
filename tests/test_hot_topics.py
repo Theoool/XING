@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.asset import ContentChunk
 from xing.models.event import ExternalEvent
 from xing.models.task import Task
@@ -118,7 +118,7 @@ async def test_reindex_command_only_indexes_one_asset(client):
     queued = await client.post(f"{base}/assets/{content_id}/reindex")
     assert queued.status_code == 202, queued.text
     task_id = queued.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
     fn = get_handler("reindex_content")
     assert fn is not None
@@ -126,7 +126,7 @@ async def test_reindex_command_only_indexes_one_asset(client):
     assert result["content_id"] == content_id
     await client.post(f"{base}/tasks/{task_id}/cancel", params={"reason": "test cleanup"})
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             select(func.count())
             .select_from(ContentChunk)
@@ -152,7 +152,7 @@ async def test_event_ingest_drops_full_text_payload(client):
         },
     )
     assert response.status_code == 201, response.text
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = await session.scalar(
             select(ExternalEvent).where(ExternalEvent.external_id == external_id)
         )

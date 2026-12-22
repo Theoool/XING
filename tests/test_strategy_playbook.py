@@ -18,7 +18,7 @@ from xing.creative.strategy_config import (
     strategy_gates,
     strategy_structure_beats,
 )
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import ContentVersion
 from xing.models.topic import Topic
 from xing.prompts import render
@@ -182,7 +182,7 @@ async def test_reviewer_style_gate_goes_through_shared_voice_fallback(monkeypatc
     monkeypatch.setattr(reviewer, "WorkerSession", lambda: _DummySession())
     monkeypatch.setattr(reviewer.voice_service, "evaluate_text", fake_evaluate)
     report = await reviewer._style_gate(  # noqa: SLF001
-        SimpleNamespace(workspace_id=uuid4(), id=uuid4()),
+        SimpleNamespace(workspace_id=uuid4(), id=uuid4(), created_by=None),
         SimpleNamespace(body="正文", content_type="ARTICLE"),
     )
     assert calls == ["ARTICLE"]
@@ -219,7 +219,7 @@ async def test_essay_strategy_relaxes_g3_and_g6_for_personal_essay(
     ws = UUID(workspace["id"])
     await _activate_essay_strategy(client, workspace["id"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=ws,
             title="吃薄荷",
@@ -247,7 +247,7 @@ async def test_essay_strategy_relaxes_g3_and_g6_for_personal_essay(
     )
     assert content.status_code == 201, content.text
     content_id = UUID(content.json()["id"])
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(ContentVersion)
             .where(ContentVersion.content_id == content_id)

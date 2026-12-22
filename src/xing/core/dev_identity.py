@@ -138,7 +138,7 @@ async def ensure_dev_identity() -> DevIdentity | None:
                 )
                 log.info("dev_identity.workspace_created", workspace_id=str(workspace.id))
 
-            await session.commit()
+            await session.flush()
             user_id, workspace_id = user.id, workspace.id
 
         _identity = DevIdentity(user_id=user_id, workspace_id=workspace_id)

@@ -24,7 +24,7 @@ import asyncio
 
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.core import Workspace
 from xing.models.profile import IpProfile
 
@@ -41,7 +41,7 @@ def _is_legacy(domain: str | None, headline: str | None, audience: str | None) -
 
 async def main(apply: bool) -> int:
     changed = 0
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 select(IpProfile, Workspace.name).join(

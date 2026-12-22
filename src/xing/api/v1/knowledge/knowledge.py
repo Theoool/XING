@@ -204,7 +204,7 @@ async def search_knowledge(
         latency_ms=timer.ms,
     )
     # workspace_db 不自动提交：不在这里 commit，记录会随会话关闭一起丢掉。
-    await session.commit()
+    await session.flush()
 
     return hits
 

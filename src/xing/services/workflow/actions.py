@@ -378,7 +378,7 @@ async def perform_action(
             if run.status == EditorialRunStatus.WAITING_HUMAN:
                 run.status = EditorialRunStatus.RUNNING
                 run.updated_at = func.now()
-                await session.commit()
+                await session.flush()
                 await session.refresh(run)
             snapshot = await get_snapshot(
                 session, workspace_id=workspace_id, workflow_ref=workflow_ref, role=role
@@ -447,7 +447,7 @@ async def perform_action(
             run.state = state
             run.status = EditorialRunStatus.CANCELLED
             run.updated_at = func.now()
-            await session.commit()
+            await session.flush()
             await session.refresh(run)
             snapshot = await get_snapshot(
                 session, workspace_id=workspace_id, workflow_ref=workflow_ref, role=role

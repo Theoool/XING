@@ -31,7 +31,7 @@ from xing.worker.handlers import graph_handler
 
 
 class IllustratorGraphService:
-    """:class:`xing.graphs.illustrator.IllustratorService` 的实现（迁移期复用旧 helper）。"""
+    """:class:`xing.graphs.illustrator.IllustratorService` 的实现（复用 helper）。"""
 
     def __init__(self, task: TaskContext) -> None:
         self._task = task
@@ -63,7 +63,7 @@ class IllustratorGraphService:
         )
         async with WorkerSession() as session:
             self._slot.status = "RUNNING"
-            await session.commit()
+            await session.flush()
         return {"slot_id": str(slot_id), "auto_attach": self._auto_attach}
 
     async def search(self) -> dict[str, Any]:
@@ -83,7 +83,6 @@ class IllustratorGraphService:
 
     async def decide(self) -> dict[str, Any]:
         decision = await legacy._decide(
-            self._task,
             self._content,
             self._slot,
             self._version,
@@ -256,7 +255,7 @@ class IllustratorGraphService:
             )
             if self._source_type == "LIBRARY":
                 await self._attach_other_library(session, fresh.id, effective)
-            await session.commit()
+            await session.flush()
         return {
             "slot_id": str(self._slot.id),
             "action": action,
@@ -305,7 +304,7 @@ class IllustratorGraphService:
             if fresh is None:
                 raise NonRetryableError("槽位已被删除", code="SLOT_DELETED")
             fresh.status = "SKIPPED" if action == "SKIP" else "FAILED"
-            await session.commit()
+            await session.flush()
         return {
             "slot_id": str(self._slot.id),
             "action": action,
@@ -368,7 +367,6 @@ class IllustratorContentService:
             used_fallback = True
         else:
             plan = await legacy._ask_plan(
-                self._task,
                 self._content,
                 self._version,
                 self._segments,
@@ -405,7 +403,7 @@ class IllustratorContentService:
                         plan_id, slots = await self._plan_slots(session)
                 except ApiError as exc:
                     raise NonRetryableError(exc.message, code=exc.code) from exc
-            await session.commit()
+            await session.flush()
             slot_ids = [slot.id for slot in slots]
             # 槽位串行执行：先封面、再内文（AI 配额计数不能被并发绕过）。
             previous: Any = None

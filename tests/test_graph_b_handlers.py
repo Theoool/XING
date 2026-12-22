@@ -14,7 +14,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.activity import ActivityEvent
 from xing.models.runtime import AgentRun, LlmCall
 from xing.models.task import Task
@@ -57,7 +57,7 @@ async def test_generate_titles_langgraph_handler_writes_run_and_ledger(
     fn = get_graph_handler("generate_titles")
     assert fn is not None
     task_id = uuid4()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=task_id,
@@ -81,7 +81,7 @@ async def test_generate_titles_langgraph_handler_writes_run_and_ledger(
     assert output["degraded"] is False
     assert output["recommended_title"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.workspace_id == workspace_id)))
             .scalars()
@@ -107,7 +107,7 @@ async def test_expander_langgraph_handler_with_stub_search(
     workspace_id = UUID(workspace["id"])
     task_id = uuid4()
     payload = {"seed_type": "direction", "direction": "AI 审批", "count": 3}
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=task_id,
@@ -143,7 +143,7 @@ async def test_deepener_langgraph_handler_with_stub_search(
     identity = await ensure_dev_identity()
     assert identity is not None
     workspace_id = UUID(workspace["id"])
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=workspace_id,
             title="测试选题",
@@ -157,7 +157,7 @@ async def test_deepener_langgraph_handler_with_stub_search(
 
     task_id = uuid4()
     payload = {"topic_id": str(topic_id)}
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=task_id,
@@ -194,7 +194,7 @@ async def test_digest_and_memory_graph_handlers(
     assert identity is not None
     workspace_id = UUID(workspace["id"])
     day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             ActivityEvent(
                 workspace_id=workspace_id,
@@ -215,7 +215,7 @@ async def test_digest_and_memory_graph_handlers(
         "day": day.isoformat(),
         "timezone": "Asia/Shanghai",
     }
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=digest_task_id,
@@ -248,7 +248,7 @@ async def test_digest_and_memory_graph_handlers(
         "day": day.isoformat(),
         "timezone": "Asia/Shanghai",
     }
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=memory_task_id,
@@ -293,7 +293,7 @@ async def test_extract_atoms_langgraph_handler(
     content_id = UUID(created.json()["id"])
     task_id = uuid4()
     payload = {"content_id": str(content_id)}
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Task(
                 id=task_id,

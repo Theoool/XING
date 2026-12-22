@@ -49,7 +49,7 @@ def _task(workspace_id=None):
 
 async def test_auto_advance_moves_running_run(monkeypatch):
     run = _run(EditorialRunStatus.RUNNING)
-    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _FakeCM(run))
+    monkeypatch.setattr(editorial_service, "privileged_worker_session", lambda: _FakeCM(run))
     calls: list[dict] = []
 
     async def fake_advance(session, **kwargs):
@@ -64,7 +64,7 @@ async def test_auto_advance_moves_running_run(monkeypatch):
 
 async def test_auto_advance_ignores_finished_run(monkeypatch):
     run = _run(EditorialRunStatus.PASSED)
-    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _FakeCM(run))
+    monkeypatch.setattr(editorial_service, "privileged_worker_session", lambda: _FakeCM(run))
     calls: list[dict] = []
 
     async def fake_advance(session, **kwargs):
@@ -114,7 +114,7 @@ async def test_runner_swallows_auto_advance_failure(monkeypatch):
         events.append(kwargs)
 
     monkeypatch.setattr(editorial_service, "auto_advance", boom)
-    monkeypatch.setattr(runner, "WorkerSession", lambda: _FakeCM(None))
+    monkeypatch.setattr(runner, "privileged_worker_session", lambda: _FakeCM(None))
     monkeypatch.setattr(runner.activity_service, "record", fake_record)
 
     # 不抛异常 —— 自动推进是旁路。
@@ -169,7 +169,11 @@ async def test_recover_completed_stages_advances_stuck_running_run(monkeypatch):
         _Rows([(run_id, {"last_task_id": str(task_id)})]),
         _ScalarRows([task_id]),
     ]
-    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _RecoveryCM(replies))
+    monkeypatch.setattr(
+        editorial_service,
+        "privileged_worker_session",
+        lambda: _RecoveryCM(replies),
+    )
     monkeypatch.setattr(editorial_service, "auto_advance", fake_auto)
 
     assert await editorial_service.recover_completed_stages() == 1
@@ -189,7 +193,11 @@ async def test_recover_completed_stages_skips_non_succeeded_task(monkeypatch):
         _Rows([(run_id, {"last_task_id": str(task_id)})]),
         _ScalarRows([]),
     ]
-    monkeypatch.setattr(editorial_service, "WorkerSession", lambda: _RecoveryCM(replies))
+    monkeypatch.setattr(
+        editorial_service,
+        "privileged_worker_session",
+        lambda: _RecoveryCM(replies),
+    )
     monkeypatch.setattr(editorial_service, "auto_advance", fake_auto)
 
     assert await editorial_service.recover_completed_stages() == 0

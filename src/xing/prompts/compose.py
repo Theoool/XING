@@ -135,7 +135,7 @@ def compose_brief(
             "写 outline 时，``evidence_refs`` 只能填上面这些方括号里的编号；"
             "没有材料支撑的节填空列表，并在 ``evidence_gaps`` 里写明缺什么。"
         )
-    chunks.append("请输出这份文章的简报 JSON。")
+    chunks.append("请输出这份文章的简报。")
     return brief_system(), "\n\n".join(chunks)
 
 

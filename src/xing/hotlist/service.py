@@ -306,7 +306,7 @@ async def collect_platform(session: AsyncSession, platform: str) -> int:
                 >= settings.hotlist_auto_pause_after_failures
             ):
                 source.enabled = False
-        await session.commit()
+        await session.flush()
         log.warning(
             "hotlist.collect_failed",
             platform=platform,
@@ -322,7 +322,7 @@ async def collect_platform(session: AsyncSession, platform: str) -> int:
     source.next_run_at = started_at + timedelta(
         minutes=settings.hotlist_default_interval_minutes
     )
-    await session.commit()
+    await session.flush()
     log.info("hotlist.collected", platform=platform, items=len(items))
     return len(items)
 
@@ -347,7 +347,7 @@ async def collect_due(session: AsyncSession, *, limit: int = 4) -> int:
         )
     ).scalars().all()
     if not due:
-        await session.commit()
+        await session.flush()
         return 0
 
     platforms = [source.platform for source in due]
@@ -355,7 +355,7 @@ async def collect_due(session: AsyncSession, *, limit: int = 4) -> int:
         source.next_run_at = now + timedelta(
             minutes=settings.hotlist_default_interval_minutes
         )
-    await session.commit()
+    await session.flush()
 
     for platform in platforms:
         await collect_platform(session, platform)

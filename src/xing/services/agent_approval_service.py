@@ -46,7 +46,7 @@ async def open_pending(
     )
     session.add(row)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError:
         # 并发重放：另一条路径先建了。回滚后取那一张。
         await session.rollback()
@@ -83,7 +83,7 @@ async def decide(
     row.status = "APPROVED" if approved else "REJECTED"
     row.decided_by = user_id
     row.decided_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     return row
 
 

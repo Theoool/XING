@@ -11,7 +11,7 @@ import structlog
 from sqlalchemy import or_, select, update
 
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.models.capability import Tool, ToolCall, ToolCallStatus, ToolVersion
 from xing.recipes.schema import SchemaError, validate
 from xing.recipes.tool_handlers import get_tool_handler
@@ -62,88 +62,89 @@ async def call_tool(
     if tool_key not in allowlist:
         raise ToolDenied(f"配方未授权调用 Tool: {tool_key}")
 
-    async with WorkerSession() as session:
-        stmt = (
-            select(Tool, ToolVersion)
-            .join(ToolVersion, ToolVersion.tool_id == Tool.id)
-            .where(
-                Tool.key == tool_key,
-                Tool.status == "ACTIVE",
-                _visible(workspace_id),
-                ToolVersion.version == (version or Tool.current_version),
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            stmt = (
+                select(Tool, ToolVersion)
+                .join(ToolVersion, ToolVersion.tool_id == Tool.id)
+                .where(
+                    Tool.key == tool_key,
+                    Tool.status == "ACTIVE",
+                    _visible(workspace_id),
+                    ToolVersion.version == (version or Tool.current_version),
+                )
             )
-        )
-        row = (await session.execute(stmt)).one_or_none()
-        if row is None:
-            raise ToolNotFound(f"Tool 不存在或不可用: {tool_key}")
-        tool, tool_version = row
+            row = (await session.execute(stmt)).one_or_none()
+            if row is None:
+                raise ToolNotFound(f"Tool 不存在或不可用: {tool_key}")
+            tool, tool_version = row
 
+            try:
+                validate(payload, tool_version.input_schema)
+            except SchemaError as exc:
+                raise ToolInputInvalid(str(exc)) from exc
+
+            handler = get_tool_handler(tool_version.handler_key)
+            if handler is None:
+                raise ToolNotFound(f"Tool handler 未注册: {tool_version.handler_key}")
+
+            call = ToolCall(
+                workspace_id=workspace_id,
+                run_id=run_id,
+                recipe_run_id=recipe_run_id,
+                tool_id=tool.id,
+                tool_version=tool_version.version,
+                status=ToolCallStatus.RUNNING,
+                input=payload,
+            )
+            session.add(call)
+            await session.flush()
+            call_id = call.id
+            await session.flush()
+
+        started = time.perf_counter()
         try:
-            validate(payload, tool_version.input_schema)
-        except SchemaError as exc:
-            raise ToolInputInvalid(str(exc)) from exc
+            output = await asyncio.wait_for(
+                handler(workspace_id, payload),
+                timeout=tool_version.timeout_ms / 1000,
+            )
+            validate(output, tool_version.output_schema)
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            error = {"code": type(exc).__name__, "message": str(exc)[:2000]}
+            async with WorkerSession() as session:
+                await session.execute(
+                    update(ToolCall)
+                    .where(ToolCall.id == call_id)
+                    .values(
+                        status=ToolCallStatus.FAILED,
+                        error=error,
+                        latency_ms=latency_ms,
+                    )
+                )
+                await session.flush()
+            log.warning(
+                "tool.call_failed",
+                tool=tool_key,
+                version=tool_version.version,
+                error=str(exc)[:300],
+            )
+            raise ToolExecutionFailed(f"Tool {tool_key} 执行失败: {exc}") from exc
 
-        handler = get_tool_handler(tool_version.handler_key)
-        if handler is None:
-            raise ToolNotFound(f"Tool handler 未注册: {tool_version.handler_key}")
-
-        call = ToolCall(
-            workspace_id=workspace_id,
-            run_id=run_id,
-            recipe_run_id=recipe_run_id,
-            tool_id=tool.id,
-            tool_version=tool_version.version,
-            status=ToolCallStatus.RUNNING,
-            input=payload,
-        )
-        session.add(call)
-        await session.flush()
-        call_id = call.id
-        await session.commit()
-
-    started = time.perf_counter()
-    try:
-        output = await asyncio.wait_for(
-            handler(workspace_id, payload),
-            timeout=tool_version.timeout_ms / 1000,
-        )
-        validate(output, tool_version.output_schema)
-    except Exception as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
-        error = {"code": type(exc).__name__, "message": str(exc)[:2000]}
         async with WorkerSession() as session:
             await session.execute(
                 update(ToolCall)
                 .where(ToolCall.id == call_id)
                 .values(
-                    status=ToolCallStatus.FAILED,
-                    error=error,
+                    status=ToolCallStatus.SUCCEEDED,
+                    output=output,
                     latency_ms=latency_ms,
                 )
             )
-            await session.commit()
-        log.warning(
-            "tool.call_failed",
-            tool=tool_key,
-            version=tool_version.version,
-            error=str(exc)[:300],
-        )
-        raise ToolExecutionFailed(f"Tool {tool_key} 执行失败: {exc}") from exc
+            await session.flush()
 
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    async with WorkerSession() as session:
-        await session.execute(
-            update(ToolCall)
-            .where(ToolCall.id == call_id)
-            .values(
-                status=ToolCallStatus.SUCCEEDED,
-                output=output,
-                latency_ms=latency_ms,
-            )
-        )
-        await session.commit()
-
-    return output
+        return output
 
 
 __all__ = [

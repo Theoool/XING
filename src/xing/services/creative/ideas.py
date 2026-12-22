@@ -177,7 +177,7 @@ async def update_idea(
             created_by=user_id,
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_idea(session, workspace_id=workspace_id, idea_id=idea_id)
 
 
@@ -232,7 +232,7 @@ async def select_idea(
             payload={"session_id": str(row.session_id), "title": row.title},
             dedupe_key=f"creative:{idea_id}:accepted",
         )
-        await session.commit()
+        await session.flush()
     return await get_idea(session, workspace_id=workspace_id, idea_id=idea_id)
 
 
@@ -275,7 +275,7 @@ async def reject_idea(
             if session_row is not None:
                 session_row.status = SessionStatus.IDEAS_READY
                 session_row.updated_at = datetime.now(UTC)
-        await session.commit()
+        await session.flush()
     return await get_idea(session, workspace_id=workspace_id, idea_id=idea_id)
 
 
@@ -451,7 +451,7 @@ async def delete_idea(session: AsyncSession, *, workspace_id: UUID, idea_id: UUI
             409, "IDEA_HAS_BRIEF", "这条创意已经写了简报，删掉会连带删掉简报；先处理简报再删"
         )
     await session.delete(row)
-    await session.commit()
+    await session.flush()
 
 
 def _is_uuid(value: Any) -> bool:
@@ -520,6 +520,6 @@ async def promote_idea_to_topic(
         brief=brief,
     )
     session.add(topic)
-    await session.commit()
+    await session.flush()
     await session.refresh(topic)
     return topic.id

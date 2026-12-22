@@ -16,7 +16,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.smoke import SMOKE_GRAPH, SmokeAnswer
 from xing.graphs.state import current_context
@@ -24,12 +24,12 @@ from xing.models.runtime import AgentRun, LlmCall
 
 
 async def _run(run_id) -> AgentRun:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(AgentRun).where(AgentRun.id == run_id))).scalar_one()
 
 
 async def _calls(run_id) -> list[LlmCall]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(
             select(LlmCall).where(LlmCall.run_id == run_id).order_by(LlmCall.call_seq)
         )
@@ -91,7 +91,7 @@ async def test_smoke_graph_writes_run_and_ledger_row(tenant) -> None:
 
 
 async def _runs_for(workspace_id) -> list[AgentRun]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await session.execute(select(AgentRun).where(AgentRun.workspace_id == workspace_id))
         return list(rows.scalars().all())
 

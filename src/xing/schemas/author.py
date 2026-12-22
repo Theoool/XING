@@ -25,14 +25,18 @@ MAX_SYNC_INTERVAL_SECONDS = 604800
 
 
 class AuthorCreateIn(BaseModel):
-    """添加一个追踪作者：``url`` 或 ``platform_author_id`` 至少给一个。
+    """添加一个追踪作者：``url`` / ``platform_author_id`` / ``nickname`` 至少给一个。
 
-    - 抖音主页链接：``https://www.douyin.com/user/<sec_uid>``
-    - 公众号：文章链接（``__biz``）或公众号名称由 adapter 解析（Phase 2）
+    - 抖音：主页链接 ``https://www.douyin.com/user/<sec_uid>`` 或 ``platform_author_id``
+    - 公众号：文章链接（带 ``__biz``）、不带 ``__biz`` 的短文章链接、
+      ``platform_author_id``（fakeid），或 ``nickname``（worker 调 mp 后台 searchbiz 解析）
+    - 只给 ``nickname`` 且未指定 ``platform`` 时默认按公众号处理
     """
 
     url: str | None = Field(default=None, max_length=2000)
+    platform: AuthorPlatform | None = None
     platform_author_id: str | None = Field(default=None, max_length=200)
+    nickname: str | None = Field(default=None, max_length=100)
     sync_interval_seconds: int | None = Field(
         default=None, ge=MIN_SYNC_INTERVAL_SECONDS, le=MAX_SYNC_INTERVAL_SECONDS
     )
@@ -40,8 +44,10 @@ class AuthorCreateIn(BaseModel):
 
     @model_validator(mode="after")
     def _need_author_identity(self) -> AuthorCreateIn:
-        if not self.url and not self.platform_author_id:
-            raise ValueError("url 和 platform_author_id 至少给一个")
+        if not (self.url and self.url.strip()) and not (
+            self.platform_author_id and self.platform_author_id.strip()
+        ) and not (self.nickname and self.nickname.strip()):
+            raise ValueError("url、platform_author_id、nickname 至少给一个")
         return self
 
 

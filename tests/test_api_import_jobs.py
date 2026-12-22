@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.parser import FetchedPage, ParseFailed
 from xing.models.event import ExternalEvent
 from xing.models.import_job import ImportJobItem
@@ -21,7 +22,6 @@ from xing.rss.parser import OpmlParseError, parse_opml
 from xing.services import import_service, ingest_service, voice_service
 from xing.storage import get_storage
 from xing.worker import queue, runner
-from xing.worker.db import WorkerSession
 from xing.worker.handlers import get_handler
 
 API = "/api/v1"
@@ -65,7 +65,7 @@ async def _run_import_tasks(
 ) -> list[runner.Outcome]:
     outcomes: list[runner.Outcome] = []
     for _ in range(max_tasks):
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = await queue.claim_one(
                 session, worker_id="import-test", workspace_id=UUID(workspace_id)
             )
@@ -190,7 +190,7 @@ async def test_file_batch_uploads_to_storage_and_cleans_up(
     pending = [item for item in job["items"] if item["status"] == "PENDING"]
     assert len(pending) == 2
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 text(
@@ -217,7 +217,7 @@ async def test_file_batch_uploads_to_storage_and_cleans_up(
         if item["status"] == "SUCCEEDED":
             assert item["content_id"] is not None
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         remaining = (
             await session.execute(
                 text(
@@ -317,7 +317,7 @@ async def test_opml_creates_rss_sources_and_skips_existing(
     assert detail["succeeded_items"] == 1
     assert detail["skipped_items"] == 1
     new_item = by_url["https://example.com/new.xml"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         created = await session.scalar(
             text(
                 "select id from rss_sources where workspace_id = :ws and url = :url"
@@ -355,7 +355,7 @@ async def test_rss_items_batch_imports_and_skips_already_imported(
     assert existing_asset.status_code == 201, existing_asset.text
     existing_content_id = UUID(existing_asset.json()["asset"]["id"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event_done = ExternalEvent(
             workspace_id=UUID(workspace_id),
             source_type="RSS",
@@ -405,7 +405,7 @@ async def test_rss_items_batch_imports_and_skips_already_imported(
     assert detail["succeeded_items"] == 1
     assert detail["skipped_items"] == 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = await session.get(ExternalEvent, new_id)
         assert event is not None
         assert event.imported_content_id is not None
@@ -521,7 +521,7 @@ async def test_orphan_storage_cleanup(client: AsyncClient, workspace: dict) -> N
     assert response.status_code == 201, response.text
     job = response.json()
     item_id = job["items"][0]["id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         item = await session.get(ImportJobItem, UUID(item_id))
         assert item is not None
         key = item.storage_key
@@ -539,7 +539,7 @@ async def test_orphan_storage_cleanup(client: AsyncClient, workspace: dict) -> N
     assert get_handler("import_job_item") is not None
 
     # 清理队列里尚未执行的导入任务，避免波及工作区删除。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text(
                 "update tasks set status = 'CANCELLED', completed_at = now() "

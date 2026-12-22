@@ -18,7 +18,7 @@ import structlog
 from sqlalchemy import select, update
 
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.graphs.opinion import AGENT_NAME as OPINION_AGENT
 from xing.graphs.opinion import GRAPH as OPINION_GRAPH
 from xing.graphs.runtime import invoke_graph
@@ -165,36 +165,38 @@ _SCORER_OPINION_TIER = {"GROUNDED": 0, "WEAK": 1}
 
 async def _scorer_load(workspace_id: UUID, seed_task_id: UUID) -> list[Topic]:
     """这一批候选（CANDIDATE / RECOMMENDED），按 created_at, id 稳定排序。"""
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(Topic)
-                .where(
-                    Topic.workspace_id == workspace_id,
-                    Topic.seed_task_id == seed_task_id,
-                    Topic.status.in_((TopicStatus.CANDIDATE, TopicStatus.RECOMMENDED)),
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            rows = (
+                await session.execute(
+                    select(Topic)
+                    .where(
+                        Topic.workspace_id == workspace_id,
+                        Topic.seed_task_id == seed_task_id,
+                        Topic.status.in_((TopicStatus.CANDIDATE, TopicStatus.RECOMMENDED)),
+                    )
+                    .order_by(Topic.created_at, Topic.id)
                 )
-                .order_by(Topic.created_at, Topic.id)
-            )
-        ).scalars()
-        return list(rows)
+            ).scalars()
+            return list(rows)
 
 
 async def _scorer_trend_baseline(workspace_id: UUID, event_id: UUID | None) -> Decimal | None:
     """种子的趋势分：新鲜度 + 热榜势头（有才加）。没有种子事件就 None。"""
     if event_id is None:
         return None
-    async with WorkerSession() as session:
-        event = await session.scalar(
-            select(ExternalEvent).where(
-                ExternalEvent.id == event_id,
-                ExternalEvent.workspace_id == workspace_id,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            event = await session.scalar(
+                select(ExternalEvent).where(
+                    ExternalEvent.id == event_id,
+                    ExternalEvent.workspace_id == workspace_id,
+                )
             )
-        )
-        if event is None:
-            return None
-        occurred = event.source_published_at or event.discovered_at
-        motion = await load_event_momentum(session, [event])
+            if event is None:
+                return None
+            occurred = event.source_published_at or event.discovered_at
+            motion = await load_event_momentum(session, [event])
     age_hours = max(0.0, (datetime.now(UTC) - occurred).total_seconds() / 3600.0)
     freshness = 1.0 / (1.0 + age_hours / 24.0)
     item = motion.get(event_id)
@@ -275,27 +277,31 @@ async def _scorer_apply(
             }
         )
 
-    async with WorkerSession() as session:
-        await session.execute(update(Topic).execution_options(synchronize_session=False), updates)
-        await session.commit()
+    with bind_worker_tenant(workspace_id=candidates[0].workspace_id):
+        async with WorkerSession() as session:
+            await session.execute(
+                update(Topic).execution_options(synchronize_session=False), updates
+            )
+            await session.flush()
 
     return ranked
 
 
 async def _scorer_active_strategy_config(workspace_id: UUID) -> dict[str, Any] | None:
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(StrategyVersion.strategy_config)
-                .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
-                .where(
-                    Strategy.workspace_id == workspace_id,
-                    Strategy.status == StrategyStatus.ACTIVE,
-                    StrategyVersion.version_number == Strategy.current_version_number,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(StrategyVersion.strategy_config)
+                    .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+                    .where(
+                        Strategy.workspace_id == workspace_id,
+                        Strategy.status == StrategyStatus.ACTIVE,
+                        StrategyVersion.version_number == Strategy.current_version_number,
+                    )
+                    .limit(1)
                 )
-                .limit(1)
-            )
-        ).first()
+            ).first()
     return dict(row[0] or {}) if row is not None else None
 
 
@@ -448,78 +454,79 @@ async def _opinion_apply(
             await session.execute(
                 update(Topic).execution_options(synchronize_session=False), rejected_rows
             )
-        await session.commit()
+        await session.flush()
 
     return rejected, kept
 
 
 async def _opinion_load(workspace_id: UUID, seed_task_id: UUID) -> _OpinionSnapshot:
-    async with WorkerSession() as session:
-        stances = list(
-            (
-                await session.execute(
-                    select(OpinionStance)
-                    .where(
-                        OpinionStance.workspace_id == workspace_id,
-                        OpinionStance.seed_task_id == seed_task_id,
+    with bind_worker_tenant(workspace_id=workspace_id):
+        async with WorkerSession() as session:
+            stances = list(
+                (
+                    await session.execute(
+                        select(OpinionStance)
+                        .where(
+                            OpinionStance.workspace_id == workspace_id,
+                            OpinionStance.seed_task_id == seed_task_id,
+                        )
+                        .order_by(OpinionStance.created_at, OpinionStance.id)
                     )
-                    .order_by(OpinionStance.created_at, OpinionStance.id)
-                )
-            ).scalars()
-        )
-        topics = list(
-            (
-                await session.execute(
-                    select(Topic)
-                    .where(
-                        Topic.workspace_id == workspace_id,
-                        Topic.seed_task_id == seed_task_id,
-                        Topic.status.in_((TopicStatus.CANDIDATE, TopicStatus.RECOMMENDED)),
-                    )
-                    .order_by(Topic.created_at, Topic.id)
-                    .limit(_OPINION_MAX_CANDIDATES)
-                )
-            ).scalars()
-        )
-
-        links: dict[UUID, list[UUID]] = {}
-        if topics:
-            rows = (
-                await session.execute(
-                    select(TopicStance.topic_id, TopicStance.stance_id).where(
-                        TopicStance.topic_id.in_([item.id for item in topics])
-                    )
-                )
-            ).all()
-            for topic_id, stance_id in rows:
-                links.setdefault(topic_id, []).append(stance_id)
-
-        candidates = [
-            _OpinionCandidate(
-                id=item.id,
-                title=item.title,
-                angle=str((item.brief or {}).get("angle") or ""),
-                audience=str((item.brief or {}).get("audience") or ""),
-                thesis=str((item.brief or {}).get("thesis") or ""),
-                stance_ids=tuple(links.get(item.id, ())),
-                brief=dict(item.brief or {}),
+                ).scalars()
             )
-            for item in topics
-        ]
-
-        event_ids = {item.event_id for item in stances}
-        event_rows = (
-            (
-                await session.execute(
-                    select(ExternalEvent.url, ExternalEvent.source_kind).where(
-                        ExternalEvent.id.in_(event_ids),
-                        ExternalEvent.workspace_id == workspace_id,
+            topics = list(
+                (
+                    await session.execute(
+                        select(Topic)
+                        .where(
+                            Topic.workspace_id == workspace_id,
+                            Topic.seed_task_id == seed_task_id,
+                            Topic.status.in_((TopicStatus.CANDIDATE, TopicStatus.RECOMMENDED)),
+                        )
+                        .order_by(Topic.created_at, Topic.id)
+                        .limit(_OPINION_MAX_CANDIDATES)
                     )
+                ).scalars()
+            )
+
+            links: dict[UUID, list[UUID]] = {}
+            if topics:
+                rows = (
+                    await session.execute(
+                        select(TopicStance.topic_id, TopicStance.stance_id).where(
+                            TopicStance.topic_id.in_([item.id for item in topics])
+                        )
+                    )
+                ).all()
+                for topic_id, stance_id in rows:
+                    links.setdefault(topic_id, []).append(stance_id)
+
+            candidates = [
+                _OpinionCandidate(
+                    id=item.id,
+                    title=item.title,
+                    angle=str((item.brief or {}).get("angle") or ""),
+                    audience=str((item.brief or {}).get("audience") or ""),
+                    thesis=str((item.brief or {}).get("thesis") or ""),
+                    stance_ids=tuple(links.get(item.id, ())),
+                    brief=dict(item.brief or {}),
                 )
-            ).all()
-            if event_ids
-            else []
-        )
+                for item in topics
+            ]
+
+            event_ids = {item.event_id for item in stances}
+            event_rows = (
+                (
+                    await session.execute(
+                        select(ExternalEvent.url, ExternalEvent.source_kind).where(
+                            ExternalEvent.id.in_(event_ids),
+                            ExternalEvent.workspace_id == workspace_id,
+                        )
+                    )
+                ).all()
+                if event_ids
+                else []
+            )
 
     # 来源构成按**材料**算，不按立场算：一篇材料抽三条立场，它仍然只代表
     # 一个人的一次发言。用 URL 现算而不是读列，是为了让改分类表立刻生效
@@ -548,20 +555,21 @@ async def _opinion_load(workspace_id: UUID, seed_task_id: UUID) -> _OpinionSnaps
 
 
 async def _opinion_enqueue_scoring(task: TaskContext, seed_task_id: UUID) -> UUID | None:
-    async with WorkerSession() as session:
-        created = await create_task(
-            session,
-            workspace_id=task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            created = await create_task(
+                session,
+                workspace_id=task.workspace_id,
 
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="score_topics",
-                input={"seed_task_id": str(seed_task_id)},
-                assigned_agent="scorer",
-                priority=task.priority,
-                dedup_key=f"{seed_task_id}:score",
-            ),
-        )
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="score_topics",
+                    input={"seed_task_id": str(seed_task_id)},
+                    assigned_agent="scorer",
+                    priority=task.priority,
+                    dedup_key=f"{seed_task_id}:score",
+                ),
+            )
     return created.id
 
 

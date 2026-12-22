@@ -26,9 +26,9 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.db.session import SessionLocal, bind_rls
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm.provider import get_embedder
+from xing.db.worker import privileged_worker_session
+from xing.llm.embedding import get_embedder
 from xing.services.query_record_service import (
     classify_intent,
     intent_hash,
@@ -59,7 +59,7 @@ async def workspace(client: AsyncClient):
 
 
 async def _rows(workspace_id: str) -> list[dict]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         result = await session.execute(
             text(
                 "select id, origin_type, origin_id, actor_id, intent_kind, intent_text, "
@@ -104,7 +104,7 @@ async def _seed_hit(workspace_id: str, query: str, content: str) -> tuple[UUID, 
     )
     vector = "[" + ",".join(map(str, response.vectors[0])) + "]"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         asset_id = await session.scalar(
             text(
                 "insert into knowledge_assets "

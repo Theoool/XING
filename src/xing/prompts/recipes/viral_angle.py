@@ -30,7 +30,7 @@ _V2 = "\n".join(
         "  INPUT.instruction 是额外要求，在不与以上冲突时遵守。",
         "",
         "只依据 gene_card、source_title、strategy 与 voice 推断，不要编造具体数字或事实。",
-        "只输出符合 OUTPUT_SCHEMA 的 JSON。",
+        "输出形状由结构化 schema 约束。",
     ]
 )
 

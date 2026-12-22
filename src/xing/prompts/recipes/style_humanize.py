@@ -46,7 +46,7 @@ _V3 = "\n".join(
         "",
         "输出：plan（字符串数组）、title、body、changed、changes（最多 8 条，只列相对原稿的",
         "真实改动；没改就 changed=false 且 changes=[]）、self_check。",
-        "只输出符合 OUTPUT_SCHEMA 的 JSON。",
+        "输出形状由结构化 schema 约束。",
     ]
 )
 

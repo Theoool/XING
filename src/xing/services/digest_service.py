@@ -20,12 +20,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.activity import ActivityEvent
 from xing.models.content import Approval
 from xing.models.digest import DailyDigest
 from xing.models.runtime import LlmPurpose
 from xing.models.task import Task, TaskStatus
+from xing.prompts.daily_digest import SYSTEM as DAILY_DIGEST_SYSTEM
 from xing.schemas.digest import DigestHighlightOut, DigestOut
 from xing.schemas.task import TaskCreate
 from xing.services import activity_service, task_service
@@ -38,9 +39,6 @@ MAX_EVENTS = 200
 class DigestDraft(BaseModel):
     summary_md: str
     open_loops: list[str] = []
-
-
-_DIGEST_SHAPE = {"summary_md": "str", "open_loops": ["str"]}
 
 
 def _event_line(event: ActivityEvent) -> str:
@@ -65,8 +63,8 @@ async def _llm_summary(
 ) -> str | None:
     if settings.llm_provider == "stub":
         return None
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
+    run_id = await direct.start_run(
+        direct.RunSpec(
             workspace_id=workspace_id,
             agent_name="daily_digest",
             goal=f"生成 {digest_day.isoformat()} 的工作摘要",
@@ -76,28 +74,23 @@ async def _llm_summary(
     )
     try:
         lines = "\n".join(_event_line(event) for event in events)
-        draft = await runtime.call_structured(
+        draft = await direct.call_structured(
             run_id,
             purpose=LlmPurpose.ANALYZE,
             step_no=0,
-            system=(
-                "你是工作摘要助手。只根据给定活动写 3-6 句中文摘要，"
-                "不要编造活动，不要评价，不要输出 Markdown 标题。"
-            ),
+            system=DAILY_DIGEST_SYSTEM,
             prompt=(
                 f"活动：\n{lines}\n\n"
-                "请总结今天完成了什么、有什么未完成。\n"
-                '只输出一个 JSON 对象：{"summary_md": "中文摘要", "open_loops": ["未完成项"]}'
+                "请总结今天完成了什么、有什么未完成。输出形状由结构化 schema 约束。"
             ),
             schema=DigestDraft,
-            shape=_DIGEST_SHAPE,
             max_output_tokens=600,
         )
-        await runtime.finish_run(run_id, output={"events": len(events)})
+        await direct.finish_run(run_id, output={"events": len(events)})
         return draft.summary_md.strip() or None
     except Exception:
         log.warning("digest.llm_summary_failed", exc_info=True)
-        await runtime.close_run_safely(run_id, RuntimeError("digest summary failed"))
+        await direct.close_run_safely(run_id, RuntimeError("digest summary failed"))
         return None
 
 
@@ -242,7 +235,7 @@ async def build_for_user(
         .returning(DailyDigest.id)
     )
     digest_id = await session.scalar(stmt)
-    await session.commit()
+    await session.flush()
     row = await session.get(DailyDigest, digest_id)
     assert row is not None
     return DigestOut.model_validate(row)

@@ -167,7 +167,7 @@ async def write_article_brief(task: TaskContext) -> dict[str, Any]:
                 },
             )
         )
-        await session.commit()
+        await session.flush()
         child_id = child.id
 
     log.info(

@@ -9,7 +9,7 @@ HOST_PY := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/p
 .PHONY: help up build down stop restart logs logs-all ps sh db redis \
         migrate approle dbsmoke rlscheck ormcheck revision downgrade test test-local \
         lint fmt typecheck tools health reset desktop desktop-install desktop-build \
-        apidoc apidoc-check frontend-api-check migration-check contract-check         eval-gate eval-live
+        apidoc apidoc-check frontend-api-check migration-check contract-check         architecture-check eval-gate eval-live
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -127,6 +127,9 @@ apidoc-check: ## 校验 docs/API.md 是否最新（过期时打印差异并失�
 
 frontend-api-check: ## 校验桌面端 API 调用与后端 OpenAPI 是否一致（宿主机 Python）
 	$(HOST_PY) scripts/dev/check_frontend_api.py
+
+architecture-check: ## 校验分层依赖与事务边界（新违例直接失败）
+	$(HOST_PY) scripts/dev/check_architecture.py
 
 MIGRATION_BASE ?= origin/main
 migration-check: ## 检查相对基线的迁移是否兼容滚动升级

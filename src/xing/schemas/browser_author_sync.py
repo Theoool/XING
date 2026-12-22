@@ -75,6 +75,8 @@ class ClaimedAuthorSyncJobOut(BaseModel):
     platform: str
     platform_author_id: str
     author_url: str | None = None
+    #: 公众号按名称添加时的搜索词（也是 searchbiz 的 query）；其他平台 / 场景可为空。
+    author_nickname: str | None = None
     page_limit: int
     cursor: str | None = None
     lease_id: UUID
@@ -97,6 +99,8 @@ class AuthorSyncCompleteIn(BaseModel):
     fencing_token: int = Field(ge=1)
     outcome: AuthorSyncOutcome
     profile: AuthorProfileSnapshot | None = None
+    #: worker 解析出的真实 platform_author_id（公众号按名称 / 短链时由 worker 回传）。
+    resolved_author_id: str | None = Field(default=None, max_length=200)
     items: list[AuthorWorkItem] = Field(default_factory=list, max_length=200)
     has_more: bool = False
     cursor: str | None = Field(default=None, max_length=200)

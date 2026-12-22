@@ -66,7 +66,10 @@ SOURCE_CAPABILITIES: dict[str, SourceCapability] = {
         default_interval_seconds=21600,
         min_interval_seconds=900,
         max_pages_per_sync=10,
-        note="Phase 2：mp 后台 searchbiz → appmsg list_ex；需公众号管理员登录；阅读数不可得。",
+        note=(
+            "Phase 2：mp 后台 searchbiz（按名称搜号）→ appmsg list_ex；"
+            "需公众号管理员登录；阅读数不可得。"
+        ),
     ),
 }
 

@@ -12,17 +12,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import ModelRequest, patch_direct_model, patch_graph_model
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as agent_runtime
-from xing.llm.model_resolver import ResolvedChat
-from xing.llm.pricing import price_of
-from xing.llm.provider import LlmResponse
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 from xing.models.hotlist import HotlistItem, HotlistSource
 from xing.models.lead import LeadVerdict
 from xing.models.task import Task
-from xing.services import brief_service, lead_service
+from xing.services import lead_service
 from xing.services.hotlist_candidates import HotlistCandidateEvent
 
 API = "/api/v1"
@@ -68,7 +65,7 @@ async def _seed_hotlist(
     platform = f"testhot{uuid4().hex[:8]}"
     cleanup["platforms"].append(platform)
     now = datetime.now(UTC)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         source = HotlistSource(
             platform=platform,
             name="测试热搜",
@@ -103,7 +100,7 @@ async def test_load_candidates_includes_hotlist_and_dedupes_existing_event(clien
     workspace_id = await _workspace(client, cleanup)
     platform, item = await _seed_hotlist(cleanup, title="地铁新规今天开始实施")
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = await lead_service.load_candidates(session, UUID(workspace_id), hours=48)
         hot = [
             event
@@ -159,7 +156,7 @@ async def test_hotlist_can_appear_in_hot_leads_without_tenant_event_side_effect(
     assert matched["event_id"] == str(item.id)
     assert any("测试热搜" in name for name in matched["source_names"])
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             select(func.count())
             .select_from(ExternalEvent)
@@ -193,27 +190,27 @@ async def _activate_matching_strategy(client: AsyncClient, workspace_id: str) ->
     assert activated.status_code == 200, activated.text
 
 
-class _FakeProvider:
-    name = "fake"
-    calls = 0
+_JUDGE_PAYLOAD = (
+    '{"clues":[{"tier":"topic","kind":"scene","pillar_id":"p1",'
+    '"headline":"地铁里的新规矩","angle":"写通勤现场",'
+    '"evidence":"地铁新规今天开始实施","evidence_field":"title","confidence":0.86}]}'
+)
+_BRIEF_PAYLOAD = (
+    '{"identity":"写城市通勤现场","pillars":[{"id":"p1","name":"日常现场",'
+    '"share":0.4,"must_have":["地铁通勤场景"],"must_not":[],'
+    '"example_angles":["地铁里的新规矩"],"content_terms":["地铁","通勤"]}],'
+    '"guards":[]}'
+)
 
-    async def complete(self, **kwargs: Any) -> LlmResponse:
-        self.calls += 1
-        system = str(kwargs.get("system") or "")
-        if "责任编辑" in system:
-            payload = (
-                '{"clues":[{"tier":"topic","kind":"scene","pillar_id":"p1",'
-                '"headline":"地铁里的新规矩","angle":"写通勤现场",'
-                '"evidence":"地铁新规今天开始实施","evidence_field":"title","confidence":0.86}]}'
-            )
-        else:
-            payload = (
-                '{"identity":"写城市通勤现场","pillars":[{"id":"p1","name":"日常现场",'
-                '"share":0.4,"must_have":["地铁通勤场景"],"must_not":[],'
-                '"example_angles":["地铁里的新规矩"],"content_terms":["地铁","通勤"]}],'
-                '"guards":[]}'
-            )
-        return LlmResponse(text=payload, input_tokens=1, output_tokens=1, model="fake")
+
+def _fake_responder(calls: list[int]) -> Any:
+    """按系统提示词分派：责任编辑 → 判定；否则是 brief 编译。"""
+
+    def responder(request: ModelRequest) -> str:
+        calls.append(1)
+        return _JUDGE_PAYLOAD if "责任编辑" in request.system else _BRIEF_PAYLOAD
+
+    return responder
 
 
 async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, monkeypatch):
@@ -221,22 +218,9 @@ async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, 
     platform, item = await _seed_hotlist(cleanup, title="地铁新规今天开始实施")
     await _activate_matching_strategy(client, workspace_id)
 
-    fake = _FakeProvider()
-    monkeypatch.setattr(brief_service, "get_provider", lambda: fake)
-
-    async def fake_resolve_chat(_session: Any, _run: Any) -> ResolvedChat:
-        return ResolvedChat(
-            provider=fake,
-            model="stub-1",
-            fast_model="stub-1",
-            smart_model="stub-1",
-            price=price_of("stub-1"),
-            billing_mode="PLATFORM",
-            connection_id=None,
-            provider_ref="fake:test",
-        )
-
-    monkeypatch.setattr(agent_runtime, "resolve_chat", fake_resolve_chat)
+    calls: list[int] = []
+    patch_direct_model(monkeypatch, _fake_responder(calls))
+    patch_graph_model(monkeypatch, _fake_responder(calls))
 
     # GET 必须只读：不能因为刷新页面就调模型或写 verdict。
     response = await client.get(
@@ -244,7 +228,7 @@ async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, 
         params={"kind": "match", "limit": 12, "hours": 48},
     )
     assert response.status_code == 200, response.text
-    assert fake.calls == 0
+    assert len(calls) == 0
     assert all(lead["title"] != item.title for lead in response.json())
 
     # 判定是显式 POST，走 Agent Runtime 账本。
@@ -253,7 +237,7 @@ async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, 
         params={"kind": "match", "limit": 12, "hours": 48},
     )
     assert judged.status_code == 200, judged.text
-    assert fake.calls > 0
+    assert len(calls) > 0
 
     response = await client.get(
         f"{API}/workspaces/{workspace_id}/leads",
@@ -266,7 +250,7 @@ async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, 
     assert matched["verdict"]["tier"] == "topic"
     assert matched["event_id"] != str(item.id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = await session.get(ExternalEvent, UUID(matched["event_id"]))
         assert event is not None
         assert event.external_id == f"newsnow:{platform}:{item.item_key}"
@@ -282,14 +266,14 @@ async def test_match_materializes_and_judges_hotlist_candidate(client, cleanup, 
         assert verdicts[0].tier == "topic"
 
     # 第二次读取应复用缓存，不再额外调用判决模型。
-    calls_before = fake.calls
+    calls_before = len(calls)
     again = await client.get(
         f"{API}/workspaces/{workspace_id}/leads",
         params={"kind": "match", "limit": 12, "hours": 48},
     )
     assert again.status_code == 200, again.text
     assert any(lead["title"] == item.title for lead in again.json())
-    assert fake.calls == calls_before
+    assert len(calls) == calls_before
 
     # 主动“再判一批”也必须走相关性预筛，不能退回旧的按热度补齐 match_pool。
     def _legacy_should_not_run(*_args: Any, **_kwargs: Any):
@@ -315,7 +299,7 @@ async def test_workflow_resolves_virtual_hotlist_event_id(client, cleanup):
     workflow_id = response.json()["workflow_id"]
     raw_task_id = workflow_id.removeprefix("seed_")
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(raw_task_id))
         assert task is not None
         materialized_id = UUID(str(task.input["event_id"]))
@@ -333,7 +317,7 @@ async def test_match_default_window_includes_events_older_than_48_hours(
     await _activate_matching_strategy(client, workspace_id)
 
     old_moment = datetime.now(UTC) - timedelta(hours=120)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         old_event = ExternalEvent(
             workspace_id=UUID(workspace_id),
             source_type="RSS",
@@ -349,22 +333,9 @@ async def test_match_default_window_includes_events_older_than_48_hours(
         await session.refresh(old_event)
         old_event_id = str(old_event.id)
 
-    fake = _FakeProvider()
-    monkeypatch.setattr(brief_service, "get_provider", lambda: fake)
-
-    async def fake_resolve_chat(_session: Any, _run: Any) -> ResolvedChat:
-        return ResolvedChat(
-            provider=fake,
-            model="stub-1",
-            fast_model="stub-1",
-            smart_model="stub-1",
-            price=price_of("stub-1"),
-            billing_mode="PLATFORM",
-            connection_id=None,
-            provider_ref="fake:test",
-        )
-
-    monkeypatch.setattr(agent_runtime, "resolve_chat", fake_resolve_chat)
+    calls: list[int] = []
+    patch_direct_model(monkeypatch, _fake_responder(calls))
+    patch_graph_model(monkeypatch, _fake_responder(calls))
     judged = await client.post(
         f"{API}/workspaces/{workspace_id}/leads/judge",
         params={"kind": "match", "limit": 12},

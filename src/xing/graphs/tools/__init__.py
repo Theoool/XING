@@ -1,12 +1,12 @@
-"""图里的工具目录：把 ``ToolSpec`` 适配成 LangChain 结构化工具（规范 §7）。
+"""图里的工具目录：ToolSpec/ToolBridge + 内置工具的注册、审计与 LangChain 适配（规范 §7）。
 
-图不直接 import ``xing.agents.tools``（那是冻结中的旧实现，G1 会删）。它只认
-这里的 :class:`ToolBridge` 协议：谁提供 ``specs`` 与 ``execute`` 由 service 层
-注入（见 ``xing/services/agent_tool_bridge.py``）。这样：
+内置的 16 个工具就在同目录的 ``read_tools.py`` / ``write_tools.py``，用
+``@agent_tool`` 注册进 ``registry.py``，由 :class:`RegistryToolBridge` 适配成
+:class:`ToolBridge`：
 
 - 图里的模型调用能 ``bind_tools`` 原生 tool calling（形状来自 ``args_schema``）；
-- 工具执行仍然走 ``tool_calls`` 审计 + 截断 + 异常回喂（旧 ``execute_tool`` 那套）；
-- G1 删旧注册表时，只需要换一个实现 ``ToolBridge`` 的类，图一行不改。
+- 工具执行走 ``tool_calls`` 审计 + 截断 + 异常回喂（``execute_tool``）；
+- 写工具按 ``allow_write`` 门控，模型永远拿不到裸 DB / 裸 HTTP。
 """
 
 from __future__ import annotations
@@ -103,4 +103,38 @@ def tools_for(bridge: ToolBridge | None, *, allow_write: bool) -> list[BaseTool]
     return [to_langchain_tool(spec) for spec in bridge.specs(allow_write=allow_write)]
 
 
-__all__ = ["ToolBridge", "ToolSpec", "args_model", "to_langchain_tool", "tools_for"]
+
+
+# ---- 内置工具（12 只读 + 4 写）：导入即注册（``@agent_tool`` 装饰器） ----
+from xing.graphs.tools import read_tools as _read_tools  # noqa: E402,F401
+from xing.graphs.tools import write_tools as _write_tools  # noqa: E402,F401
+from xing.graphs.tools.bridge import RegistryToolBridge  # noqa: E402
+from xing.graphs.tools.registry import (  # noqa: E402
+    AgentToolContext,
+    AgentToolSpec,
+    ToolResult,
+    agent_tool,
+    execute_tool,
+    get_tool,
+    list_tools,
+)
+
+#: 全部内置工具（16 个）。按模式取子集用 ``list_tools(allow_write=...)``。
+ALL_TOOLS: tuple[AgentToolSpec, ...] = tuple(list_tools(allow_write=True))
+
+__all__ = [
+    "ALL_TOOLS",
+    "AgentToolContext",
+    "AgentToolSpec",
+    "RegistryToolBridge",
+    "ToolBridge",
+    "ToolResult",
+    "ToolSpec",
+    "agent_tool",
+    "args_model",
+    "execute_tool",
+    "get_tool",
+    "list_tools",
+    "to_langchain_tool",
+    "tools_for",
+]

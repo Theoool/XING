@@ -79,7 +79,7 @@ async def fetch_event_text(task: TaskContext) -> dict[str, object]:
             )
             if result.text:
                 await _relocate_spans(session, task.workspace_id, event_id, result.text)
-            await session.commit()
+            await session.flush()
 
         if result.text:
             fetched += 1

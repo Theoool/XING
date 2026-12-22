@@ -23,8 +23,9 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_graph_model
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import BRIEF, NOTICE
 from xing.models.task import Task
@@ -71,7 +72,7 @@ async def _run_until(ws: str, task_id: str, *, tries: int = 8) -> str:
     status = "READY"
     for _ in range(tries):
         await runner.claim_and_run(worker_id="w-conv", workspace_id=UUID(ws))
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             row = await session.scalar(select(Task.status).where(Task.id == UUID(task_id)))
         status = str(row)
         if status in ("SUCCEEDED", "FAILED", "CANCELLED"):
@@ -216,7 +217,7 @@ async def test_draft_uses_the_confirmed_brief_and_records_it(
 
     assert await _run_until(ws, task_id) == "SUCCEEDED"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         contents = list(
             (await session.execute(select(Content).where(Content.workspace_id == UUID(ws))))
             .scalars()
@@ -265,23 +266,18 @@ async def test_regenerating_after_a_brief_exists_is_a_new_task(
     assert len([m for m in detail["messages"] if m["kind"] == BRIEF]) == 2
 
 
-async def test_chat_failure_keeps_the_user_message(client: AsyncClient, workspace: dict) -> None:
+async def test_chat_failure_keeps_the_user_message(
+    client: AsyncClient, workspace: dict, monkeypatch
+) -> None:
     """助手答不上来时，用户那条必须还在 —— 否则用户会以为自己没发出去。"""
     ws = workspace["id"]
     conversation = await _conversation(client, ws)
 
-    from xing.llm import task_runtime as runtime
-
-    original = runtime.call_model
-
-    async def boom(*args, **kwargs):
+    def boom(_request):
         raise RuntimeError("模型网关超时")
 
-    runtime.call_model = boom
-    try:
-        messages = await _say(client, ws, conversation["id"], "在吗")
-    finally:
-        runtime.call_model = original
+    patch_graph_model(monkeypatch, boom)
+    messages = await _say(client, ws, conversation["id"], "在吗")
 
     assert messages[0]["role"] == "user"
     assert messages[1]["kind"] == NOTICE

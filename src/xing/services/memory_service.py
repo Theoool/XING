@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
 from xing.knowledge.tokenize import to_tsquery, tsv_source
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.activity import ActivityEvent
 from xing.models.memory import MemoryItem
 from xing.models.runtime import LlmPurpose
@@ -56,19 +56,6 @@ class _CandidateDraft(BaseModel):
 
 class _ExtractionDraft(BaseModel):
     items: list[_CandidateDraft] = Field(default_factory=list)
-
-
-_EXTRACT_SHAPE = {
-    "items": [
-        {
-            "kind": "enum:FACT|PREFERENCE|DECISION|GOAL",
-            "title": "str",
-            "content": "str",
-            "importance": "int",
-            "confidence": "float",
-        }
-    ]
-}
 
 
 def _hash(content: str) -> str:
@@ -135,7 +122,7 @@ async def remember(
             duplicate.importance = payload.importance
             duplicate.updated_at = datetime.now(UTC)
             if commit:
-                await session.commit()
+                await session.flush()
         return MemoryOut.model_validate(duplicate)
 
     status = (
@@ -163,7 +150,7 @@ async def remember(
     session.add(item)
     await session.flush()
     if commit:
-        await session.commit()
+        await session.flush()
     await session.refresh(item)
     return MemoryOut.model_validate(item)
 
@@ -205,7 +192,7 @@ async def update_memory(
     old.superseded_by = new_item.id
     old.status = "ARCHIVED"
     old.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
     await session.refresh(new_item)
     return MemoryOut.model_validate(new_item)
 
@@ -220,7 +207,7 @@ async def forget(
     item.valid_to = datetime.now(UTC)
     item.embedding = None
     item.updated_at = datetime.now(UTC)
-    await session.commit()
+    await session.flush()
 
 
 async def feedback(
@@ -243,7 +230,7 @@ async def feedback(
         if float(item.confidence) < 0.4 and item.status == "ACTIVE":
             item.status = "CANDIDATE"
     item.updated_at = now
-    await session.commit()
+    await session.flush()
     await session.refresh(item)
     return MemoryOut.model_validate(item)
 
@@ -424,8 +411,8 @@ async def _rule_candidates(events: list[ActivityEvent], user_id: UUID) -> list[M
 async def _llm_candidates(*, workspace_id: UUID, events: list[ActivityEvent]) -> list[MemoryCreate]:
     if settings.llm_provider == "stub" or not events:
         return []
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
+    run_id = await direct.start_run(
+        direct.RunSpec(
             workspace_id=workspace_id,
             agent_name="memory_extractor",
             goal="从活动账本抽取长期记忆",
@@ -437,7 +424,7 @@ async def _llm_candidates(*, workspace_id: UUID, events: list[ActivityEvent]) ->
         lines = "\n".join(
             f"- {event.event_type}: {(event.payload or {}).get('title', '')}" for event in events
         )
-        draft = await runtime.call_structured(
+        draft = await direct.call_structured(
             run_id,
             purpose=LlmPurpose.EXTRACT,
             step_no=0,
@@ -446,18 +433,11 @@ async def _llm_candidates(*, workspace_id: UUID, events: list[ActivityEvent]) ->
                 "只抽取用户明确表达或明确发生的内容；不要猜测；不要抽取临时状态。"
                 "每条 content 用一句中文陈述。"
             ),
-            prompt=(
-                f"活动：\n{lines}\n\n"
-                "只输出一个 JSON 对象：\n"
-                '{"items": [{"kind": "FACT|PREFERENCE|DECISION|GOAL", "'
-                'title": "短标题", "content": "一句中文陈述", "'
-                'importance": 3, "confidence": 0.7}]}'
-            ),
+            prompt=f"活动：\n{lines}\n\n输出形状由结构化 schema 约束。",
             schema=_ExtractionDraft,
-            shape=_EXTRACT_SHAPE,
             max_output_tokens=800,
         )
-        await runtime.finish_run(run_id, output={"items": len(draft.items)})
+        await direct.finish_run(run_id, output={"items": len(draft.items)})
         return [
             MemoryCreate(
                 scope="USER",
@@ -478,7 +458,7 @@ async def _llm_candidates(*, workspace_id: UUID, events: list[ActivityEvent]) ->
         ]
     except Exception:
         log.warning("memory.llm_extraction_failed", exc_info=True)
-        await runtime.close_run_safely(run_id, RuntimeError("memory extraction failed"))
+        await direct.close_run_safely(run_id, RuntimeError("memory extraction failed"))
         return []
 
 
@@ -561,7 +541,7 @@ async def extract_from_events(
             commit=False,
         )
         written += 1
-    await session.commit()
+    await session.flush()
     return written
 
 

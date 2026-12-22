@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.task import Task
 
 API = "/api/v1"
@@ -455,7 +455,7 @@ async def test_versions_and_variants_enqueue_reindex(
     assert variant.status_code == 201, variant.text
     variant_id = variant.json()["id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         tasks = (
             await session.scalars(
                 select(Task)

@@ -1,11 +1,12 @@
-"""过渡桥：旧 ``agents/tools`` 注册表 → 图的 :class:`ToolBridge`。
+"""把注册表里的内置工具适配成 :class:`ToolBridge`（默认实现）。
 
-16 个工具的实现此刻还在 ``agents/tools``（冻结中，只修 bug）。这里做三件事：
+16 个工具的实现就在同目录的 ``read_tools.py`` / ``write_tools.py``，用
+``@agent_tool`` 注册进 ``xing.graphs.tools.registry``。这里做三件事：
 拿形状（``specs``）、按租户上下文执行（``execute``）、原样返回
 ``{ok, data, citations, coverage, gaps, truncated}``。
 
-G1 删旧注册表时，把 ``LegacyToolBridge`` 换成图原生实现即可 ——
-``graphs/orchestrator.py`` 只认 ``ToolBridge`` 协议，一行不用改。
+每次调用放进独立短事务：审计行（``tool_calls``）、截断、异常回喂都在
+``execute_tool`` 里。
 """
 
 from __future__ import annotations
@@ -14,10 +15,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from xing.graphs.tools import ToolSpec
-from xing.services.agent_tools import AgentToolContext, execute_tool, list_tools
+from xing.graphs.tools.registry import AgentToolContext, execute_tool, list_tools
 
 
-class LegacyToolBridge:
+class RegistryToolBridge:
     """把一次工具调用放进独立短事务：审计行、截断、异常回喂都在 ``execute_tool`` 里。"""
 
     def specs(self, *, allow_write: bool) -> Sequence[ToolSpec]:
@@ -51,8 +52,8 @@ class LegacyToolBridge:
                 conversation_id=getattr(context, "conversation_id", None),
             )
             result = await execute_tool(tool_ctx, name, args)
-            await session.commit()
+            await session.flush()
         return result.to_dict()
 
 
-__all__ = ["LegacyToolBridge"]
+__all__ = ["RegistryToolBridge"]

@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.session import SessionLocal, bind_browser_agent_rls
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.task import Task
 from xing.schemas.browser_author_sync import AuthorSyncCompleteIn, AuthorWorkItem
 from xing.services import author_service
@@ -114,7 +114,7 @@ async def _complete_sync_with_video(workspace_id: str, device_id: str) -> None:
 
 
 async def _load_task(task_id: str) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task

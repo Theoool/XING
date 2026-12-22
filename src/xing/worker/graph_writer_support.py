@@ -32,18 +32,16 @@ from xing.content.length import (  # noqa: F401  （篇幅表已搬到 xing.cont
 from xing.context import builder as context_builder
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.creative import diversity
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.knowledge import usage
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
 from xing.models.creative import CreativeBrief
 from xing.models.decision import Decision
-from xing.models.runtime import LlmPurpose
 from xing.models.topic import Topic
-from xing.prompts import compose, render
+from xing.prompts import render
 from xing.schemas.brief import BriefDoc
 from xing.worker import upstream
 from xing.worker.context import TaskContext
@@ -263,16 +261,17 @@ async def _load_context(
         query = title.strip()
 
     try:
-        async with WorkerSession() as session:
-            return await context_builder.build(
-                session,
-                workspace_id=task.workspace_id,
-                query=query,
-                purpose="draft",
-                content_type=str(task.input.get("content_type") or "GENERAL"),
-                topic_id=_uuid_or_none(task.input.get("topic_id")),
-                exclude_event_ids=cited_event_ids,
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                return await context_builder.build(
+                    session,
+                    workspace_id=task.workspace_id,
+                    query=query,
+                    purpose="draft",
+                    content_type=str(task.input.get("content_type") or "GENERAL"),
+                    topic_id=_uuid_or_none(task.input.get("topic_id")),
+                    exclude_event_ids=cited_event_ids,
+                )
     except Exception as exc:  # noqa: BLE001  —— 检索失败不该让写作失败
         log.warning(
             "agent.context_unavailable",
@@ -316,18 +315,19 @@ async def _find_existing(task: TaskContext) -> tuple[UUID, int] | None:
     这条查询走的是一列带部分唯一索引的 uuid，而不是 JSONB 里的文本匹配 ——
     后者在任务量上去之后是全表顺序扫描，而重跑恰好是最需要快的路径。
     """
-    async with WorkerSession() as session:
-        row = (
-            await session.execute(
-                select(Content.id, Content.current_version_number)
-                .where(
-                    Content.workspace_id == task.workspace_id,
-                    Content.source_task_id == task.id,
-                    Content.deleted_at.is_(None),
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            row = (
+                await session.execute(
+                    select(Content.id, Content.current_version_number)
+                    .where(
+                        Content.workspace_id == task.workspace_id,
+                        Content.source_task_id == task.id,
+                        Content.deleted_at.is_(None),
+                    )
+                    .limit(1)
                 )
-                .limit(1)
-            )
-        ).first()
+            ).first()
     return (row[0], int(row[1])) if row is not None else None
 
 
@@ -341,15 +341,16 @@ async def _resolve_actor(task: TaskContext) -> UUID:
     if raw:
         return UUID(str(raw))
 
-    async with WorkerSession() as session:
-        owner = await session.scalar(
-            select(WorkspaceMember.user_id)
-            .where(
-                WorkspaceMember.workspace_id == task.workspace_id,
-                WorkspaceMember.role == WorkspaceRole.OWNER,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            owner = await session.scalar(
+                select(WorkspaceMember.user_id)
+                .where(
+                    WorkspaceMember.workspace_id == task.workspace_id,
+                    WorkspaceMember.role == WorkspaceRole.OWNER,
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
     if owner is None:
         raise NonRetryableError("workspace 没有 OWNER，无法确定内容责任人", code="NO_ACTOR")
     return owner
@@ -364,30 +365,31 @@ async def _assert_owned(task: TaskContext) -> None:
     topic_id = task.input.get("topic_id")
     decision_id = task.input.get("decision_id")
 
-    async with WorkerSession() as session:
-        if topic_id is not None:
-            ok = await session.scalar(
-                select(Topic.id).where(
-                    Topic.id == UUID(str(topic_id)),
-                    Topic.workspace_id == task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            if topic_id is not None:
+                ok = await session.scalar(
+                    select(Topic.id).where(
+                        Topic.id == UUID(str(topic_id)),
+                        Topic.workspace_id == task.workspace_id,
+                    )
                 )
-            )
-            if ok is None:
-                raise NonRetryableError(
-                    f"topic 不属于该 workspace: {topic_id}", code="CROSS_TENANT_REFERENCE"
+                if ok is None:
+                    raise NonRetryableError(
+                        f"topic 不属于该 workspace: {topic_id}", code="CROSS_TENANT_REFERENCE"
+                    )
+            if decision_id is not None:
+                ok = await session.scalar(
+                    select(Decision.id).where(
+                        Decision.id == UUID(str(decision_id)),
+                        Decision.workspace_id == task.workspace_id,
+                    )
                 )
-        if decision_id is not None:
-            ok = await session.scalar(
-                select(Decision.id).where(
-                    Decision.id == UUID(str(decision_id)),
-                    Decision.workspace_id == task.workspace_id,
-                )
-            )
-            if ok is None:
-                raise NonRetryableError(
-                    f"decision 不属于该 workspace: {decision_id}",
-                    code="CROSS_TENANT_REFERENCE",
-                )
+                if ok is None:
+                    raise NonRetryableError(
+                        f"decision 不属于该 workspace: {decision_id}",
+                        code="CROSS_TENANT_REFERENCE",
+                    )
 
 
 async def _write_draft(
@@ -412,86 +414,87 @@ async def _write_draft(
         body=body, evidence=evidence, chars=chars, unsupported_ratio=unsupported_ratio
     )
 
-    async with WorkerSession() as session:
-        content = Content(
-            workspace_id=task.workspace_id,
-            topic_id=_uuid_or_none(task.input.get("topic_id")),
-            decision_id=_uuid_or_none(task.input.get("decision_id")),
-            source_task_id=task.id,
-            title=title,
-            content_type=content_type,
-            status=ContentStatus.DRAFT,
-            current_version_number=1,
-            lock_version=0,
-            created_by=actor_id,
-        )
-        session.add(content)
-        await session.flush()
-
-        session.add(
-            ContentVersion(
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            content = Content(
                 workspace_id=task.workspace_id,
-                content_id=content.id,
-                version_number=1,
+                topic_id=_uuid_or_none(task.input.get("topic_id")),
+                decision_id=_uuid_or_none(task.input.get("decision_id")),
+                source_task_id=task.id,
                 title=title,
-                body=body,
-                extra_metadata={
-                    "task_id": str(task.id),
-                    "run_id": str(run_id),
-                    "agent": AGENT_NAME,
-                    "generated_at": datetime.now(UTC).isoformat(),
-                    # 证据指针：审核要能回答「这段结论来自哪条外部信息」。
-                    "event_id": (research or {}).get("event_id"),
-                    # 深入链路下写作看到的不是一条摘要，而是一组带编号的证据。
-                    # 全部记下来：只记第一条会让「正文引了 [3]」无法回溯。
-                    "evidence_event_ids": [str(item.event_id) for item in evidence],
-                    "parent_run_id": task.input.get("parent_run_id"),
-                    # 篇幅：审核要据此判「是不是没写够」，界面要能显示，
-                    # 事后也要能回答「这篇为什么这么短」。
-                    "char_count": chars,
-                    "length_floor": guide.floor,
-                    "length_target": guide.target,
-                    "length_ceiling": guide.ceiling,
-                    "max_chars": _max_chars(task),
-                    "short": chars < guide.floor,
-                    # 这一版是照着哪份简报写的。存整份而不是指针：brief 是可以
-                    # 被继续改的，改过之后再回头看「当时照的是哪一版」就找不到了。
-                    "brief_doc": brief_doc.model_dump(mode="json") if brief_doc else None,
-                    # 语义保真度：审核要能一眼看到「这篇有多少句能回溯」。
-                    # 不拦截、只记录 —— 拦截会让用户拿不到稿子，而告警已经足够。
-                    "grounding": grounding,
-                    # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
-                    "context": _context_provenance(context),
-                    "diversity": diversity_info,
-                    # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
-                    # 首版就要有 —— 否则用户第一次看到文章时改不了任何一段，
-                    # 得先「无意义地存一版」才能拿到坐标。
-                    "segments": _segment_snapshot(body),
-                },
-                change_summary=f"{AGENT_NAME} 生成",
+                content_type=content_type,
+                status=ContentStatus.DRAFT,
+                current_version_number=1,
+                lock_version=0,
                 created_by=actor_id,
             )
-        )
-        content_id = content.id
+            session.add(content)
+            await session.flush()
 
-        # CITED 一档：正文里真的出现了原文的那些素材。放在保存事务里 ——
-        # 「稿子存下来了」和「这条素材被引用了」必须是同一件事，否则会出现
-        # 稿子被回滚（重试、校验失败）而引用数已经加过的账。
-        if context is not None and context.knowledge:
-            cited = await usage.cited_item_ids(
-                session,
-                item_ids=[hit.item_id for hit in context.knowledge],
-                body=body,
-                snippets=[(hit.item_id, hit.content) for hit in context.knowledge],
-            )
-            if cited:
-                await usage.record(
-                    session,
+            session.add(
+                ContentVersion(
                     workspace_id=task.workspace_id,
-                    item_ids=cited,
-                    stage="CITED",
+                    content_id=content.id,
+                    version_number=1,
+                    title=title,
+                    body=body,
+                    extra_metadata={
+                        "task_id": str(task.id),
+                        "run_id": str(run_id),
+                        "agent": AGENT_NAME,
+                        "generated_at": datetime.now(UTC).isoformat(),
+                        # 证据指针：审核要能回答「这段结论来自哪条外部信息」。
+                        "event_id": (research or {}).get("event_id"),
+                        # 深入链路下写作看到的不是一条摘要，而是一组带编号的证据。
+                        # 全部记下来：只记第一条会让「正文引了 [3]」无法回溯。
+                        "evidence_event_ids": [str(item.event_id) for item in evidence],
+                        "parent_run_id": task.input.get("parent_run_id"),
+                        # 篇幅：审核要据此判「是不是没写够」，界面要能显示，
+                        # 事后也要能回答「这篇为什么这么短」。
+                        "char_count": chars,
+                        "length_floor": guide.floor,
+                        "length_target": guide.target,
+                        "length_ceiling": guide.ceiling,
+                        "max_chars": _max_chars(task),
+                        "short": chars < guide.floor,
+                        # 这一版是照着哪份简报写的。存整份而不是指针：brief 是可以
+                        # 被继续改的，改过之后再回头看「当时照的是哪一版」就找不到了。
+                        "brief_doc": brief_doc.model_dump(mode="json") if brief_doc else None,
+                        # 语义保真度：审核要能一眼看到「这篇有多少句能回溯」。
+                        # 不拦截、只记录 —— 拦截会让用户拿不到稿子，而告警已经足够。
+                        "grounding": grounding,
+                        # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
+                        "context": _context_provenance(context),
+                        "diversity": diversity_info,
+                        # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
+                        # 首版就要有 —— 否则用户第一次看到文章时改不了任何一段，
+                        # 得先「无意义地存一版」才能拿到坐标。
+                        "segments": _segment_snapshot(body),
+                    },
+                    change_summary=f"{AGENT_NAME} 生成",
+                    created_by=actor_id,
                 )
-        await session.commit()
+            )
+            content_id = content.id
+
+            # CITED 一档：正文里真的出现了原文的那些素材。放在保存事务里 ——
+            # 「稿子存下来了」和「这条素材被引用了」必须是同一件事，否则会出现
+            # 稿子被回滚（重试、校验失败）而引用数已经加过的账。
+            if context is not None and context.knowledge:
+                cited = await usage.cited_item_ids(
+                    session,
+                    item_ids=[hit.item_id for hit in context.knowledge],
+                    body=body,
+                    snippets=[(hit.item_id, hit.content) for hit in context.knowledge],
+                )
+                if cited:
+                    await usage.record(
+                        session,
+                        workspace_id=task.workspace_id,
+                        item_ids=cited,
+                        stage="CITED",
+                    )
+            await session.flush()
 
     log.info(
         "agent.draft_written",
@@ -517,234 +520,40 @@ async def _link_conversation(task: TaskContext, content_id: UUID) -> None:
     conversation_id = _uuid_or_none(task.input.get("conversation_id"))
     if conversation_id is None:
         return
-    async with WorkerSession() as session:
-        conversation = (
-            await session.execute(
-                select(Conversation).where(
-                    Conversation.id == conversation_id,
-                    Conversation.workspace_id == task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            conversation = (
+                await session.execute(
+                    select(Conversation).where(
+                        Conversation.id == conversation_id,
+                        Conversation.workspace_id == task.workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if conversation is None:
+                return
+            changed = False
+            if conversation.content_id != content_id:
+                conversation.content_id = content_id
+                changed = True
+            # 创意 → 简报 → 初稿的最后一环：简报行必须记得自己长成了哪篇稿。
+            # 只挂在会话上不够，用户从创意详情点「看产出」时会查不到。
+            brief = await session.scalar(
+                select(CreativeBrief).where(
+                    CreativeBrief.conversation_id == conversation_id,
+                    CreativeBrief.workspace_id == task.workspace_id,
                 )
             )
-        ).scalar_one_or_none()
-        if conversation is None:
-            return
-        changed = False
-        if conversation.content_id != content_id:
-            conversation.content_id = content_id
-            changed = True
-        # 创意 → 简报 → 初稿的最后一环：简报行必须记得自己长成了哪篇稿。
-        # 只挂在会话上不够，用户从创意详情点「看产出」时会查不到。
-        brief = await session.scalar(
-            select(CreativeBrief).where(
-                CreativeBrief.conversation_id == conversation_id,
-                CreativeBrief.workspace_id == task.workspace_id,
-            )
-        )
-        if brief is not None and brief.content_id != content_id:
-            brief.content_id = content_id
-            changed = True
-        if changed:
-            await session.commit()
+            if brief is not None and brief.content_id != content_id:
+                brief.content_id = content_id
+                changed = True
+            if changed:
+                await session.flush()
     log.info(
         "agent.conversation_linked",
         conversation_id=str(conversation_id),
         content_id=str(content_id),
     )
-
-
-async def _reduce_repetition(
-    *, run_id: UUID, body: str, context: WritingContext | None
-) -> tuple[str, dict[str, Any]]:
-    """开头/结尾字面过像时局部重写；整篇结构过像时再重排一次。
-
-    先做便宜的段落级修正；修完重新计算结构签名，仍像同模子才做整篇修复。
-    所有修复都保留原事实与引用，失败或结果更差时保留原稿。
-    """
-    if context is None or not context.recent_works:
-        return body, {}
-
-    opening = diversity.first_paragraph(body)
-    closing = diversity.last_paragraph(body)
-    open_score, open_match = diversity.most_similar(
-        opening, [(work.title, work.opening) for work in context.recent_works]
-    )
-    close_score, close_match = diversity.most_similar(
-        closing, [(work.title, work.closing) for work in context.recent_works]
-    )
-    shape_score, shape_match = diversity.shape_similarity(body, context.recent_works)
-    info: dict[str, Any] = {
-        "opening_score": open_score,
-        "closing_score": close_score,
-        "structure_score": shape_score,
-        "structure_match": shape_match,
-        "rewritten": False,
-        "structure_rewritten": False,
-    }
-    edge_written = False
-    if max(open_score, close_score) >= diversity.SIMILARITY_THRESHOLD:
-        if open_score >= close_score:
-            part = "opening"
-            target = opening
-            match_title = open_match
-            score = open_score
-            instruction = (
-                "这个开头与最近一篇文章太像。保留原意和事实，换一个进入方式；"
-                "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原开头。"
-                "不要新增事实、数字或引语。只输出改写后的开头这一段，不要解释。"
-            )
-        else:
-            part = "closing"
-            target = closing
-            match_title = close_match
-            score = close_score
-            instruction = (
-                "这个结尾与最近一篇文章太像。保留原意和事实，换一个收束方式；"
-                "不要复用其中的具体场景、物件、人物、动作、句式，也不要重复原结尾。"
-                "不要新增事实、数字或引语。只输出改写后的结尾这一段，不要解释。"
-            )
-
-        system, prompt = compose.compose_segment(
-            position=0,
-            total=1,
-            target_text=target,
-            instruction=instruction,
-            profile=context.style or context.profile_text,
-        )
-        try:
-            step_no = await runtime.begin_step(run_id)
-            rewritten = await runtime.call_model(
-                run_id,
-                purpose=LlmPurpose.REPAIR,
-                step_no=step_no,
-                system=system,
-                prompt=prompt,
-                max_output_tokens=600,
-            )
-            rewritten_parts = [
-                item.strip()
-                for item in re.split(r"\n\s*\n", rewritten.text.strip())
-                if item.strip()
-            ]
-            if rewritten_parts:
-                new_text = rewritten_parts[0] if part == "opening" else rewritten_parts[-1]
-                if part == "opening":
-                    body = diversity.replace_first_paragraph(body, new_text)
-                else:
-                    body = diversity.replace_last_paragraph(body, new_text)
-                edge_written = True
-                info.update(
-                    {
-                        "rewritten": True,
-                        "part": part,
-                        "score": score,
-                        "matched_title": match_title,
-                        "new_text": new_text[:200],
-                    }
-                )
-                log.info(
-                    "agent.repetition_rewritten",
-                    run_id=str(run_id),
-                    part=part,
-                    score=score,
-                    matched_title=match_title,
-                )
-        except Exception as exc:  # noqa: BLE001 —— 重写失败不该丢掉整篇稿子
-            log.warning(
-                "agent.repetition_rewrite_failed",
-                run_id=str(run_id),
-                part=part,
-                error=str(exc)[:200],
-            )
-            info["rewrite_error"] = str(exc)[:200]
-
-    if edge_written:
-        shape_score, shape_match = diversity.shape_similarity(body, context.recent_works)
-        info.update(structure_score=shape_score, structure_match=shape_match)
-
-    if (
-        len(body.strip()) >= 250
-        and shape_score >= diversity.STRUCTURE_REWRITE_THRESHOLD
-    ):
-        body, structure_info = await _rewrite_structure(
-            run_id=run_id,
-            body=body,
-            context=context,
-            shape_score=shape_score,
-            match_title=shape_match,
-        )
-        info.update(structure_info)
-    return body, info
-
-
-async def _rewrite_structure(
-    *,
-    run_id: UUID,
-    body: str,
-    context: WritingContext,
-    shape_score: float,
-    match_title: str,
-) -> tuple[str, dict[str, Any]]:
-    """整篇结构像最近文章时重排；候选更短或结构仍像就保留原稿。"""
-    instruction = (
-        f"这篇正文与最近文章《{match_title}》的结构太像（小标题 / 段落节律 / 首尾功能）。"
-        "保留核心判断、既有事实和全部 [n] 引用，重排整篇：换一个进入方式，"
-        "至少改变两类结构维度（小标题、段落功能、叙事视角或时间线）；"
-        "不要复用那篇文章的具体场景、物件、人物、动作、句式，也不要新增事实或引语。"
-        "只输出改写后的完整正文 Markdown，不要标题，不要解释。"
-    )
-    system, prompt = compose.compose_revise(
-        body=body,
-        instruction=instruction,
-        profile=context.style or context.profile_text,
-    )
-    info: dict[str, Any] = {
-        "structure_rewritten": False,
-        "structure_before": shape_score,
-        "structure_matched_title": match_title,
-    }
-    try:
-        step_no = await runtime.begin_step(run_id)
-        rewritten = await runtime.call_model(
-            run_id,
-            purpose=LlmPurpose.REPAIR,
-            step_no=step_no,
-            system=system,
-            prompt=prompt,
-            max_output_tokens=min(6000, max(1200, int(len(body) * 1.7))),
-        )
-        candidate = rewritten.text.strip()
-        if len(candidate) < max(200, int(len(body.strip()) * 0.55)):
-            info["structure_rewrite_error"] = "rewritten body too short"
-            return body, info
-        new_score, new_match = diversity.shape_similarity(candidate, context.recent_works)
-        info["structure_after"] = new_score
-        if new_score >= shape_score:
-            info["structure_rewrite_error"] = "structure did not improve"
-            return body, info
-        info.update(
-            {
-                "rewritten": True,
-                "part": "structure",
-                "structure_rewritten": True,
-                "structure_match": new_match,
-            }
-        )
-        log.info(
-            "agent.structure_rewritten",
-            run_id=str(run_id),
-            before=shape_score,
-            after=new_score,
-            matched_title=match_title,
-        )
-        return candidate, info
-    except Exception as exc:  # noqa: BLE001 —— 修复失败保留原稿
-        log.warning(
-            "agent.structure_rewrite_failed",
-            run_id=str(run_id),
-            error=str(exc)[:200],
-        )
-        info["structure_rewrite_error"] = str(exc)[:200]
-        return body, info
 
 
 async def _attribute_paragraphs(
@@ -762,7 +571,7 @@ async def _attribute_paragraphs(
     if not paragraphs:
         return None
     try:
-        vectors = await runtime.embed_texts(
+        vectors = await direct.embed_texts(
             run_id, texts=[*paragraphs, *(item.body for item in evidence)]
         )
     except Exception as exc:  # noqa: BLE001 —— 归因失败不该让稿子生不出来

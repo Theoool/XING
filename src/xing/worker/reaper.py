@@ -67,7 +67,7 @@ async def reap_stale_runs(
             .execution_options(synchronize_session=False)
         ),
     )
-    await session.commit()
+    await session.flush()
     return result.rowcount or 0
 
 

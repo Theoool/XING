@@ -82,7 +82,7 @@ async def create_workspace(session: AsyncSession, *, user_id: UUID, name: str) -
             role=WorkspaceRole.OWNER,
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_workspace(session, workspace_id=workspace.id, user_id=user_id)
 
 
@@ -132,7 +132,7 @@ async def update_workspace(
     if status is not None:
         workspace.status = status
 
-    await session.commit()
+    await session.flush()
     return await get_workspace(session, workspace_id=workspace_id, user_id=user_id)
 
 
@@ -152,7 +152,7 @@ async def delete_workspace(session: AsyncSession, *, workspace_id: UUID, user_id
     _require_role(role, Perm.WORKSPACE_DELETE)
 
     await session.delete(workspace)
-    await session.commit()
+    await session.flush()
     log.info(
         "workspace.deleted",
         workspace_id=str(workspace_id),

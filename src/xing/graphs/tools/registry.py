@@ -13,7 +13,7 @@ import structlog
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.models.capability import ToolCall, ToolCallStatus
 
 log = structlog.get_logger(__name__)
@@ -113,64 +113,65 @@ async def execute_tool(ctx: AgentToolContext, tool_name: str, args: dict[str, An
         )
 
     started = time.perf_counter()
-    async with WorkerSession() as audit:
-        call = ToolCall(
-            workspace_id=ctx.workspace_id,
-            run_id=ctx.run_id,
-            recipe_run_id=None,
-            tool_id=None,
-            tool_key=tool_name,
-            tool_version=1,
-            status=ToolCallStatus.RUNNING,
-            input=args,
-        )
-        audit.add(call)
-        await audit.flush()
-        call_id = call.id
-        await audit.commit()
+    with bind_worker_tenant(workspace_id=ctx.workspace_id, user_id=ctx.user_id):
+        async with WorkerSession() as audit:
+            call = ToolCall(
+                workspace_id=ctx.workspace_id,
+                run_id=ctx.run_id,
+                recipe_run_id=None,
+                tool_id=None,
+                tool_key=tool_name,
+                tool_version=1,
+                status=ToolCallStatus.RUNNING,
+                input=args,
+            )
+            audit.add(call)
+            await audit.flush()
+            call_id = call.id
+            await audit.flush()
 
-    try:
-        result = await spec.handler(ctx, args)
-    except Exception as exc:  # noqa: BLE001 - tool errors go back to the model
+        try:
+            result = await spec.handler(ctx, args)
+        except Exception as exc:  # noqa: BLE001 - tool errors go back to the model
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            async with WorkerSession() as audit:
+                await audit.execute(
+                    update(ToolCall)
+                    .where(ToolCall.id == call_id)
+                    .values(
+                        status=ToolCallStatus.FAILED,
+                        error={"code": type(exc).__name__, "message": str(exc)[:2000]},
+                        latency_ms=latency_ms,
+                    )
+                )
+                await audit.flush()
+            log.warning("agent.tool_failed", tool=tool_name, error=str(exc))
+            return ToolResult(
+                ok=False,
+                # 技术原文只进日志与 tool_calls 审计行，**不进**回喂给模型的字段：
+                # 模型会极其诚实地把「404 Model not exist」抄进回答正文，
+                # 用户看到的就是「系统坏了」。它需要知道的是「这条路暂时不通」。
+                data={"error": "该数据源暂时不可用"},
+                coverage="none",
+                gaps=[f"{tool_name} 暂时不可用，可以换一种方式回答或说明拿不到"],
+            )
+
+        data, truncated = _truncate(result.data)
+        result.data = data
+        result.truncated = result.truncated or truncated
         latency_ms = int((time.perf_counter() - started) * 1000)
         async with WorkerSession() as audit:
             await audit.execute(
                 update(ToolCall)
                 .where(ToolCall.id == call_id)
                 .values(
-                    status=ToolCallStatus.FAILED,
-                    error={"code": type(exc).__name__, "message": str(exc)[:2000]},
+                    status=ToolCallStatus.SUCCEEDED,
+                    output=result.to_dict(),
                     latency_ms=latency_ms,
                 )
             )
-            await audit.commit()
-        log.warning("agent.tool_failed", tool=tool_name, error=str(exc))
-        return ToolResult(
-            ok=False,
-            # 技术原文只进日志与 tool_calls 审计行，**不进**回喂给模型的字段：
-            # 模型会极其诚实地把「404 Model not exist」抄进回答正文，
-            # 用户看到的就是「系统坏了」。它需要知道的是「这条路暂时不通」。
-            data={"error": "该数据源暂时不可用"},
-            coverage="none",
-            gaps=[f"{tool_name} 暂时不可用，可以换一种方式回答或说明拿不到"],
-        )
-
-    data, truncated = _truncate(result.data)
-    result.data = data
-    result.truncated = result.truncated or truncated
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    async with WorkerSession() as audit:
-        await audit.execute(
-            update(ToolCall)
-            .where(ToolCall.id == call_id)
-            .values(
-                status=ToolCallStatus.SUCCEEDED,
-                output=result.to_dict(),
-                latency_ms=latency_ms,
-            )
-        )
-        await audit.commit()
-    return result
+            await audit.flush()
+        return result
 
 
 __all__ = [

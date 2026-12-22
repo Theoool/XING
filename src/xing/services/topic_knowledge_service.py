@@ -166,7 +166,7 @@ async def link(
             row.created_by = created_by
 
     if commit:
-        await session.commit()
+        await session.flush()
         await session.refresh(row)
     else:
         await session.flush()
@@ -215,7 +215,7 @@ async def set_state(
             topic_id=topic_id,
         )
 
-    await session.commit()
+    await session.flush()
     await session.refresh(row)
     return await _row_to_out(session, row)
 
@@ -255,7 +255,7 @@ async def unlink(
             topic_id=topic_id,
         )
     await session.delete(row)
-    await session.commit()
+    await session.flush()
 
 
 async def list_links(

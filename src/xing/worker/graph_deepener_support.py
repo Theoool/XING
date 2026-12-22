@@ -22,14 +22,14 @@ from sqlalchemy.exc import IntegrityError
 from xing.content.provenance import build_span, claim_hash, claim_kind, quote_hash
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.editorial.brief_render import render_brief
 from xing.editorial.compiler import compile_research_pack
 from xing.editorial.packs import ResearchPack
-from xing.llm import schemas
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.evidence import Claim, ClaimEvidence, EvidenceSpan
 from xing.models.topic import Topic, TopicEvent, TopicStatus
+from xing.schemas.deepener import DeepenResult, SearchPlan
 from xing.schemas.task import TaskCreate
 from xing.search import (
     SearchDoc,
@@ -44,11 +44,6 @@ log = structlog.get_logger(__name__)
 
 AGENT_NAME = "deepener"
 
-#: 进 prompt 的材料条数。再多只是把输出预算摊薄 —— 模型不会因为看到第 20 条
-#: 就多写一个论点，只会把每一条都写得更浅。
-MAX_DOCS_IN_PROMPT = 12
-#: 每条材料进 prompt 的字符上限。校验用的是完整片段，不是这个截断版。
-MAX_CHARS_PER_DOC = 600
 #: 一题最多收集多少条材料，成本闸门。
 MAX_DOCS = 16
 
@@ -60,46 +55,6 @@ ROLE_WEIGHT: dict[str, Decimal] = {
     "SUPPORTING": Decimal("0.7"),
     "BACKGROUND": Decimal("0.3"),
 }
-
-SYSTEM_QUERIES = """你是 XING 的检索规划 Agent。给定一个选题，写出用来核查它的事实材料的检索需求。
-
-硬性要求：
-1. 2~5 条 query，每条只查一件事。不要写「XX 的背景与现状」这种大而全的句子。
-2. **至少一条 purpose=COUNTER**：专门去找与论点相反的事实、失败案例、反例。
-   找不到反例的选题不值得写。
-3. 至少一条 purpose=DATA：具体的数字、比例、金额、时间。
-4. query 要像人在搜索框里输入的话，带主体和时间限定（如「2026年」），
-   不要用「探讨」「分析」这类没有检索价值的词。
-5. purpose 取值：FACT（事实核查）/ COUNTER（反例）/ DATA（数据）/ BACKGROUND（背景）。
-
-只输出 JSON：{"queries": [{"query": "...", "purpose": "FACT"}]}
-不要输出解释、不要 Markdown 代码块。"""
-
-SYSTEM_DIGEST = """你是 XING 的内容策划 Agent。你会看到一批带编号的检索材料，以及一个选题。
-据此写出一份可以直接交给写作者的 brief，并挑出支撑它的证据。
-
-要求：
-1. thesis：一句可被反驳的判断。不要复述选题标题，不要把「很重要」当论点。
-2. differentiator：这篇内容与同类内容的不同之处。写不出来说明选题没有价值。
-3. outline：3~6 条。每条是一个「要讲清的点」，不是「第一部分」「背景介绍」这种空壳。
-4. counterpoints：1~3 条 —— 这个论点最容易被怎么反驳。想不出反例的论点通常是废话。
-   **每个元素只能是一个字符串**（一句话）：不能是对象，不能写成 "反驳点": "..."，
-   也不能把 evidence 放进这个数组 —— counterpoints 和 evidence 是**平级**的两个键。
-5. evidence：3~6 条，挑最能撑住判断的。两条够用就写两条，不要为凑数稀释。
-   - doc_index：材料编号。
-   - quote：**逐字复制**材料里的原句，不超过 120 字。
-     不要用省略号把两处拼接起来，不要改写、不要翻译 —— 引文会在落库前做子串机检，
-     接不上原文的整条会被丢弃。宁可短一句，也不要长而拼不成原句。
-   - role：PRIMARY 直接支撑论点 / SUPPORTING 补充 / CONTRADICTING 反例 / BACKGROUND 背景。
-   - claim：用你自己的话说明这条证据证明了什么，一句话，不超过 60 字。
-6. 材料里没有的事实、数字、机构名，一律不要写进 brief。
-
-只输出**一个** JSON 对象，五个键平级，顺序照抄：
-{"thesis": "...", "differentiator": "...", "outline": ["..."],
- "counterpoints": ["..."],
- "evidence": [{"doc_index": 1, "role": "PRIMARY", "quote": "...", "claim": "..."}]}
-不要输出解释、不要 Markdown 代码块、不要在字符串里直接换行。"""
-
 
 @dataclass(frozen=True, slots=True)
 class _Doc:
@@ -119,7 +74,7 @@ class Evidence:
     claim: str
 
 
-async def _search_all(searcher: Searcher, plan: schemas.SearchPlan) -> list[SearchDoc]:
+async def _search_all(searcher: Searcher, plan: SearchPlan) -> list[SearchDoc]:
     """逐条检索并按文档身份去重。
 
     串行而不是并发：模型端检索走 ``runtime.call_model``，而 ``call_seq`` 是
@@ -161,44 +116,45 @@ async def _persist_docs(task: TaskContext, docs: list[SearchDoc]) -> list[_Doc]:
     也不会因为「已存在」就跳过 —— 两条路径合一。
     """
     stored: list[_Doc] = []
-    async with WorkerSession() as session:
-        for doc in docs:
-            inserted = await session.scalar(
-                pg_insert(ExternalEvent)
-                .values(
-                    workspace_id=task.workspace_id,
-                    source_type=SourceType.SEARCH,
-                    external_id=doc.identity,
-                    title=doc.title[:500],
-                    summary=doc.snippet,
-                    url=doc.url,
-                    source_published_at=doc.published_at,
-                    raw_payload={**doc.raw, "source_label": doc.source_label},
-                )
-                .on_conflict_do_nothing(
-                    index_elements=["workspace_id", "source_type", "external_id"]
-                )
-                .returning(ExternalEvent.id)
-            )
-            if inserted is None:
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            for doc in docs:
                 inserted = await session.scalar(
-                    select(ExternalEvent.id).where(
-                        ExternalEvent.workspace_id == task.workspace_id,
-                        ExternalEvent.source_type == SourceType.SEARCH,
-                        ExternalEvent.external_id == doc.identity,
+                    pg_insert(ExternalEvent)
+                    .values(
+                        workspace_id=task.workspace_id,
+                        source_type=SourceType.SEARCH,
+                        external_id=doc.identity,
+                        title=doc.title[:500],
+                        summary=doc.snippet,
+                        url=doc.url,
+                        source_published_at=doc.published_at,
+                        raw_payload={**doc.raw, "source_label": doc.source_label},
                     )
+                    .on_conflict_do_nothing(
+                        index_elements=["workspace_id", "source_type", "external_id"]
+                    )
+                    .returning(ExternalEvent.id)
                 )
-            if inserted is None:
-                continue
-            stored.append(_Doc(index=len(stored) + 1, doc=doc, event_id=inserted))
-        await session.commit()
+                if inserted is None:
+                    inserted = await session.scalar(
+                        select(ExternalEvent.id).where(
+                            ExternalEvent.workspace_id == task.workspace_id,
+                            ExternalEvent.source_type == SourceType.SEARCH,
+                            ExternalEvent.external_id == doc.identity,
+                        )
+                    )
+                if inserted is None:
+                    continue
+                stored.append(_Doc(index=len(stored) + 1, doc=doc, event_id=inserted))
+            await session.flush()
     return stored
 
 
 # ------------------------------------------------------------------ 证据
 
 
-def _validate(digest: schemas.DeepenResult, stored: list[_Doc]) -> tuple[list[Evidence], int]:
+def _validate(digest: DeepenResult, stored: list[_Doc]) -> tuple[list[Evidence], int]:
     """引文机检：``quote`` 必须是材料片段的子串，否则丢弃。
 
     这一步没有模型参与，所以结论可复现。放宽到「意思相近」就等于把
@@ -277,19 +233,20 @@ async def _write_evidence(task: TaskContext, topic_id: UUID, evidence: list[Evid
         }
         for item in _dedupe_evidence(evidence)
     ]
-    async with WorkerSession() as session:
-        stmt = pg_insert(TopicEvent).values(rows)
-        await session.execute(
-            stmt.on_conflict_do_update(
-                index_elements=["topic_id", "event_id"],
-                set_={
-                    "role": stmt.excluded.role,
-                    "weight": stmt.excluded.weight,
-                    "quote": stmt.excluded.quote,
-                },
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            stmt = pg_insert(TopicEvent).values(rows)
+            await session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["topic_id", "event_id"],
+                    set_={
+                        "role": stmt.excluded.role,
+                        "weight": stmt.excluded.weight,
+                        "quote": stmt.excluded.quote,
+                    },
+                )
             )
-        )
-        await session.commit()
+            await session.flush()
 
 
 async def _write_provenance(
@@ -305,97 +262,98 @@ async def _write_provenance(
         return 0
     items = _dedupe_evidence(evidence)
     fulltext_spans = 0
-    async with WorkerSession() as session:
-        rows = (
-            await session.execute(
-                select(
-                    ExternalEvent.id, ExternalEvent.full_text, ExternalEvent.summary
-                ).where(
-                    ExternalEvent.id.in_([item.event_id for item in items]),
-                    ExternalEvent.workspace_id == task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        ExternalEvent.id, ExternalEvent.full_text, ExternalEvent.summary
+                    ).where(
+                        ExternalEvent.id.in_([item.event_id for item in items]),
+                        ExternalEvent.workspace_id == task.workspace_id,
+                    )
                 )
-            )
-        ).all()
-        by_id = {row.id: row for row in rows}
+            ).all()
+            by_id = {row.id: row for row in rows}
 
-        for item in items:
-            meta = by_id.get(item.event_id)
-            if meta is None:
-                continue
-            span = build_span(
-                full_text=meta.full_text, summary=meta.summary, quote=item.quote
-            )
-            span_id: UUID | None = None
-            if span is not None:
-                span_id = await session.scalar(
-                    pg_insert(EvidenceSpan)
+            for item in items:
+                meta = by_id.get(item.event_id)
+                if meta is None:
+                    continue
+                span = build_span(
+                    full_text=meta.full_text, summary=meta.summary, quote=item.quote
+                )
+                span_id: UUID | None = None
+                if span is not None:
+                    span_id = await session.scalar(
+                        pg_insert(EvidenceSpan)
+                        .values(
+                            workspace_id=task.workspace_id,
+                            event_id=item.event_id,
+                            start_offset=span.start,
+                            end_offset=span.end,
+                            quote=span.quote,
+                            window_text=span.window,
+                            quote_hash=quote_hash(item.quote),
+                            origin=span.origin,
+                            verified=True,
+                        )
+                        .on_conflict_do_update(
+                            index_elements=["event_id", "quote_hash"],
+                            set_={
+                                "start_offset": span.start,
+                                "end_offset": span.end,
+                                "quote": span.quote,
+                                "window_text": span.window,
+                                "origin": span.origin,
+                                "verified": True,
+                            },
+                        )
+                        .returning(EvidenceSpan.id)
+                    )
+                    if span.origin == "FULLTEXT":
+                        fulltext_spans += 1
+
+                claim_text = str(item.claim or "").strip()
+                if not claim_text or span_id is None:
+                    continue
+                support = "FULL" if span and span.origin == "FULLTEXT" else "PARTIAL"
+                claim_id = await session.scalar(
+                    pg_insert(Claim)
                     .values(
                         workspace_id=task.workspace_id,
-                        event_id=item.event_id,
-                        start_offset=span.start,
-                        end_offset=span.end,
-                        quote=span.quote,
-                        window_text=span.window,
-                        quote_hash=quote_hash(item.quote),
-                        origin=span.origin,
-                        verified=True,
+                        topic_id=topic_id,
+                        text=claim_text[:500],
+                        text_hash=claim_hash(claim_text),
+                        kind=claim_kind(claim_text),
+                        support=support,
                     )
                     .on_conflict_do_update(
-                        index_elements=["event_id", "quote_hash"],
-                        set_={
-                            "start_offset": span.start,
-                            "end_offset": span.end,
-                            "quote": span.quote,
-                            "window_text": span.window,
-                            "origin": span.origin,
-                            "verified": True,
-                        },
+                        index_elements=["topic_id", "text_hash"],
+                        index_where=sa_text("topic_id IS NOT NULL"),
+                        set_={"support": support, "kind": claim_kind(claim_text)},
                     )
-                    .returning(EvidenceSpan.id)
+                    .returning(Claim.id)
                 )
-                if span.origin == "FULLTEXT":
-                    fulltext_spans += 1
-
-            claim_text = str(item.claim or "").strip()
-            if not claim_text or span_id is None:
-                continue
-            support = "FULL" if span and span.origin == "FULLTEXT" else "PARTIAL"
-            claim_id = await session.scalar(
-                pg_insert(Claim)
-                .values(
-                    workspace_id=task.workspace_id,
-                    topic_id=topic_id,
-                    text=claim_text[:500],
-                    text_hash=claim_hash(claim_text),
-                    kind=claim_kind(claim_text),
-                    support=support,
+                if claim_id is None:
+                    continue
+                relation = (
+                    "CONTRADICTS"
+                    if item.role == "CONTRADICTING"
+                    else ("CONTEXT" if item.role == "BACKGROUND" else "SUPPORTS")
                 )
-                .on_conflict_do_update(
-                    index_elements=["topic_id", "text_hash"],
-                    index_where=sa_text("topic_id IS NOT NULL"),
-                    set_={"support": support, "kind": claim_kind(claim_text)},
+                await session.execute(
+                    pg_insert(ClaimEvidence)
+                    .values(
+                        workspace_id=task.workspace_id,
+                        claim_id=claim_id,
+                        event_id=item.event_id,
+                        span_id=span_id,
+                        relation=relation,
+                    )
+                    .on_conflict_do_nothing()
                 )
-                .returning(Claim.id)
-            )
-            if claim_id is None:
-                continue
-            relation = (
-                "CONTRADICTS"
-                if item.role == "CONTRADICTING"
-                else ("CONTEXT" if item.role == "BACKGROUND" else "SUPPORTS")
-            )
-            await session.execute(
-                pg_insert(ClaimEvidence)
-                .values(
-                    workspace_id=task.workspace_id,
-                    claim_id=claim_id,
-                    event_id=item.event_id,
-                    span_id=span_id,
-                    relation=relation,
-                )
-                .on_conflict_do_nothing()
-            )
-        await session.commit()
+            await session.flush()
     return fulltext_spans
 
 
@@ -405,18 +363,19 @@ async def _enqueue_full_text(task: TaskContext, event_ids: list[UUID]) -> None:
     if not ids:
         return
     digest = hashlib.sha1("|".join(ids).encode("utf-8")).hexdigest()[:16]
-    async with WorkerSession() as session:
-        await create_task(
-            session,
-            workspace_id=task.workspace_id,
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="fetch_event_text",
-                input={"event_ids": ids},
-                assigned_agent="fetcher",
-                dedup_key=f"fetch:{digest}",
-            ),
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            await create_task(
+                session,
+                workspace_id=task.workspace_id,
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="fetch_event_text",
+                    input={"event_ids": ids},
+                    assigned_agent="fetcher",
+                    dedup_key=f"fetch:{digest}",
+                ),
+            )
 
 
 async def _write_brief(
@@ -430,36 +389,37 @@ async def _write_brief(
     而报错会让整道题白跑。
     """
     primary = _pick_primary(evidence)
-    async with WorkerSession() as session:
-        values: dict[str, Any] = {"brief": brief}
-        if primary is not None:
-            taken = await session.scalar(
-                select(Topic.id).where(
-                    Topic.workspace_id == task.workspace_id,
-                    Topic.primary_event_id == primary,
-                    Topic.id != topic.id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            values: dict[str, Any] = {"brief": brief}
+            if primary is not None:
+                taken = await session.scalar(
+                    select(Topic.id).where(
+                        Topic.workspace_id == task.workspace_id,
+                        Topic.primary_event_id == primary,
+                        Topic.id != topic.id,
+                    )
                 )
-            )
-            if taken is None:
-                values["primary_event_id"] = primary
-        try:
-            await session.execute(
-                update(Topic)
-                .where(Topic.id == topic.id, Topic.workspace_id == task.workspace_id)
-                .values(**values)
-                .execution_options(synchronize_session=False)
-            )
-            await session.commit()
-        except IntegrityError:
-            # 并发下另一个选题刚好认领了同一事件。退一步只写 brief。
-            await session.rollback()
-            await session.execute(
-                update(Topic)
-                .where(Topic.id == topic.id, Topic.workspace_id == task.workspace_id)
-                .values(brief=brief)
-                .execution_options(synchronize_session=False)
-            )
-            await session.commit()
+                if taken is None:
+                    values["primary_event_id"] = primary
+            try:
+                await session.execute(
+                    update(Topic)
+                    .where(Topic.id == topic.id, Topic.workspace_id == task.workspace_id)
+                    .values(**values)
+                    .execution_options(synchronize_session=False)
+                )
+                await session.flush()
+            except IntegrityError:
+                # 并发下另一个选题刚好认领了同一事件。退一步只写 brief。
+                await session.rollback()
+                await session.execute(
+                    update(Topic)
+                    .where(Topic.id == topic.id, Topic.workspace_id == task.workspace_id)
+                    .values(brief=brief)
+                    .execution_options(synchronize_session=False)
+                )
+                await session.flush()
 
 
 #: 一条材料被赋予多个角色时，保留谁。数字越小越强。
@@ -503,9 +463,9 @@ def _pick_primary(evidence: list[Evidence]) -> UUID | None:
 def _build_brief(
     *,
     topic: Topic,
-    digest: schemas.DeepenResult,
+    digest: DeepenResult,
     evidence: list[Evidence],
-    plan: schemas.SearchPlan,
+    plan: SearchPlan,
     provider: str,
     doc_count: int,
     run_id: UUID,
@@ -576,62 +536,63 @@ async def _enqueue_generation(
     }
     common = {key: value for key, value in common.items() if value is not None}
 
-    async with WorkerSession() as session:
-        write = await create_task(
-            session,
-            workspace_id=task.workspace_id,
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            write = await create_task(
+                session,
+                workspace_id=task.workspace_id,
 
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="write_content",
-                input={**common, "title": topic.title, "brief": text},
-                assigned_agent="writer",
-                # 继承 deepen 的优先级：一条被标急的选题，落到写作时不该重新排队。
-                priority=task.priority,
-                dedup_key=f"{topic.id}:write",
-            ),
-        )
-        title = await create_task(
-            session,
-            workspace_id=task.workspace_id,
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="write_content",
+                    input={**common, "title": topic.title, "brief": text},
+                    assigned_agent="writer",
+                    # 继承 deepen 的优先级：一条被标急的选题，落到写作时不该重新排队。
+                    priority=task.priority,
+                    dedup_key=f"{topic.id}:write",
+                ),
+            )
+            title = await create_task(
+                session,
+                workspace_id=task.workspace_id,
 
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="generate_titles",
-                depends_on=[write.id],
-                input={
-                    **common,
-                    "upstream_task_id": str(write.id),
-                    "brief": text,
-                    "content_type": task.input.get("content_type"),
-                },
-                assigned_agent="title_editor",
-                priority=task.priority,
-                dedup_key=f"{topic.id}:titles",
-            ),
-        )
-        review = await create_task(
-            session,
-            workspace_id=task.workspace_id,
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="generate_titles",
+                    depends_on=[write.id],
+                    input={
+                        **common,
+                        "upstream_task_id": str(write.id),
+                        "brief": text,
+                        "content_type": task.input.get("content_type"),
+                    },
+                    assigned_agent="title_editor",
+                    priority=task.priority,
+                    dedup_key=f"{topic.id}:titles",
+                ),
+            )
+            review = await create_task(
+                session,
+                workspace_id=task.workspace_id,
 
-            created_by=task.created_by,
-            payload=TaskCreate(
-                task_type="review_content",
-                depends_on=[write.id, title.id],
-                input={
-                    **common,
-                    "focus": (
-                        "事实是否都能在证据里找到出处；有没有把证据的结论强度放大；"
-                        "论点是否被反例拆掉却没有回应。"
-                    ),
-                    "upstream_task_id": str(write.id),
-                    "title_task_id": str(title.id),
-                },
-                assigned_agent="reviewer",
-                priority=task.priority,
-                dedup_key=f"{topic.id}:review",
-            ),
-        )
+                created_by=task.created_by,
+                payload=TaskCreate(
+                    task_type="review_content",
+                    depends_on=[write.id, title.id],
+                    input={
+                        **common,
+                        "focus": (
+                            "事实是否都能在证据里找到出处；有没有把证据的结论强度放大；"
+                            "论点是否被反例拆掉却没有回应。"
+                        ),
+                        "upstream_task_id": str(write.id),
+                        "title_task_id": str(title.id),
+                    },
+                    assigned_agent="reviewer",
+                    priority=task.priority,
+                    dedup_key=f"{topic.id}:review",
+                ),
+            )
     return {
         "write_task_id": str(write.id),
         "title_task_id": str(title.id),
@@ -640,12 +601,13 @@ async def _enqueue_generation(
 
 
 async def _load_topic(task: TaskContext, topic_id: UUID) -> Topic:
-    async with WorkerSession() as session:
-        topic = await session.scalar(
-            select(Topic).where(Topic.id == topic_id, Topic.workspace_id == task.workspace_id)
-        )
+    with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+        async with WorkerSession() as session:
+            topic = await session.scalar(
+                select(Topic).where(Topic.id == topic_id, Topic.workspace_id == task.workspace_id)
+            )
     if topic is None:
-        # 交叉租户与不存在共用同一个错误：worker 是 BYPASSRLS，这条查询是唯一防线。
+        # 交叉租户与不存在共用同一个错误：即使有 RLS，也保留显式 workspace 过滤。
         raise NonRetryableError(f"选题不存在或不属于当前工作区: {topic_id}", code="TOPIC_NOT_FOUND")
     if topic.status not in (*TopicStatus.SELECTABLE, TopicStatus.SELECTED):
         raise NonRetryableError(f"选题状态为 {topic.status}，不能深入", code="TOPIC_NOT_DEEPENABLE")
@@ -664,10 +626,11 @@ async def _plan_prompt(task: TaskContext, topic: Topic) -> str:
     deepener 从零重新规划检索。现在缺口直接进 prompt，并要求至少补一条。
     """
     try:
-        async with WorkerSession() as session:
-            pack = await compile_research_pack(
-                session, workspace_id=task.workspace_id, topic=topic
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                pack = await compile_research_pack(
+                    session, workspace_id=task.workspace_id, topic=topic
+                )
     except Exception as exc:  # noqa: BLE001 —— 取不到立场不该让深入整条失败
         log.warning(
             "agent.research_pack_failed",
@@ -686,25 +649,6 @@ async def _plan_prompt(task: TaskContext, topic: Topic) -> str:
         parts.append("已采到的立场不要重复检索；新 query 要能带来新事实或反例。")
     parts.append("请给出检索需求。")
     return "\n\n".join(parts)
-
-
-def _digest_prompt(topic: Topic, stored: list[_Doc]) -> str:
-    brief = topic.brief or {}
-    lines = [f"选题：{topic.title}"]
-    if brief.get("angle"):
-        lines.append(f"角度：{brief['angle']}")
-    if brief.get("audience"):
-        lines.append(f"受众：{brief['audience']}")
-    lines.append("")
-    lines.append("检索材料：")
-    for item in stored[:MAX_DOCS_IN_PROMPT]:
-        snippet = squash(item.doc.snippet)[:MAX_CHARS_PER_DOC]
-        lines.append(
-            f"[{item.index}] {item.doc.title[:120]}\n"
-            f"    来源：{item.doc.source}\n"
-            f"    原文：{snippet}"
-        )
-    return "\n".join(lines)
 
 
 def _max_results() -> int:

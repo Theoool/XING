@@ -1,8 +1,8 @@
 """离线确定性 ChatModel：没有 API key 也能把「图 → 模型 → 账本」整条跑通。
 
 它是 ``xing/llm/factory.py`` 的 stub 分支产物（``provider == "stub"``），
-与旧 ``agents/provider.py`` 的 ``StubProvider`` **不是**同一个东西：那个返回
-``LlmResponse`` 文本，这个返回 LangChain ``AIMessage``，所以
+与 ``llm/embedding.py`` 的 ``StubEmbedder`` **不是**同一个东西：后者只做向量化，
+这个返回 LangChain ``AIMessage``，所以
 ``with_structured_output`` / ``bind_tools`` / callback 这套框架能力都能测到。
 
 确定性来自两处：
@@ -117,7 +117,9 @@ def synthesize(node: Any, defs: dict[str, Any], *, required: bool = True) -> Any
     if kind == "array":
         items = node.get("items") or {}
         count = node.get("minItems")
-        count = max(int(count), 1) if isinstance(count, int) else 1
+        # 与旧 ``fill`` 的「列表给 3 个元素」保持一致：没有 minItems 时给 3 个，
+        # 让依赖「至少三条结构」的离线链路不至于合成一个空壳。
+        count = max(int(count), 1) if isinstance(count, int) else 3
         max_items = node.get("maxItems")
         if isinstance(max_items, int):
             count = min(count, max_items)

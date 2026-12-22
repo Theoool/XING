@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 
 API = "/api/v1"
@@ -36,7 +36,7 @@ async def test_asset_events_are_hidden_from_hot_topics_and_default_event_list(
     client: AsyncClient, workspace: dict
 ) -> None:
     ws = UUID(workspace["id"])
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         db.add(
             ExternalEvent(
                 workspace_id=ws,

@@ -50,6 +50,7 @@ class RecipeService(Protocol):
     async def build_prompt(
         self, step: Mapping[str, object], previous: Mapping[str, object] | None
     ) -> dict[str, object]: ...
+    async def note_step(self) -> None: ...
     async def validate_and_finish(self, output: Mapping[str, object]) -> dict[str, object]: ...
 
 
@@ -73,8 +74,9 @@ def _field_type(prop: Any) -> Any:
         return Literal[tuple(enum)]  # type: ignore[misc]
     kind = prop.get("type")
     if kind == "array":
-        # 元素类型交给最终 recipes.schema.validate 兜底（这里只给形状）
-        return list[Any]
+        items = prop.get("items")
+        item_type = _field_type(items) if isinstance(items, dict) else Any
+        return list[item_type]  # type: ignore[valid-type]
     if kind == "object":
         if "properties" in prop:
             return model_from_schema("Nested", prop)
@@ -96,6 +98,11 @@ def model_from_schema(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
                 kwargs["min_length"] = prop_dict["minLength"]
             if isinstance(prop_dict.get("maxLength"), int):
                 kwargs["max_length"] = prop_dict["maxLength"]
+        if prop_dict.get("type") == "array":
+            if isinstance(prop_dict.get("minItems"), int):
+                kwargs["min_length"] = prop_dict["minItems"]
+            if isinstance(prop_dict.get("maxItems"), int):
+                kwargs["max_length"] = prop_dict["maxItems"]
         if key in required:
             fields[key] = (annotation, Field(..., **kwargs))
         else:
@@ -133,6 +140,7 @@ async def step(state: RecipeState, runtime: Runtime[GraphContext]) -> dict[str, 
     previous = dict(state.get("last_output") or {}) or None
     if kind == "tool":
         out = await service.run_tool(current, previous)
+        await service.note_step()
         return {"last_output": dict(out), "cursor": cursor + 1}
 
     options = await service.build_prompt(current, previous)
@@ -150,7 +158,13 @@ async def step(state: RecipeState, runtime: Runtime[GraphContext]) -> dict[str, 
         HumanMessage(content=str(options.get("prompt") or "")),
     ]
     parsed = await llm.ainvoke(messages)
-    return {"last_output": parsed.model_dump(mode="json"), "cursor": cursor + 1}
+    await service.note_step()
+    # 可选字段没出现在 tool-call args 里时不要补 None：配方 schema 可能不允许 null，
+    # 而 ``exclude_unset`` 保留模型显式返回的 null。
+    return {
+        "last_output": parsed.model_dump(mode="json", exclude_unset=True),
+        "cursor": cursor + 1,
+    }
 
 
 async def validate(state: RecipeState, runtime: Runtime[GraphContext]) -> dict[str, Any]:

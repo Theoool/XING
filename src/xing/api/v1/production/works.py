@@ -214,7 +214,7 @@ async def cancel_work(
     run.state = state
     run.status = EditorialRunStatus.CANCELLED
     run.updated_at = func.now()
-    await session.commit()
+    await session.flush()
     await session.refresh(run)
     await realtime.notify_run_changed(workspace_id, run.id, topic_id=run.topic_id)
     return _run_payload(run)

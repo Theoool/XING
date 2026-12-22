@@ -64,7 +64,7 @@ async def create_strategy(
             created_by=user_id,
         )
     )
-    await session.commit()
+    await session.flush()
     return await get_strategy(session, workspace_id=workspace_id, strategy_id=strategy.id)
 
 
@@ -141,7 +141,7 @@ async def rename_strategy(
         raise ApiError(404, "STRATEGY_NOT_FOUND", "战略不存在")
 
     strategy.name = name
-    await session.commit()
+    await session.flush()
     return await get_strategy(session, workspace_id=workspace_id, strategy_id=strategy_id)
 
 
@@ -246,7 +246,7 @@ async def add_version(
     # 注意它目前只是变更计数，不是乐观锁 —— 没有任何 WHERE lock_version = :expected。
     strategy.lock_version = Strategy.lock_version + 1
 
-    await session.commit()
+    await session.flush()
     return await get_strategy(session, workspace_id=workspace_id, strategy_id=strategy_id)
 
 
@@ -281,5 +281,5 @@ async def activate_strategy(
     )
     target.status = StrategyStatus.ACTIVE
 
-    await session.commit()
+    await session.flush()
     return await get_strategy(session, workspace_id=workspace_id, strategy_id=strategy_id)

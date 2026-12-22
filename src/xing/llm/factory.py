@@ -6,9 +6,8 @@
     chat_model(spec, purpose=...) →  ChatModel  （按用途选档位，建出 ChatOpenAI 或 stub）
     chat.metadata()               →  账本回调要的全部字段（模型、价格、计费方、连接）
 
-为什么解析逻辑不复用 ``agents/model_resolver.py``：``xing.llm`` 不许 import
-``xing.agents``（过渡期只留 ``agents.pricing``）。旧解析器在 G1 随旧运行时时
-一起删除，届时这里就是唯一实现。
+``model_resolver.py`` / ``pricing.py`` 已随 G1 从旧 ``agents/`` 迁进 ``xing.llm``，
+模型解析与计费只保留这一份实现。
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from xing.llm.stub import StubChatModel
 from xing.models.model_connection import ModelConnection
 from xing.models.runtime import LlmPurpose
 
-#: 档位。与 ``agents/routing.py`` 同一张表（G1 之后只剩这一份）。
+#: 档位（fast / smart）。
 FAST = "fast"
 SMART = "smart"
 _TIERS: tuple[str, ...] = (FAST, SMART)

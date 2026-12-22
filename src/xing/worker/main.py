@@ -40,6 +40,7 @@ from xing.cache import heartbeat
 from xing.cache.redis import close_redis
 from xing.core.config import settings
 from xing.core.logging import setup_logging
+from xing.db.worker import dispose, privileged_worker_session
 from xing.hotlist import service as hotlist_service
 from xing.rss import maintenance
 from xing.services import (
@@ -52,7 +53,6 @@ from xing.services import (
     trash_service,
 )
 from xing.worker import queue, reaper, runner
-from xing.worker.db import WorkerSession, dispose
 from xing.worker.handlers import registered_types
 
 log = structlog.get_logger(__name__)
@@ -102,21 +102,21 @@ async def _run_maintenance_job(name: str, job: Callable[[], Awaitable[None]]) ->
 
 
 async def _promote_retrying() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         promoted = await queue.promote_retrying(session)
     if promoted:
         log.info("worker.promoted", count=promoted)
 
 
 async def _reclaim_expired_tasks() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         retrying, failed = await queue.reclaim_expired(session)
     if retrying or failed:
         log.warning("worker.reclaimed", to_retry=retrying, to_failed=failed)
 
 
 async def _reap_orphan_runs() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         reaped = await reaper.reap_stale_runs(session)
     if reaped:
         # 这是异常信号：正常路径上 run 一定在任务终结前收尾。
@@ -130,14 +130,14 @@ async def _recover_editorial_stages() -> None:
 
 
 async def _schedule_digests() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         queued = await digest_service.enqueue_due(session)
     if queued:
         log.info("worker.digest_scheduled", enqueued=queued)
 
 
 async def _schedule_rss() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         due = await rss_service.enqueue_due(session, limit=settings.rss_scheduler_batch)
     if due.enqueued:
         log.info(
@@ -149,7 +149,7 @@ async def _schedule_rss() -> None:
 
 async def _schedule_author_sync() -> None:
     """作者追踪：把到期（next_sync_at <= now）的 ACTIVE 作者排成 browser-worker 同步任务。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         scheduled = await author_service.enqueue_due_author_sync(
             session, limit=settings.author_sync_batch_size
         )
@@ -158,42 +158,42 @@ async def _schedule_author_sync() -> None:
 
 
 async def _fail_stale_rss_runs() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stale = await rss_service.fail_stale_runs(session)
     if stale:
         log.warning("worker.rss_stale_runs", count=stale)
 
 
 async def _purge_trash() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         purged = await trash_service.purge_expired(session)
     if purged:
         log.info("worker.trash_purged", count=purged)
 
 
 async def _purge_stale_knowledge() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stale_pending = await knowledge_service.purge_stale_pending(session)
     if stale_pending:
         log.info("worker.knowledge_pending_purged", count=stale_pending)
 
 
 async def _cleanup_orphan_imports() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         orphan_objects = await import_service.cleanup_orphan_storage(session)
     if orphan_objects:
         log.info("worker.import_orphans_purged", count=orphan_objects)
 
 
 async def _purge_rss_tasks() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         purged_rss_tasks = await maintenance.purge_terminal_tasks(session)
     if purged_rss_tasks:
         log.info("worker.rss_tasks_purged", count=purged_rss_tasks)
 
 
 async def _purge_rss_runs() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         purged_rss_runs = await maintenance.purge_fetch_runs(
             session, retention_days=settings.rss_run_retention_days
         )
@@ -202,7 +202,7 @@ async def _purge_rss_runs() -> None:
 
 
 async def _purge_rss_feed_cache() -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         items, feeds = await maintenance.purge_feed_cache(
             session, retention_days=settings.rss_feed_item_retention_days
         )
@@ -305,7 +305,7 @@ async def _hotlist(stop: asyncio.Event) -> None:
         return
     while not stop.is_set():
         try:
-            async with WorkerSession() as session:
+            async with privileged_worker_session() as session:
                 count = await hotlist_service.collect_due(session, limit=settings.hotlist_batch)
             if count:
                 log.info("worker.hotlist_collected", platforms=count)

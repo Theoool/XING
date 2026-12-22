@@ -304,14 +304,14 @@ async def _finish_creation(
     job: ImportJob,
     pending_items: Sequence[ImportJobItem],
 ) -> ImportJobDetailOut:
-    await session.commit()
+    await session.flush()
     for item in pending_items:
         await enqueue_item_task(
             session, workspace_id=workspace_id, user_id=user_id, item=item
         )
-    await session.commit()
+    await session.flush()
     await recalculate_job(session, workspace_id=workspace_id, job_id=job.id)
-    await session.commit()
+    await session.flush()
     return await get_job(session, workspace_id=workspace_id, job_id=job.id)
 
 
@@ -994,7 +994,7 @@ async def cancel_job(
     job.cancelled_at = now
     job.finished_at = now
     await recalculate_job(session, workspace_id=workspace_id, job_id=job_id)
-    await session.commit()
+    await session.flush()
 
     for task_id in task_ids:
         try:
@@ -1016,7 +1016,7 @@ async def cancel_job(
             .where(ImportJobItem.id.in_(cleared_ids))
             .values(storage_key=None)
         )
-        await session.commit()
+        await session.flush()
 
     return await get_job(session, workspace_id=workspace_id, job_id=job_id)
 
@@ -1073,15 +1073,15 @@ async def retry_failed_items(
     job.finished_at = None
     await session.flush()
     await recalculate_job(session, workspace_id=workspace_id, job_id=job_id)
-    await session.commit()
+    await session.flush()
 
     for item in failed_items:
         await enqueue_item_task(
             session, workspace_id=workspace_id, user_id=user_id, item=item
         )
-    await session.commit()
+    await session.flush()
     await recalculate_job(session, workspace_id=workspace_id, job_id=job_id)
-    await session.commit()
+    await session.flush()
     return await get_job(session, workspace_id=workspace_id, job_id=job_id)
 
 
@@ -1126,7 +1126,7 @@ async def cleanup_orphan_storage(
             .values(storage_key=None)
         )
         deleted += 1
-    await session.commit()
+    await session.flush()
     return deleted
 
 

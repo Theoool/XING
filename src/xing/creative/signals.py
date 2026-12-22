@@ -60,9 +60,7 @@ from sqlalchemy import delete, func, select, update
 
 from xing.core.errors import NonRetryableError
 from xing.creative.handoff import Handoff, render_topic
-from xing.creative.handoff import load as load_handoff
 from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as runtime
 from xing.models.content import Content
 from xing.models.creative import (
     MIN_SOURCES,
@@ -73,10 +71,7 @@ from xing.models.creative import (
 )
 from xing.models.event import ExternalEvent
 from xing.models.knowledge import KnowledgeItem
-from xing.models.runtime import LlmPurpose
 from xing.models.topic import OpinionStance, TopicStance
-from xing.worker.context import TaskContext
-from xing.worker.handlers import handler
 
 log = structlog.get_logger(__name__)
 
@@ -123,46 +118,6 @@ class SignalDraft(BaseModel):
 
 class SignalBatch(BaseModel):
     signals: list[SignalDraft] = Field(default_factory=list)
-
-
-#: 给 StubProvider 合成确定性响应用。与 ``SignalBatch`` 漂移由契约用例发现。
-SIGNALS_SHAPE = {
-    "signals": [
-        {
-            "signal_type": "enum:" + "|".join(SIGNAL_TYPES),
-            "claim": "str",
-            "quotes": ["str"],
-        }
-    ]
-}
-
-SYSTEM_PROMPT = """你在做「信号挖掘」：从作者过去文章里抽出的判断中，找出可以支撑下一篇创作的线索。
-
-只能输出以下六类之一：
-- TENSION：两处说法互相矛盾（同一件事，前后判断不一致）
-- GAP：提过但没展开的断言、承诺过的后续、说了结论没给理由
-- EVOLUTION：立场随时间变化（早期这样说，后来那样说）
-- POSITION：反复表达的同一个立场（至少两篇）
-- THEME：反复关注的主题（至少两篇，且这两篇在该主题上说了**不同的话**）
-- AUDIENCE_PAIN：受众真实处境里的痛点（仅当材料里明确提到受众时）
-- QUESTION：材料里提出但没有回答的问题
-
-规则，按重要性排序：
-1. 每条必须带 quotes，每个 quote 必须**逐字复制**下面材料里「原文：」后面的整句。
-   不要改写、不要省略、不要把两句拼在一起、不要自己造。至少 6 个字。
-2. TENSION / EVOLUTION / POSITION / THEME 必须来自**至少两篇不同的文章**；
-   只有一个出处的，只能做成 GAP / QUESTION / AUDIENCE_PAIN。
-3. 优先 TENSION 和 GAP。它们来自原文的自相矛盾与留白，是作者自己没看见的地方。
-   不要产出「AI 很重要」「效率与风险并存」这类正确但没信息量的主题。
-4. THEME 不能只是把标题换个说法。如果两篇文章在同一主题上说的是一样的话，
-   那不是信号，不要输出。
-5. claim 一句话说清这条线索是什么，60 字以内。不要写成标题，不要加"值得一写"。
-6. 输出 5 到 12 条。宁少勿多。
-
-只输出 JSON，形如：
-{"signals": [{"signal_type": "TENSION", "claim": "...",
-              "quotes": ["原文句子", "另一篇的原文句子"]}]}
-不要 Markdown 代码块，不要任何解释。"""
 
 
 @dataclass(frozen=True)
@@ -430,35 +385,37 @@ async def _load_topic_evidence(
     return atoms, titles, covered
 
 
-def _build_prompt(
-    context: dict[str, Any],
-    atoms: list[AtomRef],
-    titles: dict[UUID, str],
-    *,
-    carry: Handoff | None = None,
-) -> tuple[str, bool]:
-    """按文章分组拼材料，超预算就停。返回 (prompt, 是否截断)。
-
-    截断按「文章」而不是按「字符」切：半篇文章的原子会拼出跨段的错误关系，
-    而少一篇只是少一个视角。
-    """
+def context_material(context: dict[str, Any]) -> str:
+    """创作会话的头部：目标 / 受众 / 形态 / 约束。"""
     header = f"目标：{context['goal']}\n受众：{context['audience']}\n形态：{context['format']}\n"
     constraints = context.get("constraints") or {}
     if constraints:
         header += "约束：" + "; ".join(f"{k}={v}" for k, v in constraints.items()) + "\n"
+    return header
 
-    # 有选题时，信号是「为这篇能用的判断」，不是另起一题。没有这一块，
-    # 创作台会从零再挖一遍，而且比选题阶段拿到的东西更少。
-    if carry is not None:
-        topic_block = render_topic(carry)
-        if topic_block:
-            header += (
-                "\n【这次是命题创作】下面这条选题已经定了，不要换题。"
-                "你挖的信号必须是写这篇时用得上的矛盾、缺口或立场。\n" + topic_block + "\n"
-            )
-        if carry.strategy_text:
-            header += "\n" + carry.strategy_text + "\n"
 
+def carry_material(carry: Handoff | None) -> str:
+    """交接板材料：选题已定 + 战略正文。没有交接时返回空串。"""
+    if carry is None:
+        return ""
+    text = ""
+    topic_block = render_topic(carry)
+    if topic_block:
+        text += (
+            "\n【这次是命题创作】下面这条选题已经定了，不要换题。"
+            "你挖的信号必须是写这篇时用得上的矛盾、缺口或立场。\n" + topic_block + "\n"
+        )
+    if carry.strategy_text:
+        text += "\n" + carry.strategy_text + "\n"
+    return text
+
+
+def render_atoms(atoms: list[AtomRef], titles: dict[UUID, str]) -> tuple[str, bool]:
+    """按文章分组拼原子材料，超预算就停。返回 (材料, 是否截断)。
+
+    截断按「文章」而不是按「字符」切：半篇文章的原子会拼出跨段的错误关系，
+    而少一篇只是少一个视角。
+    """
     lines: list[str] = []
     used = 0
     current: UUID | None = None
@@ -481,7 +438,24 @@ def _build_prompt(
         lines.append(block)
         used += len(block)
 
-    prompt = header + "\n以下是材料：\n" + "\n".join(lines)
+    return "\n".join(lines), truncated
+
+
+def _build_prompt(
+    context: dict[str, Any],
+    atoms: list[AtomRef],
+    titles: dict[UUID, str],
+    *,
+    carry: Handoff | None = None,
+) -> tuple[str, bool]:
+    """兼容旧调用方的整段材料；图 handler 用上面三个拆分函数各传一段。"""
+    materials, truncated = render_atoms(atoms, titles)
+    prompt = (
+        context_material(context)
+        + carry_material(carry)
+        + "\n以下是材料：\n"
+        + materials
+    )
     return prompt, truncated
 
 
@@ -521,7 +495,7 @@ async def _store(
             .where(CreativeSession.id == session_id)
             .values(status=SessionStatus.SIGNALS_READY, updated_at=func.now())
         )
-        await session.commit()
+        await session.flush()
 
 
 async def _reset_to_draft(session_id: UUID) -> None:
@@ -536,7 +510,7 @@ async def _reset_to_draft(session_id: UUID) -> None:
             )
             .values(status=SessionStatus.DRAFT, updated_at=func.now())
         )
-        await session.commit()
+        await session.flush()
 
 
 async def _resume_mining(session_id: UUID) -> None:
@@ -547,106 +521,4 @@ async def _resume_mining(session_id: UUID) -> None:
             .where(CreativeSession.id == session_id)
             .values(status=SessionStatus.MINING, updated_at=func.now())
         )
-        await session.commit()
-
-
-@handler(TASK_TYPE)
-async def mine_signals(task: TaskContext) -> dict[str, Any]:
-    raw_id = task.input.get("session_id")
-    if not raw_id:
-        raise NonRetryableError("mine_signals 需要 input.session_id", code="INVALID_INPUT")
-    session_id = UUID(str(raw_id))
-
-    force = bool(task.input.get("force"))
-    context, status, asset_ids, topic_id = await _load_session(session_id, task.workspace_id)
-    if status not in (SessionStatus.MINING, SessionStatus.SIGNALS_READY):
-        # 排产时已经检查过，这里再拦一次是因为任务可能在队列里等很久，
-        # 期间用户可能归档了会话。归档之后还写信号就是往历史里塞东西。
-        if status == SessionStatus.DRAFT and task.attempt > 1:
-            await _resume_mining(session_id)
-        else:
-            raise NonRetryableError(
-                f"会话当前状态是 {status}，不接受挖掘", code="SESSION_STATE_INVALID"
-            )
-
-    carry = await load_handoff(task.workspace_id, topic_id)
-    atoms, titles, covered = await _load_atoms(task.workspace_id, asset_ids)
-    if topic_id is not None:
-        topic_atoms, topic_titles, topic_covered = await _load_topic_evidence(
-            task.workspace_id, topic_id
-        )
-        atoms.extend(topic_atoms)
-        titles.update(topic_titles)
-        covered.extend(item for item in topic_covered if item not in covered)
-    if not atoms:
-        # 没有原子不是失败：范围里的文章可能还没提取过。退回 DRAFT 并说清
-        # 「先提取」，比一个空信号列表有用。
-        await _reset_to_draft(session_id)
-        raise NonRetryableError(
-            "没有可用证据：先导入资产并提取原子，或先完成一次选题调研", code="NO_EVIDENCE"
-        )
-
-    prompt, truncated = _build_prompt(context, atoms, titles, carry=carry)
-
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=task.workspace_id,
-            agent_name=AGENT_NAME,
-            goal=f"挖掘信号：{context['goal'][:60]}",
-            task_id=task.id,
-            attempt=task.attempt,
-            max_cost=MAX_COST,
-            max_steps=2,
-        )
-    )
-
-    try:
-        step_no = await runtime.begin_step(run_id)
-        batch = await runtime.call_structured(
-            run_id,
-            purpose=LlmPurpose.SIGNAL,
-            step_no=step_no,
-            system=SYSTEM_PROMPT,
-            prompt=prompt,
-            schema=SignalBatch,
-            shape=SIGNALS_SHAPE,
-            max_output_tokens=3000,
-            allow_replay=not force,
-        )
-        kept, stats = verify_signals(atoms, batch.signals)
-        if not kept:
-            raise NonRetryableError(
-                "模型没有产出可核验的信号；请调整方向或补充材料后重试",
-                code="NO_VERIFIED_SIGNALS",
-            )
-        await _store(workspace_id=task.workspace_id, session_id=session_id, signals=kept)
-        await runtime.finish_run(
-            run_id,
-            output={
-                "session_id": str(session_id),
-                "count": len(kept),
-                "assets": len(covered),
-                "truncated": truncated,
-                **stats,
-            },
-        )
-    except BaseException as exc:
-        await runtime.close_run_safely(run_id, exc)
-        await _reset_to_draft(session_id)
-        raise
-
-    log.info(
-        "creative.signals_mined",
-        session_id=str(session_id),
-        count=len(kept),
-        assets=len(covered),
-        truncated=truncated,
-        **stats,
-    )
-    return {
-        "session_id": str(session_id),
-        "count": len(kept),
-        "assets": len(covered),
-        "truncated": truncated,
-        **stats,
-    }
+        await session.flush()

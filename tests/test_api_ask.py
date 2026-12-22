@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.llm.provider import StubProvider
+from xing.llm.embedding import StubEmbedder
 
 API = "/api/v1"
 
@@ -151,7 +151,7 @@ async def test_ask_workspace_embeds_once(
     """workspace 范围一次提问只应向量化一次。
 
     两路检索（知识库 / 内容资产）各自内部调一次 ``embed_query`` 时，同一句话
-    会被算两遍 —— 两次结果逐位相同，纯属浪费。计数器挂在 ``StubProvider.embed``
+    会被算两遍 —— 两次结果逐位相同，纯属浪费。计数器挂在 ``StubEmbedder.embed``
     这个唯一汇聚点上：``retrieval/content.py`` 用的是
     ``from .service import embed_query`` 的模块级绑定，只 patch
     ``service.embed_query`` 会漏掉它，改前也数不到 2 次。
@@ -161,7 +161,7 @@ async def test_ask_workspace_embeds_once(
     await _import_asset(client, workspace_id)
 
     batches: list[list[str]] = []
-    original_embed = StubProvider.embed
+    original_embed = StubEmbedder.embed
 
     async def counting_embed(
         self, *, model: str, texts: list[str], dimensions: int
@@ -169,7 +169,7 @@ async def test_ask_workspace_embeds_once(
         batches.append(list(texts))
         return await original_embed(self, model=model, texts=texts, dimensions=dimensions)
 
-    monkeypatch.setattr(StubProvider, "embed", counting_embed)
+    monkeypatch.setattr(StubEmbedder, "embed", counting_embed)
 
     created = await client.post(
         f"{API}/workspaces/{workspace_id}/ask/conversations",

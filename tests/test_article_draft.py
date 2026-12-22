@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 
+from tests._chat_stub import patch_legacy_recipe_model
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
-from xing.llm.provider import LlmResponse
+from xing.db.worker import privileged_worker_session
+from xing.llm.direct import TaskResponse as LlmResponse
 from xing.models.task import Task
 from xing.worker.context import TaskContext
 from xing.worker.handlers import get_handler
@@ -85,7 +86,7 @@ async def test_article_draft_creates_article_from_brief(client, monkeypatch):
             response={},
         )
 
-    monkeypatch.setattr("xing.recipes.runtime.call_model", fake_call_model)
+    patch_legacy_recipe_model(monkeypatch, fake_call_model)
 
     queued_brief = await client.post(
         f"{base}/article-briefs",
@@ -98,7 +99,7 @@ async def test_article_draft_creates_article_from_brief(client, monkeypatch):
     )
     assert queued_brief.status_code == 202, queued_brief.text
     brief_task_id = queued_brief.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         brief_task = await session.get(Task, brief_task_id)
     brief_handler = get_handler("write_article_brief")
     assert brief_handler is not None
@@ -113,7 +114,7 @@ async def test_article_draft_creates_article_from_brief(client, monkeypatch):
     )
     assert queued_draft.status_code == 202, queued_draft.text
     draft_task_id = queued_draft.json()["task_id"]
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         draft_task = await session.get(Task, draft_task_id)
     draft_handler = get_handler("write_article_draft")
     assert draft_handler is not None

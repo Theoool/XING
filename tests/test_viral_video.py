@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from uuid import UUID
 
+from tests._chat_stub import patch_legacy_recipe_model
 from xing.core.dev_identity import ensure_dev_identity
-from xing.db.worker import WorkerSession
-from xing.llm.provider import LlmResponse
+from xing.db.worker import privileged_worker_session
+from xing.llm.direct import TaskResponse as LlmResponse
 from xing.models.task import Task
 from xing.viral.transcribe import (
     TranscriptResult,
@@ -201,7 +202,7 @@ def _fake_model(prompts: list[str]):
 
 
 async def _load_task(task_id: str) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(task_id))
     assert task is not None
     return task
@@ -218,7 +219,7 @@ async def test_upload_video_chain_with_fake_asr_and_model(client, monkeypatch):
     assert identity is not None
     base = f"/api/v1/workspaces/{identity.workspace_id}"
     prompts: list[str] = []
-    monkeypatch.setattr("xing.recipes.runtime.call_model", _fake_model(prompts))
+    patch_legacy_recipe_model(monkeypatch, _fake_model(prompts))
 
     fake_transcript = TranscriptResult(
         segments=[

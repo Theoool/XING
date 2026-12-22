@@ -19,7 +19,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.session import SessionLocal, bind_rls, db_identity
-from xing.db.worker import WorkerSession, bind_worker_tenant
+from xing.db.worker import WorkerSession, bind_worker_tenant, privileged_worker_session
 
 
 @pytest.fixture
@@ -133,7 +133,7 @@ async def test_scoped_worker_task_is_tenant_isolated(dataset: dict[str, UUID]) -
 
 async def test_scoped_worker_role_cannot_read_sensitive_tables() -> None:
     """NOBYPASSRLS 的 scoped 角色不是把 xing_app 全部权限复制给后台。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 text(
@@ -146,6 +146,27 @@ async def test_scoped_worker_role_cannot_read_sensitive_tables() -> None:
             )
         ).one()
     assert tuple(row) == (False, False, True, True)
+
+
+async def test_system_task_can_insert_returning_as_scoped_worker(
+    dataset: dict[str, UUID],
+) -> None:
+    """无 actor 的系统任务仍用 scoped 角色；INSERT ... RETURNING 不能撞 ACL 自查询。"""
+    with bind_worker_tenant(workspace_id=dataset["ws_a"], user_id=None):
+        async with WorkerSession() as session:
+            created_id = await session.scalar(
+                text(
+                    "insert into contents (workspace_id, title, status, created_by) "
+                    "values (:w, 'system-returning', 'DRAFT', :owner) returning id"
+                ),
+                {"w": dataset["ws_a"], "owner": dataset["alice"]},
+            )
+            assert created_id is not None
+    async with privileged_worker_session() as session:
+        visible = await session.scalar(
+            text("select id from contents where id = :id"), {"id": created_id}
+        )
+    assert visible == created_id
 
 
 async def test_cross_tenant_is_invisible(dataset: dict[str, UUID]) -> None:

@@ -87,7 +87,7 @@ async def commit_upload(
     asset, duplicate = await media_service.commit_upload(
         session, workspace_id=workspace_id, user_id=user_id, media_id=media_id
     )
-    await session.commit()
+    await session.flush()
     return MediaUploadCommitOut(asset=asset, duplicate=duplicate)
 
 
@@ -101,4 +101,4 @@ async def delete_media(
     await media_service.soft_delete(
         session, workspace_id=workspace_id, asset_id=asset_id
     )
-    await session.commit()
+    await session.flush()

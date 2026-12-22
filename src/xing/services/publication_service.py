@@ -103,7 +103,7 @@ async def register_publication(
         dedupe_key=f"publish:{publication.id}",
         commit=False,
     )
-    await session.commit()
+    await session.flush()
     await session.refresh(publication)
     return PublicationOut(
         id=publication.id,
@@ -166,7 +166,7 @@ async def record_metrics(
         )
         .returning(PerformanceSnapshot.id)
     )
-    await session.commit()
+    await session.flush()
     row = await session.get(PerformanceSnapshot, snapshot_id)
     assert row is not None
     return PerformanceSnapshotOut(

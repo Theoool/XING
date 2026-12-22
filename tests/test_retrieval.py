@@ -23,8 +23,8 @@ from sqlalchemy.pool import NullPool
 
 from xing.context import builder
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.tokenize import tsv_source
 from xing.retrieval import fusion
 from xing.retrieval.service import search_by_vector
@@ -40,8 +40,9 @@ async def _dispose_worker_engine():
 
 
 @pytest.fixture
-async def session() -> AsyncSession:
-    async with WorkerSession() as instance:
+async def session(workspace: dict) -> AsyncSession:
+    # 让 session 在 workspace 清理前先提交/关闭。
+    async with privileged_worker_session() as instance:
         yield instance
 
 
@@ -78,7 +79,7 @@ async def _seed(
     kind: str = "KNOWLEDGE",
 ) -> list[UUID]:
     """插一个资产 + 一个条目 + 若干切片，返回切片 id（顺序与入参一致）。"""
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         asset_id = await session.scalar(
             text(
                 "insert into knowledge_assets "

@@ -19,8 +19,8 @@ from sqlalchemy.pool import NullPool
 
 from xing.cache import heartbeat
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.knowledge.handler import embed_knowledge
 from xing.worker import queue, runner
 from xing.worker.context import TaskContext
@@ -86,7 +86,7 @@ async def _run_once(workspace_id: str) -> bool:
     它会把这条任务领走。调用方随后用 ``_settle`` 等待结果落库 —— 断言的是
     「解析完成」这个业务事实，不是「这条任务由我执行」。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await queue.claim_one(session, worker_id="kb-test", workspace_id=workspace_id)
         await session.commit()
     if task is None:
@@ -206,7 +206,7 @@ async def test_unparseable_file_lands_failed_with_reason(
         client, workspace_id, b"\x00\x01\x02" * 50, "blob.bin", "application/octet-stream"
     )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await queue.claim_one(session, worker_id="kb-test", workspace_id=workspace_id)
         await session.commit()
     assert task is not None
@@ -291,7 +291,7 @@ async def test_committing_duplicate_pending_asset_enqueues_parse(
     assert committed["duplicate"] is True
     assert committed["asset"]["id"] == asset_id
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             text(
                 "select count(*) from tasks "
@@ -351,7 +351,7 @@ async def test_asset_is_ready_only_after_chunks_exist(client: AsyncClient, works
 
     rows = (await client.get(f"{API}/workspaces/{workspace_id}/knowledge/assets")).json()
     assert rows[0]["status"] == "PARSING"
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         chunks = await session.scalar(
             text("select count(*) from knowledge_chunks where asset_id = :id"), {"id": asset_id}
         )
@@ -373,7 +373,7 @@ async def test_every_chunk_has_a_1024_dim_vector(client: AsyncClient, workspace:
     assert settled["vec.md"]["status"] == "READY", settled
     assert settled["vec.md"]["char_count"] == len(LONG.strip())
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         total, nulls, lowest, highest, empty = (
             await session.execute(
                 text(
@@ -420,7 +420,7 @@ async def test_embedding_is_billed_under_its_own_purpose(
     await _drain(workspace_id)
     await _settle(client, workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = (
             await session.execute(
                 text(
@@ -449,7 +449,7 @@ async def test_embedding_is_billed_under_its_own_purpose(
 
     # 一次上传按批量上限分批：2400 字左右的内容不该只有一次调用，
     # 也不该比「块数」还多。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         chunks = await session.scalar(
             text("select count(*) from knowledge_chunks where workspace_id = :ws"),
             {"ws": workspace_id},
@@ -471,7 +471,7 @@ async def test_rerun_does_not_duplicate_chunks(client: AsyncClient, workspace: d
     await _drain(workspace_id)
     await _settle(client, workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         first = await session.scalar(
             text("select count(*) from knowledge_chunks where asset_id = :id"), {"id": asset_id}
         )
@@ -491,7 +491,7 @@ async def test_rerun_does_not_duplicate_chunks(client: AsyncClient, workspace: d
     )
     await embed_knowledge(retry)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         second = await session.scalar(
             text("select count(*) from knowledge_chunks where asset_id = :id"), {"id": asset_id}
         )
@@ -529,7 +529,7 @@ async def test_hundred_thousand_char_document_is_fully_embedded(
     settled = await _settle(client, workspace_id, timeout=60.0)
     assert settled["big.md"]["status"] == "READY", settled
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         total, nulls, dims = (
             await session.execute(
                 text(

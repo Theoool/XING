@@ -125,7 +125,7 @@ async def patch_slot(
     result = await illustration_service.patch_slot(
         session, workspace_id=workspace_id, slot_id=slot_id, payload=payload
     )
-    await session.commit()
+    await session.flush()
     return result
 
 
@@ -143,7 +143,7 @@ async def select_candidate(
     result = await illustration_service.select_candidate(
         session, workspace_id=workspace_id, candidate_id=candidate_id
     )
-    await session.commit()
+    await session.flush()
     return result
 
 
@@ -161,5 +161,5 @@ async def reject_candidate(
     result = await illustration_service.reject_candidate(
         session, workspace_id=workspace_id, candidate_id=candidate_id
     )
-    await session.commit()
+    await session.flush()
     return result

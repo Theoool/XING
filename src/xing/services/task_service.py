@@ -87,7 +87,7 @@ async def create_task(
         # 必须 refresh：INSERT ... RETURNING 在 AFTER 触发器之前求值，
         # 触发器把状态改成 READY 这件事只有重新 SELECT 才看得见。
         await session.refresh(task)
-        await session.commit()
+        await session.flush()
         return _to_out(task)
 
     inserted = await session.scalar(
@@ -111,7 +111,7 @@ async def create_task(
     else:
         # 重新 SELECT：RETURNING 在 AFTER 触发器之前求值，状态可能是旧的。
         task = (await session.execute(select(Task).where(Task.id == inserted))).scalar_one()
-    await session.commit()
+    await session.flush()
     return _to_out(task)
 
 
@@ -230,7 +230,7 @@ async def update_task(
         task.max_retries = payload.max_retries
     if "assigned_agent" in fields:
         task.assigned_agent = payload.assigned_agent
-    await session.commit()
+    await session.flush()
     await session.refresh(task)
     return _to_out(task)
 
@@ -248,7 +248,7 @@ async def delete_task(*, session: AsyncSession, workspace_id: UUID, task_id: UUI
     if task.status not in (TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED):
         raise ApiError(409, "TASK_NOT_DELETABLE", "只有已结束的历史任务可以删除")
     await session.delete(task)
-    await session.commit()
+    await session.flush()
 
 
 async def cancel_task(
@@ -273,7 +273,7 @@ async def cancel_task(
     task.completed_at = func.now()
     task.error = {"reason": reason, "cancelled_by": "user"}
 
-    await session.commit()
+    await session.flush()
 
     # completed_at 赋的是 SQL 表达式（now()），提交后属性里仍是表达式对象，
     # 直接交给 Pydantic 会校验失败。refresh 一次把它换成真实时间。
@@ -376,7 +376,7 @@ async def retry_task(
     task.completed_at = None
     task.error = None
     task.output = None
-    await session.commit()
+    await session.flush()
     await session.refresh(task)
     return _to_out(task)
 

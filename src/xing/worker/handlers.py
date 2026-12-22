@@ -80,19 +80,19 @@ def graph_handler(task_type: str) -> Callable[[Handler], Handler]:
 
 
 def get_handler(task_type: str) -> Handler | None:
-    """旧 handler 优先；G1 删掉 legacy 后只剩图实现的 task_type 直接走图。
+    """图 handler 优先；没有图版本时才回落到确定性/迁移期旧 handler。
 
-    双轨开关已随 G1 收口删除：这里不再读配置，注册了旧 handler 的类型维持
-    原有行为（如 ``run_recipe`` 的旧 runtime），没有旧实现才用图。
+    这是 G2 的收口方向：同一 ``task_type`` 一旦有图实现，worker 就只走图，
+    旧实现留在注册表里只为尚未迁移的调用方（以及逐步删除的测试接缝）。
     """
-    legacy = _REGISTRY.get(task_type)
-    if legacy is not None:
-        return legacy
-    return _GRAPH_REGISTRY.get(task_type)
+    graph = _GRAPH_REGISTRY.get(task_type)
+    if graph is not None:
+        return graph
+    return _REGISTRY.get(task_type)
 
 
 def get_graph_handler(task_type: str) -> Handler | None:
-    """显式取图 handler：契约测试要绕过仍存在的旧 handler 时用。"""
+    """显式取图 handler（不回落旧实现）；契约测试与迁移断言用。"""
     return _GRAPH_REGISTRY.get(task_type)
 
 
@@ -119,13 +119,6 @@ async def echo_handler(task: TaskContext) -> dict[str, Any]:
 #
 # 注册即「这个 task_type 有执行者」。注册表里没有的类型，任务会一直留在
 # READY 直到有人实现它 —— 这是可见的失败，比静默当成成功好。
-# 洞察引擎的两步：信号挖掘吃原子、产出 creative_signals；原子提取吃正文、
-# 产出 knowledge_items。分开注册是因为输入、预算和失败原因都不是一回事。
-# 出题（generate_ideas）吃信号、产出 creative_ideas —— 它按「条」计价，
-# 与按「篇」计价的挖掘分开记，才知道「找题贵还是读材料贵」。
-from xing.creative import ideas as _creative_ideas  # noqa: E402,F401
-from xing.creative import signals as _creative_signals  # noqa: E402,F401
-
 # Daily digest + memory extraction are deterministic worker tasks around LLM calls.
 from xing.digest import handler as _digest_handler  # noqa: E402,F401
 
@@ -144,9 +137,6 @@ from xing.imports import handler as _import_handler  # noqa: E402,F401
 # IP insights: profile evidence and opinion-map analysis. Both are Recipes with
 # deterministic quote validation around them.
 from xing.insights import handler as _insight_handler  # noqa: E402,F401
-
-# 原子提取是 Agent（要调模型），但归在知识域：产物是 knowledge_items。
-from xing.knowledge import extractor as _knowledge_extractor  # noqa: E402,F401
 
 # 知识解析不是 Agent：它不调模型，只是把文件读成文本。放在 worker 侧注册
 # 是因为它是「一次几秒到几十秒的 I/O + CPU」，不能压在请求里。

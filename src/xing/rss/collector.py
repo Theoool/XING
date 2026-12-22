@@ -184,7 +184,7 @@ async def record_feed_failure(
             if feed.fetch_lease_owner == owner:
                 feed.fetch_lease_until = None
                 feed.fetch_lease_owner = None
-            await session.commit()
+            await session.flush()
     except Exception:  # noqa: BLE001
         log.exception("rss.feed_failure_record_failed", feed_id=str(feed_id))
 
@@ -193,7 +193,7 @@ async def release_feed_lease(feed_id: UUID, owner: str) -> None:
     try:
         async with WorkerSession() as session:
             await feed_store.release_lease(session, feed_id=feed_id, owner=owner)
-            await session.commit()
+            await session.flush()
     except Exception:  # noqa: BLE001
         log.exception("rss.lease_release_failed", feed_id=str(feed_id))
 
@@ -206,7 +206,7 @@ async def try_acquire_feed_lease(feed_id: UUID, owner: str) -> bool:
             owner=owner,
             lease_seconds=max(10, int(settings.rss_feed_lease_seconds)),
         )
-        await session.commit()
+        await session.flush()
     return acquired
 
 

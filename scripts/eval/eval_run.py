@@ -34,7 +34,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession, dispose
+from xing.db.worker import privileged_worker_session, dispose
 from xing.models.content import Content, ContentVersion
 from xing.models.editorial import EditorialRun
 from xing.models.evidence import Claim, ClaimEvidence
@@ -100,7 +100,7 @@ async def _bootstrap() -> tuple[UUID, UUID]:
 
 
 async def _create_topic(workspace_id: UUID, meta: dict) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=workspace_id,
             title=meta["title"],
@@ -124,7 +124,7 @@ async def _drive(run_id: UUID, *, workspace_id: UUID, user_id: UUID) -> str:
     started = time.monotonic()
     status = "RUNNING"
     for _ in range(MAX_LOOPS):
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             run = await session.get(EditorialRun, run_id)
             if run is None:
                 return "MISSING"
@@ -138,7 +138,7 @@ async def _drive(run_id: UUID, *, workspace_id: UUID, user_id: UUID) -> str:
         if outcome is not None:
             continue
 
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             _, decision, _ = await editorial_service.advance(
                 session, workspace_id=workspace_id, user_id=user_id, run_id=run_id
             )
@@ -150,7 +150,7 @@ async def _drive(run_id: UUID, *, workspace_id: UUID, user_id: UUID) -> str:
 
 
 async def _collect(*, workspace_id: UUID, topic_id: UUID, run_id: UUID) -> dict[str, Any]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run = await session.get(EditorialRun, run_id)
         tasks = await editorial_service.run_tasks(session, run) if run else []
         topic = await session.get(Topic, topic_id)
@@ -256,7 +256,7 @@ async def run_one(
     started = time.monotonic()
     topic_id = await _create_topic(workspace_id, meta)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         run, _, _ = await editorial_service.create_run(
             session,
             workspace_id=workspace_id,

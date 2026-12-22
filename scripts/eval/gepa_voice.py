@@ -15,7 +15,7 @@ import asyncio
 import json
 from uuid import UUID
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.services import voice_service
 from xing.style import gepa, measure
 
@@ -32,7 +32,7 @@ def _parser() -> argparse.ArgumentParser:
 
 async def _run(args: argparse.Namespace) -> dict:
     workspace_id = UUID(args.workspace_id)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         events = await voice_service.list_feedback(
             session,
             workspace_id=workspace_id,

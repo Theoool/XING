@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.graphs import recipe as recipe_graph
 from xing.graphs.runtime import invoke_graph
 from xing.models.runtime import AgentRun, LlmCall
@@ -104,6 +104,7 @@ class _FakeRecipe:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.prompt_previous: list[dict[str, Any] | None] = []
+        self.steps = 0
 
     async def resolve(self, payload: Any) -> dict[str, Any]:
         self.calls.append("resolve")
@@ -130,6 +131,9 @@ class _FakeRecipe:
         self.calls.append("run_tool")
         assert (step or {}).get("tool") == "content.evidence"
         return {"evidence": [{"quote": "原文引语"}]}
+
+    async def note_step(self) -> None:
+        self.steps += 1
 
     async def validate_and_finish(self, output: Any) -> dict[str, Any]:
         self.calls.append("validate_and_finish")
@@ -164,7 +168,7 @@ async def test_recipe_graph_runs_tool_then_model_then_validate(tenant) -> None:
     assert result["output"]["title"]
     assert result["recipe_run_id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))).scalars()
         )
@@ -180,12 +184,10 @@ async def test_recipe_graph_runs_tool_then_model_then_validate(tenant) -> None:
     assert calls[0].schema_id == "RecipeOutput"
 
 
-def test_run_recipe_registers_both_legacy_and_graph_handlers() -> None:
-    """开关删除后两条路径都还在：旧 handler 保持默认，图 handler 显式可取。"""
+def test_run_recipe_routes_to_graph_handler() -> None:
+    """图收口后 ``run_recipe`` 默认走图，不再回落旧 runtime。"""
     from xing.worker.handlers import get_graph_handler, get_handler
 
-    legacy = get_handler("run_recipe")
     graph = get_graph_handler("run_recipe")
-    assert legacy is not None
     assert graph is not None
-    assert legacy is not graph
+    assert get_handler("run_recipe") is graph

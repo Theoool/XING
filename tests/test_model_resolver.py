@@ -9,12 +9,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import bind_worker_tenant, privileged_worker_session
+from xing.llm import direct as runtime
 from xing.llm import model_resolver
-from xing.llm import task_runtime as runtime
-from xing.llm.provider import StubProvider
+from xing.llm.embedding import StubEmbedder
+from xing.llm.factory import resolve_model
 from xing.models.model_connection import WorkspaceModelSetting
-from xing.models.runtime import AgentRun, LlmCall
+from xing.models.runtime import LlmCall
 from xing.schemas.model_connection import ModelConnectionCreate
 from xing.services import model_connection_service
 
@@ -67,7 +68,7 @@ async def _create_connection(owner_id: UUID, user_id: UUID, **overrides):
         "is_default": True,
     }
     payload.update(overrides)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return await model_connection_service.create_connection(
             session,
             owner_type="USER",
@@ -77,31 +78,22 @@ async def _create_connection(owner_id: UUID, user_id: UUID, **overrides):
         )
 
 
-async def test_resolve_chat_uses_user_default_connection(tenant):
+async def test_resolve_model_uses_user_default_connection(tenant):
     ws, user = tenant
     created = await _create_connection(user, user)
-    run_id = await runtime.start_run(
-        runtime.RunSpec(
-            workspace_id=ws,
-            agent_name="t",
-            goal="resolve",
-            created_by=user,
-        )
-    )
-    async with WorkerSession() as session:
-        run = await session.get(AgentRun, run_id)
-        resolved = await model_resolver.resolve_chat(session, run)
-    assert str(resolved.connection_id) == str(created.id)
-    assert resolved.billing_mode == "BYOK"
-    assert resolved.model == "deepseek-chat"
+    async with privileged_worker_session() as session:
+        spec = await resolve_model(session, workspace_id=ws, user_id=user)
+    assert str(spec.connection_id) == str(created.id)
+    assert spec.billing_mode == "BYOK"
+    assert spec.smart_model == "deepseek-chat"
     # 用户没填价格时，BYOK 预算为 0，不阻塞 token/step 预算
-    assert resolved.price is not None
-    assert resolved.price.input_per_1k == 0
+    assert spec.price is not None
+    assert spec.price.input_per_1k == 0
 
 
 async def test_embedding_uses_workspace_connection_and_records_it(tenant, monkeypatch):
     ws, user = tenant
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         conn = await model_connection_service.create_connection(
             session,
             owner_type="WORKSPACE",
@@ -128,16 +120,17 @@ async def test_embedding_uses_workspace_connection_and_records_it(tenant, monkey
         )
         await session.commit()
 
-    monkeypatch.setattr(model_resolver, "_provider_of", lambda connection: StubProvider())
+    monkeypatch.setattr(model_resolver, "_provider_of", lambda connection: StubEmbedder())
 
-    run_id = await runtime.start_run(
-        runtime.RunSpec(workspace_id=ws, agent_name="t", goal="embed", created_by=user)
-    )
-    vectors = await runtime.embed_texts(run_id, texts=["一段测试文本"])
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        run_id = await runtime.start_run(
+            runtime.RunSpec(workspace_id=ws, agent_name="t", goal="embed", created_by=user)
+        )
+        vectors = await runtime.embed_texts(run_id, texts=["一段测试文本"])
     assert len(vectors) == 1
     assert len(vectors[0]) == 1024
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         call = (
             await session.execute(select(LlmCall).where(LlmCall.run_id == run_id))
         ).scalar_one()

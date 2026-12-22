@@ -17,8 +17,7 @@ from xing.core.errors import NonRetryableError
 from xing.graphs.expander import AGENT_NAME, GRAPH
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import current_context
-from xing.llm import schemas as legacy_schemas
-from xing.schemas.expander import OpinionPlan
+from xing.schemas.expander import GroundedCandidate, OpinionPlan, OpinionQuery
 from xing.schemas.search_doc import SearchDocState
 from xing.search import SearchConfigError, SearchError, build_searcher
 from xing.search.sources import SOURCE_KINDS
@@ -94,7 +93,7 @@ class ExpanderOps:
 
     async def initial_search(self, plan: OpinionPlan, seed_text: str) -> dict[str, object]:
         lplan = [
-            legacy_schemas.OpinionQuery(query=item.query, target=item.target)
+            OpinionQuery(query=item.query, target=item.target)
             for item in plan.queries
         ]
         retrievals = legacy._plan_retrievals(lplan, legacy._seed_core(seed_text))
@@ -131,7 +130,7 @@ class ExpanderOps:
         grounded: list[legacy._Grounded] = []
         for raw in raw_grounded:
             item = _as_mapping(raw)
-            candidate = legacy_schemas.GroundedCandidate.model_validate(item)
+            candidate = GroundedCandidate.model_validate(item)
             grounded.append(
                 legacy._Grounded(
                     candidate=candidate,

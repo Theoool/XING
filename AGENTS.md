@@ -16,6 +16,7 @@ AIXING（XING 星）内容 intelligence 平台。后端 FastAPI + SQLAlchemy(asy
 - 改过提示词/LLM/评测：`uv run python scripts/eval/eval_gate.py`（离线，不调真实模型）
 契约门禁（改过 API 或前端调用必跑，必须在宿主机跑，不能在 api 容器里跑）：
 - `make contract-check` = `apidoc-check` + `frontend-api-check` + `migration-check`
+- `make architecture-check`（分层依赖 / 裸 commit 门禁；CI 同步执行）
 
 桌面端（`desktop/`）：
 - `npm run check`（= `lint` + `test:unit` + `typecheck`）

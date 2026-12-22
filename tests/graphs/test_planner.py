@@ -17,8 +17,8 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.graphs import planner as planner_graph
 from xing.graphs.runtime import invoke_graph
 from xing.graphs.state import GraphContext
@@ -113,7 +113,7 @@ async def test_planner_graph_fans_out_three_tasks_and_records_plan_call(tenant) 
     assert result["budget"]["plan"] == "0.4"
     assert result["content_title"], "标题由 plan 节点写进结果"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         runs = list(
             (await session.execute(select(AgentRun).where(AgentRun.workspace_id == ws))).scalars()
         )

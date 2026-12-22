@@ -24,13 +24,21 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import schemas
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import OpinionStance, Topic, TopicStance, TopicStatus
 from xing.models.trace import RetrievalTrace
+from xing.schemas.expander import (
+    GroundedCandidate,
+    GroundedCandidates,
+    OpinionPlan,
+    OpinionQuery,
+    StanceItem,
+    StanceSet,
+)
+from xing.schemas.opinion import OpinionVerdictItem, OpinionVerdicts
 from xing.schemas.scoring import TopicScore, TopicScores
 from xing.search import SearchConfigError, SearchDoc, SearchHit, SearchOptions
 from xing.worker import graph_expander_support as expander
@@ -95,7 +103,7 @@ async def workspace():
 
 
 async def _add_task(ws: UUID, task_type: str, payload: dict[str, Any]) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(workspace_id=ws, task_type=task_type, input=payload)
         session.add(task)
         await session.commit()
@@ -103,7 +111,7 @@ async def _add_task(ws: UUID, task_type: str, payload: dict[str, Any]) -> UUID:
 
 
 async def _add_event(ws: UUID, title: str) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         event = ExternalEvent(
             workspace_id=ws,
             source_type=SourceType.MANUAL,
@@ -117,7 +125,7 @@ async def _add_event(ws: UUID, title: str) -> UUID:
 
 
 async def _task(task_id: UUID) -> Task:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return (await session.execute(select(Task).where(Task.id == task_id))).scalar_one()
 
 
@@ -128,13 +136,13 @@ async def _all_tasks(ws: UUID) -> list[Task]:
     按它排等于不排 —— Postgres 返回的物理顺序会让「先检后评」这条断言
     随机失败。``uuidv7`` 是单调的，id 顺序就是创建顺序。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stmt = select(Task).where(Task.workspace_id == ws).order_by(Task.id)
         return list((await session.execute(stmt)).scalars())
 
 
 async def _topics(ws: UUID) -> list[Topic]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stmt = select(Topic).where(Topic.workspace_id == ws).order_by(Topic.created_at, Topic.id)
         return list((await session.execute(stmt)).scalars())
 
@@ -267,7 +275,7 @@ async def test_ranking_marks_only_top_three(workspace):
         ws, "expand_topics", {"seed_type": "direction", "direction": "排序测试"}
     )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         for i in range(6):
             session.add(
                 Topic(
@@ -309,7 +317,7 @@ async def test_all_indexes_out_of_range_is_terminal(workspace):
     task_id = await _add_task(
         ws, "expand_topics", {"seed_type": "direction", "direction": "越界测试"}
     )
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             Topic(
                 workspace_id=ws,
@@ -457,7 +465,7 @@ async def test_expand_writes_stance_pool_and_links(workspace):
     assert task.output is not None
     assert task.output["stance_count"] >= 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stances = list(
             (
                 await session.execute(
@@ -502,9 +510,9 @@ def test_candidate_without_stance_is_dropped():
             quote="原文",
         )
     ]
-    result = schemas.GroundedCandidates(
+    result = GroundedCandidates(
         candidates=[
-            schemas.GroundedCandidate(
+            GroundedCandidate(
                 title="有引用",
                 angle="从签字责任切",
                 audience="合规负责人",
@@ -512,7 +520,7 @@ def test_candidate_without_stance_is_dropped():
                 why_now="仍在争论",
                 stance_indexes=[1],
             ),
-            schemas.GroundedCandidate(
+            GroundedCandidate(
                 title="引用越界",
                 angle="凭空的角度",
                 audience="大众",
@@ -520,7 +528,7 @@ def test_candidate_without_stance_is_dropped():
                 why_now="最近",
                 stance_indexes=[9],
             ),
-            schemas.GroundedCandidate(
+            GroundedCandidate(
                 title="另一个有引用",
                 angle="从代价切",
                 audience="一线审批员",
@@ -551,9 +559,9 @@ def test_stance_quote_must_be_a_substring_of_the_material():
             event_id=uuid4(),
         )
     ]
-    raw = schemas.StanceSet(
+    raw = StanceSet(
         stances=[
-            schemas.StanceItem(
+            StanceItem(
                 doc_index=1,
                 label="责任在签字人",
                 camp="OPPOSE",
@@ -561,7 +569,7 @@ def test_stance_quote_must_be_a_substring_of_the_material():
                 audience="合规负责人",
                 quote="模型没有法人资格，签字的人就该承担后果",
             ),
-            schemas.StanceItem(
+            StanceItem(
                 doc_index=1,
                 label="责任在厂商",
                 camp="SUPPORT",
@@ -569,7 +577,7 @@ def test_stance_quote_must_be_a_substring_of_the_material():
                 audience="采购负责人",
                 quote="出了问题应该由厂商赔付",  # 原文里没有这句
             ),
-            schemas.StanceItem(
+            StanceItem(
                 doc_index=1,
                 label="责任说不清",
                 camp="OBSERVER",
@@ -613,23 +621,23 @@ def test_opinion_check_downgrades_duplicates_and_rejects_ungrounded():
         ],
         coverage={"doc_count": 2, "source_count": 2, "stance_count": 2},
     )
-    verdicts = schemas.OpinionVerdicts(
+    verdicts = OpinionVerdicts(
         verdicts=[
-            schemas.OpinionVerdictItem(
+            OpinionVerdictItem(
                 candidate_index=1,
                 verdict="GROUNDED",
                 audience_identified=True,
                 overlap_with=[],
                 reason="有明确持有者",
             ),
-            schemas.OpinionVerdictItem(
+            OpinionVerdictItem(
                 candidate_index=2,
                 verdict="GROUNDED",
                 audience_identified=True,
                 overlap_with=[],
                 reason="有明确持有者",
             ),
-            schemas.OpinionVerdictItem(
+            OpinionVerdictItem(
                 candidate_index=3,
                 verdict="UNGROUNDED",
                 audience_identified=False,
@@ -741,17 +749,17 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
     )
 
     responses: list[Any] = [
-        schemas.OpinionPlan(
+        OpinionPlan(
             queries=[
-                schemas.OpinionQuery(query="AI 周报 形式主义 反对", target="OPPOSE"),
-                schemas.OpinionQuery(query="AI 周报 员工 吐槽", target="OPPOSE"),
-                schemas.OpinionQuery(query="AI 周报 一线员工 感受", target="VOICE"),
+                OpinionQuery(query="AI 周报 形式主义 反对", target="OPPOSE"),
+                OpinionQuery(query="AI 周报 员工 吐槽", target="OPPOSE"),
+                OpinionQuery(query="AI 周报 一线员工 感受", target="VOICE"),
             ]
         ),
         # 第一轮：三条都是反对，label 各不相同（唯一索引按 label 去重）
-        schemas.StanceSet(
+        StanceSet(
             stances=[
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="AI 周报是新形式主义",
                     camp="OPPOSE",
@@ -759,7 +767,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     audience="被强制写周报的员工",
                     quote="这东西就是新形式主义，写得更快也更空",
                 ),
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="周报本来就没信息量",
                     camp="OPPOSE",
@@ -767,7 +775,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     audience="中层管理者",
                     quote="这东西就是新形式主义",
                 ),
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="强制考核会逼人造假",
                     camp="OPPOSE",
@@ -778,9 +786,9 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
             ]
         ),
         # 补采轮：1 条引文合法（CONDITIONAL），2 条是改写 → 应被机检丢掉
-        schemas.StanceSet(
+        StanceSet(
             stances=[
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="支持但要先划清考核边界",
                     camp="CONDITIONAL",
@@ -788,7 +796,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     audience="愿意用 AI 但反对考核的员工",
                     quote="我在用，也确实省时间，但前提是不许拿去考核人",
                 ),
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="效率提升可以量化",
                     camp="SUPPORT",
@@ -796,7 +804,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     audience="运营负责人",
                     quote="效率提升了百分之五十",  # 材料里没有
                 ),
-                schemas.StanceItem(
+                StanceItem(
                     doc_index=1,
                     label="厂商会提供报表",
                     camp="SUPPORT",
@@ -806,9 +814,9 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                 ),
             ]
         ),
-        schemas.GroundedCandidates(
+        GroundedCandidates(
             candidates=[
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="周报的表演性",
                     angle="从形式主义切",
                     audience="被强制写周报的员工",
@@ -816,7 +824,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     why_now="仍在争论",
                     stance_indexes=[1],
                 ),
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="考核一旦落地就会造假",
                     angle="从考核副作用切",
                     audience="HR 负责人",
@@ -824,7 +832,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
                     why_now="仍在争论",
                     stance_indexes=[2],
                 ),
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="能用，但不该被考核",
                     angle="从有条件支持切",
                     audience="愿意用 AI 的员工",
@@ -884,7 +892,7 @@ async def test_supplement_adds_missing_camp_to_pool(workspace, monkeypatch):
     assert out["stance_count"] == 4
     assert out["doc_count"] == 2
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stances = list(
             (
                 await session.execute(
@@ -954,8 +962,8 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
         "xing.worker.graph_expander.build_searcher", lambda **_: _TwoRoundSearcher()
     )
 
-    def stance(label: str, camp: str) -> schemas.StanceItem:
-        return schemas.StanceItem(
+    def stance(label: str, camp: str) -> StanceItem:
+        return StanceItem(
             doc_index=1,
             label=label,
             camp=camp,
@@ -965,16 +973,16 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
         )
 
     responses: list[Any] = [
-        schemas.OpinionPlan(
+        OpinionPlan(
             queries=[
-                schemas.OpinionQuery(query="AI 周报 形式主义", target="OPPOSE"),
-                schemas.OpinionQuery(query="AI 周报 吐槽", target="OPPOSE"),
-                schemas.OpinionQuery(query="AI 周报 员工", target="VOICE"),
+                OpinionQuery(query="AI 周报 形式主义", target="OPPOSE"),
+                OpinionQuery(query="AI 周报 吐槽", target="OPPOSE"),
+                OpinionQuery(query="AI 周报 员工", target="VOICE"),
             ]
         ),
         # 让缺口只剩 EXPERIENCE：补采只会发亲历者那两条 query，
         # 「补了但一条都没抽到」才是这一例的唯一变量
-        schemas.StanceSet(
+        StanceSet(
             stances=[
                 stance("新形式主义", "OPPOSE"),
                 stance("其实就是走过场", "SUPPORT"),
@@ -982,10 +990,10 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
             ]
         ),
         # 补采轮：材料讲的是别的事，一条立场都抽不出来 —— 合法结果
-        schemas.StanceSet(stances=[]),
-        schemas.GroundedCandidates(
+        StanceSet(stances=[]),
+        GroundedCandidates(
             candidates=[
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="表演性",
                     angle="从形式主义切",
                     audience="被强制写周报的员工",
@@ -993,7 +1001,7 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
                     why_now="仍在争论",
                     stance_indexes=[1],
                 ),
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="没有信息量",
                     angle="从信息密度切",
                     audience="中层管理者",
@@ -1001,7 +1009,7 @@ async def test_supplement_with_no_usable_stance_still_succeeds(workspace, monkey
                     why_now="仍在争论",
                     stance_indexes=[2],
                 ),
-                schemas.GroundedCandidate(
+                GroundedCandidate(
                     title="考核逼人造假",
                     angle="从考核副作用切",
                     audience="HR 负责人",
@@ -1103,7 +1111,7 @@ async def test_search_all_records_layers_options_and_drop_reasons(workspace):
 
     assert len(docs) == 2, "同一篇材料命中两条 query，只该进池一次"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = list(
             (
                 await session.execute(
@@ -1136,7 +1144,7 @@ async def test_search_all_records_layers_options_and_drop_reasons(workspace):
 
     # 重跑同一次尝试不会让轨迹翻倍（ON CONFLICT DO NOTHING 打在唯一键上）
     await expander._record_traces(task, uuid4(), round_no=0, traces=traces)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = (
             await session.execute(
                 select(func.count())

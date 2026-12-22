@@ -35,7 +35,7 @@ DIFFERENCE_CONTRACT = """【与母文的差异契约 —— 这是改写，不�
   CTA 只在自然的时候写，没有就留空字符串。"""
 
 OUTPUT_REMINDER = """【输出】
-- 只输出符合 OUTPUT_SCHEMA 的 JSON，不要解释、不要代码围栏。
+- 输出形状由结构化 schema 约束，不要解释、不要代码围栏。
 - self_check 如实填写：做不到就填 false，别硬写 true。"""
 
 __all__ = ["DIFFERENCE_CONTRACT", "FACT_RULES", "OUTPUT_REMINDER", "VOICE_RULES"]

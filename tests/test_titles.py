@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 from xing.core.config import settings
 from xing.core.dev_identity import ensure_dev_identity
 from xing.db.session import SessionLocal, bind_rls
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content
 from xing.models.task import Task
 from xing.schemas.task import TaskCreate
@@ -67,7 +67,7 @@ async def test_title_fallback_and_endpoint(client: AsyncClient, workspace: dict)
         )
         await session.commit()
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task_row = Task(
             workspace_id=workspace_id,
             task_type="generate_titles",
@@ -86,7 +86,7 @@ async def test_title_fallback_and_endpoint(client: AsyncClient, workspace: dict)
     assert output["recommended_title"] == output["titles"][output["recommended_index"]]["title"]
 
     # 模拟 worker 收尾：把 handler 的返回值写进 tasks.output（GET /titles 读的是它）
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         # 状态机守卫只认合法迁移：READY → RUNNING → SUCCEEDED
         await session.execute(update(Task).where(Task.id == ctx.id).values(status="RUNNING"))
         await session.execute(

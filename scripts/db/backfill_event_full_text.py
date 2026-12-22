@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.event import ExternalEvent
 from xing.retrieval.fetch import content_hash, fetch_full_text
 from xing.worker.fetcher import _relocate_spans
@@ -26,7 +26,7 @@ from xing.worker.fetcher import _relocate_spans
 
 async def backfill(*, days: int, limit: int, dry_run: bool) -> dict[str, int]:
     cutoff = datetime.now(UTC) - timedelta(days=days)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = list(
             (
                 await session.execute(
@@ -48,7 +48,7 @@ async def backfill(*, days: int, limit: int, dry_run: bool) -> dict[str, int]:
 
     for event_id, url, workspace_id in rows:
         result = await fetch_full_text(url or "")
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             event = await session.get(ExternalEvent, event_id)
             if event is None:
                 continue

@@ -252,11 +252,11 @@ async def test_other_users_source_is_not_shared_into_my_workspaces(client, clean
 
 
 async def test_shared_source_collects_into_its_own_workspace(client, cleanup, monkeypatch):
+    from xing.db.worker import privileged_worker_session
     from xing.models.task import Task
     from xing.rss import handler as rss_handler
     from xing.rss.fetcher import FetchedFeed
     from xing.worker.context import TaskContext
-    from xing.worker.db import WorkerSession
     from xing.worker.handlers import get_handler
 
     ws_a = await _new_workspace(client, cleanup, "rss-collect-a")
@@ -285,7 +285,7 @@ async def test_shared_source_collects_into_its_own_workspace(client, cleanup, mo
         f"{API}/workspaces/{ws_b}/rss/sources/{clone_b['id']}/collect"
     )
     assert queued.status_code == 202, queued.text
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, UUID(queued.json()["id"]))
     assert task is not None
     fn = get_handler("collect_rss")
@@ -340,12 +340,12 @@ async def test_viewer_workspace_clone_is_read_only_at_rls_layer(client, cleanup)
 
 
 async def test_canonical_feed_is_fetched_once_across_workspaces(client, cleanup, monkeypatch):
+    from xing.db.worker import privileged_worker_session
     from xing.models.rss import RssFeed, RssFeedItem, RssSource
     from xing.models.task import Task
     from xing.rss import handler as rss_handler
     from xing.rss.fetcher import FetchedFeed
     from xing.worker.context import TaskContext
-    from xing.worker.db import WorkerSession
     from xing.worker.handlers import get_handler
 
     identity = await ensure_dev_identity()
@@ -376,7 +376,7 @@ async def test_canonical_feed_is_fetched_once_across_workspaces(client, cleanup,
     monkeypatch.setattr(rss_handler, "fetch_feed", fake_fetch)
 
     async def run_scheduled(workspace_id: str, source_id: str) -> dict[str, Any]:
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = Task(
                 workspace_id=UUID(workspace_id),
                 task_type="collect_rss",
@@ -399,7 +399,7 @@ async def test_canonical_feed_is_fetched_once_across_workspaces(client, cleanup,
     # 第二个工作区复用缓存，没有再发一次 HTTP。
     assert len(calls) == 1
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         sources = (
             await session.execute(select(RssSource).where(RssSource.url == source["url"]))
         ).scalars().all()
@@ -423,11 +423,11 @@ async def test_canonical_feed_is_fetched_once_across_workspaces(client, cleanup,
 
 async def test_feed_failure_backoff_is_shared_across_workspaces(client, cleanup, monkeypatch):
     from xing.core.errors import NonRetryableError
+    from xing.db.worker import privileged_worker_session
     from xing.models.task import Task
     from xing.rss import handler as rss_handler
     from xing.rss.fetcher import FeedFetchError
     from xing.worker.context import TaskContext
-    from xing.worker.db import WorkerSession
     from xing.worker.handlers import get_handler
 
     identity = await ensure_dev_identity()
@@ -447,7 +447,7 @@ async def test_feed_failure_backoff_is_shared_across_workspaces(client, cleanup,
     monkeypatch.setattr(rss_handler, "fetch_feed", failing_fetch)
 
     async def run_scheduled(workspace_id: str, source_id: str) -> None:
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             task = Task(
                 workspace_id=UUID(workspace_id),
                 task_type="collect_rss",

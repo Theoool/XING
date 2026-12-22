@@ -9,7 +9,8 @@
 5. **旧代次的写入被 fence 掉**（A 卡住 → B 接管 → A 恢复，A 的结果必须作废）
 6. 创建时的初始状态由依赖决定（无依赖 READY / 依赖未满足 PENDING）
 
-用 ``xing_worker`` 连接（BYPASSRLS），seed 数据走迁移用连接。
+用显式的 ``privileged_worker_session`` 做队列/测试 seed；业务会话必须绑定租户并使用
+scoped 角色。seed 数据走迁移用连接。
 worker engine 是模块级全局，必须在用例结束时释放，否则下一个用例
 会在已关闭的事件循环上复用连接（与 conftest 里主 engine 同一个坑）。
 """
@@ -29,14 +30,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import bind_worker_tenant
-from xing.llm import task_runtime as runtime
+from xing.db.worker import WorkerSession, bind_worker_tenant, privileged_worker_session
+from xing.llm import direct as runtime
 from xing.models.core import WorkspaceMember
 from xing.models.task import Task, TaskStatus
 from xing.rss import maintenance
 from xing.worker import handlers, queue, runner
 from xing.worker import main as worker_main
-from xing.worker.db import WorkerSession
 from xing.worker.db import dispose as dispose_worker
 
 
@@ -83,6 +83,57 @@ async def workspace_id():
     await admin.dispose()
 
 
+async def test_worker_session_without_tenant_fails_closed(workspace_id: UUID) -> None:
+    """业务 WorkerSession 不允许靠“没绑租户”默认获得 BYPASSRLS。"""
+    with pytest.raises(RuntimeError, match="bind_worker_tenant"):
+        async with WorkerSession() as session:
+            await session.scalar(select(Task.id).limit(1))
+
+
+async def test_system_task_without_user_still_uses_scoped_worker_role(
+    workspace_id: UUID,
+) -> None:
+    """系统任务没有 actor，也不能退回 xing_worker BYPASSRLS。"""
+    with bind_worker_tenant(workspace_id=workspace_id, user_id=None):
+        async with WorkerSession() as session:
+            role, configured_ws, configured_user = (
+                await session.execute(
+                    select(
+                        text("current_user"),
+                        text("current_setting('app.workspace_id')"),
+                        text("current_setting('app.user_id')"),
+                    )
+                )
+            ).one()
+    assert role == "xing_worker_scoped"
+    assert configured_ws == str(workspace_id)
+    assert configured_user == ""
+
+
+async def test_privileged_session_commits_on_context_exit(workspace_id: UUID) -> None:
+    async with privileged_worker_session() as session:
+        task = Task(workspace_id=workspace_id, task_type="exit-commit", input={})
+        session.add(task)
+        await session.flush()
+        task_id = task.id
+    async with privileged_worker_session() as session:
+        assert await session.get(Task, task_id) is not None
+
+
+async def test_privileged_session_rolls_back_on_exception(workspace_id: UUID) -> None:
+    task_id: UUID | None = None
+    with pytest.raises(RuntimeError, match="boom"):
+        async with privileged_worker_session() as session:
+            task = Task(workspace_id=workspace_id, task_type="exit-rollback", input={})
+            session.add(task)
+            await session.flush()
+            task_id = task.id
+            raise RuntimeError("boom")
+    async with privileged_worker_session() as session:
+        assert task_id is not None
+        assert await session.get(Task, task_id) is None
+
+
 async def _add_task(
     ws: UUID,
     *,
@@ -97,7 +148,7 @@ async def _add_task(
     按 ``depends_on`` 决定 —— 无依赖 READY，有未满足依赖 PENDING。
     测试若硬写 READY，就等于绕过了被测行为，所以默认交给数据库。
     """
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         kwargs: dict[str, Any] = {}
         if status is not None:
             kwargs["status"] = status
@@ -114,16 +165,16 @@ async def _add_task(
 
 
 async def _get(task_id: UUID) -> Task | None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return await session.get(Task, task_id)
 
 
 async def test_worker_transaction_drops_bypass_rls_inside_task_scope(workspace_id):
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         outside = await session.scalar(text("select current_user"))
     assert outside == "xing_worker"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         owner_id = await session.scalar(
             select(WorkspaceMember.user_id)
             .where(WorkspaceMember.workspace_id == workspace_id)
@@ -153,7 +204,7 @@ async def test_worker_transaction_drops_bypass_rls_inside_task_scope(workspace_i
 async def test_claim_marks_running_with_lease(workspace_id):
     task_id = await _add_task(workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
         await session.commit()
         assert claimed is not None
@@ -166,7 +217,7 @@ async def test_claim_marks_running_with_lease(workspace_id):
         assert claimed.lease_generation == 1
 
     # 已不是 READY，不能再被领
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         assert await queue.claim_one(session, worker_id="w2", workspace_id=workspace_id) is None
 
 
@@ -220,7 +271,7 @@ async def test_failure_moves_to_retrying_then_failed(workspace_id):
     assert task.locked_by is None
 
     # 让退避立即到期，避免测试等 10 秒
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text("update tasks set available_at = now() where id = :id"), {"id": task_id}
         )
@@ -266,7 +317,7 @@ async def test_reclaim_expired_lease(workspace_id):
         max_retries=3,
     )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         to_retry, _ = await queue.reclaim_expired(session)
     assert to_retry >= 1
 
@@ -291,7 +342,7 @@ async def test_reclaim_without_retry_budget_fails(workspace_id):
         max_retries=2,
     )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         _, to_failed = await queue.reclaim_expired(session)
     assert to_failed >= 1
 
@@ -307,7 +358,7 @@ async def test_illegal_transition_is_rejected_by_database(workspace_id):
     """服务层没有 if，非法迁移必须由数据库拒绝。这里验证那道防线确实在。"""
     task_id = await _add_task(workspace_id, status=TaskStatus.SUCCEEDED)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         assert task is not None
         task.status = TaskStatus.RUNNING
@@ -329,7 +380,7 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
     task_id = await _add_task(workspace_id)
 
     # 1. A 领取 → generation = 1
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="worker-A", workspace_id=workspace_id)
         await session.commit()
         assert claimed is not None and claimed.id == task_id
@@ -337,7 +388,7 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
     assert gen_a == 1
 
     # 2. A 卡住，租约过期被回收 → generation = 2，状态 RETRYING
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         # 用固定过去时间而不是 ``now() - 1 second``：容器与宿主时钟可能有秒级偏移，
         # 而回收判断用的是宿主时钟 ``_now()``，依赖两钟同步会让用例随机失败。
         await session.execute(
@@ -348,18 +399,18 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
             {"id": task_id},
         )
         await session.commit()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         to_retry, _ = await queue.reclaim_expired(session)
     assert to_retry >= 1
 
     # 3. 退避到期，B 接管 → generation = 3
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text("update tasks set available_at = now() where id = :id"), {"id": task_id}
         )
         await session.commit()
         await queue.promote_retrying(session)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="worker-B", workspace_id=workspace_id)
         await session.commit()
         assert claimed is not None and claimed.id == task_id
@@ -367,7 +418,7 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
     assert gen_b == 3
 
     # 4. A 恢复，用旧代次写结果：必须落空
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         ok = await queue.finalize(
             session,
             task_id,
@@ -386,7 +437,7 @@ async def test_stale_generation_write_is_fenced_out(workspace_id):
     assert task.output is None
 
     # 5. B 用当前代次写：必须成功
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         ok = await queue.finalize(
             session,
             task_id,
@@ -423,7 +474,7 @@ async def test_created_task_waits_when_dependency_unmet(workspace_id):
     assert task.status == TaskStatus.PENDING
 
     # 上游跑完，下游自动转 READY
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
         await session.commit()
         assert claimed is not None and claimed.id == upstream
@@ -439,7 +490,7 @@ async def test_created_task_is_ready_when_dependency_already_done(workspace_id):
     所以必须由 AFTER INSERT 触发器推进。这是原实现漏掉的核心路径。"""
     upstream = await _add_task(workspace_id)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
         await session.commit()
         assert claimed is not None and claimed.id == upstream
@@ -509,14 +560,19 @@ async def test_transient_retry_gets_distinct_attempt(workspace_id, monkeypatch):
             raise exc
         await runtime.finish_run(run_id, output={"attempt": task.attempt})
 
-    monkeypatch.setitem(handlers._REGISTRY, "flaky_run", flaky)
+    # 真实 handler 都通过装饰器绑定租户；测试直接塞注册表时也必须经过同一层。
+    async def scoped_flaky(task):  # noqa: ANN001
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            return await flaky(task)
+
+    monkeypatch.setitem(handlers._REGISTRY, "flaky_run", scoped_flaky)
     task_id = await _add_task(workspace_id, task_type="flaky_run", max_retries=0)
 
     first = await runner.claim_and_run(worker_id="w1", workspace_id=workspace_id)
     assert first is not None and first.status == "RETRYING"
 
     # 跳过退避，直接让 RETRYING 重新可领。
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             update(Task)
             .where(Task.id == task_id)
@@ -558,7 +614,7 @@ async def test_claim_prefers_higher_priority(workspace_id):
     low = await _add_task(workspace_id, priority=0)
     high = await _add_task(workspace_id, priority=5)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
         await session.commit()
 
@@ -574,7 +630,7 @@ async def test_waiting_task_eventually_overtakes_priority(workspace_id):
     没有这一条，持续的「急件」流会让普通任务永远排不上。
     """
     old = await _add_task(workspace_id, priority=0)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text("update tasks set available_at = now() - interval '3 hours' where id = :id"),
             {"id": old},
@@ -583,7 +639,7 @@ async def test_waiting_task_eventually_overtakes_priority(workspace_id):
 
     await _add_task(workspace_id, priority=1)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         claimed = await queue.claim_one(session, worker_id="w1", workspace_id=workspace_id)
         await session.commit()
 
@@ -659,7 +715,7 @@ async def test_purge_terminal_rss_tasks_keeps_short_window(workspace_id):
         completed_at=now - timedelta(days=1),
     )
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         purged = await maintenance.purge_terminal_tasks(session)
 
     assert purged == 2

@@ -12,7 +12,7 @@ import structlog
 
 from xing.content import segments as segment_tools
 from xing.content.evidence import EvidenceLine
-from xing.db.worker import WorkerSession
+from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.editorial.gates import check_grounding
 from xing.services import activity_service
 
@@ -39,27 +39,28 @@ async def _flag_grounding(
     if not grounding.get("degraded"):
         return
     try:
-        async with WorkerSession() as session:
-            await activity_service.record(
-                session,
-                workspace_id=task.workspace_id,
-                actor_id=None,
-                source="WRITE",
-                event_type="content.grounding_degraded",
-                importance=4,
-                entity_type="content",
-                entity_id=content_id,
-                task_id=task.id,
-                payload={
-                    "version_number": version_number,
-                    "evidence_count": grounding.get("evidence_count"),
-                    "evidence_chars": grounding.get("evidence_chars"),
-                    "anchors": grounding.get("anchors"),
-                    "bandwidth": grounding.get("bandwidth"),
-                },
-                dedupe_key=f"content:{content_id}:grounding:v{version_number}",
-                commit=True,
-            )
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                await activity_service.record(
+                    session,
+                    workspace_id=task.workspace_id,
+                    actor_id=None,
+                    source="WRITE",
+                    event_type="content.grounding_degraded",
+                    importance=4,
+                    entity_type="content",
+                    entity_id=content_id,
+                    task_id=task.id,
+                    payload={
+                        "version_number": version_number,
+                        "evidence_count": grounding.get("evidence_count"),
+                        "evidence_chars": grounding.get("evidence_chars"),
+                        "anchors": grounding.get("anchors"),
+                        "bandwidth": grounding.get("bandwidth"),
+                    },
+                    dedupe_key=f"content:{content_id}:grounding:v{version_number}",
+                    commit=True,
+                )
     except Exception as exc:  # noqa: BLE001 —— 告警失败不能把稿子判失败
         log.warning(
             "agent.grounding_flag_failed",

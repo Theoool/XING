@@ -1,14 +1,11 @@
 """数据库引擎与会话。全异步（asyncpg 驱动）。
 
-RLS 上下文为什么必须挂在 SessionEvents.after_begin 上：
+RLS 上下文挂到 SessionEvents.after_begin：
     SET LOCAL / set_config(..., true) 的生命周期是「当前事务」。
-    如果在路由依赖里执行一次，随后 service 里 commit，设置就失效了；
-    同一个请求里的下一条查询落在新事务里，GUC 为空 —— RLS 会把它们全部过滤掉。
-    表现出来是「创建接口返回 201，紧接着列表返回空」，而且只在 commit 之后复现，
-    用单个事务包住整个用例的测试根本测不出来。
-
-    挂到 after_begin 后，任何事务（含 commit 之后自动开启的下一个）都会自动重设，
-    并且因为 is_local=true，连接归还池子时不会把上一个租户的上下文带给别人。
+    ``SessionLocal`` 使用 :class:`TransactionalAsyncSession`，每个 session
+    context 在正常退出时提交、异常时回滚；因此 RLS 上下文也必须随每个事务
+    重新注入，不能只在 API 依赖里手工设置一次。is_local=true 保证连接归还
+    连接池时不会把上一个租户的上下文带给别人。
 """
 
 from collections.abc import AsyncIterator
@@ -20,6 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 
 from xing.core.config import settings
+from xing.db.transaction import (  # noqa: F401 - re-exported for services
+    TransactionalAsyncSession,
+    commit_phase,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -32,9 +33,9 @@ engine = create_async_engine(
     pool_pre_ping=True,
 )
 
-SessionLocal = async_sessionmaker(
+SessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(
     bind=engine,
-    class_=AsyncSession,
+    class_=TransactionalAsyncSession,
     expire_on_commit=False,
     autoflush=False,
 )

@@ -22,7 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from xing.content import segments as segment_tools
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import SEGMENT
 from xing.models.task import Task
@@ -125,7 +125,7 @@ async def _run_until(ws: UUID, task_id: UUID, *, tries: int = 8) -> str:
     status = "READY"
     for _ in range(tries):
         await runner.claim_and_run(worker_id="w-seg", workspace_id=ws)
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             status = str(await session.scalar(select(Task.status).where(Task.id == task_id)))
         if status in ("SUCCEEDED", "FAILED", "CANCELLED"):
             return status
@@ -137,7 +137,7 @@ async def _seed_content(
 ) -> tuple[UUID, int]:
     """直接落一篇文章 + v1，不跑 writer —— 这里要测的是改写，不是写作。"""
     parsed = segment_tools.split(body)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         # created_by 有外键，必须用真实用户：先取工作区 owner，再插文章。
         owner = await session.scalar(
             text(
@@ -190,7 +190,7 @@ async def test_rewrite_produces_a_new_version_and_leaves_others_alone(
     parsed = segment_tools.split(SAMPLE)
     index = 4
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=ws,
             task_type="rewrite_segment",
@@ -210,7 +210,7 @@ async def test_rewrite_produces_a_new_version_and_leaves_others_alone(
 
     assert await _run_until(ws, task_id) == "SUCCEEDED"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         versions = list(
             (
                 await session.execute(
@@ -248,7 +248,7 @@ async def test_stale_segment_hash_fails_instead_of_editing_the_wrong_paragraph(
     ws = UUID(workspace["id"])
     content_id, _ = await _seed_content(ws)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=ws,
             task_type="rewrite_segment",
@@ -268,7 +268,7 @@ async def test_stale_segment_hash_fails_instead_of_editing_the_wrong_paragraph(
 
     assert await _run_until(ws, stale_id) == "FAILED"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         failed = await session.get(Task, stale_id)
         assert failed is not None and failed.error["code"] == "SEGMENT_DRIFT"
         versions = list(
@@ -331,7 +331,7 @@ async def test_rewrite_notes_the_change_in_the_conversation(
     conversation = (
         await client.post(f"{API}/workspaces/{workspace['id']}/conversations", json={})
     ).json()
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         await session.execute(
             text("update conversations set content_id = :c where id = :id"),
             {"c": content_id, "id": conversation["id"]},
@@ -391,7 +391,7 @@ async def test_derived_segments_are_not_persisted(client: AsyncClient, workspace
     content_id, _ = await _seed_content(ws, with_segments=False)
     await client.get(f"{API}/workspaces/{workspace['id']}/contents/{content_id}")
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         metadata = await session.scalar(
             select(ContentVersion.extra_metadata).where(
                 ContentVersion.content_id == content_id, ContentVersion.version_number == 1
@@ -419,7 +419,7 @@ async def test_whole_revise_saves_a_new_version_and_keeps_the_old_one(
 
     assert await _run_until(ws, UUID(task_id)) == "SUCCEEDED"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         rows = list(
             (
                 await session.execute(
@@ -491,7 +491,7 @@ async def test_saying_rewrite_the_second_paragraph_enqueues_that_segment(
     assert action["segment_index"] == 3
     assert message["task_id"] == action["task_id"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))
@@ -521,7 +521,7 @@ async def test_saying_rewrite_the_whole_thing_enqueues_a_document_revision(
     action = message["metadata"]["action"]
     assert action["kind"] == "REVISE_DOCUMENT"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))
@@ -550,7 +550,7 @@ async def test_a_question_about_the_second_paragraph_does_not_touch_the_draft(
     assert "action" not in (message["metadata"] or {})
     assert message["kind"] == "TEXT"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
         )
@@ -575,7 +575,7 @@ async def test_asking_for_a_paragraph_that_does_not_exist_says_so_and_creates_no
     assert message["kind"] == "NOTICE"
     assert "只有 4 段" in message["content"]
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         count = await session.scalar(
             select(text("count(*)")).select_from(Task).where(Task.workspace_id == ws)
         )
@@ -614,7 +614,7 @@ async def test_a_message_with_an_explicit_segment_uses_that_coordinate(
     assert action["segment_index"] == 3
     assert action["segment_ordinal"] == 2
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = (
             await session.execute(
                 select(Task.task_type, Task.input).where(Task.id == UUID(action["task_id"]))

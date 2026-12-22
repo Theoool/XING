@@ -59,7 +59,7 @@ async def create_tag(
     )
     session.add(tag)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "TAG_EXISTS", "同一维度下已存在同名标签") from exc
@@ -81,7 +81,7 @@ async def update_tag(
     for field, value in changed.items():
         setattr(tag, field, value.strip() if isinstance(value, str) else value)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise ApiError(409, "TAG_EXISTS", "同一维度下已存在同名标签") from exc
@@ -98,7 +98,7 @@ async def archive_tag(session: AsyncSession, *, workspace_id: UUID, tag_id: UUID
     if tag is None:
         raise ApiError(404, "TAG_NOT_FOUND", "标签不存在")
     tag.status = "ARCHIVED"
-    await session.commit()
+    await session.flush()
     await session.refresh(tag)
     return _tag_out(tag)
 
@@ -200,7 +200,7 @@ async def set_asset_tags(
             for tag_id in unique_ids
         ]
     )
-    await session.commit()
+    await session.flush()
     return await list_asset_tags(
         session, workspace_id=workspace_id, content_id=content_id
     )

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.models.activity import ActivityEvent
 from xing.worker.context import TaskContext
 from xing.worker.graph_writer_support import _flag_grounding
@@ -47,7 +47,7 @@ def _ctx(workspace_id: UUID) -> TaskContext:
 
 
 async def _events(workspace_id: UUID, content_id: UUID) -> list[ActivityEvent]:
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         return list(
             (
                 await db.execute(

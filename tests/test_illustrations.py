@@ -16,7 +16,7 @@ from sqlalchemy.pool import NullPool
 from xing.content import segments as segment_tools
 from xing.core.config import settings
 from xing.core.errors import ApiError
-from xing.db.worker import WorkerSession
+from xing.db.worker import privileged_worker_session
 from xing.media.base import MediaError
 from xing.media.fetch import fetch_remote_image
 from xing.models.media import MediaAsset
@@ -82,7 +82,7 @@ async def _seed_asset(
     storage = get_storage()
     await storage.put(key, data, content_type="image/png")
     await storage.put(thumb, data, content_type="image/png")
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         asset = MediaAsset(
             workspace_id=UUID(workspace_id),
             provider="upload",
@@ -148,7 +148,7 @@ async def test_illustration_plan_and_library_attach(
     )
     assert first is not None, "illustrate_content 任务没有被执行"
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         slot_tasks = list(
             (
                 await session.execute(

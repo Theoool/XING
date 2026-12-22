@@ -26,8 +26,8 @@ from sqlalchemy.pool import NullPool
 from xing.cache import heartbeat
 from xing.core.config import settings
 from xing.core.errors import ApiError
-from xing.db.worker import WorkerSession
 from xing.db.worker import dispose as dispose_worker
+from xing.db.worker import privileged_worker_session
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicStatus
 from xing.services import chain_service, task_service, topic_service
@@ -92,7 +92,7 @@ async def _add_task(
     error: dict[str, Any] | None = None,
     depends_on: list[UUID] | None = None,
 ) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=ws,
             task_type=task_type,
@@ -117,7 +117,7 @@ async def _add_topic(
     brief: dict[str, Any] | None,
     status: str = TopicStatus.CANDIDATE,
 ) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=ws,
             title="链路测试",
@@ -216,13 +216,14 @@ async def test_failed_write_is_marked_and_retryable(workspace):
                 step="write",
                 user_id=user_id,
             )
+            await session.commit()
 
         assert retried.phase == "WRITING"
         write_step = next(step for step in retried.steps if step.key == "write")
         assert write_step.status == "WAITING"
         assert write_step.retryable is False, "已经重排的任务不该还能再点一次重跑"
 
-        async with WorkerSession() as session:
+        async with privileged_worker_session() as session:
             rows = list(
                 (
                     await session.execute(
@@ -391,7 +392,7 @@ async def test_queue_status_separates_queued_from_running(workspace, monkeypatch
     """「排队」和「执行中」是两回事：前者没有任何进程在看它。"""
     ws, _ = workspace
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         empty = await task_service.queue_status(session, workspace_id=ws)
     assert empty.queued == 0
     assert empty.running == 0
@@ -402,7 +403,7 @@ async def test_queue_status_separates_queued_from_running(workspace, monkeypatch
     await _add_task(ws, "check_opinion", key=f"{uuid4()}:opinion", status=TaskStatus.RUNNING)
 
     monkeypatch.setattr(heartbeat, "live", _no_workers)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         stalled = await task_service.queue_status(session, workspace_id=ws)
     assert (stalled.queued, stalled.running) == (1, 1)
     assert stalled.workers_online == 0
@@ -413,7 +414,7 @@ async def test_queue_status_separates_queued_from_running(workspace, monkeypatch
         return [{"worker_id": "w-test", "agent": None, "beat": 0}]
 
     monkeypatch.setattr(heartbeat, "live", _one_worker)
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         healthy = await task_service.queue_status(session, workspace_id=ws)
     assert healthy.workers_online == 1
     assert healthy.stalled is False
@@ -433,7 +434,7 @@ async def test_unreadable_heartbeat_is_not_reported_as_no_worker(workspace, monk
 
     assert (await _chain(ws, topic_id)).workers_online is None
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         status = await task_service.queue_status(session, workspace_id=ws)
     assert status.workers_online is None
     assert status.stalled is False, "不知道有没有 worker 时不能断言队列卡住"

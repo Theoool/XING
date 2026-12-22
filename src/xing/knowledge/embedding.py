@@ -7,7 +7,7 @@
    400，而且只说「超出最大行数」—— 在调用方看不到这条规则时，这个错会
    在第一次上传大文件时才出现。
 2. **向量与块按顺序拼回去。** 供应商不回传 id，顺序是唯一的对应关系。
-   ``runtime.embed_texts`` 已经校验每一批的条数与维度；这里只负责不让批次
+   ``direct.embed_texts`` 已经校验每一批的条数与维度；这里只负责不让批次
    之间错位。
 3. **失败就让整次失败。** 不做「尽量多写几个块」的部分成功：写进去一半的
    文档在检索里看起来是「有这份资料」，而实际上后半段永远查不到。
@@ -24,7 +24,7 @@ from uuid import UUID
 
 from xing.core.config import settings
 from xing.knowledge.chunker import Chunk
-from xing.llm import task_runtime as runtime
+from xing.llm import direct
 
 
 async def embed_texts_batched(run_id: UUID, texts: list[str]) -> list[list[float]]:
@@ -42,12 +42,12 @@ async def embed_texts_batched(run_id: UUID, texts: list[str]) -> list[list[float
     vectors: list[list[float]] = []
     for start in range(0, len(texts), batch_size):
         # 每批一次 ``llm_calls``：明细粒度对齐计费粒度，重试时才知道哪批白付了。
-        vectors.extend(await runtime.embed_texts(run_id, texts=texts[start : start + batch_size]))
+        vectors.extend(await direct.embed_texts(run_id, texts=texts[start : start + batch_size]))
 
     if len(vectors) != len(texts):
         # runtime 逐批校验过条数，这里是「批次拼装」这一层的自检：
         # 出错意味着上面的 extend 逻辑有问题，不能让它带着错位写进库。
-        raise runtime.EmbedInvalid(f"向量总数 {len(vectors)} 与文本数 {len(texts)} 不一致")
+        raise direct.EmbedInvalid(f"向量总数 {len(vectors)} 与文本数 {len(texts)} 不一致")
     return vectors
 
 

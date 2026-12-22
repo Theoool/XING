@@ -43,6 +43,7 @@ from xing.core.config import settings
 from xing.graphs.state import GraphContext
 from xing.graphs.tools import tools_for
 from xing.models.runtime import LlmPurpose
+from xing.prompts.orchestrator import SYSTEM_PROMPT
 from xing.services import agent_approval_service, agent_notes_service, context_service
 
 log = structlog.get_logger(__name__)
@@ -60,15 +61,6 @@ STUB_DETERMINISTIC = True
 
 #: 回喂给模型的工具结果最大字符数（与旧 execute_tool 的截断口径一致）。
 MAX_TOOL_RESULT_CHARS = 8000
-
-SYSTEM_PROMPT = (
-    "你是系统级工作助理。只使用工具返回的事实；"
-    "run_notes 是本次任务的持久底稿：REJECTED 里的角度不要再提，"
-    "INSTRUCTION 优先级最高，GAP 优先补。"
-    "资料不足时换一个查询再试试；不要编造工具结果。"
-    "资料足够时直接给出最终回答，不要调用工具。"
-)
-
 
 class OrchestratorState(TypedDict, total=False):
     """一轮对话的图状态。全部可序列化（带 checkpointer 时要落库）。"""
@@ -447,7 +439,7 @@ async def _persist_tool_notes(
                     pinned=True,
                     commit=False,
                 )
-            await session.commit()
+            await session.flush()
     except Exception:  # noqa: BLE001 - 笔记失败不能把回答带崩
         log.warning("agent.run_notes_persist_failed", tool=tool_name, exc_info=True)
 
@@ -643,10 +635,10 @@ async def resume_chat(
 
 def _default_tools() -> Any:
     """对话图的默认工具桥（延迟导入：bridges 依赖旧注册表，别拖慢模块导入）。"""
+    from xing.graphs.tools.bridge import RegistryToolBridge
     from xing.graphs.tools.delegate import DelegatingToolBridge
-    from xing.graphs.tools.legacy_bridge import LegacyToolBridge
 
-    return DelegatingToolBridge(LegacyToolBridge())
+    return DelegatingToolBridge(RegistryToolBridge())
 
 
 def reset_chat_graph() -> None:

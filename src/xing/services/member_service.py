@@ -90,7 +90,7 @@ async def update_role(
         return
 
     target.role = role
-    await db.commit()
+    await db.flush()
     log.info(
         "member.role_changed",
         workspace_id=str(workspace_id),
@@ -125,7 +125,7 @@ async def remove_member(
             raise ApiError(409, "LAST_OWNER", "工作区至少要有一个 OWNER")
 
     await db.delete(target)
-    await db.commit()
+    await db.flush()
     log.info(
         "member.removed",
         workspace_id=str(workspace_id),
@@ -195,7 +195,7 @@ async def create_invite(
     )
     db.add(invite)
     try:
-        await db.commit()
+        await db.flush()
     except IntegrityError as exc:
         await db.rollback()
         # 部分唯一索引 workspace_invites_pending_unique 兜住「同一邮箱重复邀请」。
@@ -230,7 +230,7 @@ async def resend_invite(
     raw = security.generate_token()
     invite.token_hash = security.hash_token(raw)
     invite.expires_at = datetime.now(UTC) + INVITE_TTL
-    await db.commit()
+    await db.flush()
     return invite, raw
 
 
@@ -271,7 +271,7 @@ async def revoke_invite(db: AsyncSession, *, workspace_id: UUID, invite_id: UUID
     )
     if getattr(result, "rowcount", 0) == 0:
         raise ApiError(404, "INVITE_NOT_FOUND", "邀请不存在或已被处理")
-    await db.commit()
+    await db.flush()
 
 
 async def accept_invite(
@@ -305,7 +305,7 @@ async def accept_invite(
     if outcome == "ALREADY_ACCEPTED":
         raise ApiError(409, "INVITE_ACCEPTED", "这张邀请已经被使用过了")
 
-    await db.commit()
+    await db.flush()
     log.info(
         "invite.accepted",
         workspace_id=str(workspace_id),
@@ -332,7 +332,7 @@ async def leave_workspace(db: AsyncSession, *, workspace_id: UUID, user_id: UUID
             )
 
     await db.delete(member)
-    await db.commit()
+    await db.flush()
     log.info(
         "member.left",
         workspace_id=str(workspace_id),
@@ -358,7 +358,7 @@ async def transfer_ownership(
 
     target.role = WorkspaceRole.OWNER
     actor.role = WorkspaceRole.ADMIN
-    await db.commit()
+    await db.flush()
 
 
 async def workspace_display_name(db: AsyncSession, workspace_id: UUID) -> str:

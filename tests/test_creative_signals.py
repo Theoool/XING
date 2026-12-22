@@ -10,8 +10,8 @@
    只能先删后插；否则每重挖一次，信号列表就长一倍。
 4. **范围在创建时冻结。** 预览之后新建的文章不该偷偷进入这次会话。
 
-模型调用替换成固定输出（``runtime.call_structured``）：stub provider 只会合成
-``"str"`` 这类占位符，拿它验引文机检等于验「所有引文都会被丢弃」。
+模型调用替换成图里唯一的模型入口（``xing.graphs.state.chat_model``）：stub 的
+默认合成值过不了引文机检，而这里要验的正是机检本身。
 """
 
 from __future__ import annotations
@@ -25,22 +25,17 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_graph_model
 from xing.core.config import settings
-from xing.creative import signals as signals_module
-from xing.creative.signals import (
-    AtomRef,
-    SignalBatch,
-    SignalDraft,
-    mine_signals,
-    verify_signals,
-)
-from xing.db.worker import WorkerSession
+from xing.creative.signals import AtomRef, SignalBatch, SignalDraft, verify_signals
 from xing.db.worker import dispose as dispose_worker
-from xing.llm import task_runtime as runtime
+from xing.db.worker import privileged_worker_session
+from xing.llm.stub import synthesize
 from xing.models.creative import CreativeSession, CreativeSignal, SessionStatus
 from xing.models.knowledge import KnowledgeItem
 from xing.models.task import Task
 from xing.worker.context import TaskContext
+from xing.worker.graph_creative import handle_mine_signals
 
 API = "/api/v1"
 
@@ -178,12 +173,11 @@ def test_invalid_type_and_short_claim_are_dropped() -> None:
     assert stats["claim_invalid"] == 1
 
 
-def test_shape_matches_schema() -> None:
-    """StubProvider 按 shape 合成响应；漂移会让无 key 环境下的链路假红。"""
-    from xing.llm.provider import fill
-
-    batch = SignalBatch.model_validate(fill(signals_module.SIGNALS_SHAPE))
-    assert len(batch.signals) == 3
+def test_schema_synthesizes_a_valid_stub_payload() -> None:
+    """stub 直接按 Pydantic 的 JSON Schema 合成响应，不再维护第二份 shape。"""
+    schema = SignalBatch.model_json_schema()
+    batch = SignalBatch.model_validate(synthesize(schema, schema.get("$defs") or {}))
+    assert batch.signals
 
 
 # --------------------------------------------------------------------------
@@ -290,7 +284,7 @@ async def test_mine_state_machine(client: AsyncClient, workspace: dict) -> None:
     assert again.json()["code"] == "SESSION_MINING"
 
     # 模拟任务完成
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = await session.get(CreativeSession, UUID(created["id"]))
         assert row is not None
         row.status = SessionStatus.SIGNALS_READY
@@ -312,7 +306,7 @@ async def test_mine_state_machine(client: AsyncClient, workspace: dict) -> None:
 async def _seed_atoms(
     workspace_id: str, content_id: str, version: int, quotes: list[tuple[str, str]]
 ) -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add_all(
             [
                 KnowledgeItem(
@@ -330,7 +324,7 @@ async def _seed_atoms(
 
 
 async def _add_task(workspace_id: str, session_id: str) -> UUID:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = Task(
             workspace_id=UUID(workspace_id),
             task_type="mine_signals",
@@ -342,21 +336,21 @@ async def _add_task(workspace_id: str, session_id: str) -> UUID:
 
 
 async def _context(task_id: UUID) -> TaskContext:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         assert task is not None
         return TaskContext.from_task(task)
 
 
 def _patch_model(monkeypatch: pytest.MonkeyPatch, drafts: list[SignalDraft]) -> None:
-    async def fake_call_structured(run_id: UUID, **_: Any) -> SignalBatch:
+    def responder(_request: Any) -> SignalBatch:
         return SignalBatch(signals=drafts)
 
-    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    patch_graph_model(monkeypatch, responder)
 
 
 async def _set_status(session_id: str, status: str) -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = await session.get(CreativeSession, UUID(session_id))
         assert row is not None
         row.status = status
@@ -364,7 +358,7 @@ async def _set_status(session_id: str, status: str) -> None:
 
 
 async def _signals(session_id: str) -> list[CreativeSignal]:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         return list(
             (
                 await session.execute(
@@ -406,7 +400,7 @@ async def test_mine_writes_signals_with_traceable_evidences(
     )
 
     task_id = await _add_task(workspace["id"], created["id"])
-    result = await mine_signals(await _context(task_id))
+    result = await handle_mine_signals(await _context(task_id))
 
     assert result["count"] == 1
     assert result["quote_miss"] == 1
@@ -446,14 +440,14 @@ async def test_remine_replaces_instead_of_appending(
         monkeypatch,
         [SignalDraft(signal_type="TENSION", claim="签字是技术判断也是责任转嫁", quotes=[Q1, Q3])],
     )
-    await mine_signals(await _context(await _add_task(workspace["id"], created["id"])))
+    await handle_mine_signals(await _context(await _add_task(workspace["id"], created["id"])))
     assert len(await _signals(created["id"])) == 1
 
     _patch_model(
         monkeypatch,
         [SignalDraft(signal_type="POSITION", claim="联签让责任在部门之间消失", quotes=[Q1, Q3])],
     )
-    await mine_signals(await _context(await _add_task(workspace["id"], created["id"])))
+    await handle_mine_signals(await _context(await _add_task(workspace["id"], created["id"])))
 
     stored = await _signals(created["id"])
     assert len(stored) == 1, "重挖要整体替换，不是叠加"
@@ -472,10 +466,10 @@ async def test_mine_without_atoms_returns_to_draft(
 
     task_id = await _add_task(workspace["id"], created["id"])
     with pytest.raises(Exception) as excinfo:
-        await mine_signals(await _context(task_id))
+        await handle_mine_signals(await _context(task_id))
     assert "原子" in str(excinfo.value)
 
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         row = await session.get(CreativeSession, UUID(created["id"]))
         assert row is not None and row.status == SessionStatus.DRAFT
 

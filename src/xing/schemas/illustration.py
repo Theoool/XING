@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -39,40 +39,7 @@ class SlotDecision(BaseModel):
     attribution_text: str | None = Field(default=None, max_length=300)
 
 
-ILLUSTRATION_PLAN_SHAPE: dict[str, Any] = {
-    "slots": [
-        {
-            "role": "enum:COVER|INLINE",
-            "anchor_segment_index": "int",
-            "anchor_segment_hash": "str",
-            "purpose": "str",
-            "search_brief": "str",
-            "visual_brief": "str",
-            "search_queries": ["str"],
-            "aspect_ratio": "enum:2.35:1|16:9|4:3|1:1",
-            "caption_hint": "str",
-            "alt_hint": "str",
-        }
-    ],
-    "why_cover": "str",
-    "style_notes": "str",
-}
-
-SLOT_DECISION_SHAPE: dict[str, Any] = {
-    "action": "enum:USE_LIBRARY|USE_WEB|GENERATE|SKIP",
-    "asset_id": "str",
-    "web_index": "int",
-    "generation_prompt": "str",
-    "score": "float",
-    "reason": "str",
-    "license_ok": "bool",
-    "attribution_text": "str",
-}
-
-
 __all__ = [
-    "ILLUSTRATION_PLAN_SHAPE",
-    "SLOT_DECISION_SHAPE",
     "IllustrationPlan",
     "PlannedSlot",
     "SlotDecision",

@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests._chat_stub import patch_graph_model
 from xing.content.evidence import load_citable_evidence
 from xing.core.config import settings
 from xing.creative.ideas import (
@@ -17,11 +18,9 @@ from xing.creative.ideas import (
     IdeaBatch,
     IdeaDraft,
     SignalRef,
-    generate_ideas,
     verify_ideas,
 )
-from xing.db.worker import WorkerSession
-from xing.llm import task_runtime as runtime
+from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
 from xing.models.conversation import Conversation, ConversationMessage
 from xing.models.creative import (
@@ -35,6 +34,7 @@ from xing.models.task import Task
 from xing.models.topic import Topic, TopicEvent
 from xing.worker import graph_writer as writer
 from xing.worker.context import TaskContext
+from xing.worker.graph_creative import handle_generate_ideas
 
 API = "/api/v1"
 Q1 = "签字不是技术判断，是把风险转嫁给流程。"
@@ -185,7 +185,7 @@ async def _new_session(client: AsyncClient, workspace_id: str, content_id: str) 
 
 
 async def _seed_signal(workspace_id: str, session_id: str, content_id: str) -> None:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         session.add(
             CreativeSignal(
                 workspace_id=UUID(workspace_id),
@@ -209,10 +209,17 @@ async def _seed_signal(workspace_id: str, session_id: str, content_id: str) -> N
 
 
 async def _context(task_id: UUID) -> TaskContext:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         task = await session.get(Task, task_id)
         assert task is not None
         return TaskContext.from_task(task)
+
+
+def _patch_ideas(monkeypatch: pytest.MonkeyPatch) -> None:
+    def responder(_request: object) -> IdeaBatch:
+        return IdeaBatch(ideas=[_draft()])
+
+    patch_graph_model(monkeypatch, responder)
 
 
 async def test_generate_ideas_end_to_end(
@@ -222,16 +229,13 @@ async def test_generate_ideas_end_to_end(
     session = await _new_session(client, workspace["id"], content["id"])
     await _seed_signal(workspace["id"], session["id"], content["id"])
 
-    async def fake_call_structured(run_id: UUID, **_: object) -> IdeaBatch:
-        return IdeaBatch(ideas=[_draft()])
-
-    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    _patch_ideas(monkeypatch)
 
     queued = await client.post(
         f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas/generate"
     )
     assert queued.status_code == 202, queued.text
-    output = await generate_ideas(await _context(UUID(queued.json()["task_id"])))
+    output = await handle_generate_ideas(await _context(UUID(queued.json()["task_id"])))
     assert output["count"] == 1
 
     listed = await client.get(
@@ -255,15 +259,12 @@ async def test_idea_feedback_and_brief_flow(
     session = await _new_session(client, workspace["id"], content["id"])
     await _seed_signal(workspace["id"], session["id"], content["id"])
 
-    async def fake_call_structured(run_id: UUID, **_: object) -> IdeaBatch:
-        return IdeaBatch(ideas=[_draft()])
-
-    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    _patch_ideas(monkeypatch)
     queued = await client.post(
         f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas/generate"
     )
     assert queued.status_code == 202, queued.text
-    await generate_ideas(await _context(UUID(queued.json()["task_id"])))
+    await handle_generate_ideas(await _context(UUID(queued.json()["task_id"])))
 
     listed = await client.get(
         f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas"
@@ -369,7 +370,7 @@ async def test_idea_feedback_and_brief_flow(
     assert [row["action"] for row in events] == ["EDIT", "REJECT", "ACCEPT"]
     assert all(row["created_by"] for row in events)
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         feedback = (
             await db.scalars(
                 select(CreativeFeedback).where(
@@ -406,7 +407,7 @@ async def test_idea_feedback_and_brief_flow(
         assert task.input["brief_message_id"] == brief["brief_message_id"]
 
     # 跑一次 writer：初稿落库后，brief 和会话都要指回那篇稿子（F3-04）。
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         write_task = await db.scalar(
             select(Task).where(
                 Task.workspace_id == UUID(workspace["id"]),
@@ -418,7 +419,7 @@ async def test_idea_feedback_and_brief_flow(
     result = await writer.write_content(context)
     draft_id = result["content_id"]
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         linked = await db.scalar(
             select(CreativeBrief).where(CreativeBrief.idea_id == UUID(idea["id"]))
         )
@@ -438,15 +439,12 @@ async def test_brief_links_asset_evidence_to_topic(
     session = await _new_session(client, workspace["id"], content["id"])
     await _seed_signal(workspace["id"], session["id"], content["id"])
 
-    async def fake_call_structured(run_id: UUID, **_: object) -> IdeaBatch:
-        return IdeaBatch(ideas=[_draft()])
-
-    monkeypatch.setattr(runtime, "call_structured", fake_call_structured)
+    _patch_ideas(monkeypatch)
     queued = await client.post(
         f"{API}/workspaces/{workspace['id']}/creative/sessions/{session['id']}/ideas/generate"
     )
     assert queued.status_code == 202, queued.text
-    await generate_ideas(await _context(UUID(queued.json()["task_id"])))
+    await handle_generate_ideas(await _context(UUID(queued.json()["task_id"])))
 
     idea = (
         await client.get(
@@ -465,7 +463,7 @@ async def test_brief_links_asset_evidence_to_topic(
     brief = created.json()
 
     ws = UUID(workspace["id"])
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         conversation = await db.get(Conversation, UUID(brief["conversation_id"]))
         assert conversation is not None
         assert conversation.topic_id is not None
@@ -494,7 +492,7 @@ async def test_brief_links_asset_evidence_to_topic(
         f"{API}/workspaces/{workspace['id']}/creative/ideas/{idea['id']}/brief"
     )
     assert again.status_code == 201, again.text
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         topics = await db.scalar(
             select(func.count())
             .select_from(Topic)
@@ -513,7 +511,7 @@ async def test_brief_links_asset_evidence_to_topic(
 
     # 端到端：走一遍真实的写作 handler（stub provider），证据必须到达 writer。
     # 这是 P0 的验收点 —— 以前创意链的 writer 拿到的是空证据列表。
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         task_row = await db.scalar(
             select(Task)
             .where(Task.workspace_id == ws, Task.task_type == "write_content")
@@ -523,7 +521,7 @@ async def test_brief_links_asset_evidence_to_topic(
     assert task_row is not None
     await writer.write_content(await _context(task_row.id))
 
-    async with WorkerSession() as db:
+    async with privileged_worker_session() as db:
         content = await db.scalar(
             select(Content).where(Content.source_task_id == task_row.id)
         )
@@ -540,7 +538,7 @@ async def test_brief_links_asset_evidence_to_topic(
 
 
 async def _new_topic(workspace_id: str, brief: dict | None) -> Topic:
-    async with WorkerSession() as session:
+    async with privileged_worker_session() as session:
         topic = Topic(
             workspace_id=UUID(workspace_id),
             title="那扇没关严的门",

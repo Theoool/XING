@@ -311,8 +311,10 @@ IGNORED=0），v1 把口径从 `lead_verdicts.status` 扩到 `topic_cards.status
 | **v1** | `audience_questions` + `topic_cards` 两表；模型、service、API；状态机 / 过期 / 健康度；迁移与 RLS；单测与 API 流程测试 | **本次落地** |
 | v1.1 | 触发侧 feeder：`lead_verdicts(tier=topic, status=NEW)` → `topic_cards(origin=TRIGGER)`；资产侧 feeder：`creative_signals` → `topic_cards(origin=ASSET)` | 待做 |
 | v2 | Issue（问题 × 争点 × 立场分布）；Story 混合归并（embedding + 实体 + 时间窗）；`score` 与 `score_reason`；`ranking_eval` 扩到账本 | 待做 |
-| v3 | 叙事决策层：`plan_narrative` 任务 + 3 个骨架 + 多样性配额；`GroundedCandidate` 补 `counter / boundary / stakes` | 待做 |
-| v4 | `ip_narrative_versions`；探索配额（Thompson）；固化体检 | 待做 |
+| **v3** | 叙事决策层：`topics.brief.narrative` 的 2–3 个叙事骨架（opening_type / sections / perspective / closing）+ opening_type 去重 + 写稿前必读；`/topics/{id}/narrative` GET/plan/choose | **已落地（2026-12-24）** |
+| **v4** | `ip_narrative_versions`（迁移 0116，版本化 IP 叙事卡：母题 / 立场 / 评价姿态 / 冲突 / 证据偏好 / 禁用）+ `/ip-narrative` GET/POST；叙事规划自动带上当前卡 | **已落地（2026-12-24）** |
+| v4 余项 | 探索配额（Thompson）、固化体检、`GroundedCandidate` 的 `counter / boundary / stakes` 进 schema | 待做 |
+| **v5** | 系列（`topic_series`）+ 排期（`scheduled_for` / `/calendar`）+ 反馈回流（`/feedback`：已发布卡 → 系列 / 来源 / 栏目的有界系数） | **已落地（2026-12-24）** |
 
 ---
 
@@ -417,3 +419,86 @@ novelty  = 1 - max_similarity(最近 20 篇已发标题)
 * 任何权重改动先过 `ranking_eval`（P@k / nDCG / MRR，标签 = 用户真实去向），
   没有评测证据不许动权重。
 * 探索：对「栏目 × 来源」这个臂做 ε 配额（如 5–10%），只影响重排、不写进 score。
+
+---
+
+## 11. v3 / v4 落地记录（2026-12-24）
+
+### 11.1 叙事决策层（v3）—— 写稿前先定「怎么讲」
+
+| 件 | 落点 |
+|---|---|
+| schema | `xing/schemas/narrative.py`：`PlannedSection` / `PlannedSkeleton` / `NarrativeDraft`（模型输出）/ `NarrativeSkeleton` / `NarrativePlan`（落库） |
+| prompt | `xing/prompts/narrative.py`（`xing/narrative-plan` v1）：3 个 opening_type 各不相同的骨架（常规 / 跨结构 / 探索），只写结构不写正文 |
+| service | `services/narrative_service.py`：`plan_narrative`（`direct.call_structured` → `normalize_plan`：opening_type 去重 + `s1..sN` 编号 + 默认选第一个）→ 写 `topics.brief["narrative"]`；`choose_skeleton`、`get_plan`、`ensure_plan`、`render_skeleton_text`、`build_prompt_text` |
+| 写稿接线 | `worker/graph_writer_support._load_narrative`（带 `topic_id` 的写任务：读骨架，没有就现规划；失败降级空串）+ `_build_prompt(..., narrative=...)` 把「叙事骨架」段拼进 writer prompt |
+| API | `GET /topics/{id}/narrative`、`POST /topics/{id}/narrative/plan`、`POST /topics/{id}/narrative/choose` |
+| 测试 | `tests/test_narrative_plan.py`（6 条） |
+
+### 11.2 IP 叙事卡（v4）—— 「我怎么看」的版本化快照
+
+| 件 | 落点 |
+|---|---|
+| 迁移 `0116_ip_narrative` | `ip_narrative_versions`（`card` JSONB：motifs / positions / evaluation_posture / conflict_types / evidence_pref / opening_pref / structure_pref / rhythm_pref / forbidden；`version_number` 递增，最新一版 = 当前卡；RLS 四条） |
+| 模型 / schema | `models/ip_narrative.py`、`schemas/ip_narrative.py`（`IpNarrativeCard` / `IpNarrativeVersionCreate` / `IpNarrativeVersionOut`） |
+| service | `services/ip_narrative_service.py`：`get_current` / `add_version`（锁 workspace 行取 max+1）/ `to_out` |
+| API | `GET /workspaces/{ws}/ip-narrative`、`POST /workspaces/{ws}/ip-narrative`（`ProfileWrite`） |
+| 接线 | `narrative_service.plan_narrative` 自动取当前 IP 叙事卡 → `build_prompt_text(ip_card=...)`（母题 / 立场 / 评价姿态 / 冲突 / 禁用 进叙事规划 prompt） |
+| 测试 | `tests/test_narrative_plan.py` 的 `test_ip_narrative_api_versions` 等 |
+
+
+---
+
+## 12. v5 落地记录：系列 + 排期 + 反馈回流（2026-12-24）
+
+> 第三块：光有「一张卡 → 一篇稿」的决策还不够——个人 IP 要持续运营，需要
+> 「一个栏目 → 一串稿 → 发出去之后怎么样」的回路。
+
+### 12.1 系列（`topic_series`）—— 长期栏目
+
+| 件 | 落点 |
+|---|---|
+| 迁移 `0117_topic_series` | `topic_series`（name / description / pillar_id / status / cadence_per_week；`(workspace_id, name)` 唯一；RLS 四条）+ `topic_cards.series_id`（FK SET NULL）+ `topic_cards.scheduled_for`（date）+ 两个部分索引 |
+| 模型 / schema | `models/topic_ledger.py` 的 `TopicSeries`；`schemas/topic_series.py` |
+| service | `services/topic_series_service.py`：`list_series` / `create_series` / `update_series` / `get_series`（带卡数统计：总 / 待处理 / 已排期 / 已选定） |
+| API | `GET/POST /topic-ledger/series`、`GET/PATCH /topic-ledger/series/{id}`；`POST /topic-ledger/cards` 与 `GET /topic-ledger/cards?series_id=` 也接上了 series |
+
+* **系列不是标签**：它声明「这一栏长期替谁解决什么问题、一周几篇」。`cadence_per_week = 0` = 不定量。
+* **同名 409** `SERIES_NAME_TAKEN`；状态 `ACTIVE / PAUSED / ARCHIVED`（归档不删卡：卡还在，只是系列不再活跃）。
+* **不挂问题**：`audience_questions` 仍是全局需求侧；「问题 → 系列」这件事发生在建卡时（卡上同时有 `question_id` 与 `series_id`）。
+
+### 12.2 排期日历（`scheduled_for` + `/calendar`）
+
+| 件 | 落点 |
+|---|---|
+| 纯规则 | `xing/topics/schedule.py`：`calendar_days`（≤62 天）/ `default_range`（今天起两周）/ `UNSCHEDULED_STATUSES` |
+| service | `topic_series_service.set_card_plan`（`PUT /cards/{id}/plan` 全量替换 `series_id` + `scheduled_for`）、`calendar`（按天分组 + 待排期） |
+| API | `PUT /topic-ledger/cards/{id}/plan`、`GET /topic-ledger/calendar?start=&end=` |
+
+* 排期**不改状态**：入选 → 选定仍走账本状态机（`SELECTED` 只能 `promote`），排期只是给卡加一个日子。
+* 日历里的「当天」= `scheduled_for`；`SPIKED / EXPIRED / ARCHIVED` 不出现在日历上（也不进待排期）。
+* 待排期 = `SHORTLISTED / SELECTED` 且 `scheduled_for IS NULL`：已经决定要写、但还没定哪天发。
+* 单次最多 62 天（`CALENDAR_RANGE_INVALID` 422），默认今天起两周。
+
+### 12.3 反馈回流（`GET /topic-ledger/feedback`，不落表）
+
+链路：`topic_cards.expand_task_id → topics.seed_task_id → contents.topic_id → productions.content_id → publications.production_id → performance_snapshots`。
+
+| 件 | 落点 |
+|---|---|
+| 纯规则 | `xing/topics/feedback.py`：`bucket_rank`（7D → 30D → 24H → 6H → 1H）/ `performance_score`（互动率优先，完读率兜底）/ `percentile_ranks`（并列取平均秩，单样本 = 0.5）/ `shrunk_outcome`（Beta 先验 0.5、强度 6）/ `factor_for`（0.85–1.15） |
+| service | `services/topic_feedback_service.py`：一次链路取数 → 每卡合并 → 分位 → 按系列 / 来源 / 栏目分组给系数 |
+| API | `GET /topic-ledger/feedback?window_days=90` → 卡表现 + `by_series` / `by_origin` / `by_pillar` |
+| 测试 | `tests/test_topic_series.py`（11 条）、`tests/test_topic_feedback.py`（9 条） |
+
+* **每条发布只取一个桶**（最成熟的那个），不把 1H 和 7D 相加；同卡多篇发布先合并再比。
+* **只跟自己的卡比**：表现分是分位而不是绝对播放量，账号大小不影响。
+* **有界系数**：`factor = 0.85 + 0.30 × 收缩分位`——无样本 = 1.0，一篇爆款只能把系数推到 ~1.02。
+  系数用于「同档候选之间的微调」，不是「下一张必火」的预测。
+* **读时聚合、不落表**：样本量小；缓存只会让「刚发的稿没进反馈」变成新的困惑。
+
+### 12.4 桌面端
+
+* `desktop/src/api/topic-ledger.ts`：系列 / 排期 / 日历 / 反馈的类型与调用（全部带 demo 样例）。
+* `TopicLedgerView.vue` 新增三个 tab：**排期**（`LedgerPlanTab.vue`：周视图 + 待排期 + 选日期排期 / 取消排期）、**系列**（`LedgerSeriesTab.vue`：建 / 暂停 / 恢复 / 归档 + 卡数统计）、**反馈回流**（`LedgerFeedbackTab.vue`：窗口切换 + 三组分位与系数 + 已发布卡列表）。
+* `LedgerCardsTab.vue`：新建选题卡时可选「挂到系列」；行内显示所属系列。

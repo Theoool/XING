@@ -43,6 +43,7 @@ from xing.models.decision import Decision
 from xing.models.topic import Topic
 from xing.prompts import render
 from xing.schemas.brief import BriefDoc
+from xing.services import narrative_service
 from xing.worker import upstream
 from xing.worker.context import TaskContext
 from xing.worker.graph_writer_review import (  # noqa: F401  （回导给 graph_writer / 测试）
@@ -96,6 +97,7 @@ def _build_prompt(
     context: WritingContext | None = None,
     max_chars: int | None = None,
     source_lead: dict[str, Any] | None = None,
+    narrative: str = "",
 ) -> str:
     """拼装写作提示词。
 
@@ -169,6 +171,7 @@ def _build_prompt(
         brief_part = f"要求：\n{brief}\n"
 
     guide = guide_for(content_type, max_chars)
+    narrative_part = f"\n{narrative}\n" if narrative.strip() else ""
     return (
         f"标题：{title}\n"
         f"类型：{content_type}（{guide.label}）\n"
@@ -178,8 +181,37 @@ def _build_prompt(
         f"{lead_part}"
         f"{brief_part}"
         f"{material}\n"
+        f"{narrative_part}"
         "请直接输出正文。"
     )
+
+
+async def _load_narrative(task: TaskContext) -> str:
+    """读（没有就现规划）这道选题的叙事骨架 → 写稿 prompt 的「叙事骨架」段。
+
+    只有带 ``topic_id`` 的写任务才有（从选题台 / 编辑流程进入的）；对话成稿链路
+    没有选题、也就没有骨架 —— 返回空串，写作 prompt 与之前逐字节相同。
+    任何失败都降级为空串：骨架挂了不该让正文生不出来。
+    """
+    raw = task.input.get("topic_id")
+    if not raw:
+        return ""
+    try:
+        topic_id = UUID(str(raw))
+    except (TypeError, ValueError):
+        return ""
+    try:
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                plan = await narrative_service.ensure_plan(
+                    session, workspace_id=task.workspace_id, topic_id=topic_id
+                )
+        return narrative_service.render_skeleton_text(plan)
+    except Exception as exc:  # noqa: BLE001 - 骨架失败不能拖垮写稿
+        log.warning(
+            "agent.narrative_unavailable", task_id=str(task.id), error=str(exc)[:200]
+        )
+        return ""
 
 
 async def _load_evidence(task: TaskContext) -> list[EvidenceLine]:

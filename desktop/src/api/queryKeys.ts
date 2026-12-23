@@ -39,6 +39,11 @@ export const queryKeys = {
     health: (workspaceId: string) => ['workspace', workspaceId, 'ledger', 'health'] as const,
     gaps: (workspaceId: string, minFrequency = 1) =>
       ['workspace', workspaceId, 'ledger', 'gaps', minFrequency] as const,
+    series: (workspaceId: string) => ['workspace', workspaceId, 'ledger', 'series'] as const,
+    calendar: (workspaceId: string, start = '', end = '') =>
+      ['workspace', workspaceId, 'ledger', 'calendar', start, end] as const,
+    feedback: (workspaceId: string, windowDays = 90) =>
+      ['workspace', workspaceId, 'ledger', 'feedback', windowDays] as const,
   },
 
   leads: {

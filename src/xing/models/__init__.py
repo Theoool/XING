@@ -117,6 +117,7 @@ from xing.models.import_job import (
     ImportJobItem,
 )
 from xing.models.insight import IpInsightSnapshot
+from xing.models.ip_narrative import IpNarrativeVersion
 from xing.models.knowledge import (
     KnowledgeAsset,
     KnowledgeChunk,
@@ -167,7 +168,7 @@ from xing.models.taxonomy import (
     TagDimension,
 )
 from xing.models.topic import Topic, TopicEvent, TopicEventRole, TopicStatus
-from xing.models.topic_ledger import AudienceQuestion, TopicCard
+from xing.models.topic_ledger import AudienceQuestion, TopicCard, TopicSeries
 from xing.models.trace import RetrievalTrace
 from xing.models.viral import ViralReport
 from xing.models.voice import (
@@ -286,6 +287,7 @@ __all__ = [
     "IMPORT_JOB_STATUSES",
     "IMPORT_SOURCE_KINDS",
     "IpInsightSnapshot",
+    "IpNarrativeVersion",
     "KnowledgeAsset",
     "KnowledgeChunk",
     "KnowledgeItem",
@@ -325,6 +327,7 @@ __all__ = [
     "CommentSyncJob",
     "WorkComment",
     "TopicCard",
+    "TopicSeries",
     "Topic",
     "TopicEvent",
     "TopicEventRole",

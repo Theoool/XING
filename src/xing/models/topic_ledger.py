@@ -1,12 +1,14 @@
-"""选题决策账本：``audience_questions`` / ``topic_cards``。
+"""选题决策账本：``audience_questions`` / ``topic_cards`` / ``topic_series``。
 
-这两张表是「选题池」的全部持久化形态（设计见 ``docs/TOPIC_DECISION_SYSTEM.md``）：
+这些表是「选题池」的全部持久化形态（设计见 ``docs/TOPIC_DECISION_SYSTEM.md``）：
 
 * ``audience_questions`` —— 需求侧。受众在问什么，被问了几次，答没答。
   同一个问题再次被问只累加 ``frequency``，不新开一行（``question_key`` 唯一）。
 * ``topic_cards`` —— 唯一持久化的**决策对象**：一句可被反驳的判断 + 为什么是我
   + 为什么现在 + 什么时候过期。三个来源（需求 / 资产 / 触发）共用一张表，
-  靠 ``origin`` + ``dedupe_key`` 区分并幂等。
+  靠 ``origin`` + ``dedupe_key`` 区分并幂等。``series_id`` 把它挂进一个长期系列，
+  ``scheduled_for`` 是排期日历上的那一天。
+* ``topic_series`` —— 长期运营的系列/栏目：一句话定位 + 对应内容支柱 + 每周节奏。
 
 刻意不建的：**簇表**。同一故事的多条事件仍由 ``lead_service.build_groups``
 读时归并（``StoryGroup``），``external_events`` 是唯一真值——簇表会漂移、
@@ -15,13 +17,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -36,6 +39,61 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from xing.db.base import Base
+
+
+class TopicSeries(Base):
+    """一个能长期运营的系列（栏目）。
+
+    系列不是标签：它回答「这一栏长期替谁解决什么问题、一周几篇」。``topic_cards``
+    通过 ``series_id`` 挂进来；排期日历按系列看节奏；反馈回流按系列给出有界偏好
+    系数（见 ``xing.topics.feedback``）。``cadence_per_week = 0`` 表示不定量。
+    """
+
+    __tablename__ = "topic_series"
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ACTIVE','PAUSED','ARCHIVED')", name="topic_series_status_check"
+        ),
+        CheckConstraint(
+            "cadence_per_week >= 0 AND cadence_per_week <= 21",
+            name="topic_series_cadence_check",
+        ),
+        UniqueConstraint("workspace_id", "name", name="topic_series_name_key"),
+        Index("idx_topic_series_status", "workspace_id", "status"),
+        {"comment": "Topic series: a long-running column with cadence and pillar alignment."},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, server_default=text("uuidv7()"))
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("workspaces.id", ondelete="CASCADE", name="topic_series_workspace_id_fkey"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 一句话定位：这一栏长期回答什么 / 给谁看。
+    description: Mapped[str | None] = mapped_column(Text)
+    #: 对齐 ``workspace_briefs.pillars[].id``（text），可选。
+    pillar_id: Mapped[str | None] = mapped_column(Text)
+    #: ACTIVE / PAUSED / ARCHIVED
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ACTIVE'"))
+    #: 每周节奏：0 = 不定量；上限 21（一天 3 条）。
+    cadence_per_week: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL", name="topic_series_created_by_fkey"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    def __repr__(self) -> str:
+        return f"<TopicSeries {self.name[:24]!r} {self.status}>"
 
 
 class AudienceQuestion(Base):
@@ -132,6 +190,18 @@ class TopicCard(Base):
             "question_id",
             postgresql_where=text("question_id IS NOT NULL"),
         ),
+        Index(
+            "idx_topic_cards_series",
+            "workspace_id",
+            "series_id",
+            postgresql_where=text("series_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_topic_cards_scheduled",
+            "workspace_id",
+            "scheduled_for",
+            postgresql_where=text("scheduled_for IS NOT NULL"),
+        ),
         {"comment": "Topic cards: the persisted decision object of the topic ledger."},
     )
 
@@ -160,6 +230,11 @@ class TopicCard(Base):
     )
     #: 属于哪个栏目：对齐 ``workspace_briefs.pillars[].id``（text）。
     pillar_id: Mapped[str | None] = mapped_column(Text)
+    #: 挂进哪个长期系列（``topic_series``），可空。
+    series_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("topic_series.id", ondelete="SET NULL", name="topic_cards_series_id_fkey"),
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     #: 一句可被反驳的判断——不是「XX 事件分析」，是「这件事真正说明什么」。
     judgment: Mapped[str] = mapped_column(Text, nullable=False)
@@ -183,6 +258,8 @@ class TopicCard(Base):
     spike_reason: Mapped[str | None] = mapped_column(Text)
     #: 过期时间：TRIGGER 默认 +72h；DEMAND/ASSET 为 NULL（常青）。
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 排期日（日历上的那一天）；NULL = 还没排期。
+    scheduled_for: Mapped[date | None] = mapped_column(Date)
     #: v1 不写分数（留空 = 尚未打分）；v2 打分前必须先过离线评测。
     score: Mapped[Decimal | None] = mapped_column(Numeric(6, 4))
     score_reason: Mapped[dict[str, Any]] = mapped_column(

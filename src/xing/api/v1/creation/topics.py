@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from xing.api.deps import CurrentUserId, TopicWrite, WorkspaceDb
+from xing.core.errors import ApiError
 from xing.schemas.chain import ChainRetry, ChainStatus
 from xing.schemas.decision import DecisionOut
 from xing.schemas.knowledge import (
@@ -21,6 +22,7 @@ from xing.schemas.knowledge import (
     TopicKnowledgeState,
     TopicKnowledgeUpdate,
 )
+from xing.schemas.narrative import NarrativeChooseIn, NarrativePlan
 from xing.schemas.topic import (
     TopicOut,
     TopicReadiness,
@@ -29,7 +31,13 @@ from xing.schemas.topic import (
     TopicSelect,
     TopicStatus,
 )
-from xing.services import chain_service, decision_service, topic_knowledge_service, topic_service
+from xing.services import (
+    chain_service,
+    decision_service,
+    narrative_service,
+    topic_knowledge_service,
+    topic_service,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/topics", tags=["topics"])
 
@@ -298,3 +306,58 @@ async def delete_topic(
 ) -> Response:
     await topic_service.delete_topic(session, workspace_id=workspace_id, topic_id=topic_id)
     return Response(status_code=204)
+
+
+@router.get(
+    "/{topic_id}/narrative",
+    response_model=NarrativePlan,
+    summary="叙事骨架（v3）",
+    description="这条选题的 2–3 个叙事骨架与当前选中的那个；还没规划过时为空列表。",
+)
+async def get_topic_narrative(
+    workspace_id: UUID, topic_id: UUID, session: WorkspaceDb
+) -> NarrativePlan:
+    return await narrative_service.get_plan(
+        session, workspace_id=workspace_id, topic_id=topic_id
+    )
+
+
+@router.post(
+    "/{topic_id}/narrative/plan",
+    response_model=NarrativePlan,
+    summary="重新生成叙事骨架",
+    description=(
+        "调一次模型，产出 2–3 个 opening_type 互不相同的叙事骨架，"
+        "写回 topics.brief.narrative。"
+    ),
+)
+async def plan_topic_narrative(
+    workspace_id: UUID, topic_id: UUID, session: WorkspaceDb, _: TopicWrite
+) -> NarrativePlan:
+    plan = await narrative_service.plan_narrative(
+        session, workspace_id=workspace_id, topic_id=topic_id
+    )
+    if plan is None:
+        raise ApiError(502, "NARRATIVE_PLAN_FAILED", "叙事规划失败，可稍后重试")
+    return plan
+
+
+@router.post(
+    "/{topic_id}/narrative/choose",
+    response_model=NarrativePlan,
+    summary="选定一个叙事骨架",
+    description="写作时按选中的骨架组织段落。",
+)
+async def choose_topic_narrative(
+    workspace_id: UUID,
+    topic_id: UUID,
+    payload: NarrativeChooseIn,
+    session: WorkspaceDb,
+    _: TopicWrite,
+) -> NarrativePlan:
+    return await narrative_service.choose_skeleton(
+        session,
+        workspace_id=workspace_id,
+        topic_id=topic_id,
+        skeleton_id=payload.skeleton_id,
+    )

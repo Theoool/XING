@@ -2,13 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { setDataMode } from './index/shared'
 import {
+  createSeries,
   createTopicCard,
+  getLedgerCalendar,
+  getLedgerFeedback,
   getLedgerHealth,
   listLedgerQuestions,
+  listSeries,
   listTopicCards,
   listTopicGaps,
+  planTopicCard,
   promoteTopicCard,
   updateLedgerQuestion,
+  updateSeries,
   updateTopicCard,
 } from './topic-ledger'
 
@@ -46,6 +52,35 @@ describe('topic-ledger api', () => {
     )
     expect(fetchMock.mock.calls[3]?.[0]).toBe(
       '/api/v1/workspaces/ws-1/topic-ledger/gaps?min_frequency=2',
+    )
+  })
+
+  it('builds series / plan / calendar / feedback calls', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: 'x' }))
+    vi.stubGlobal('fetch', fetchMock)
+    setDataMode('live')
+
+    await listSeries('ws-1')
+    await createSeries('ws-1', { name: '新手起号', cadence_per_week: 2 })
+    await updateSeries('ws-1', 's-1', { status: 'PAUSED' })
+    await planTopicCard('ws-1', 'c-1', { series_id: 's-1', scheduled_for: '2026-12-28' })
+    await getLedgerCalendar('ws-1', '2026-12-21', '2026-12-27')
+    await getLedgerFeedback('ws-1')
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/workspaces/ws-1/topic-ledger/series')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/workspaces/ws-1/topic-ledger/series')
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/workspaces/ws-1/topic-ledger/series/s-1')
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PATCH')
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(
+      '/api/v1/workspaces/ws-1/topic-ledger/cards/c-1/plan',
+    )
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('PUT')
+    expect(fetchMock.mock.calls[4]?.[0]).toBe(
+      '/api/v1/workspaces/ws-1/topic-ledger/calendar?start=2026-12-21&end=2026-12-27',
+    )
+    expect(fetchMock.mock.calls[5]?.[0]).toBe(
+      '/api/v1/workspaces/ws-1/topic-ledger/feedback?window_days=90',
     )
   })
 

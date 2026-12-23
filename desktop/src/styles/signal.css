@@ -1460,6 +1460,15 @@ h1.h-page{
 .answer .cite:hover{ text-decoration:none; background:var(--cinnabar); color:var(--primary-fg); }
 .answer ol.steps li{ font-size:14.5px; line-height:1.75; }
 .answer ol.steps li::before{ color:var(--cinnabar); }
+/* 回答里的 Markdown 表格（answerToHtml → .ah-table）—— 零圆角、发丝线账本 */
+.ah-table-wrap{ margin:4px 0 14px; overflow-x:auto; }
+.ah-table{ width:100%; border-collapse:collapse; font-family:var(--font-sans); font-size:12.5px; line-height:1.55; }
+.ah-table th{ padding:5px 10px 5px 0; text-align:left; font-family:var(--font-mono); font-size:10.5px; font-weight:600; letter-spacing:.08em; color:var(--ink); border-bottom:1px solid var(--ink); white-space:nowrap; }
+.ah-table td{ padding:6px 10px 6px 0; vertical-align:top; color:var(--ink-2); border-bottom:1px solid var(--rule); }
+.ah-table th:last-child, .ah-table td:last-child{ padding-right:0; }
+.ah-table tbody tr:last-child td{ border-bottom:0; }
+.ah-table td:first-child{ color:var(--ink); }
+.ah-table code{ font-family:var(--font-mono); font-size:11.5px; color:var(--ink); }
 .process{ font-size:11.5px; margin-bottom:14px; }
 .process summary{ color:var(--ink-3); padding:4px 0; border-radius:0; display:inline-flex; }
 .process summary:hover{ background:transparent; color:var(--ink); }

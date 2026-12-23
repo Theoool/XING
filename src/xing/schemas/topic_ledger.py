@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -74,6 +74,8 @@ class TopicCardCreate(BaseModel):
     why_me: str | None = Field(default=None, max_length=600, description="为什么是我写")
     why_now: str | None = Field(default=None, max_length=600, description="为什么是现在")
     pillar_id: str | None = Field(default=None, max_length=100)
+    series_id: UUID | None = Field(default=None, description="挂进哪个系列（topic_series）")
+    scheduled_for: date | None = Field(default=None, description="排期日（YYYY-MM-DD）")
     question_id: UUID | None = Field(default=None, description="回答的受众问题（DEMAND 必填）")
     evidence_need: list[str] = Field(default_factory=list, max_length=20)
     expires_at: datetime | None = Field(
@@ -99,6 +101,7 @@ class TopicCardOut(BaseModel):
     origin_ref: dict[str, Any] = Field(default_factory=dict)
     question_id: UUID | None = None
     pillar_id: str | None = None
+    series_id: UUID | None = None
     title: str
     judgment: str
     counter: str | None = None
@@ -111,6 +114,7 @@ class TopicCardOut(BaseModel):
     status: str
     spike_reason: str | None = None
     expires_at: datetime | None = None
+    scheduled_for: date | None = None
     score: float | None = None
     score_reason: dict[str, Any] = Field(default_factory=dict)
     expand_task_id: UUID | None = None

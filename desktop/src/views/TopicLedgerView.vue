@@ -7,15 +7,21 @@ import { queryKeys } from '@/api/queryKeys'
 import { getLedgerHealth } from '@/api/topic-ledger'
 import PageHead from '@/components/PageHead.vue'
 import LedgerCardsTab from '@/components/ledger/LedgerCardsTab.vue'
+import LedgerFeedbackTab from '@/components/ledger/LedgerFeedbackTab.vue'
 import LedgerGapsTab from '@/components/ledger/LedgerGapsTab.vue'
+import LedgerPlanTab from '@/components/ledger/LedgerPlanTab.vue'
 import LedgerQuestionsTab from '@/components/ledger/LedgerQuestionsTab.vue'
+import LedgerSeriesTab from '@/components/ledger/LedgerSeriesTab.vue'
 import { useAppStore } from '@/stores/app'
 
-type Tab = 'cards' | 'questions' | 'gaps'
+type Tab = 'cards' | 'plan' | 'series' | 'questions' | 'gaps' | 'feedback'
 const TABS: { key: Tab; label: string }[] = [
   { key: 'cards', label: '选题卡' },
+  { key: 'plan', label: '排期' },
+  { key: 'series', label: '系列' },
   { key: 'questions', label: '受众问题' },
   { key: 'gaps', label: '内容缺口' },
+  { key: 'feedback', label: '反馈回流' },
 ]
 
 const app = useAppStore()
@@ -89,8 +95,11 @@ function pct(value: number): string {
         </section>
 
         <LedgerCardsTab v-if="tab === 'cards'" :workspace-id="wsId" />
+        <LedgerPlanTab v-else-if="tab === 'plan'" :workspace-id="wsId" />
+        <LedgerSeriesTab v-else-if="tab === 'series'" :workspace-id="wsId" />
         <LedgerQuestionsTab v-else-if="tab === 'questions'" :workspace-id="wsId" />
-        <LedgerGapsTab v-else :workspace-id="wsId" />
+        <LedgerGapsTab v-else-if="tab === 'gaps'" :workspace-id="wsId" />
+        <LedgerFeedbackTab v-else :workspace-id="wsId" />
       </div>
     </div>
   </section>

@@ -45,6 +45,7 @@ export interface TopicCard {
   origin_ref: Record<string, unknown>
   question_id: string | null
   pillar_id: string | null
+  series_id: string | null
   title: string
   judgment: string
   counter: string | null
@@ -57,6 +58,7 @@ export interface TopicCard {
   status: string
   spike_reason: string | null
   expires_at: string | null
+  scheduled_for: string | null
   score: number | null
   score_reason: Record<string, unknown>
   expand_task_id: string | null
@@ -115,6 +117,8 @@ export interface TopicCardCreateInput {
   why_me?: string | null
   why_now?: string | null
   pillar_id?: string | null
+  series_id?: string | null
+  scheduled_for?: string | null
   question_id?: string | null
   evidence_need?: string[]
   expires_at?: string | null
@@ -177,6 +181,7 @@ const demoCards: TopicCard[] = [
     origin_ref: {},
     question_id: 'demo-q-1',
     pillar_id: null,
+    series_id: 'demo-series-1',
     title: '设备不是门槛，选题才是',
     judgment: '新手卡住的从来不是设备，是不知道拍什么。',
     counter: '没有好设备就拍不出好内容。',
@@ -189,6 +194,7 @@ const demoCards: TopicCard[] = [
     status: 'SUGGESTED',
     spike_reason: null,
     expires_at: null,
+    scheduled_for: '2026-12-28',
     score: null,
     score_reason: {},
     expand_task_id: null,
@@ -203,6 +209,7 @@ const demoCards: TopicCard[] = [
     origin_ref: {},
     question_id: null,
     pillar_id: null,
+    series_id: null,
     title: '强制 AI 写周报',
     judgment: '强制 AI 写周报不是效率工具，是新的留痕制度。',
     counter: null,
@@ -215,6 +222,7 @@ const demoCards: TopicCard[] = [
     status: 'SHORTLISTED',
     spike_reason: null,
     expires_at: '2026-12-25T10:00:00Z',
+    scheduled_for: null,
     score: null,
     score_reason: {},
     expand_task_id: null,
@@ -310,11 +318,12 @@ export async function updateLedgerQuestion(
 
 export async function listTopicCards(
   workspaceId: string,
-  params: { status?: string; origin?: CardOrigin; limit?: number } = {},
+  params: { status?: string; origin?: CardOrigin; series_id?: string; limit?: number } = {},
 ): Promise<TopicCard[]> {
   const qs = new URLSearchParams()
   if (params.status) qs.set('status', params.status)
   if (params.origin) qs.set('origin', params.origin)
+  if (params.series_id) qs.set('series_id', params.series_id)
   if (params.limit) qs.set('limit', String(params.limit))
   return withDemo(
     () => http.get<TopicCard[]>(`${ws(workspaceId)}/topic-ledger/cards${qs.toString() ? `?${qs}` : ''}`),
@@ -377,5 +386,310 @@ export async function listTopicGaps(
   return withDemo(
     () => http.get<TopicGap>(`${ws(workspaceId)}/topic-ledger/gaps${qs.toString() ? `?${qs}` : ''}`),
     () => demoGap,
+  )
+}
+/* ── 系列 / 排期 / 反馈回流 ─────────────────────────────────── */
+
+export type SeriesStatus = 'ACTIVE' | 'PAUSED' | 'ARCHIVED'
+
+export interface TopicSeries {
+  id: string
+  name: string
+  description: string | null
+  pillar_id: string | null
+  status: string
+  cadence_per_week: number
+  created_at: string
+  updated_at: string
+  cards_total: number
+  cards_open: number
+  cards_scheduled: number
+  cards_selected: number
+}
+
+export interface TopicSeriesCreateInput {
+  name: string
+  description?: string | null
+  pillar_id?: string | null
+  cadence_per_week?: number
+}
+
+export interface TopicSeriesUpdateInput {
+  name?: string
+  description?: string | null
+  pillar_id?: string | null
+  cadence_per_week?: number
+  status?: SeriesStatus
+}
+
+export interface TopicCardPlanInput {
+  series_id: string | null
+  scheduled_for: string | null
+}
+
+export interface CalendarCard {
+  id: string
+  title: string
+  judgment: string
+  status: string
+  origin: string
+  series_id: string | null
+  series_name: string | null
+  pillar_id: string | null
+  scheduled_for: string | null
+}
+
+export interface CalendarDay {
+  day: string
+  cards: CalendarCard[]
+}
+
+export interface LedgerCalendar {
+  start: string
+  end: string
+  days: CalendarDay[]
+  unscheduled: CalendarCard[]
+  total_scheduled: number
+}
+
+export interface LedgerFeedbackCard {
+  card_id: string
+  title: string
+  origin: string
+  series_id: string | null
+  series_name: string | null
+  pillar_id: string | null
+  published_count: number
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  engagement_rate: number | null
+  completion_rate: number | null
+  performance: number | null
+  outcome: number | null
+  last_published_at: string | null
+  platform: string | null
+}
+
+export interface LedgerFeedbackGroup {
+  key: string
+  name: string
+  published: number
+  outcome: number
+  factor: number
+}
+
+export interface LedgerFeedback {
+  window_days: number
+  published_cards: number
+  total_views: number
+  avg_engagement_rate: number | null
+  cards: LedgerFeedbackCard[]
+  by_series: LedgerFeedbackGroup[]
+  by_origin: LedgerFeedbackGroup[]
+  by_pillar: LedgerFeedbackGroup[]
+}
+
+const demoSeries: TopicSeries[] = [
+  {
+    id: 'demo-series-1',
+    name: '新手起号',
+    description: '写给刚起步的同行：先把第一条拍出来。',
+    pillar_id: null,
+    status: 'ACTIVE',
+    cadence_per_week: 2,
+    created_at: '2026-12-18T09:00:00Z',
+    updated_at: '2026-12-18T09:00:00Z',
+    cards_total: 1,
+    cards_open: 1,
+    cards_scheduled: 1,
+    cards_selected: 0,
+  },
+]
+
+const demoUnscheduled: CalendarCard[] = [
+  {
+    id: 'demo-card-2',
+    title: '强制 AI 写周报',
+    judgment: '强制 AI 写周报不是效率工具，是新的留痕制度。',
+    status: 'SHORTLISTED',
+    origin: 'TRIGGER',
+    series_id: null,
+    series_name: null,
+    pillar_id: null,
+    scheduled_for: null,
+  },
+]
+
+function parseDay(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+}
+
+function dayISO(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/** 演示日历按请求区间现算：示例卡落在区间里的第三天，保证周视图只有一行。 */
+function buildDemoCalendar(start: string, end: string): LedgerCalendar {
+  const days: CalendarDay[] = []
+  const cursor = parseDay(start)
+  const last = parseDay(end)
+  while (cursor.getTime() <= last.getTime() && days.length < 62) {
+    days.push({ day: dayISO(cursor), cards: [] })
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  const target = days[Math.min(2, Math.max(0, days.length - 1))]
+  if (target) {
+    target.cards = [
+      {
+        id: 'demo-card-1',
+        title: '设备不是门槛，选题才是',
+        judgment: '新手卡住的从来不是设备，是不知道拍什么。',
+        status: 'SUGGESTED',
+        origin: 'DEMAND',
+        series_id: 'demo-series-1',
+        series_name: '新手起号',
+        pillar_id: null,
+        scheduled_for: target.day,
+      },
+    ]
+  }
+  return {
+    start,
+    end,
+    days,
+    unscheduled: demoUnscheduled,
+    total_scheduled: target ? 1 : 0,
+  }
+}
+
+const demoFeedback: LedgerFeedback = {
+  window_days: 90,
+  published_cards: 1,
+  total_views: 12000,
+  avg_engagement_rate: 0.052,
+  cards: [
+    {
+      card_id: 'demo-card-published',
+      title: '第一条视频是用手机拍的',
+      origin: 'ASSET',
+      series_id: 'demo-series-1',
+      series_name: '新手起号',
+      pillar_id: null,
+      published_count: 1,
+      views: 12000,
+      likes: 520,
+      comments: 48,
+      shares: 30,
+      saves: 26,
+      engagement_rate: 0.052,
+      completion_rate: null,
+      performance: 0.052,
+      outcome: 0.5,
+      last_published_at: '2026-12-12T10:00:00Z',
+      platform: 'WECHAT',
+    },
+  ],
+  by_series: [
+    {
+      key: 'demo-series-1',
+      name: '新手起号',
+      published: 1,
+      outcome: 0.5,
+      factor: 1.0,
+    },
+  ],
+  by_origin: [{ key: 'ASSET', name: 'ASSET', published: 1, outcome: 0.5, factor: 1.0 }],
+  by_pillar: [],
+}
+
+export async function listSeries(
+  workspaceId: string,
+  status?: SeriesStatus,
+): Promise<TopicSeries[]> {
+  const qs = new URLSearchParams()
+  if (status) qs.set('status', status)
+  return withDemo(
+    () =>
+      http.get<TopicSeries[]>(
+        `${ws(workspaceId)}/topic-ledger/series${qs.toString() ? `?${qs}` : ''}`,
+      ),
+    () => demoSeries.filter((row) => !status || row.status === status),
+  )
+}
+
+export async function createSeries(
+  workspaceId: string,
+  payload: TopicSeriesCreateInput,
+): Promise<TopicSeries> {
+  return withDemo(
+    () => http.post<TopicSeries>(`${ws(workspaceId)}/topic-ledger/series`, payload),
+    () => ({
+      ...demoSeries[0]!,
+      id: `demo-series-${Date.now()}`,
+      name: payload.name,
+      description: payload.description ?? null,
+      cadence_per_week: payload.cadence_per_week ?? 0,
+      cards_total: 0,
+      cards_open: 0,
+      cards_scheduled: 0,
+      cards_selected: 0,
+    }),
+  )
+}
+
+export async function updateSeries(
+  workspaceId: string,
+  seriesId: string,
+  payload: TopicSeriesUpdateInput,
+): Promise<TopicSeries> {
+  return withDemo(
+    () => http.patch<TopicSeries>(`${ws(workspaceId)}/topic-ledger/series/${seriesId}`, payload),
+    () => ({ ...demoSeries[0]!, ...payload, id: seriesId }),
+  )
+}
+
+export async function planTopicCard(
+  workspaceId: string,
+  cardId: string,
+  payload: TopicCardPlanInput,
+): Promise<TopicCard> {
+  return withDemo(
+    () => http.put<TopicCard>(`${ws(workspaceId)}/topic-ledger/cards/${cardId}/plan`, payload),
+    () => ({
+      ...demoCards[0]!,
+      id: cardId,
+      series_id: payload.series_id,
+      scheduled_for: payload.scheduled_for,
+    }),
+  )
+}
+
+export async function getLedgerCalendar(
+  workspaceId: string,
+  start: string,
+  end: string,
+): Promise<LedgerCalendar> {
+  const qs = new URLSearchParams({ start, end })
+  return withDemo(
+    () => http.get<LedgerCalendar>(`${ws(workspaceId)}/topic-ledger/calendar?${qs}`),
+    () => buildDemoCalendar(start, end),
+  )
+}
+
+export async function getLedgerFeedback(
+  workspaceId: string,
+  windowDays = 90,
+): Promise<LedgerFeedback> {
+  const qs = new URLSearchParams({ window_days: String(windowDays) })
+  return withDemo(
+    () => http.get<LedgerFeedback>(`${ws(workspaceId)}/topic-ledger/feedback?${qs}`),
+    () => demoFeedback,
   )
 }

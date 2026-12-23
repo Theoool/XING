@@ -22,7 +22,7 @@ from sqlalchemy import case, func, nullslast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
-from xing.models.topic_ledger import AudienceQuestion, TopicCard
+from xing.models.topic_ledger import AudienceQuestion, TopicCard, TopicSeries
 from xing.schemas.task import TaskCreate
 from xing.schemas.topic_ledger import (
     AudienceQuestionCreate,
@@ -197,6 +197,15 @@ async def create_card(
         )
         if question is None:
             raise ApiError(404, "QUESTION_NOT_FOUND", "受众问题不存在")
+    if payload.series_id is not None:
+        series = await session.scalar(
+            select(TopicSeries.id).where(
+                TopicSeries.id == payload.series_id,
+                TopicSeries.workspace_id == workspace_id,
+            )
+        )
+        if series is None:
+            raise ApiError(404, "SERIES_NOT_FOUND", "系列不存在")
 
     dedupe_key = _derive_dedupe_key(payload)
     existing = await session.scalar(
@@ -220,6 +229,7 @@ async def create_card(
         origin_ref=dict(payload.origin_ref),
         question_id=payload.question_id,
         pillar_id=payload.pillar_id,
+        series_id=payload.series_id,
         title=payload.title.strip(),
         judgment=payload.judgment.strip(),
         counter=payload.counter,
@@ -231,6 +241,7 @@ async def create_card(
         evidence_need=list(payload.evidence_need),
         status=ledger.CardStatus.SUGGESTED,
         expires_at=expires_at,
+        scheduled_for=payload.scheduled_for,
         created_by=created_by,
     )
     session.add(row)
@@ -273,6 +284,7 @@ async def list_cards(
     workspace_id: UUID,
     status: str | None = None,
     origin: str | None = None,
+    series_id: UUID | None = None,
     limit: int = 50,
 ) -> list[TopicCardOut]:
     await expire_due(session, workspace_id=workspace_id)
@@ -281,6 +293,8 @@ async def list_cards(
         stmt = stmt.where(TopicCard.status == status)
     if origin:
         stmt = stmt.where(TopicCard.origin == origin)
+    if series_id is not None:
+        stmt = stmt.where(TopicCard.series_id == series_id)
     stmt = stmt.order_by(
         _status_order(),
         nullslast(TopicCard.expires_at.asc()),

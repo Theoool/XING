@@ -7,12 +7,14 @@ import { queryKeys } from '@/api/queryKeys'
 import {
   createTopicCard,
   listLedgerQuestions,
+  listSeries,
   listTopicCards,
   promoteTopicCard,
   updateTopicCard,
   type CardOrigin,
   type CardStatus,
   type TopicCard,
+  type TopicSeries,
 } from '@/api/topic-ledger'
 import BaseModal from '@/components/BaseModal.vue'
 import { relativeTime } from '@/lib/format'
@@ -145,6 +147,7 @@ const cardForm = ref({
   why_now: '',
   audience: '',
   question_id: '',
+  series_id: '',
 })
 
 const questionsQuery = useQuery({
@@ -153,6 +156,17 @@ const questionsQuery = useQuery({
   enabled: computed(() => !!props.workspaceId && cardOpen.value),
 })
 const questionOptions = computed(() => questionsQuery.data.value ?? [])
+
+const seriesQuery = useQuery({
+  queryKey: computed(() => queryKeys.ledger.series(props.workspaceId)),
+  queryFn: () => listSeries(props.workspaceId),
+  enabled: computed(() => !!props.workspaceId),
+})
+const seriesOptions = computed<TopicSeries[]>(() => seriesQuery.data.value ?? [])
+function seriesName(id: string | null): string {
+  if (!id) return ''
+  return seriesOptions.value.find((row) => row.id === id)?.name ?? '—'
+}
 
 function openCardModal() {
   cardForm.value = {
@@ -166,6 +180,7 @@ function openCardModal() {
     why_now: '',
     audience: '',
     question_id: '',
+    series_id: '',
   }
   cardError.value = ''
   cardOpen.value = true
@@ -203,6 +218,7 @@ async function submitCard() {
       why_now: optional(form.why_now),
       audience: optional(form.audience),
       question_id: form.question_id || null,
+      series_id: form.series_id || null,
     })
     cardOpen.value = false
     invalidate()
@@ -259,6 +275,7 @@ async function submitCard() {
             <div class="entry-sub clamp-2">{{ card.judgment }}</div>
             <div v-if="card.spike_reason" class="entry-meta">放弃原因：{{ card.spike_reason }}</div>
             <div v-else-if="card.why_now" class="entry-meta">为什么现在：{{ card.why_now }}</div>
+            <div v-if="card.series_id" class="entry-meta">系列：{{ seriesName(card.series_id) }}</div>
           </div>
           <span class="chip">{{ ORIGIN_TEXT[card.origin] ?? card.origin }}</span>
           <span class="sm" :class="`sm--${statusTone(card.status)}`"><i />{{ STATUS_TEXT[card.status] ?? card.status }}</span>
@@ -302,6 +319,13 @@ async function submitCard() {
           <option value="DEMAND">需求侧 · 受众问题</option>
           <option value="ASSET">资产侧 · 我的母题</option>
           <option value="TRIGGER">触发侧 · 热点 / 线索</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field-label">挂到系列 <span>可选</span></label>
+        <select v-model="cardForm.series_id" class="select-line">
+          <option value="">不挂系列</option>
+          <option v-for="s in seriesOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
       </div>
       <div v-if="cardForm.origin === 'DEMAND'" class="field">

@@ -1,7 +1,7 @@
 # 未作事项
 
 > 本文件只记录尚未实现的事项摘要，不展开完整方案。  
-> 更新时间：2026-12-24
+> 更新时间：2026-12-24（v5 系列 + 排期 + 反馈回流已落地）
 
 ## P1
 
@@ -36,16 +36,10 @@
 - **现状**：作者正文 → 知识库（`body/to-knowledge`）→ 在选题证据清单里挂到选题（`topic_knowledge`）→ 可检索、可引用。
 - **提案**：作者作品卡 / 正文面板上直接「据此建选题卡」（预填 `origin=TRIGGER` + `question_id`），以及「缺口 → 建卡」的快捷入口。
 
-### 4. 系列（series）对象（P2）
+### 4. 叙事 / 评分余项（v3–v5 之后的尾巴）
 
-- **现状**：一个系列 = 内容支柱（`ip_content_pillars`）+ 一组常青 `audience_questions` + `ASSET` 母题卡 的近似；没有独立 `series` 实体；新建选题卡弹窗里也没有「栏目（pillar）」下拉（`pillar_id` API 支持）。
-- **提案**：`series` 表 + 卡/问题的 series 归属 + 排期日历；新建卡加 pillar 选择器。
-
-### 5. 叙事决策层 / IP 叙事卡 / 评分（v3–v4，原 TOPIC_DECISION_SYSTEM 规划）
-
-- `topics.brief.narrative` 的 2–3 个叙事骨架 + 多样性配额（`plan_narrative` 任务）；`GroundedCandidate` 补 `counter / boundary / stakes`。
-- `ip_narrative_versions`（当前 `ip_profiles` + `creator_voice` 只有身份与文风）；`topic_cards.score` 仍是 NULL（v2 才打分）。
-- `ranking_eval` 的标签口径还没从 `lead_verdicts` 扩到 `topic_cards`。
+- **已落地**（见 `TOPIC_DECISION_SYSTEM.md` §11–§12）：叙事决策层 v3、IP 叙事卡 v4、系列 `topic_series` + 排期日历 + 反馈回流 v5。
+- **还没做**：`GroundedCandidate` 补 `counter / boundary / stakes`；`topic_cards.score` 仍是 NULL（v2 才打分）；`ranking_eval` 的标签口径还没从 `lead_verdicts` 扩到 `topic_cards`；新建卡的「栏目（pillar）」选择器（`pillar_id` API 已支持，桌面端还没接）。
 
 ### 6. 评论回流的自动化（P2）
 

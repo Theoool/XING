@@ -56,6 +56,7 @@ class WriterGraphService:
         )
         raw_lead = payload.get("source_lead")
         source_lead = raw_lead if isinstance(raw_lead, dict) and raw_lead else None
+        narrative = await legacy._load_narrative(task)
         prompt = legacy._build_prompt(
             title=title,
             content_type=content_type,
@@ -66,6 +67,7 @@ class WriterGraphService:
             brief_doc=brief_doc,
             context=context,
             max_chars=legacy._max_chars(task),
+            narrative=narrative,
         )
         return {
             "brief": brief,

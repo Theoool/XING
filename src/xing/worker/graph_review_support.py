@@ -129,13 +129,11 @@ async def _load_content(task: TaskContext, content_id: UUID) -> Snapshot:
 def _check_view(meta: dict[str, Any]) -> dict[str, Any]:
     """把写作时落库的机检结果压成评审要看的一行。
 
-    只挑四个数：模型不需要知道 token 预算、段落快照这些实现细节。
+    只挑几个数：模型不需要知道 token 预算、段落快照这些实现细节。
     """
     grounding = meta.get("grounding") or {}
     view: dict[str, Any] = {}
     for key in (
-        "anchors",
-        "anchor_per_kchar",
         "bandwidth",
         "citation_range_ok",
         "unsupported_ratio",

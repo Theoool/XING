@@ -1,0 +1,48 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const os = require('node:os')
+const fs = require('node:fs')
+const exe = path.join(process.env.LOCALAPPDATA || path.join(os.homedir, 'AppData', 'Local'), 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe')
+const base = 'http://localhost:4174/'
+const out = '.shots/v3'
+fs.mkdirSync(out, { recursive: true })
+;(async () => {
+  const browser = await chromium.launch({ executablePath: exe, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.on('pageerror', (e) => errors.push('PAGEERROR ' + e))
+  await page.goto(base + '#/', { waitUntil: 'networkidle' })
+  await page.waitForTimeout(700)
+  const demo = page.getByRole('button', { name: /演示数据|用演示/ })
+  if (await demo.count()) { await demo.first().click(); await page.waitForTimeout(700) }
+  await page.keyboard.press('Control+k'); await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/x-palette.png` })
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  await page.keyboard.press('Control+/'); await page.waitForTimeout(500)
+  await page.screenshot({ path: `${out}/x-drawer.png` })
+  await page.keyboard.press('Escape'); await page.waitForTimeout(150)
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  await page.keyboard.press('Alt+t'); await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/x-task.png` })
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  await page.keyboard.press('?'); await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/x-help.png` })
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  // topics + inspector via keyboard
+  await page.goto(base + '#/topics', { waitUntil: 'networkidle' }); await page.waitForTimeout(700)
+  await page.keyboard.press('j'); await page.waitForTimeout(150)
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400)
+  await page.screenshot({ path: `${out}/x-inspector.png` })
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200)
+  // dark theme
+  await page.evaluate(() => { localStorage.setItem('xing.theme', 'dark') })
+  await page.goto(base + '#/', { waitUntil: 'networkidle' }); await page.waitForTimeout(900)
+  await page.screenshot({ path: `${out}/x-home-dark.png` })
+  await page.evaluate(() => { localStorage.setItem('xing.theme', 'light') })
+  // workflow page (demo has work runs?)
+  await page.goto(base + '#/work', { waitUntil: 'networkidle' }); await page.waitForTimeout(700)
+  const row = page.locator('.ledger-row').first()
+  if (await row.count()) { await row.click(); await page.waitForTimeout(1200); await page.screenshot({ path: `${out}/x-workflow.png` }); console.log('workflow url', page.url()) }
+  console.log('errors:', errors.slice(0, 10).join('\n'))
+  await browser.close()
+})().catch((e) => { console.error(e); process.exit(1) })

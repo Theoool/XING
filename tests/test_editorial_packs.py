@@ -55,9 +55,9 @@ def test_review_pack_carries_thesis_counterpoints_and_gaps():
     assert "anchors=3" in text
 
 
-def test_review_pack_says_when_counterpoints_are_missing():
+def test_review_pack_omits_counterpoints_section_when_missing():
     pack = ReviewPack(title="T", content_type="ARTICLE", body="正文")
-    assert "写作时没有记录反例" in pack.render()
+    assert "反例" not in pack.render()
 
 
 def test_grounding_flags_out_of_range_citation():
@@ -72,12 +72,12 @@ def test_grounding_flags_out_of_range_citation():
     assert report.out_of_range == (3,)
 
 
-def test_grounding_degrades_without_evidence_or_anchors():
+def test_grounding_degrades_only_without_evidence():
     empty = check_grounding(body="正文" * 50, evidence_count=0, evidence_chars=0)
     assert empty.degraded is True
     ignored = check_grounding(body="正文" * 50, evidence_count=1, evidence_chars=100)
     assert ignored.anchors == 0
-    assert ignored.degraded is True
+    assert ignored.degraded is False
     cited = check_grounding(body="正文" * 50 + "[1]", evidence_count=1, evidence_chars=100)
     assert cited.degraded is False
 

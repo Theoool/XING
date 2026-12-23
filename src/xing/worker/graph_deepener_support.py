@@ -646,7 +646,7 @@ async def _plan_prompt(task: TaskContext, topic: Topic) -> str:
             "至少用一条 query 去补其中一个，不要重复已经采到的立场。"
         )
     if pack.stances:
-        parts.append("已采到的立场不要重复检索；新 query 要能带来新事实或反例。")
+        parts.append("已采到的立场不要重复检索；新 query 要能带来新的事实材料。")
     parts.append("请给出检索需求。")
     return "\n\n".join(parts)
 

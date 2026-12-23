@@ -21,7 +21,7 @@ class SearchPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     queries: list[SearchQuery] = Field(
-        description="2 到 5 条检索需求，必须包含反例与数据", min_length=2, max_length=5
+        description="2 到 5 条检索需求", min_length=2, max_length=5
     )
 
 
@@ -41,7 +41,7 @@ class DeepenResult(BaseModel):
     differentiator: str = Field(description="与同类内容的不同之处", min_length=1, max_length=500)
     outline: list[str] = Field(description="正文结构", min_length=3, max_length=8)
     counterpoints: list[str] = Field(
-        description="必须回应的反例", default_factory=list, max_length=10
+        description="可回应的反例（材料里有才写，可为空）", default_factory=list, max_length=10
     )
     evidence: list[EvidenceItem] = Field(description="可用证据", min_length=1, max_length=20)
 

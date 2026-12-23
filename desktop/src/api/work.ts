@@ -210,7 +210,7 @@ function toSummary(run: EditorialRun, topics: Topic[]): WorkSummary {
   }
 }
 
-function demoWorkList(): WorkSummary[] {
+export function demoWorkList(): WorkSummary[] {
   return demoRuns.map((run) => toSummary(run, demoTopics))
 }
 

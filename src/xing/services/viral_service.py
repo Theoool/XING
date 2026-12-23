@@ -466,10 +466,12 @@ async def create_report_from_author_work(
     title = (work.title or work.description or f"作品 {work.platform_work_id}").strip()[:300]
     if not title:
         title = f"作品 {work.platform_work_id}"
-    body = (work.description or work.title or "").strip()
+    # 正文：优先用作者同步下来的正文（公众号文章正文 / 抖音口播稿 / 图文 desc）；
+    # 没有才退回摘要；最后才走链接解析补全文。
+    body = (work.body_text or work.description or work.title or "").strip()
     author_name = author.nickname or None
 
-    if not has_video and work.url:
+    if not has_video and work.url and not work.body_text:
         # 文本型作品（公众号文章等）列表里只有标题 / 摘要 → 用既有链接解析补全文。
         # 解析失败不阻塞：退回摘要 / 标题，让 analyze_viral 照常跑。
         try:

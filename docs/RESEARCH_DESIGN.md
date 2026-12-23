@@ -288,7 +288,7 @@ class SearchProvider(Protocol):
 | `GapReview` | `covered[]`、`gaps[{objective_id,question}]`、`followup_queries[]` | gap 的 objective 必须在 plan 内 |
 | `ResearchDigest` | `summary`、`limitations[]` | summary 必须提到证据缺失情况（若 `gaps` 非空） |
 
-`stub` provider 的 `*_SHAPE` 镜像照旧，`tests/test_agent_contracts.py` 逐对校验防漂移。
+`stub` provider 直接按 `model_json_schema()` 合成合法响应，`tests/test_agent_contracts.py` 逐对校验防漂移。
 
 ---
 

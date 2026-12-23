@@ -169,12 +169,15 @@ async def handle_deepen_topic(task: TaskContext) -> dict[str, Any]:
     topic = await legacy._load_topic(task, topic_uuid)
     if legacy._is_deepened(topic):
         chain = await legacy._maybe_enqueue_generation(task, topic, topic.brief or {})
+        brief = topic.brief or {}
+        search = brief.get("search") if isinstance(brief, dict) else None
+        doc_count = int(search.get("doc_count") or 0) if isinstance(search, dict) else 0
         return {
             "topic_id": str(topic_uuid),
             "stage": "DEEPENED",
             "reused": True,
-            "evidence_count": len((topic.brief or {}).get("evidence_refs") or []),
-            "doc_count": 0,
+            "evidence_count": len(brief.get("evidence_refs") or []),
+            "doc_count": doc_count,
             "provider": "reused",
             "run_id": "",
             **{k: str(v) for k, v in chain.items() if isinstance(v, (str, int))},

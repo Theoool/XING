@@ -3,6 +3,8 @@ export { dataMode, isDemo, withDemo, probeBackend, setDataMode, ws, demoEvidence
 export { fetchMe, login, register, logout, exchangeGithubDesktop } from './index/auth'
 export { listAssets, getAsset, importAsset, markReady, trashAsset, purgeAsset, emptyTrash, deleteCollection, fetchAssetTags, setAssetTags, fetchTags, fetchCollections, updateAsset, exportAssetMarkdown, exportWorkspaceZip, listTrash, restoreTrash, createCollection, updateCollection, archiveCollection } from './index/assets'
 export type { AssetQuery, EmptyTrashResult, AssetTagInfo } from './index/assets'
+export { fetchToday } from './today'
+export type { TodayWork, WorkspaceToday } from './today'
 export { fetchHotTopics, fetchLeads, fetchLeadBrief, judgeLeads, fetchRecommendations, recordRecommendationClick, fetchAssetPipeline, fetchAssetCandidates, promoteIdeaToTopic, fetchEventFeed, fetchEventText, updateLeadVerdictStatus, generateEventClues, fetchProfile, deriveProfileEvidence, fetchStyleProfile, fetchOpinionMap, fetchOpinionAnalysis, analyzeOpinionMap } from './index/discovery'
 export type { TaskRef, StyleProfile } from './index/discovery'
 export { deleteCreativeSession, deleteCreativeIdea, fetchSessions, fetchIdeas, createCreativeSession, mineSession, generateIdeas, extractAtoms, fetchSignals, selectIdea, createCreativeBrief, fetchBriefForIdea, updateBrief, fetchVariants, createVariant, detachVariant, fetchDraftByAsset, fetchFactCheck } from './index/creative'

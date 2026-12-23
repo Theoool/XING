@@ -9,12 +9,18 @@ import { wechatDraftAdapter } from "../adapters/wechat/WechatDraft.js";
 import { collectWechatPostMetrics } from "../adapters/wechat/WechatMetrics.js";
 import { xiaohongshuDraftAdapter } from "../adapters/web/WebDraftAdapter.js";
 import { douyinAuthorSync } from "../adapters/douyin/DouyinAuthorSync.js";
+import { douyinCommentSync } from "../adapters/douyin/DouyinCommentSync.js";
 import { wechatAuthorSync } from "../adapters/wechat/WechatAuthorSync.js";
 import type {
   AuthorSyncAdapter,
   AuthorSyncResult,
   ClaimedAuthorSyncJob,
 } from "../adapters/author-sync/contract.js";
+import type {
+  ClaimedCommentSyncJob,
+  CommentSyncAdapter,
+  CommentSyncResult,
+} from "../adapters/comment-sync/contract.js";
 import {
   AgentApiError,
   AgentClient,
@@ -29,6 +35,7 @@ export const AGENT_CAPABILITIES = {
   job_kinds: ["WECHAT_DRAFT", "XIAOHONGSHU_DRAFT"],
   collection_kinds: ["WECHAT_POST_METRICS"],
   author_sync: ["douyin", "wechat_mp"],
+  comment_sync: ["douyin"],
   browser_control: "playwright-cdp",
 } as const;
 
@@ -46,6 +53,7 @@ export interface WorkerRunResult {
   jobId?: string;
   collectionJobId?: string;
   authorSyncJobId?: string;
+  commentSyncJobId?: string;
   outcome?: string;
   state?: string;
   leaseLost?: boolean;
@@ -349,6 +357,127 @@ function authorSyncAdapterFor(platform: string): AuthorSyncAdapter | null {
   return null;
 }
 
+function commentSyncAdapterFor(platform: string): CommentSyncAdapter | null {
+  if (platform === "douyin") return douyinCommentSync;
+  return null;
+}
+
+async function executeCommentSyncJob(
+  job: ClaimedCommentSyncJob,
+  token: string,
+  client: AgentClient,
+  options: WorkerRunOptions,
+): Promise<WorkerRunResult> {
+  emit(options, {
+    event: "comment_sync.claimed",
+    commentSyncJobId: job.id,
+    platform: job.platform,
+  });
+  let session: DedicatedChromeSession | null = null;
+  let heartbeatTimer: NodeJS.Timeout | null = null;
+  let result: CommentSyncResult | null = null;
+  let errorCode: string | undefined;
+  let errorMessage: string | undefined;
+
+  const heartbeatOnce = async (): Promise<void> => {
+    try {
+      await client.heartbeatCommentSync(token, job.id, {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+      });
+    } catch (error) {
+      if (!(error instanceof AgentApiError && error.status === 409)) {
+        emit(options, {
+          event: "comment_sync.heartbeat_error",
+          commentSyncJobId: job.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  };
+
+  try {
+    const adapter = commentSyncAdapterFor(job.platform);
+    if (adapter === null) {
+      throw new WorkerError(
+        "COMMENT_SYNC_ADAPTER_NOT_FOUND",
+        `没有对应的评论采集 Adapter：${job.platform}`,
+      );
+    }
+    session = await ensureDedicatedChrome({
+      profileKey: job.account.profile_key,
+      ...(options.profilesRoot !== undefined ? { profilesRoot: options.profilesRoot } : {}),
+      ...(options.chromePath !== undefined ? { chromePath: options.chromePath } : {}),
+    });
+    heartbeatTimer = setInterval(() => void heartbeatOnce(), 12_000);
+    result = await adapter.fetchComments(session, {
+      jobId: job.id,
+      platform: job.platform,
+      platformWorkId: job.platform_work_id,
+      workUrl: job.work_url,
+      pageLimit: job.page_limit,
+      cursor: job.cursor,
+      onProgress: async (progress) => {
+        emit(options, {
+          event: "comment_sync.progress",
+          commentSyncJobId: job.id,
+          phase: progress.phase,
+          message: progress.message,
+        });
+      },
+    });
+  } catch (error) {
+    if (error instanceof WorkerError) {
+      errorCode = error.code;
+      errorMessage = error.message;
+    } else {
+      errorCode = "UNEXPECTED_COMMENT_SYNC_ERROR";
+      errorMessage = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    await disconnectChrome(session);
+  }
+
+  const payload: Record<string, unknown> = result
+    ? {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+        outcome: result.outcome,
+        items: result.items,
+        has_more: result.has_more,
+        ...(result.cursor ? { cursor: result.cursor } : {}),
+      }
+    : {
+        lease_id: job.lease_id,
+        fencing_token: job.fencing_token,
+        outcome: "FAILED",
+        error_code: errorCode,
+        error_message: errorMessage,
+      };
+
+  try {
+    const completed = await client.completeCommentSync(token, job.id, payload);
+    emit(options, {
+      event: "comment_sync.completed",
+      commentSyncJobId: job.id,
+      state: typeof completed.state === "string" ? completed.state : undefined,
+    });
+    return {
+      claimed: true,
+      commentSyncJobId: job.id,
+      outcome: result ? "SUCCEEDED" : "FAILED",
+      ...(typeof completed.state === "string" ? { state: completed.state } : {}),
+    };
+  } catch (error) {
+    if (error instanceof AgentApiError && error.status === 409) {
+      emit(options, { event: "comment_sync.lease_lost", commentSyncJobId: job.id });
+      return { claimed: true, commentSyncJobId: job.id, leaseLost: true };
+    }
+    throw error;
+  }
+}
+
 async function executeAuthorSyncJob(
   job: ClaimedAuthorSyncJob,
   token: string,
@@ -401,6 +530,7 @@ async function executeAuthorSyncJob(
       jobId: job.id,
       platformAuthorId: job.platform_author_id,
       authorUrl: job.author_url,
+      authorNickname: job.author_nickname ?? null,
       pageLimit: job.page_limit,
       cursor: job.cursor,
       onProgress: async (progress) => {
@@ -433,6 +563,9 @@ async function executeAuthorSyncJob(
         items: result.items,
         has_more: result.has_more,
         ...(result.profile ? { profile: result.profile } : {}),
+        ...(result.resolved_author_id
+          ? { resolved_author_id: result.resolved_author_id }
+          : {}),
         ...(result.cursor ? { cursor: result.cursor } : {}),
       }
     : {
@@ -488,6 +621,10 @@ export async function runWorkerOnce(options: WorkerRunOptions = {}): Promise<Wor
   if (authorSync) {
     return executeAuthorSyncJob(authorSync, paired.token, client, options);
   }
+  const commentSync = await client.claimCommentSync(paired.token);
+  if (commentSync) {
+    return executeCommentSyncJob(commentSync, paired.token, client, options);
+  }
   return { claimed: false };
 }
 
@@ -527,6 +664,11 @@ export async function runWorkerLoop(options: WorkerRunOptions = {}): Promise<voi
       const authorSync = await client.claimAuthorSync(paired.token);
       if (authorSync) {
         await executeAuthorSyncJob(authorSync, paired.token, client, options);
+        continue;
+      }
+      const commentSync = await client.claimCommentSync(paired.token);
+      if (commentSync) {
+        await executeCommentSyncJob(commentSync, paired.token, client, options);
         continue;
       }
     } catch (error) {

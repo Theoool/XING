@@ -1,98 +1,95 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
+import { onBeforeUnmount, watch } from 'vue'
 
+/** 旁批抽屉（插槽版）：工作流步骤详情、创意简报、资产派生会话用。
+ *  与全局的旁批检查器（MarginInspector / useInspector）共用一套纸面规格：
+ *  右侧 480–600px、左侧 2px 墨线、自身滚动、Esc 关闭、点遮罩关闭。 */
 const props = withDefaults(
-  defineProps<{ open: boolean; title: string; subtitle?: string; width?: number }>(),
-  { subtitle: '', width: 380 },
+  defineProps<{ open: boolean; title?: string; subtitle?: string; width?: number }>(),
+  { title: '', subtitle: '', width: 520 },
 )
 const emit = defineEmits<{ close: [] }>()
-const panel = ref<HTMLElement | null>(null)
 
-function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape') emit('close')
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.open) {
+    e.stopPropagation()
+    e.preventDefault()
+    emit('close')
+  }
 }
 
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+watch(
+  () => props.open,
+  (open) => {
+    if (open) window.addEventListener('keydown', onKey, true)
+    else window.removeEventListener('keydown', onKey, true)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="drawer">
-      <div v-if="open" class="drawer-overlay" @mousedown.self="emit('close')">
+    <Transition name="dialog">
+      <div v-if="open" class="drawer-scrim" @mousedown.self="emit('close')">
         <aside
-          ref="panel"
-          class="drawer"
-          :style="{ width: `min(${props.width}px, calc(100vw - 40px))` }"
+          class="side-drawer"
+          :style="{ width: `min(${width}px, 100vw)` }"
           role="dialog"
           aria-modal="true"
-          :aria-label="title"
+          :aria-label="title || '详情'"
         >
-          <header class="drawer__head">
-            <div class="grow">
-              <span v-if="subtitle" class="eyebrow">{{ subtitle }}</span>
-              <h2>{{ title }}</h2>
+          <div class="side-drawer__head">
+            <div class="grow" style="min-width: 0">
+              <h2 class="modal-title">{{ title }}</h2>
+              <p v-if="subtitle" class="modal-desc">{{ subtitle }}</p>
             </div>
             <button class="icon-btn" aria-label="关闭" @click="emit('close')">
-              <X :size="15" :stroke-width="1.7" />
+              <X :size="16" :stroke-width="1.5" />
             </button>
-          </header>
-          <div class="drawer__body"><slot /></div>
-          <footer v-if="$slots.footer" class="drawer__foot"><slot name="footer" /></footer>
+          </div>
+          <div class="side-drawer__body"><slot /></div>
         </aside>
       </div>
     </Transition>
   </Teleport>
 </template>
 
-<style scoped>
-.drawer-overlay {
+<style>
+.drawer-scrim {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 200;
+  background: rgb(10 10 10 / 0.32);
   display: flex;
   justify-content: flex-end;
-  background: rgb(15 12 9 / 0.28);
-  backdrop-filter: blur(2px);
+  animation: pageFade var(--dur-2) var(--ease-standard);
 }
-.drawer {
+.drawer-scrim .side-drawer {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-3);
+  background: var(--paper);
+  border-left: 2px solid var(--ink);
+  animation: drawerIn var(--dur-2) var(--ease-enter);
 }
-
-.drawer-enter-active,
-.drawer-leave-active {
-  transition: opacity 180ms var(--ease);
-}
-
-.drawer-enter-active .drawer,
-.drawer-leave-active .drawer {
-  transition: opacity 160ms var(--ease), transform 200ms var(--ease-out);
-}
-
-.drawer-enter-from,
-.drawer-leave-to {
-  opacity: 0;
-}
-
-.drawer-enter-from .drawer,
-.drawer-leave-to .drawer {
-  opacity: 0;
-  transform: translateX(28px);
-}
-.drawer__head {
+.side-drawer__head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 14px 16px 24px;
+  border-bottom: 1px solid var(--ink);
 }
-.drawer__head h2 { margin: 4px 0 0; font-family: var(--font-display); font-size: var(--text-lg); }
-.drawer__body { flex: 1; overflow: auto; padding: 18px 20px; }
-.drawer__foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+.side-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 28px;
+}
+[data-theme='dark'] .drawer-scrim {
+  background: rgb(0 0 0 / 0.55);
+}
 </style>

@@ -41,6 +41,10 @@ class AuthorCreateIn(BaseModel):
         default=None, ge=MIN_SYNC_INTERVAL_SECONDS, le=MAX_SYNC_INTERVAL_SECONDS
     )
     auto_chase: bool = False
+    #: 是不是创作者自己的账号（决定评论抽出的受众问题 owner=self / competitor）。
+    is_own_account: bool = False
+    #: 是否转写该账号视频的口播稿（P1：抖音视频正文）。
+    collect_transcripts: bool = False
 
     @model_validator(mode="after")
     def _need_author_identity(self) -> AuthorCreateIn:
@@ -52,12 +56,14 @@ class AuthorCreateIn(BaseModel):
 
 
 class AuthorUpdateIn(BaseModel):
-    """部分更新：间隔 / 自动追爆款 / 暂停或恢复。"""
+    """部分更新：间隔 / 自动追爆款 / 自己的号 / 暂停或恢复。"""
 
     sync_interval_seconds: int | None = Field(
         default=None, ge=MIN_SYNC_INTERVAL_SECONDS, le=MAX_SYNC_INTERVAL_SECONDS
     )
     auto_chase: bool | None = None
+    is_own_account: bool | None = None
+    collect_transcripts: bool | None = None
     status: Literal["ACTIVE", "PAUSED"] | None = None
 
 
@@ -84,6 +90,12 @@ class AuthorOut(BaseModel):
     consecutive_failures: int = 0
     last_error: dict[str, Any] | None = None
     auto_chase: bool = False
+    #: 是否开启了该账号的评论采集（POST .../comments/sync 打开）。
+    collect_comments: bool = False
+    #: 是不是创作者自己的账号。
+    is_own_account: bool = False
+    #: 是否转写该账号视频的口播稿。
+    collect_transcripts: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -119,6 +131,36 @@ class AuthorWorkOut(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     latest_stats: dict[str, Any] = Field(default_factory=dict)
+    #: 正文明细（列表只带元信息；正文文本走 ``GET .../works/{id}/body``）。
+    body_kind: str | None = None
+    body_chars: int | None = None
+    body_fetched_at: datetime | None = None
+    body_error: str | None = None
+
+
+class AuthorWorkBodyOut(BaseModel):
+    """一条作品的正文（``GET .../works/{work_id}/body``）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    work_id: UUID
+    platform: AuthorPlatform
+    media_kind: AuthorWorkMediaKind
+    url: str
+    title: str = ""
+    body_kind: str | None = None
+    body_source: str | None = None
+    body_text: str | None = None
+    body_chars: int | None = None
+    body_fetched_at: datetime | None = None
+    body_error: str | None = None
+
+
+class AuthorWorkBodyFetchOut(BaseModel):
+    """``POST .../works/{work_id}/body/fetch`` 的结果。"""
+
+    queued: bool
+    task_id: UUID | None = None
 
 
 class AuthorWorkSnapshotOut(BaseModel):

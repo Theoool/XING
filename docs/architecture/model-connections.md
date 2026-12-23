@@ -48,5 +48,5 @@ Embedding：
 - `src/xing/models/model_connection.py`
 - `src/xing/services/model_connection_service.py`
 - `src/xing/api/v1/identity/model_connections.py`
-- `src/xing/agents/model_resolver.py`
+- `src/xing/llm/model_resolver.py`
 - `desktop/src/components/ModelConnectionsPanel.vue`

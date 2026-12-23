@@ -2,7 +2,8 @@
 
 内容资产与创作工作台的桌面客户端。Electron + Vue 3 + Vite。
 
-> 设计与架构说明见 [`docs/FRONTEND_PLAN.md`](docs/FRONTEND_PLAN.md)；视觉与交互规范见 [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)。
+> 视觉与交互规范：根目录 [`../design.md`](../design.md)（v5 Signal Print）与原型 [`../design-preview.html`](../design-preview.html)，本轮落地记录见 [`docs/V3_1_SIGNAL_PRINT.md`](docs/V3_1_SIGNAL_PRINT.md)。
+> 第一版架构与取舍见 [`docs/FRONTEND_PLAN.md`](docs/FRONTEND_PLAN.md)；v2 设计规范（已废止）见 [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)；过期计划见 [`docs/archive/`](docs/archive/README.md)。
 
 ## 运行
 

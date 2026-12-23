@@ -61,6 +61,7 @@ from xing.models.capability import (
     ToolCallStatus,
     ToolVersion,
 )
+from xing.models.comment import CommentSyncJob, WorkComment
 from xing.models.content import (
     Approval,
     ApprovalStage,
@@ -166,6 +167,7 @@ from xing.models.taxonomy import (
     TagDimension,
 )
 from xing.models.topic import Topic, TopicEvent, TopicEventRole, TopicStatus
+from xing.models.topic_ledger import AudienceQuestion, TopicCard
 from xing.models.trace import RetrievalTrace
 from xing.models.viral import ViralReport
 from xing.models.voice import (
@@ -319,6 +321,10 @@ __all__ = [
     "Task",
     "TaskRetry",
     "TaskStatus",
+    "AudienceQuestion",
+    "CommentSyncJob",
+    "WorkComment",
+    "TopicCard",
     "Topic",
     "TopicEvent",
     "TopicEventRole",

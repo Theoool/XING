@@ -23,7 +23,7 @@ from xing.db.transaction import commit_phase
 from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.graphs import orchestrator as orchestrator_graph
 from xing.graphs.events import RunEvent
-from xing.graphs.runtime import invoke_graph, stream_graph
+from xing.graphs.runtime import interrupt_payload, invoke_graph, stream_graph
 from xing.graphs.tools.bridge import RegistryToolBridge
 from xing.graphs.tools.delegate import DelegatingToolBridge
 from xing.models.conversation import (
@@ -47,6 +47,7 @@ from xing.schemas.agent import (
     AgentRunOut,
     AgentSendOut,
 )
+from xing.schemas.agent_ui import MAX_BLOCKS_PER_MESSAGE
 from xing.schemas.conversation import ConversationDetail, ConversationOut, MessageOut
 from xing.services import (
     activity_service,
@@ -135,6 +136,8 @@ async def _stream_graph_message(
         started = time.perf_counter()
         answer = ""
         citations: list[dict] = []
+        blocks: list[dict] = []
+        pending_approval = False
         run_id: str | None = None
         failed = False
         async for run_event in stream_graph(
@@ -168,10 +171,19 @@ async def _stream_graph_message(
                 citations = []
                 if isinstance(raw, list):
                     citations = [item for item in raw if isinstance(item, dict)]
+            elif run_event.type == "ui":
+                block = (run_event.payload or {}).get("block")
+                if isinstance(block, dict):
+                    blocks = _merge_blocks(blocks, [block])
+            elif run_event.type == "approval_request":
+                pending_approval = True
             elif run_event.type == "error":
                 failed = True
             yield data
         if failed:
+            return
+        if pending_approval:
+            # 挂在写工具审批闸门：这一轮还没有答案，不落助手消息（/runs/{id}/resume 收尾时才落）。
             return
         assistant = ConversationMessage(
             workspace_id=workspace_id,
@@ -181,6 +193,7 @@ async def _stream_graph_message(
             content=answer,
             extra_metadata={
                 "citations": citations,
+                "blocks": blocks,
                 "intent": intent.intent,
                 "run_id": run_id,
                 "backend": "langgraph",
@@ -254,7 +267,42 @@ def _sse_event(event: RunEvent) -> dict[str, object] | None:
         }
     if event.type == "intent":
         return {"type": "intent", "intent": event.name or "", "run_id": event.run_id}
+    if event.type == "ui":
+        block = payload.get("block")
+        if not isinstance(block, dict):
+            return None
+        return {"type": "ui", "block": block, "run_id": event.run_id}
+    if event.type == "approval_request":
+        raw_calls = payload.get("calls")
+        return {
+            "type": "approval_request",
+            "run_id": str(payload.get("run_id") or event.run_id or ""),
+            "calls": list(raw_calls) if isinstance(raw_calls, list) else [],
+            "question": str(payload.get("question") or ""),
+        }
     return None
+
+
+def _merge_blocks(base: list[dict], extra: list[dict]) -> list[dict]:
+    """同 id 覆盖、新 id 追加（同一块可能重发：审批卡 pending → approved）。"""
+    out = list(base)
+    index: dict[str, int] = {}
+    for position, item in enumerate(out):
+        bid = str(item.get("id") or "")
+        if bid:
+            index[bid] = position
+    for block in extra:
+        if not isinstance(block, dict):
+            continue
+        bid = str(block.get("id") or "")
+        if bid and bid in index:
+            out[index[bid]] = block
+        elif bid:
+            index[bid] = len(out)
+            out.append(block)
+        else:
+            out.append(block)
+    return out[:MAX_BLOCKS_PER_MESSAGE]
 
 
 async def queue_record_agent(
@@ -512,6 +560,13 @@ async def resume_run(
     pending = bool(out.get("__interrupt__"))
     answer = str(out.get("answer") or "") or None
     citations = list(out.get("citations") or [])
+    raw_blocks = out.get("ui_blocks")
+    blocks = _merge_blocks(
+        [],
+        [item for item in raw_blocks if isinstance(item, dict)]
+        if isinstance(raw_blocks, list)
+        else [],
+    )
     if not pending and answer:
         message = ConversationMessage(
             workspace_id=workspace_id,
@@ -521,6 +576,7 @@ async def resume_run(
             content=answer,
             extra_metadata={
                 "citations": citations,
+                "blocks": blocks,
                 "resumed": True,
                 "approved": payload.approved,
                 "backend": "langgraph",
@@ -537,6 +593,7 @@ async def resume_run(
         status="PENDING" if pending else "COMPLETED",
         answer=answer,
         citations=citations,
+        pending=interrupt_payload(out.get("__interrupt__")) if pending else None,
     )
 
 async def get_run(*, workspace_id: UUID, run_id: UUID) -> AgentRunOut:

@@ -43,7 +43,7 @@ MIN_BANDWIDTH = 0.08
 
 REVIEW_FOCUS = (
     "只关注必须修改的硬问题：事实是否有出处；是否放大证据的结论强度；"
-    "反例是否被正面回应。风格、措辞和结构偏好不作为 FAIL 理由。"
+    "有反例时是否被正面回应。风格、措辞和结构偏好不作为 FAIL 理由。"
 )
 
 _ACTIVE = (EditorialRunStatus.RUNNING, EditorialRunStatus.WAITING_HUMAN)
@@ -489,7 +489,8 @@ async def _gate_research(session: AsyncSession, run: EditorialRun) -> GateResult
     if gates.require_counterpoints and not brief.get("counterpoints"):
         findings.append(GateFinding("NO_COUNTER", "BLOCKING", "没有记录反例"))
     if not findings:
-        return GateResult.ok("G3", "论点、提纲、证据、反例齐备")
+        required = "论点、提纲、证据" + ("、反例" if gates.require_counterpoints else "")
+        return GateResult.ok("G3", f"{required}齐备")
     return GateResult(
         name="G3",
         passed=False,
@@ -534,17 +535,10 @@ async def _gate_draft(session: AsyncSession, run: EditorialRun) -> GateResult:
                 GateFinding("CITATION_RANGE", "BLOCKING", "引用了不存在的编号")
             )
         evidence_count = int(data.get("evidence_count") or 0)
-        anchors = int(data.get("anchors") or 0)
         bandwidth = float(data.get("bandwidth") or 0.0)
         if gates.require_evidence and evidence_count == 0:
             blocking.append(
                 GateFinding("NO_EVIDENCE", "BLOCKING", "没有可引用的调研证据")
-            )
-        if anchors == 0 and evidence_count > 0 and (
-            gates.require_evidence or gates.require_anchors_for_factual_claims
-        ):
-            warnings.append(
-                GateFinding("ZERO_ANCHORS", "WARN", "正文没有引用锚点，建议补充")
             )
         if gates.min_bandwidth > 0 and bandwidth < gates.min_bandwidth:
             warnings.append(
@@ -570,9 +564,7 @@ async def _gate_draft(session: AsyncSession, run: EditorialRun) -> GateResult:
         passed=True,
         blocking=False,
         summary=(
-            f"接地检查通过（锚点 {data.get('anchors')}）"
-            if not warnings
-            else f"接地检查通过，但有 {len(warnings)} 条建议"
+            "接地检查通过" if not warnings else f"接地检查通过，但有 {len(warnings)} 条建议"
         ),
         findings=tuple(warnings),
     )

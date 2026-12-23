@@ -78,7 +78,7 @@ const demoLead: TopicRecommendation = {
   brief: null,
 }
 
-const demoTopics: TopicRecommendation[] = [
+export const demoTopics: TopicRecommendation[] = [
   {
     id: 'topic-demo-1',
     seed_task_id: null,

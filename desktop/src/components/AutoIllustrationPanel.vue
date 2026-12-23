@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NButton, NEmpty, NSpin, NTag } from 'naive-ui'
+import { NButton, NEmpty, NSpin, NTag } from '@/components/ui/naive-shim'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import {

@@ -534,5 +534,5 @@ def test_revise_prompt_carries_numbered_evidence_and_length_cap():
     )
     assert "[1] PRIMARY" in prompt
     assert "不要超过 800 字" in prompt
-    assert "只能用上面方括号里的编号补 [n]" in prompt
+    assert "正文里不要写 [n]" in prompt
 

@@ -276,17 +276,16 @@ src/xing/llm/
   ledger.py         LedgerCallback → agent_runs / llm_calls；open_run / finish_run / fail_run
   capabilities.py   provider 能力表（json_schema / function_calling / json_mode）+ 运行时降级记忆
   stub.py           StubChatModel —— 确定性、不联网，支持 with_structured_output / bind_tools
-  provider.py       LlmProvider / EmbeddingProvider 兼容类型（BYOK 与测试注入）
-  model_resolver.py BYOK / 平台模型解析（embedding 共用到 retrieval）
-  task_runtime.py   旧 runtime 的同形兼容层（G1 收口后唯一 runtime 入口）
-  task_embed_io.py  向量化预留/结算（从 task_runtime 拆出）
+  direct.py         非图路径的模型调用（start_run / begin_step / call_model / call_structured）
+  embedding.py      向量化：StubEmbedder / OpenAIEmbedder + embed_texts（预留 → 调用 → 结算）
+  model_resolver.py 向量化连接解析（BYOK 优先），供 embedding / retrieval 共用
   observability.py  LangSmith 环境变量导出 + trace config（默认 HIDE_INPUTS/OUTPUTS）
 src/xing/graphs/
   state.py          GraphContext（租户 / run / model / session）+ contextvar
   runtime.py        invoke_graph/stream_graph：模型解析 → 开 run → 绑租户 → 挂账本 → LangSmith → 收尾
   events.py         RunEvent（SSE 契约）
   orchestrator.py   对话双节点图（prepare → agent ↔ tools → answer，写工具走 approve 中断）
-  tools/            ToolBridge：工具声明 → StructuredTool
+  tools/            ToolBridge + 内置 16 工具（read_tools / write_tools，@agent_tool 注册 + tool_calls 审计）
   smoke.py          agent_smoke 冒烟图（单节点）
 src/xing/prompts/
   hub.py            VersionedPrompt（ChatPromptTemplate + prompt_id/version）+ Hub 装载 + 本地兜底
@@ -320,19 +319,26 @@ async def agent_smoke(task: TaskContext) -> dict[str, Any]:
     )
 ```
 
-G1 收口后已无 `agent_backend` 双轨开关：`worker.handlers.get_handler()` 先找旧 handler，
-`agents/` 清空后绝大多数 task_type 只剩 `graph_handler` 实现，直接走图；`run_recipe`
-等仍有旧 handler 的类型保持原行为，图路径由 `get_graph_handler()` 显式取用。
+G1/G2 收口后已无 `agent_backend` 双轨开关：`worker.handlers.get_handler()` **图优先**，
+同一 task_type 有 `@graph_handler` 就只走图；只有没有图实现的确定性任务才回落到旧
+handler。`get_graph_handler()` 仍保留给契约测试显式取图实现。
+
+`recipes.runtime.run_recipe()` 现在也经 `run_recipe_via_graph()` 走 `graphs/recipe.py`，
+因此 8 个 recipe 入口 task_type（包括 `analyze_viral` / `humanize_content` / `write_variant`）
+不再有独立的旧执行循环。
 
 ### 13.4 还没做的（不在这轮）
 
-- **B2 提示词**：`xing/prompts/` 已承接各图的提示词与模板块；`agents/*.py` 已清空，
-  不再有旧路径提示词。Hub 推送仍需 LangSmith 凭据（`LANGSMITH_API_KEY`）。
+- **B2 提示词**：`xing/prompts/` 已承接各图与服务的提示词（含 illustrator / managing_editor /
+  search_qwen / vision / ask / lead_judge / brief_compiler / compiler）；Hub 推送仍需
+  LangSmith 凭据（`LANGSMITH_API_KEY`）。
 - **C（多步/助手）已落地 E1–E3 + D3 + D4**（见 §13.5 / §13.6）。D3 writer / D4 illustrator 的
   图在 `graphs/writer.py`、`graphs/illustrator.py`；叶子操作由 `worker/graph_writer.py` /
   `worker/graph_illustrator.py` 调 `worker/graph_*_support.py` 的取数/落库 helper。
-- **G1 删除旧运行时已完成**：`agents/` 目录清空，`agents/runtime.py` / `provider.py` /
-  `tools/registry.py` 已删；`recipes/runtime.py` 保留给没有 task_type 的直接调用。
+- **G1 删除旧运行时已完成**：`agents/` 目录清空，旧运行时 / provider / routing / 旧契约
+  （`llm/schemas.py`）已删；非图调用统一走 `llm/direct.py`，向量化走 `llm/embedding.py`；
+  `recipes/runtime.py` 只保留解析/审计 helper 与兼容入口，执行统一路由到 `graphs/recipe.py`；
+  16 个工具已迁到 `graphs/tools/`（`registry.py` + `read_tools.py` + `write_tools.py`）。
 - **E2 的 HTTP 入口**：已开 —— `POST /workspaces/{ws}/agent/runs/{run_id}/resume`
   （`AgentResumeCreate{approved}` → `AgentResumeOut{status: COMPLETED|PENDING}`），
   底层是 `graphs.orchestrator.resume_chat` 的 `Command(resume=...)`。
@@ -354,7 +360,7 @@ START → prepare → agent ─┬─(tool_calls)─→ tools ─→ agent     �
 
 | 包 | 落地 |
 |---|---|
-| E1 | `graphs/orchestrator.py` 双节点图；`graphs/tools/` 把 16 个工具（12 只读 + 4 写）经 `ToolBridge` 适配成 `StructuredTool`（`args_schema` 由工具声明的 JSON Schema 生成），模型用原生 `bind_tools` 选工具；`services/agent_notes_service.py` 提供 run 笔记的 prompt 渲染 |
+| E1 | `graphs/orchestrator.py` 双节点图；`graphs/tools/` 内置 16 个工具（12 只读 + 4 写，`@agent_tool` 注册、`tool_calls` 审计），`RegistryToolBridge` 经 `ToolBridge` 适配成 `StructuredTool`（`args_schema` 由工具声明的 JSON Schema 生成），模型用原生 `bind_tools` 选工具；`services/agent_notes_service.py` 提供 run 笔记的 prompt 渲染 |
 | E2 | `graphs/checkpointer.py` 的 `AsyncPostgresSaver`（`psycopg` 连接池）+ 迁移 `0108`（四张 checkpoint 表按 langgraph 的 DDL 建好并预置版本行；`thread_id` → 会话所属工作区的 RLS）；`agent_approvals` 表 + `agent_approval_service`（幂等建单/结单）；`request_approval` 节点 `interrupt()` ↔ 审批单；`resume_chat(Command(resume=...))` 恢复 |
 | E3 | `graphs/runtime.stream_graph()`：`astream(stream_mode=["custom","updates","messages"])` → `RunEvent`；`agent_service.stream_message` 始终走图并发 SSE；`agent.delegate` 工具（写工具，走审批）投子任务并把 `parent_run_id` 写进任务输入 |
 

@@ -306,7 +306,7 @@ export async function fetchOpinionMap(workspaceId: string, limit = 100): Promise
   )
 }
 
-export async function fetchOpinionAnalysis(workspaceId: string): Promise<OpinionAnalysis> {
+export async function fetchOpinionAnalysis(workspaceId: string): Promise<OpinionAnalysis | null> {
   return withDemo(
     () => http.get<OpinionAnalysis>(`${ws(workspaceId)}/ip-profiles/opinion-analysis`),
     () => ({
@@ -320,7 +320,7 @@ export async function fetchOpinionAnalysis(workspaceId: string): Promise<Opinion
           first_seen_at: demo.demoOpinionMap[0]?.observed_at ?? new Date().toISOString(),
           last_seen_at: demo.demoOpinionMap.at(-1)?.observed_at ?? new Date().toISOString(),
           current_statement: demo.demoOpinionMap.at(-1)?.statement ?? '',
-          trend: 'REFINEMENT',
+          trend: 'REFINEMENT' as const,
         },
       ],
       changes: [],
@@ -329,7 +329,10 @@ export async function fetchOpinionAnalysis(workspaceId: string): Promise<Opinion
       recipe_run_id: null,
       created_at: new Date().toISOString(),
     }),
-  )
+  ).catch((error) => {
+    if (isExpected404(error, 'OPINION_ANALYSIS_NOT_FOUND')) return null
+    throw error
+  })
 }
 
 /** 触发观点聚类与变化分析。 */

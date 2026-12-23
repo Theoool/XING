@@ -84,8 +84,8 @@ DOMAINS = [
     {
         "key": "topic",
         "title": "选题与决策",
-        "tags": ["topics", "decisions"],
-        "intro": "选题链路是“推荐 → 选定/拒绝”，选定会同时写一条决策记录“为什么”。`readiness` 回答能不能选，`chain` 回答七环走到哪。",
+        "tags": ["topics", "decisions", "topic-ledger"],
+        "intro": "选题链路是“推荐 → 选定/拒绝”，选定会同时写一条决策记录“为什么”。`readiness` 回答能不能选，`chain` 回答七环走到哪。`topic-ledger` 是选题之前的决策账本：受众问题（需求侧）、选题卡（三路来源共用，状态机 + 过期 + 组合体检），选定后 promote 成 `expand_topics` 任务进入七环。",
     },
     {
         "key": "content",

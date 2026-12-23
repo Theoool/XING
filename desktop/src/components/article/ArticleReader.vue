@@ -167,7 +167,7 @@ const cardMap = computed(() => {
 </script>
 
 <template>
-  <article class="article-reader" :class="[`is-${density}`, { 'selectable': true }]">
+  <article class="article-reader" :data-asset-id="contentId" :class="[`is-${density}`, { 'selectable': true }]">
     <figure v-if="showCover && coverVisual" class="article-reader__cover">
       <img
         :src="coverVisual.imageUrl"

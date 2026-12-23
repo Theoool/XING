@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,7 +19,7 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-vue-next'
-import { NButton, NInput, NModal } from 'naive-ui'
+import { NButton, NInput, NModal } from '@/components/ui/naive-shim'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -34,7 +34,6 @@ import type {
 import ArticleVisualWorkspace from '@/components/ArticleVisualWorkspace.vue'
 import AsyncStatePanel from '@/components/AsyncStatePanel.vue'
 import IllustratedBody from '@/components/IllustratedBody.vue'
-import InspectorDrawer from '@/components/InspectorDrawer.vue'
 import PageHead from '@/components/PageHead.vue'
 import SocialStudioModal from '@/components/SocialStudioModal.vue'
 import WechatExportModal from '@/components/WechatExportModal.vue'
@@ -159,6 +158,21 @@ function openStep(step: WorkflowStep) {
 function closeStep() {
   selectedStepKey.value = ''
 }
+
+/* C 型工作台：进来先把「当前那一步」打开，右栏不留白 */
+watch(
+  () => snapshot.value?.steps,
+  (steps) => {
+    if (!steps?.length || selectedStepKey.value) return
+    const openable = steps.filter((s) => canOpenStep(s))
+    const current =
+      openable.find((s) => ['RUNNING', 'RETRYING', 'WAITING'].includes(s.status)) ??
+      [...openable].reverse().find((s) => s.status === 'DONE') ??
+      openable[0]
+    if (current) openStep(current)
+  },
+  { immediate: true },
+)
 
 function actionAvailable(id: string): boolean {
   return (snapshot.value?.allowed_actions ?? []).some((item) => item.id === id)
@@ -844,18 +858,14 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
                   </span>
                 </button>
               </div>
-            </section>
-
-          </div>
-        </div>
-      </AsyncStatePanel>
-
-      <InspectorDrawer
-        :open="!!selectedStepKey"
-        :title="selectedStep?.label ?? '步骤详情'"
-        :width="600"
-        @close="closeStep"
-      >
+            <div v-if="selectedStepKey" class="wf-detail-pane" :data-asset-id="workflowContentId || undefined">
+              <div class="wf-detail-head">
+                <div>
+                  <div class="kicker">步骤详情</div>
+                  <h2>{{ selectedStep?.label ?? '步骤详情' }}</h2>
+                </div>
+                <button class="btn btn--text btn--sm" @click="closeStep">关闭</button>
+              </div>
         <AsyncStatePanel :loading="stepLoading" :error="stepError" @retry="selectedStepKey && loadStep(selectedStepKey)">
           <div v-if="stepDetail" class="col gap-4">
             <section class="wf-detail-summary">
@@ -983,7 +993,13 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
             </details>
           </div>
         </AsyncStatePanel>
-      </InspectorDrawer>
+      
+            </div>
+            </section>
+          </div>
+        </div>
+      </AsyncStatePanel>
+
 
       <NModal v-model:show="selectOpen" preset="card" style="width: 540px" title="选定并开始创作">
         <div class="col gap-4">
@@ -1226,4 +1242,58 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
   .wf-overview__top { display: grid; }
   .wf-overview__meta { justify-content: flex-start; }
 }
-</style>
+/* ---- v5 · Signal Print 覆盖：进度 2px 墨线、无渐变/无阴影、12px 字号下限 ---- */
+.wf-progress { height: 2px; border-radius: 0; background: var(--rule); }
+.wf-progress i { background: var(--ink); border-radius: 0; }
+.wf-gate { border-color: var(--ink); background: var(--sheet-2); }
+.wf-gate__head h2 { font-family: var(--font-serif); font-stretch: 112%; font-weight: 800; }
+.wf-candidate { border-color: var(--rule); background: var(--paper); }
+.wf-candidate:hover { border-color: var(--ink); }
+.wf-step.is-open { border-color: var(--ink); background: var(--sheet-2); }
+.wf-step.is-open { box-shadow: inset 3px 0 0 var(--cinnabar); }
+.wf-step__meta, .wf-doc, .wf-score span, .wf-stat-grid span, .wf-call p, .wf-facts dt, .wf-facts dd, .wf-side-note { font-size: 12px; }
+.wf-raw-details pre { font-size: 12px; }
+.wf-humanize { border-color: var(--ink); background: var(--sheet-2); color: var(--ink); }
+.wf-humanize.is-success { border-color: var(--moss); background: var(--moss-wash); color: var(--moss); }
+.wf-humanize.is-warn { border-color: var(--ochre); background: var(--ochre-wash); color: var(--ochre); }
+.wf-humanize.is-error { border-color: var(--claret); background: var(--claret-wash); color: var(--claret); }
+.wf-overview { border: 1px solid var(--rule); background: var(--paper); }
+.wf-score strong { font-family: var(--font-mono); font-size: 20px; font-weight: 500; }
+/* ---- C 型工作台：左 208px 步骤栏 + 中栏正文，栏间发丝线 ---- */
+.wf-timeline {
+  display: grid; grid-template-columns: 208px minmax(0, 1fr); column-gap: 36px; align-items: start;
+  border: 0; background: transparent; padding: 0;
+}
+.wf-timeline > .wf-section-head { grid-column: 1 / -1; }
+.wf-steps { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 0; border-top: 1px solid var(--rule); }
+.wf-step {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: start; gap: 8px;
+  padding: 12px 10px 12px 12px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent;
+}
+.wf-step:hover:not(:disabled) { background: var(--sheet-2); border-color: var(--rule); }
+.wf-step.is-open { background: var(--sheet-2); box-shadow: inset 3px 0 0 var(--cinnabar); border-color: var(--rule); }
+.wf-step__num { width: 22px; height: 22px; justify-content: flex-start; color: var(--ink-3); }
+.wf-step.is-done .wf-step__num { color: var(--ink); }
+.wf-step.is-active .wf-step__num { color: var(--cinnabar); }
+.wf-step.is-failed .wf-step__num { color: var(--claret); }
+.wf-step__title strong { font-size: 14px; font-weight: 600; }
+.wf-step__summary { font-size: 12.5px; line-height: 1.55; color: var(--ink-3); }
+.wf-timeline > .col { min-width: 0; max-width: 720px; }
+.wf-detail-summary { border: 0; border-left: 2px solid var(--rule-strong); border-radius: 0; background: transparent; padding: 2px 0 2px 14px; }
+.wf-detail-body { border-radius: 0; background: var(--paper); }
+.wf-stat-grid div { border-radius: 0; background: var(--paper); }
+.wf-stance { border-radius: 0; background: var(--paper); }
+@media (max-width: 1100px) {
+  .wf-timeline { grid-template-columns: 1fr; }
+  .wf-steps { position: static; }
+}
+
+/* C 型工作台：中栏步骤详情（原位显示，不再弹抽屉） */
+.wf-detail-pane { min-width: 0; max-width: 720px; }
+.wf-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--ink); }
+.wf-detail-head h2 { margin-top: 6px; font-family: var(--font-serif); font-stretch: 112%; font-size: 22px; line-height: 1.3; font-weight: 800; letter-spacing: -0.015em; color: var(--ink); }
+/* 步骤栏更紧凑：序号 + 步骤名 + 状态词（状态词用文字，不占芯片） */
+.wf-step { padding: 9px 8px 9px 12px; }
+.wf-step__summary { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.wf-step__tail { display: none; }
+.wf-step__meta { font-size: 11.5px; }.wf-detail-summary .chip { justify-self: start; }</style>

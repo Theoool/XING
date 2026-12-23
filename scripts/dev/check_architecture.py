@@ -54,6 +54,7 @@ PURE_DOMAINS = {
     "sources",
     "storage",
     "style",
+    "topics",
     "viral",
 }
 

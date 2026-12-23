@@ -2,15 +2,14 @@
 
 这一层存在的理由：同一个「材料」在不同任务里的地位完全不同。
 
-- 写正文时，``topic_events`` 里的证据是**可引用事实**，要带编号 ``[n]``，
-  正文里出现 ``[3]`` 必须能回溯到具体一条事件（``_write_draft`` 会把
-  ``evidence_event_ids`` 一起存进 metadata，就是为了这个回溯）。
+- 写正文时，``topic_events`` 里的证据是**可引用事实**。提示词里给材料带
+  编号 ``[n]`` 只用于区分材料 —— **成稿正文不写编号**（生成后由
+  ``strip_citation_markers`` 统一清掉）。
 - 而「按发现时间取最近 8 条外部事件」那批东西没有做过相关性排序
   （``context.builder._evidence_section`` 的注释已承认），它只能当**背景**，
-  不能当引用 —— 给它编号，模型就会编出一个 ``[9]`` 指向不存在的东西。
+  不能当作证据 —— 不能给它编号，否则模型会把它和真正的证据混为一谈。
 
-所以渲染分成两段，且背景段明确写「不得标注编号」。这不是洁癖：
-「正文里每个编号都可回溯」是审核环节唯一的抓手，混淆一次就永久失效。
+所以渲染分成两段，背景段不带编号，并明说不要把编号写进正文。
 """
 
 from __future__ import annotations
@@ -70,7 +69,7 @@ def numbered_evidence(evidence: Sequence[CitableEvidence]) -> str:
     """
     if not evidence:
         return ""
-    lines = ["事实与证据（编号用于正文标注，只能使用这些）："]
+    lines = ["事实与证据（方括号编号只用于区分材料，不要写进正文；只能使用这些）："]
     for item in evidence:
         lines.append(
             f"[{item.index}] {item.role}《{item.title[:80]}》\n"
@@ -101,7 +100,7 @@ def sectioned_evidence(sections: Sequence, evidence: Sequence[CitableEvidence]) 
             lines.append(f"  [{item.index}] {item.role}《{item.title[:60]}》{item.body[:200]}")
     if not lines:
         return ""
-    header = "按节证据（写对应小节时优先用这些编号；编号仍指同一份材料）："
+    header = "按节证据（写对应小节时优先用这些材料；编号只用于区分材料，不要写进正文）："
     return "\n".join([header, *lines])
 
 
@@ -196,7 +195,7 @@ def format_brief(brief: BriefDoc) -> str:
             f"{index}. {section.heading}\n"
             f"   这一节要解决：{section.purpose}\n"
             f"   要点：{points}\n"
-            f"   引用证据：{refs}　目标篇幅：约 {section.est_chars} 字"
+            f"   可用材料：{refs}（正文不要写编号）　目标篇幅：约 {section.est_chars} 字"
         )
 
     if brief.risks:

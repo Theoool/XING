@@ -51,6 +51,22 @@ class AuthorWorkMediaKind:
     ARTICLE = "article"
 
 
+class AuthorWorkBodyKind:
+    """正文的类型：公众号文章正文 / 抖音口播稿 / 图文 desc。"""
+
+    ARTICLE = "ARTICLE"
+    TRANSCRIPT = "TRANSCRIPT"
+    CAPTION = "CAPTION"
+
+
+class AuthorWorkBodySource:
+    """正文从哪来：公众号 HTML / 视频转写 / desc 本身。"""
+
+    WECHAT_HTML = "WECHAT_HTML"
+    WHISPER = "WHISPER"
+    DESC = "DESC"
+
+
 class AuthorSyncJobState:
     SCHEDULED = "SCHEDULED"
     COLLECTING = "COLLECTING"
@@ -101,6 +117,20 @@ class TrackedAuthor(Base):
     )
     last_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     auto_chase: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    #: 是否采集该账号作品的评论。默认 false：评论是第三方 UGC，只有用户明确要采才采。
+    collect_comments: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    #: 是否创作者自己的账号：评论抽出的受众问题据此打 ``source_ref.owner``
+    #: （self = 读者直接问我；false = competitor，更像「内容缺口」）。
+    is_own_account: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    #: 是否转写该账号视频的口播稿（抖音视频 → faster-whisper → author_works.body_text）。
+    #: 默认 false：转写烧本机 CPU，只有用户明确要转写这个账号才开。
+    collect_transcripts: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
     created_by: Mapped[UUID | None] = mapped_column(
@@ -196,6 +226,17 @@ class AuthorWork(Base):
     media_urls: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+    #: 正文纯文本（公众号文章正文 / 抖音口播稿 / 图文 desc）。
+    body_text: Mapped[str | None] = mapped_column(Text)
+    #: ARTICLE / TRANSCRIPT / CAPTION（见 ``AuthorWorkBodyKind``）。
+    body_kind: Mapped[str | None] = mapped_column(Text)
+    #: WECHAT_HTML / WHISPER / DESC（见 ``AuthorWorkBodySource``）。
+    body_source: Mapped[str | None] = mapped_column(Text)
+    #: 正文字数（``char_length(body_text)``）。
+    body_chars: Mapped[int | None] = mapped_column(Integer)
+    body_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 最近一次失败原因：``FETCH_FAILED:<code>`` / ``TOO_SHORT``。
+    body_error: Mapped[str | None] = mapped_column(Text)
     is_available: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
@@ -224,6 +265,14 @@ class AuthorWork(Base):
         CheckConstraint(
             "duration_ms IS NULL OR duration_ms >= 0",
             name="author_works_duration_check",
+        ),
+        CheckConstraint(
+            "body_kind IS NULL OR body_kind IN ('ARTICLE', 'TRANSCRIPT', 'CAPTION')",
+            name="author_works_body_kind_check",
+        ),
+        CheckConstraint(
+            "body_source IS NULL OR body_source IN ('WECHAT_HTML', 'WHISPER', 'DESC')",
+            name="author_works_body_source_check",
         ),
         Index("idx_author_works_author_published", "author_id", text("published_at DESC")),
         Index("idx_author_works_workspace_created", "workspace_id", text("created_at DESC")),
@@ -388,6 +437,8 @@ __all__ = [
     "AuthorSyncJobState",
     "AuthorSyncReason",
     "AuthorWork",
+    "AuthorWorkBodyKind",
+    "AuthorWorkBodySource",
     "AuthorWorkMediaKind",
     "AuthorWorkSnapshot",
     "TrackedAuthor",

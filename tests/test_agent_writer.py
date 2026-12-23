@@ -373,7 +373,7 @@ def test_research_summary_is_labelled_background_not_evidence():
 
 
 def test_grounding_marks_drafts_without_evidence_as_degraded():
-    """没有证据、或证据不少却零锚点，都要被判为 degraded。"""
+    """只有完全没有证据才判 degraded；正文不再写引用编号，零锚点是常态。"""
     body = "这是一段没有任何引用的正文。" * 20
     chars = writer._body_chars(body)
 
@@ -394,7 +394,7 @@ def test_grounding_marks_drafts_without_evidence_as_degraded():
     assert ignored["evidence_count"] == 1
     assert ignored["bandwidth"] > 0
     assert ignored["anchors"] == 0
-    assert ignored["degraded"] is True
+    assert ignored["degraded"] is False
 
     cited = writer._grounding(body=body + "这一判断有依据[1]。", evidence=[line], chars=chars + 10)
     assert cited["anchors"] == 1

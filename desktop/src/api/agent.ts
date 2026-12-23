@@ -29,6 +29,22 @@ export interface AgentConversationDetail {
 
 export type AgentMode = 'read' | 'act'
 
+/** 审批载荷：图挂在写工具闸门时的待确认调用（`approval_request` 事件 / 恢复返回的 pending）。 */
+export interface AgentApprovalPending {
+  run_id?: string
+  calls?: { tool: string; args?: Record<string, unknown> }[]
+  question?: string
+}
+
+export interface AgentResumeResult {
+  run_id: string
+  approved: boolean
+  status: 'COMPLETED' | 'PENDING'
+  answer: string | null
+  citations: Record<string, string>[]
+  pending: AgentApprovalPending | null
+}
+
 const now = () => new Date().toISOString()
 const demoConversations: AgentConversation[] = []
 const demoMessages: Record<string, AgentMessage[]> = {}
@@ -128,6 +144,23 @@ async function streamDemoAgentMessage(
     if (!conv.title) conv.title = content.slice(0, 30)
   }
   onEvent({ type: 'done', run_id: null, intent: 'LOOKUP', steps: 1, message: assistant })
+}
+
+/** 批准 / 拒绝一次挂起的写操作（`POST /agent/runs/{run_id}/resume`）。
+ *  `COMPLETED` → 这一轮落库（刷新会话即可看到答案与块）；`PENDING` → 又停在下一个闸门，`pending` 带新载荷。 */
+export async function resumeAgentRun(workspaceId: string, runId: string, approved: boolean) {
+  return withDemo(
+    () => http.post<AgentResumeResult>(`${ws(workspaceId)}/agent/runs/${runId}/resume`, { approved }),
+    () =>
+      ({
+        run_id: runId,
+        approved,
+        status: 'COMPLETED',
+        answer: null,
+        citations: [],
+        pending: null,
+      }) as AgentResumeResult,
+  )
 }
 
 export async function streamAgentMessage(

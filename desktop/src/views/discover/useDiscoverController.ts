@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createCreativeSession, extractAtoms, fetchAssetCandidates, fetchAssetPipeline, fetchLeadBrief, fetchLeads, fetchProfile, fetchRecommendations, generateIdeas, judgeLeads, mineSession, promoteIdeaToTopic, recordRecommendationClick, updateLeadVerdictStatus, waitForTask } from '@/api'
+import { queryKeys } from '@/api/queryKeys'
 import type { AssetCandidate, AssetPipeline, Lead, LeadBrief, Profile, Recommendation } from '@/api/types'
 import { createWorkflow } from '@/api/workflows'
 import { relativeTime } from '@/lib/format'
@@ -61,12 +62,12 @@ const wsId = computed(() => app.currentWorkspaceId)
  * 热点看外面在发生什么，匹配只看判据给出的 topic。
  */
 const hotQuery = useQuery({
-  queryKey: computed(() => ['leads', 'hot', wsId.value]),
+  queryKey: computed(() => queryKeys.leads.list(wsId.value, 'hot', 60, 48)),
   queryFn: () => fetchLeads(wsId.value, 'hot', 60, 48),
   enabled: computed(() => !!wsId.value),
 })
 const matchQuery = useQuery({
-  queryKey: computed(() => ['leads', 'match', wsId.value]),
+  queryKey: computed(() => queryKeys.leads.list(wsId.value, 'match', 12, 168)),
   // 匹配线首次要现判一批（约 8 秒），所以只在切到这个 tab 时才发请求。
   queryFn: () => fetchLeads(wsId.value, 'match', 12, 168),
   enabled: computed(() => !!wsId.value && tab.value === 'match'),
@@ -216,7 +217,8 @@ const judgeMutation = useMutation({
   mutationFn: (kind: 'hot' | 'match') =>
     judgeLeads(wsId.value, kind, kind === 'hot' ? 30 : 40, kind === 'hot' ? 48 : 168),
   onSuccess: async (result) => {
-    await queryClient.invalidateQueries({ queryKey: ['leads'] })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.leads.all(wsId.value) })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.today(wsId.value) })
     app.toast(`已判 ${result.judged} 条：能写 ${result.topic} / 素材 ${result.material}`, 'ok')
   },
   onError: (error) => {
@@ -262,7 +264,8 @@ const researchMutation = useMutation({
       event_id: input.eventId,
     })
     researchStatus.value = '已进入工作流，正在打开…'
-    await queryClient.invalidateQueries({ queryKey: ['leads'] })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.leads.all(wsId.value) })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.today(wsId.value) })
     return result.workflow_id
   },
   onSuccess: (workflowId, variables) => {

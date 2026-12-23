@@ -42,7 +42,7 @@ export interface AssetVersion {
   version_number: number
   title?: string
   body: string
-  metadata?: Record<string, unknown> | null
+  metadata?: Record<string, unknown>
   change_summary?: string | null
   created_at: string
   created_by: string | null

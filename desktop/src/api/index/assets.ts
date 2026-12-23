@@ -75,7 +75,7 @@ export async function getAsset(workspaceId: string, assetId: string): Promise<As
  */
 export async function importAsset(
   workspaceId: string,
-  payload: { title: string; text: string; asset_type?: string; collection_id?: string },
+  payload: { title: string; text: string; asset_type?: string; collection_id?: string; summary?: string; source_ref?: string },
 ): Promise<ImportedAsset> {
   return withDemo(
     () =>
@@ -85,6 +85,8 @@ export async function importAsset(
         asset_type: payload.asset_type ?? 'NOTE',
         asset_kind: 'SOURCE',
         source_type: 'PASTE',
+        source_ref: payload.source_ref ?? null,
+        summary: payload.summary ?? null,
         collection_id: payload.collection_id ?? null,
       }),
     () => ({

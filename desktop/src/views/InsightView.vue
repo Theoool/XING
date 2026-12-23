@@ -1,21 +1,15 @@
 <script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowUpRight,
-  BadgeCheck,
-  History,
   Plus,
   ArrowDown,
-  CircleSlash,
-  Flame,
-  GitBranch,
-  Layers,
   Quote,
   Radar,
   RefreshCw,
   Sparkles,
-  UserRound,
 } from 'lucide-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -30,40 +24,42 @@ import {
 } from '@/api'
 import type { HotTopic, OpinionAnalysis, OpinionPoint, Profile } from '@/api/types'
 import type { StyleProfile } from '@/api'
-import { archivePillar, createPillar, createProfile, listPillars, listProfileVersions, patchProfile, type Pillar, type ProfileVersion } from '@/api/profile-advanced'
+import { queryKeys } from '@/api/queryKeys'
+import {
+  archivePillar,
+  createPillar,
+  createProfile,
+  listPillars,
+  listProfileVersions,
+  patchProfile,
+  type Pillar,
+  type ProfileVersion,
+} from '@/api/profile-advanced'
 import BaseModal from '@/components/BaseModal.vue'
 import VoiceGovernanceModal from '@/components/VoiceGovernanceModal.vue'
 import MeterBar from '@/components/MeterBar.vue'
 import PageHead from '@/components/PageHead.vue'
+import { useActivateRefresh } from '@/composables/useActivateRefresh'
 import { fullDate, relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
+const queryClient = useQueryClient()
+const wsId = computed(() => app.currentWorkspaceId)
 
 type Tab = 'hot' | 'profile' | 'opinion'
 
 const tab = ref<Tab>((route.query.tab as Tab) || 'hot')
-const hot = ref<HotTopic[]>([])
-const profile = ref<Profile | null>(null)
-const points = ref<OpinionPoint[]>([])
-const styleProfile = ref<StyleProfile | null>(null)
-const loading = ref(true)
 const refreshing = ref(false)
 const onlySuitable = ref(true)
 const profileEditOpen = ref(false)
 const voiceOpen = ref(false)
 const pillarsOpen = ref(false)
 const versionsOpen = ref(false)
-const profileBusy = ref('')
-const profileDeriving = ref(false)
 const profileProgress = ref('')
-const opinionBusy = ref(false)
 const opinionProgress = ref('')
-const opinionAnalysis = ref<OpinionAnalysis | null>(null)
-const pillars = ref<Pillar[]>([])
-const profileVersions = ref<ProfileVersion[]>([])
 const profileForm = ref({
   display_name: '',
   headline: '',
@@ -86,36 +82,75 @@ watch(
   },
 )
 
-async function load() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId) {
-    loading.value = false
-    return
-  }
-  loading.value = true
-  const [h, p, o, sp, oa] = await Promise.all([
-    fetchHotTopics(wsId, 20).catch(() => []),
-    fetchProfile(wsId).catch(() => null),
-    fetchOpinionMap(wsId).catch(() => []),
-    fetchStyleProfile(wsId).catch(() => null),
-    fetchOpinionAnalysis(wsId).catch(() => null),
-  ])
-  hot.value = h
-  profile.value = p
-  opinionAnalysis.value = oa
-  points.value = [...(oa?.points?.length ? oa.points : o)].sort((a, b) =>
-    a.observed_at.localeCompare(b.observed_at),
-  )
-  styleProfile.value = sp
-  if (p) pillars.value = await listPillars(wsId, p.id).catch(() => [])
-  loading.value = false
+const hotQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.hot(wsId.value, 20)),
+  queryFn: () => fetchHotTopics(wsId.value, 20),
+  enabled: computed(() => !!wsId.value),
+})
+const profileQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.profile(wsId.value)),
+  queryFn: () => fetchProfile(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const opinionMapQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.opinionMap(wsId.value)),
+  queryFn: () => fetchOpinionMap(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const styleQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.style(wsId.value)),
+  queryFn: () => fetchStyleProfile(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const opinionAnalysisQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.opinionAnalysis(wsId.value)),
+  queryFn: () => fetchOpinionAnalysis(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const profileId = computed(() => profileQuery.data.value?.id ?? '')
+const pillarsQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.pillars(wsId.value, profileId.value)),
+  queryFn: () => listPillars(wsId.value, profileId.value),
+  enabled: computed(() => !!wsId.value && !!profileId.value),
+})
+const versionsQuery = useQuery({
+  queryKey: computed(() => queryKeys.insight.versions(wsId.value, profileId.value)),
+  queryFn: () => listProfileVersions(wsId.value, profileId.value),
+  enabled: computed(() => !!wsId.value && !!profileId.value && versionsOpen.value),
+})
+
+const hot = computed<HotTopic[]>(() => hotQuery.data.value ?? [])
+const profile = computed<Profile | null>(() => profileQuery.data.value ?? null)
+const styleProfile = computed<StyleProfile | null>(() => styleQuery.data.value ?? null)
+const opinionAnalysis = computed<OpinionAnalysis | null>(() => opinionAnalysisQuery.data.value ?? null)
+const points = computed<OpinionPoint[]>(() => {
+  const analysisPoints = opinionAnalysis.value?.points
+  const source = analysisPoints?.length ? analysisPoints : (opinionMapQuery.data.value ?? [])
+  return [...source].sort((a, b) => a.observed_at.localeCompare(b.observed_at))
+})
+const pillars = computed<Pillar[]>(() => pillarsQuery.data.value ?? [])
+const profileVersions = computed<ProfileVersion[]>(() => versionsQuery.data.value ?? [])
+
+const mainQueries = [hotQuery, profileQuery, opinionMapQuery, styleQuery, opinionAnalysisQuery]
+const loading = computed(() => mainQueries.some((query) => query.isLoading.value))
+const errorText = computed(() => {
+  const failed = mainQueries.find((query) => query.isError.value)
+  const error = failed?.error.value
+  if (!error) return ''
+  return error instanceof Error ? error.message : '服务暂时不可用'
+})
+
+async function reloadInsight() {
+  if (!wsId.value) return
+  await queryClient.invalidateQueries({ queryKey: queryKeys.insight.all(wsId.value) })
 }
 
-onMounted(load)
+// 页面被缓存：回到「洞察」时让各面板的数据过期重取，切换过的标签保留。
+useActivateRefresh(reloadInsight)
 
 async function refreshHot() {
   refreshing.value = true
-  await load()
+  await reloadInsight()
   setTimeout(() => (refreshing.value = false), 600)
   app.toast('已按匹配度重新排序', 'ok')
 }
@@ -135,17 +170,15 @@ function taskLabel(status: string) {
   )
 }
 
-async function rerunProfile() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId || profileDeriving.value) return
-  profileDeriving.value = true
-  profileProgress.value = '正在排队…'
-  try {
-    const ref = await deriveProfileEvidence(wsId, [], {
+const deriveProfileMutation = useMutation({
+  mutationFn: async () => {
+    const id = wsId.value
+    if (!id) throw new Error('当前没有工作区')
+    const ref = await deriveProfileEvidence(id, [], {
       changeSummary: '从资产反推带字段证据的画像草案',
     })
     const task = await waitForTask(
-      wsId,
+      id,
       ref.task_id,
       (t) => (profileProgress.value = taskLabel(t.status)),
       1500,
@@ -154,7 +187,17 @@ async function rerunProfile() {
     if (task.status !== 'SUCCEEDED') {
       throw new Error(task.error?.message ?? '画像反推失败')
     }
-    await load()
+    return task
+  },
+})
+const profileDeriving = computed(() => deriveProfileMutation.isPending.value)
+
+async function rerunProfile() {
+  if (!wsId.value || profileDeriving.value) return
+  profileProgress.value = '正在排队…'
+  try {
+    const task = await deriveProfileMutation.mutateAsync()
+    await reloadInsight()
     const gaps = Array.isArray(task.output?.evidence_gaps)
       ? (task.output?.evidence_gaps as string[])
       : []
@@ -169,20 +212,17 @@ async function rerunProfile() {
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '画像反推失败', 'bad')
   } finally {
-    profileDeriving.value = false
     profileProgress.value = ''
   }
 }
 
-async function rerunOpinion() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId || opinionBusy.value) return
-  opinionBusy.value = true
-  opinionProgress.value = '正在聚类观点…'
-  try {
-    const ref = await analyzeOpinionMap(wsId, [])
+const opinionMutation = useMutation({
+  mutationFn: async () => {
+    const id = wsId.value
+    if (!id) throw new Error('当前没有工作区')
+    const ref = await analyzeOpinionMap(id, [])
     const task = await waitForTask(
-      wsId,
+      id,
       ref.task_id,
       (t) => (opinionProgress.value = taskLabel(t.status)),
       1500,
@@ -191,21 +231,43 @@ async function rerunOpinion() {
     if (task.status !== 'SUCCEEDED') {
       throw new Error(task.error?.message ?? '观点分析失败')
     }
-    opinionAnalysis.value = await fetchOpinionAnalysis(wsId)
-    points.value = [...(opinionAnalysis.value?.points ?? [])].sort((a, b) =>
-      a.observed_at.localeCompare(b.observed_at),
-    )
+    return task
+  },
+})
+const opinionBusy = computed(() => opinionMutation.isPending.value)
+
+async function rerunOpinion() {
+  if (!wsId.value || opinionBusy.value) return
+  opinionProgress.value = '正在聚类观点…'
+  try {
+    await opinionMutation.mutateAsync()
+    if (!wsId.value) return
+    await queryClient.invalidateQueries({ queryKey: queryKeys.insight.opinionAnalysis(wsId.value) })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.insight.opinionMap(wsId.value) })
+    const result = await opinionAnalysisQuery.refetch()
+    const analysis = result.data ?? null
     app.toast(
-      `观点分析完成：${opinionAnalysis.value?.clusters.length ?? 0} 个主题，${opinionAnalysis.value?.changes.length ?? 0} 处变化`,
+      `观点分析完成：${analysis?.clusters.length ?? 0} 个主题，${analysis?.changes.length ?? 0} 处变化`,
       'ok',
     )
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '观点分析失败', 'bad')
   } finally {
-    opinionBusy.value = false
     opinionProgress.value = ''
   }
 }
+
+const saveProfileMutation = useMutation({
+  mutationFn: async (input: { profileId: string | null; payload: Record<string, unknown> }) => {
+    const id = wsId.value
+    if (!id) throw new Error('当前没有工作区')
+    if (input.profileId) {
+      return patchProfile(id, input.profileId, input.payload as { change_summary: string } & Record<string, unknown>)
+    }
+    return createProfile(id, input.payload as { display_name: string; change_summary?: string } & Record<string, unknown>)
+  },
+})
+const profileBusy = computed(() => (saveProfileMutation.isPending.value ? 'profile' : ''))
 
 function openProfileEdit() {
   const p = profile.value
@@ -225,13 +287,12 @@ function openProfileEdit() {
 }
 
 async function saveProfileEdit() {
-  profileBusy.value = 'profile'
   try {
     const payload: Record<string, unknown> = {
       change_summary: profileForm.value.change_summary || '人工修改画像',
     }
-    if (profile.value) {
-      const current = profile.value as unknown as Record<string, unknown>
+    const current = profile.value as (Profile & Record<string, unknown>) | null
+    if (current) {
       const fields = [
         'display_name',
         'headline',
@@ -256,49 +317,75 @@ async function saveProfileEdit() {
       Object.assign(payload, profileForm.value)
       payload.change_summary = profileForm.value.change_summary || '人工修改画像'
     }
-    profile.value = profile.value
-      ? await patchProfile(app.currentWorkspaceId, profile.value.id, payload as { change_summary: string } & Record<string, unknown>)
-      : await createProfile(app.currentWorkspaceId, payload as { display_name: string; change_summary?: string } & Record<string, unknown>)
+    await saveProfileMutation.mutateAsync({ profileId: profile.value?.id ?? null, payload })
     profileEditOpen.value = false
-    await load()
+    await reloadInsight()
     app.toast('画像已保存为新版本', 'ok')
-  } catch (e) { app.toast(e instanceof Error ? e.message : '保存失败', 'bad') }
-  finally { profileBusy.value = '' }
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '保存失败', 'bad')
+  }
 }
 
 async function openVersions() {
   if (!profile.value) return
-  profileVersions.value = await listProfileVersions(app.currentWorkspaceId, profile.value.id).catch(() => [])
+  await versionsQuery.refetch()
   versionsOpen.value = true
 }
 
-async function openPillars() {
+function openPillars() {
   if (!profile.value) return
-  pillars.value = await listPillars(app.currentWorkspaceId, profile.value.id).catch(() => [])
   pillarsOpen.value = true
 }
+
+const createPillarMutation = useMutation({
+  mutationFn: async (input: { profileId: string; name: string; description?: string; weight: number }) => {
+    const id = wsId.value
+    if (!id) throw new Error('当前没有工作区')
+    return createPillar(id, input.profileId, {
+      name: input.name,
+      description: input.description,
+      weight: input.weight,
+    })
+  },
+})
+const archivePillarMutation = useMutation({
+  mutationFn: async (input: { profileId: string; pillarId: string }) => {
+    const id = wsId.value
+    if (!id) throw new Error('当前没有工作区')
+    await archivePillar(id, input.profileId, input.pillarId)
+  },
+})
 
 async function addPillar() {
   if (!profile.value || !pillarForm.value.name.trim()) return
   try {
-    const created = await createPillar(app.currentWorkspaceId, profile.value.id, {
+    await createPillarMutation.mutateAsync({
+      profileId: profile.value.id,
       name: pillarForm.value.name.trim(),
       description: pillarForm.value.description || undefined,
       weight: Number(pillarForm.value.weight),
     })
-    pillars.value.push(created)
     pillarForm.value = { name: '', description: '', weight: 0.25 }
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.insight.pillars(wsId.value, profile.value.id),
+    })
     app.toast('内容支柱已新增', 'ok')
-  } catch (e) { app.toast(e instanceof Error ? e.message : '新增失败', 'bad') }
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '新增失败', 'bad')
+  }
 }
 
 async function removePillar(pillar: Pillar) {
   if (!profile.value) return
   try {
-    await archivePillar(app.currentWorkspaceId, profile.value.id, pillar.id)
-    pillar.status = 'ARCHIVED'
+    await archivePillarMutation.mutateAsync({ profileId: profile.value.id, pillarId: pillar.id })
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.insight.pillars(wsId.value, profile.value.id),
+    })
     app.toast('支柱已归档', 'ok')
-  } catch (e) { app.toast(e instanceof Error ? e.message : '归档失败', 'bad') }
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '归档失败', 'bad')
+  }
 }
 
 const visibleHot = computed(() =>
@@ -398,6 +485,12 @@ const profileNextSteps = computed(() => {
 })
 const opinionClusters = computed(() => opinionAnalysis.value?.clusters ?? [])
 const opinionChanges = computed(() => opinionAnalysis.value?.changes ?? [])
+
+const currentPointIdx = ref(0)
+const currentPoint = computed<OpinionPoint | null>(() => points.value[currentPointIdx.value] ?? null)
+watch(points, () => {
+  if (currentPointIdx.value >= points.value.length) currentPointIdx.value = 0
+})
 const styleMetric = (key: string) => styleProfile.value?.metrics?.[key]
 const percent = (v: number | undefined) => (v === undefined ? '—' : `${Math.round(v * 100)}%`)
 const formatVoice = (value: unknown) => {
@@ -421,7 +514,7 @@ const changeLabel: Record<string, string> = {
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead title="洞察">
+      <PageHead eyebrow="栏目 / 复盘" title="洞察" sub="看表现与画像：接下来写什么、少写什么。">
         <template #actions>
           <button class="btn" :disabled="refreshing" @click="refreshHot">
             <RefreshCw :size="14" :class="{ spin: refreshing }" />刷新热点
@@ -434,25 +527,21 @@ const changeLabel: Record<string, string> = {
         </template>
       </PageHead>
 
-      <div class="row gap-3" style="margin-bottom: var(--s5)">
-        <div class="segmented">
-          <button class="segmented__item" :class="{ 'is-active': tab === 'hot' }" @click="tab = 'hot'">
-            <Flame :size="12" />热点候选
-          </button>
-          <button class="segmented__item" :class="{ 'is-active': tab === 'profile' }" @click="tab = 'profile'">
-            <UserRound :size="12" />IP 画像
-          </button>
-          <button class="segmented__item" :class="{ 'is-active': tab === 'opinion' }" @click="tab = 'opinion'">
-            <GitBranch :size="12" />观点地图
-          </button>
-        </div>
-        <span class="spacer" />
-        <template v-if="tab === 'hot'">
-          <label class="row gap-2" style="font-size: var(--text-xs); color: var(--ink-3); cursor: pointer">
-            <input v-model="onlySuitable" type="checkbox" style="accent-color: var(--accent)" />
+      <div class="tabs" role="tablist">
+        <button class="tab" :class="{ active: tab === 'hot' }" role="tab" @click="tab = 'hot'">热点</button>
+        <button class="tab" :class="{ active: tab === 'profile' }" role="tab" @click="tab = 'profile'">画像</button>
+        <button class="tab" :class="{ active: tab === 'opinion' }" role="tab" @click="tab = 'opinion'">观点</button>
+        <div class="tabs-right">
+          <label v-if="tab === 'hot'" class="row gap-2" style="font-size: 12.5px; color: var(--ink-3); cursor: pointer">
+            <input v-model="onlySuitable" type="checkbox" style="accent-color: var(--ink)" />
             只看「我能写」
           </label>
-        </template>
+        </div>
+      </div>
+
+      <div v-if="errorText" class="state-fail" role="alert" style="margin-bottom: 14px">
+        <p>洞察数据没有完整载入：{{ errorText }}</p>
+        <button class="btn btn--text btn--sm" @click="reloadInsight">重试</button>
       </div>
 
       <!-- 热点 -->
@@ -463,11 +552,10 @@ const changeLabel: Record<string, string> = {
 
         <template v-else>
           <article
-            v-for="(h, i) in visibleHot"
+            v-for="h in visibleHot"
             :key="h.event_id"
-            class="hot rise"
+            class="hot"
             :class="{ 'is-unsuitable': !h.suitable }"
-            :style="{ animationDelay: `${i * 30}ms` }"
           >
             <div class="hot__score">
               <span class="hot__score-num display">{{ Math.round(h.final_score * 100) }}</span>
@@ -476,8 +564,8 @@ const changeLabel: Record<string, string> = {
 
             <div class="hot__main">
               <div class="row gap-2" style="margin-bottom: 5px">
-                <span v-if="h.suitable" class="chip chip--accent"><i class="dot" />我能写</span>
-                <span v-else class="chip"><CircleSlash :size="10" />不适合</span>
+                <span v-if="h.suitable" class="sm sm--todo"><i />我能写</span>
+                <span v-else class="sm sm--neutral"><i />不适合</span>
                 <span class="mono muted">{{ relativeTime(h.discovered_at) }}发现</span>
                 <span v-if="h.source_published_at" class="mono muted">· 发布于 {{ shortDate(h.source_published_at) }}</span>
               </div>
@@ -530,237 +618,187 @@ const changeLabel: Record<string, string> = {
         </template>
       </div>
 
-      <!-- 画像 -->
-      <div v-else-if="tab === 'profile'" class="profile-grid">
-        <div class="col gap-4">
-          <div class="profile-card card">
-            <div class="profile-card__head">
-              <div class="avatar" style="width: 40px; height: 40px; font-size: var(--text-md)">
-                {{ (profile?.display_name ?? '未').slice(0, 1) }}
-              </div>
-              <div class="grow">
-                <h2 class="display" style="font-size: var(--text-lg)">{{ profile?.display_name ?? '未命名' }}</h2>
-                <span class="muted" style="font-size: var(--text-xs)">{{ profile?.headline }}</span>
-              </div>
-              <span class="chip chip--warn"><i class="dot" />v{{ profile?.current_version_number }} · 证据 {{ profileEvidenceCount }}</span>
-            </div>
+      <!-- 画像（A 型阅读纸页：左旁批 96px + 正文 680px） -->
+      <div v-else-if="tab === 'profile'" class="a-layout">
+        <aside class="a-notes mono">
+          <div>§ 01</div>
+          <div>版本 v{{ profile?.current_version_number ?? '—' }}</div>
+          <div>更新 · {{ profile ? relativeTime(profile.updated_at) : '—' }}</div>
+          <div>证据 · {{ profileEvidenceCount }} 条</div>
+          <div>{{ profileSampleCount }} 篇资产</div>
+        </aside>
 
-            <div class="col gap-4" style="margin-top: var(--s5)">
-              <div v-for="f in profileFields" :key="f.key" class="field-block">
-                <div class="field-block__label">
-                  {{ f.label }}
-                  <span class="chip chip--plain" style="height: 17px; font-size: 9.5px">
-                    证据 {{ evidenceFor(f.key).length }}
-                  </span>
-                  <span
-                    v-if="evidenceGapFields.includes(f.key)"
-                    class="chip chip--warn"
-                    style="height: 17px; font-size: 9.5px"
-                  >
-                    证据不足
-                  </span>
-                </div>
-                <p class="field-block__value">{{ f.value || '尚未生成' }}</p>
-                <div v-for="e in evidenceFor(f.key)" :key="`${e.asset_id}-${e.quote}`" class="evi-inline">
-                  <span class="evi-inline__asset">{{ e.asset_title }}</span>
-                  <span class="evi-inline__quote">「{{ e.quote }}」</span>
-                </div>
-              </div>
-
-              <div class="field-block">
-                <div class="field-block__label">
-                  语气与禁忌
-                  <span
-                    v-if="evidenceGapFields.includes('voice')"
-                    class="chip chip--warn"
-                    style="height: 17px; font-size: 9.5px"
-                  >
-                    证据不足
-                  </span>
-                </div>
-                <div class="row gap-2" style="flex-wrap: wrap; margin-top: 6px">
-                  <span v-for="(v, k) in profile?.voice" :key="k" class="tag">{{ k }}：{{ formatVoice(v) }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="row gap-2" style="margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line)">
-              <button class="btn btn--primary btn--sm" @click="openProfileEdit"><BadgeCheck :size="13" />{{ profile ? '编辑画像' : '新建画像' }}</button>
-              <button class="btn btn--sm" :disabled="!profile" @click="openVersions"><History :size="13" />版本历史</button>
-              <button class="btn btn--sm" :disabled="!profile" @click="openPillars"><Layers :size="13" />内容支柱 {{ pillars.filter((p) => p.status === 'ACTIVE').length }}</button>
-              <button class="btn btn--sm" @click="voiceOpen = true">作者声音</button>
-              <span class="spacer" />
-              <span class="mono muted">更新于 {{ relativeTime(profile?.updated_at) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <aside class="col gap-4">
-          <div class="card card--pad">
-            <div class="section__head" style="margin-bottom: 10px">
-              <span class="section__title">可信度</span>
-            </div>
-            <div class="row" style="justify-content: space-between; align-items: baseline">
-              <span class="display" style="font-size: var(--text-2xl)">{{ profileSampleCount }}</span>
-              <span class="muted" style="font-size: var(--text-xs)">篇资产参与</span>
-            </div>
-            <div style="margin: 10px 0 8px"><MeterBar :value="profileConfidence * 100" tone="warn" /></div>
-            <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              画像来自你的内容资产。
-              低于 10 篇时画像仅供参考。
-            </p>
-            <div class="row gap-2" style="margin-top: 10px; flex-wrap: wrap">
-              <span class="chip chip--plain">证据 {{ profileEvidenceCount }} 条</span>
-              <span v-if="evidenceGapFields.length" class="chip chip--warn">
-                {{ evidenceGapFields.length }} 个字段待补证
-              </span>
-              <span v-else-if="profile" class="chip chip--ok">证据完整</span>
-            </div>
+        <div class="a-body">
+          <div class="sub-toolbar">
+            <span class="kicker">画像 · 版本 v{{ profile?.current_version_number ?? '—' }}</span>
+            <span class="spacer" />
+            <button class="btn btn--text btn--sm" :disabled="!profile" @click="openVersions">版本历史</button>
+            <button class="btn btn--text btn--sm" :disabled="!profile" @click="openPillars">
+              内容支柱 {{ pillars.filter((p) => p.status === 'ACTIVE').length }}
+            </button>
+            <button class="btn btn--text btn--sm" @click="voiceOpen = true">作者声音</button>
+            <button class="btn btn--primary btn--sm" @click="openProfileEdit">{{ profile ? '编辑画像' : '新建画像' }}</button>
           </div>
 
-          <div class="card card--pad">
-            <div class="section__head" style="margin-bottom: 10px">
-              <span class="section__title">风格指标</span>
+          <h2 class="a-title">{{ profile?.display_name || '还没有画像' }}</h2>
+          <p class="deck">{{ profile?.headline || '画像由你的内容资产反推而来；先写几篇，或者手动新建一版。' }}</p>
+
+          <template v-if="profile">
+            <section v-for="f in profileFields" :key="f.key" class="profile-sec">
+              <div class="profile-sec__head">
+                <h3>{{ f.label }}</h3>
+                <span class="mono">证据 {{ evidenceFor(f.key).length }}</span>
+                <span v-if="evidenceGapFields.includes(f.key)" class="sm sm--wait"><i />证据不足</span>
+              </div>
+              <p>{{ f.value || '尚未生成' }}</p>
+              <div v-for="e in evidenceFor(f.key)" :key="`${e.asset_id}-${e.quote}`" class="insp-quote">
+                <div class="q">「{{ e.quote }}」</div>
+                <div class="src">{{ e.asset_title }}</div>
+              </div>
+            </section>
+
+            <section class="profile-sec">
+              <div class="profile-sec__head">
+                <h3>语气与禁忌</h3>
+                <span v-if="evidenceGapFields.includes('voice')" class="sm sm--wait"><i />证据不足</span>
+              </div>
+              <div class="row gap-2" style="flex-wrap: wrap">
+                <span v-for="(v, k) in profile?.voice" :key="k" class="chip">{{ k }}：{{ formatVoice(v) }}</span>
+              </div>
+            </section>
+          </template>
+
+          <section class="section">
+            <div class="sec-head">
+              <h2 class="sec-title">可信度与风格</h2>
+              <span class="sec-meta">{{ Math.round(profileConfidence * 100) }}% 可信度</span>
             </div>
-            <dl class="metrics">
-              <div><dt>样本</dt><dd class="mono">{{ styleProfile?.sample_count ?? '—' }} 篇</dd></div>
+            <div class="stat-row">
+              <div class="stat"><span class="stat__num mono">{{ profileSampleCount }}</span><span class="stat__label">篇资产参与</span></div>
+              <div class="stat"><span class="stat__num mono">{{ profileEvidenceCount }}</span><span class="stat__label">条证据</span></div>
+              <div class="stat"><span class="stat__num mono">{{ evidenceGapFields.length }}</span><span class="stat__label">个字段待补证</span></div>
+              <div class="stat"><span class="stat__num mono">{{ styleProfile?.sample_count ?? '—' }}</span><span class="stat__label">风格样本</span></div>
+            </div>
+            <p class="mono" style="margin-top: 10px">画像来自你的内容资产；低于 10 篇时画像仅供参考。</p>
+            <dl class="metrics-grid">
               <div><dt>平均句长</dt><dd class="mono">{{ styleMetric('avg_sentence_chars') ?? '—' }} 字</dd></div>
               <div><dt>段落平均</dt><dd class="mono">{{ styleMetric('avg_paragraph_chars') ?? '—' }} 字</dd></div>
               <div><dt>第一人称</dt><dd class="mono">{{ percent(styleProfile?.metrics.first_person_rate) }}</dd></div>
               <div><dt>常用词</dt><dd>{{ (styleProfile?.top_terms ?? []).slice(0, 5).map((t) => t.term).join(' / ') || '—' }}</dd></div>
               <div><dt>风格特征</dt><dd>{{ (styleProfile?.traits ?? []).join(' · ') || '—' }}</dd></div>
             </dl>
-          </div>
+          </section>
 
-          <div class="card card--pad">
-            <div class="section__head" style="margin-bottom: 8px">
-              <span class="section__title">下一步</span>
-            </div>
-            <ul class="todo">
+          <section v-if="profileNextSteps.length" class="section">
+            <div class="sec-head"><h2 class="sec-title">下一步</h2></div>
+            <ol class="todo">
               <li v-for="(step, i) in profileNextSteps" :key="step">
-                <span class="mono">{{ i + 1 }}</span>{{ step }}
+                <span class="mono">{{ String(i + 1).padStart(2, '0') }}</span>{{ step }}
               </li>
-            </ul>
-          </div>
-        </aside>
+            </ol>
+          </section>
+        </div>
       </div>
+      <!-- 观点地图：左 300px 时间线 + 右详情（脚注式原文） -->
+      <div v-else class="opinion-layout">
+        <aside class="opinion-list">
+          <div class="sec-head">
+            <span class="sec-kicker">时间线</span>
+            <span class="sec-meta">{{ points.length }} 条立场</span>
+          </div>
+          <div class="row gap-2" style="margin-bottom: 10px; flex-wrap: wrap">
+            <span class="mono">{{ opinionClusters.length }} 个主题 · {{ opinionChanges.length }} 处变化</span>
+            <span class="spacer" />
+            <button class="btn btn--text btn--sm" :disabled="opinionBusy" @click="rerunOpinion">
+              {{ opinionBusy ? (opinionProgress || '分析中…') : '分析观点' }}
+            </button>
+          </div>
 
-      <!-- 观点地图 -->
-      <div v-else class="opinion-grid">
-        <div class="col gap-4">
-          <div class="opinion-head">
-            <span class="eyebrow">时间线 · 由早到晚</span>
-            <div class="row gap-2">
-              <span class="mono muted">
-                {{ points.length }} 条立场 · {{ opinionClusters.length }} 个主题 · {{ opinionChanges.length }} 处变化
-              </span>
-              <button class="btn btn--sm" :disabled="opinionBusy" @click="rerunOpinion">
-                <RefreshCw :size="12" :class="{ spin: opinionBusy }" />
-                {{ opinionBusy ? opinionProgress || '分析中…' : '分析观点' }}
+          <template v-if="points.length">
+            <div v-for="[year, list] in groupedPoints" :key="year" class="opinion-year">
+              <div class="year">{{ year }}</div>
+              <button
+                v-for="(p, i) in [...list].reverse()"
+                :key="p.content_id + i"
+                class="opinion-item"
+                :class="{ active: currentPoint === p }"
+                @click="currentPointIdx = points.indexOf(p)"
+              >
+                <span class="mono">{{ shortDate(p.observed_at) }}</span>
+                <span class="opinion-item__statement">{{ p.statement }}</span>
               </button>
             </div>
-          </div>
-
-          <div v-for="[year, list] in groupedPoints" :key="year" class="year-block">
-            <div class="year">{{ year }}</div>
-            <div class="timeline">
-              <div v-for="(p, i) in list" :key="p.content_id + i" class="point">
-                <span class="point__dot" :class="{ 'is-last': i === list.length - 1 }" />
-                <div class="point__body">
-                  <div class="row gap-2">
-                    <span class="mono muted">{{ fullDate(p.observed_at) }}</span>
-                    <span class="spacer" />
-                    <button class="link" @click="router.push(`/library/${p.content_id}`)">原文</button>
-                  </div>
-                  <h3 class="point__statement">{{ p.statement }}</h3>
-                  <p class="point__quote selectable">「{{ p.quote }}」</p>
-                  <span class="point__src">{{ p.title }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="!points.length && !loading" class="empty">
-            <GitBranch :size="18" />
-            <span>还没有可用的观点</span>
-            <span class="empty__body">导入资产后，点「分析观点」生成观点。</span>
-          </div>
-        </div>
-
-        <aside class="col gap-4">
-          <div class="card card--pad">
-            <div class="section__head" style="margin-bottom: 10px">
-              <span class="section__title">观点主题</span>
-              <span class="chip chip--plain">{{ opinionClusters.length }}</span>
-            </div>
-            <div v-if="opinionClusters.length" class="col gap-3">
-              <div v-for="c in opinionClusters" :key="c.cluster_key" class="recur">
-                <div class="row gap-2">
-                  <span class="recur__count mono">{{ c.point_count }} 条</span>
-                  <span class="chip chip--plain">{{ trendLabel[c.trend] }}</span>
-                </div>
-                <p class="recur__text"><strong>{{ c.label }}</strong> · {{ c.summary }}</p>
-                <p class="recur__text" style="color: var(--ink-3)">当前：{{ c.current_statement }}</p>
-                <span class="recur__span mono">{{ shortDate(c.first_seen_at) }} → {{ shortDate(c.last_seen_at) }}</span>
-              </div>
-            </div>
-            <div v-else class="empty" style="padding: var(--s6) var(--s3)">
-              <GitBranch :size="18" />
-              <span style="font-size: var(--text-sm)">还没有观点聚类</span>
-              <span class="empty__body">点时间线上方的「分析观点」，从已有资产里聚类反复出现的判断。</span>
-            </div>
-          </div>
-
-          <div class="card card--pad">
-            <div class="section__head" style="margin-bottom: 10px">
-              <span class="section__title">检测到的变化</span>
-              <span class="chip chip--warn">{{ opinionChanges.length }} 处</span>
-            </div>
-            <div v-if="opinionChanges.length" class="col gap-4">
-              <div v-for="c in opinionChanges" :key="c.cluster_key + c.change_type" class="change">
-                <div class="row gap-2" style="margin-bottom: 6px">
-                  <span class="chip chip--accent">{{ changeLabel[c.change_type] }}</span>
-                  <span class="mono muted">{{ c.cluster_key }}</span>
-                </div>
-                <div class="change__row">
-                  <span class="change__tag">过去</span>
-                  <p>{{ c.before.statement }}</p>
-                </div>
-                <div class="change__arrow"><ArrowDown :size="12" :stroke-width="1.6" /></div>
-                <div class="change__row change__row--now">
-                  <span class="change__tag">现在</span>
-                  <p>{{ c.after.statement }}</p>
-                </div>
-                <p class="change__note">{{ c.reason }}</p>
-                <div class="row gap-2">
-                  <button class="link" @click="router.push(`/library/${c.before.content_id}`)">过去原文</button>
-                  <button class="link" @click="router.push(`/library/${c.after.content_id}`)">现在原文</button>
-                </div>
-              </div>
-            </div>
-            <p v-else class="muted" style="font-size: var(--text-xs); line-height: 1.6">
-              还没有可对照的观点变化。
-            </p>
-          </div>
-
-          <div
-            v-if="opinionAnalysis?.warnings?.length"
-            class="card card--pad"
-            style="background: var(--surface-2)"
-          >
-            <div class="row gap-2" style="align-items: flex-start">
-              <Layers :size="13" style="color: var(--muted); margin-top: 2px" />
-              <p class="muted" style="font-size: var(--text-2xs); line-height: 1.6">
-                已丢弃 {{ opinionAnalysis.warnings.length }} 条无法回指原文的引文：
-                {{ opinionAnalysis.warnings.slice(0, 3).join('；') }}
-              </p>
-            </div>
+          </template>
+          <div v-else-if="!loading" class="empty-manuscript" style="min-height: 200px">
+            <h3>还没有可用的观点</h3>
+            <p>导入资产后，点「分析观点」从已有资产里聚类反复出现的判断。</p>
           </div>
         </aside>
-      </div>
-    </div>
+
+        <div class="opinion-detail">
+          <template v-if="currentPoint">
+            <div class="kicker">观点 · {{ fullDate(currentPoint.observed_at) }}</div>
+            <h2 class="opinion-statement">{{ currentPoint.statement }}</h2>
+            <blockquote class="insp-quote">
+              <div class="q">「{{ currentPoint.quote }}」</div>
+              <div class="src">{{ currentPoint.title }}</div>
+            </blockquote>
+            <div class="row gap-3" style="margin-top: 12px">
+              <button class="btn btn--text btn--sm" @click="router.push(`/library/${currentPoint.content_id}`)">打开原文</button>
+              <span class="mono">左侧按年份倒序；点一条切换到它的原文与判断</span>
+            </div>
+          </template>
+
+          <section class="section" style="margin-top: 36px">
+            <div class="sec-head">
+              <h2 class="sec-title">观点主题</h2>
+              <span class="sec-meta">{{ opinionClusters.length }} 个</span>
+            </div>
+            <div v-if="opinionClusters.length" class="cluster-list">
+              <div v-for="c in opinionClusters" :key="c.cluster_key" class="cluster-row">
+                <div class="cluster-row__top">
+                  <strong>{{ c.label }}</strong>
+                  <span class="mono">{{ c.point_count }} 条 · {{ trendLabel[c.trend] }}</span>
+                </div>
+                <p>{{ c.summary }}</p>
+                <p class="mono">当前：{{ c.current_statement }}</p>
+                <span class="mono">{{ shortDate(c.first_seen_at) }} → {{ shortDate(c.last_seen_at) }}</span>
+              </div>
+            </div>
+            <div v-else class="empty-manuscript" style="min-height: 160px">
+              <h3>还没有观点聚类</h3>
+              <p>点「分析观点」，从已有资产里聚类反复出现的判断。</p>
+            </div>
+          </section>
+
+          <section v-if="opinionChanges.length" class="section">
+            <div class="sec-head">
+              <h2 class="sec-title">检测到的变化</h2>
+              <span class="sec-meta">{{ opinionChanges.length }} 处</span>
+            </div>
+            <div v-for="c in opinionChanges" :key="c.cluster_key + c.change_type" class="change">
+              <div class="row gap-2" style="margin-bottom: 6px">
+                <span class="chip">{{ changeLabel[c.change_type] }}</span>
+                <span class="mono">{{ c.cluster_key }}</span>
+              </div>
+              <div class="change__row"><span class="change__tag">过去</span><p>{{ c.before.statement }}</p></div>
+              <div class="change__arrow"><ArrowDown :size="12" :stroke-width="1.6" /></div>
+              <div class="change__row change__row--now"><span class="change__tag">现在</span><p>{{ c.after.statement }}</p></div>
+              <p class="change__note">{{ c.reason }}</p>
+              <div class="row gap-2">
+                <button class="btn btn--text btn--sm" @click="router.push(`/library/${c.before.content_id}`)">过去原文</button>
+                <button class="btn btn--text btn--sm" @click="router.push(`/library/${c.after.content_id}`)">现在原文</button>
+              </div>
+            </div>
+          </section>
+
+          <div v-if="opinionAnalysis?.warnings?.length" class="state-fail" style="margin-top: 20px">
+            <p>已丢弃 {{ opinionAnalysis.warnings.length }} 条无法回指原文的引文：{{ opinionAnalysis.warnings.slice(0, 3).join('；') }}</p>
+          </div>
+        </div>
+      </div>    </div>
   </div>
-  <VoiceGovernanceModal :open="voiceOpen" :workspace-id="app.currentWorkspaceId ?? ''" @close="voiceOpen = false" @updated="load" />
+  <VoiceGovernanceModal :open="voiceOpen" :workspace-id="app.currentWorkspaceId ?? ''" @close="voiceOpen = false" @updated="reloadInsight" />
 
   <BaseModal :open="profileEditOpen" :title="profile ? '编辑画像' : '新建画像'" subtitle="保存会生成一个新版本，旧版保留。" :width="680" @close="profileEditOpen = false">
     <div class="col gap-4">
@@ -806,428 +844,108 @@ const changeLabel: Record<string, string> = {
   </BaseModal>
 </template>
 
+
+
 <style scoped>
-.spin {
-  animation: spin 900ms linear infinite;
-}
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+/* 热点：无卡片、发丝线分行；分数用墨色等宽，不用朱砂写数字 */
+.hot { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.hot:hover { background: var(--sheet-2); }
+.hot.is-unsuitable { opacity: 0.62; }
+.hot__score { display: flex; flex-direction: column; gap: 2px; }
+.hot__score-num { font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.1; color: var(--ink); }
+.hot__score-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--ink-3); }
+.hot__main { min-width: 0; }
+.hot__title { font-family: var(--font-serif); font-size: 17px; line-height: 1.4; font-weight: 600; color: var(--ink); margin: 4px 0 6px; }
+.hot__summary { font-size: 13.5px; line-height: 1.65; color: var(--ink-3); max-width: 52em; }
+.hot__fit { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--rule-strong); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.hot__bars { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 10px 28px; margin-top: 12px; }
+.bar-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) 32px; align-items: center; gap: 10px; }
+.bar-item span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.bar-item em { text-align: right; }
 
-/* 热点 */
-.hot {
-  display: flex;
-  gap: var(--s5);
-  padding: var(--s5);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  transition: border-color var(--t-fast);
-}
-
-.hot:hover {
-  border-color: var(--line-strong);
-}
-
-.hot.is-unsuitable {
-  opacity: 0.62;
-  background: var(--surface-2);
-}
-
-.hot__score {
-  width: 62px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  padding-top: 2px;
-  border-right: 1px solid var(--line);
-  padding-right: var(--s4);
-}
-
-.hot__score-num {
-  font-size: 30px;
-  line-height: 1;
-  color: var(--accent);
-}
-
-.hot.is-unsuitable .hot__score-num {
-  color: var(--muted);
-}
-
-.hot__score-label {
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  margin-top: 4px;
-  letter-spacing: 0.1em;
-}
-
-.hot__main {
-  flex: 1;
-  min-width: 0;
-}
-
-.hot__title {
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  line-height: 1.45;
-}
-
-.hot__summary {
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  line-height: 1.65;
-  margin-top: 4px;
-}
-
-.hot__fit {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  margin-top: 9px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  color: var(--ink-2);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-}
-
-.hot.is-unsuitable .hot__fit {
-  background: var(--surface-3);
-  color: var(--muted);
-}
-
-.hot__bars {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--s4);
-  margin-top: 11px;
-  max-width: 460px;
-}
-
-.bar-item {
-  display: grid;
-  grid-template-columns: 54px 1fr 24px;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.bar-item em {
-  font-style: normal;
-  text-align: right;
-  color: var(--ink-3);
-}
+.evi-inline { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--rule); }
+.evi-inline__quote { font-family: var(--font-serif); font-size: 14px; line-height: 1.7; color: var(--ink-2); }
+.evi-inline__asset { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
 
 /* 画像 */
-.profile-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
-  gap: var(--s5);
-  align-items: start;
-}
-
-.profile-card {
-  padding: var(--s6);
-}
-
-.profile-card__head {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding-bottom: var(--s4);
-  border-bottom: 1px solid var(--line);
-}
-
-.field-block__label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-2xs);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 5px;
-}
-
-.field-block__value {
-  font-size: var(--text-sm);
-  line-height: 1.75;
-  color: var(--ink);
-}
-
-.evi-inline {
-  margin-top: 7px;
-  padding: 7px 9px;
-  border-left: 2px solid var(--line-strong);
-  background: var(--surface-2);
-  border-radius: 0 var(--r-xs) var(--r-xs) 0;
-}
-
-.evi-inline__asset {
-  display: block;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  margin-bottom: 2px;
-}
-
-.evi-inline__quote {
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--ink-2);
-}
-
-.metrics {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.metrics > div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s3);
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-xs);
-}
-
-.metrics dt {
-  color: var(--muted);
-}
-
-.metrics dd {
-  margin: 0;
-  color: var(--ink-2);
-}
-
-.todo {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.todo li {
-  display: flex;
-  gap: 8px;
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--ink-2);
-}
-
-.todo .mono {
-  color: var(--accent);
-  font-size: var(--text-2xs);
-  padding-top: 2px;
-}
+.profile-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.profile-card { border: 0; border-top: 2px solid var(--ink); padding: 18px 0 0; background: none; }
+.profile-card__head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.profile-card__head .avatar { width: 40px; height: 40px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-size: 15px; font-weight: 800; }
+.pillar-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 24px; }
+.change { border-top: 1px solid var(--rule); padding: 10px 0; }
+.change__row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.change__tag { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.change__note { font-size: 12.5px; color: var(--ink-3); line-height: 1.6; margin-top: 4px; }
+.version-item { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.version-item .mono, .version-item .muted { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.year-block { margin-top: 18px; }
+.year { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--ink-3); padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.timeline { border-left: 0; padding-left: 0; }
+.recur { display: flex; gap: 12px; align-items: baseline; padding: 6px 0; font-size: 13px; }
+.recur__count { font-family: var(--font-mono); font-size: 12px; color: var(--ink); min-width: 20px; }
+.recur__text { flex: 1; min-width: 0; color: var(--ink-2); }
+.recur__span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 
 /* 观点地图 */
-.opinion-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
-  gap: var(--s6);
-  align-items: start;
-}
+.opinion-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; align-items: start; }
+.opinion-head { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); padding-bottom: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 4px; }
+.point { display: flex; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.point:hover { background: var(--sheet-2); }
+.point__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); margin-top: 7px; flex: none; }
+.point__statement { font-family: var(--font-serif); font-size: 15px; line-height: 1.45; font-weight: 500; color: var(--ink); }
+.point__body { font-size: 13px; line-height: 1.65; color: var(--ink-3); margin-top: 4px; }
+.point__quote { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--rule-strong); font-family: var(--font-serif); font-size: 14px; line-height: 1.7; color: var(--ink-2); }
+.point__src { margin-top: 4px; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.field-block { padding: 10px 0; border-top: 1px solid var(--rule); }
+.field-block__label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-3); }
+.field-block__value { margin-top: 4px; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+@media (max-width: 1100px) { .opinion-grid { grid-template-columns: 1fr; } }
 
-.opinion-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding-bottom: var(--s2);
-  border-bottom: 1px solid var(--line);
-}
+/* ── 画像：A 型阅读纸页 ─────────────────────────────────────── */
+.a-notes { gap: 8px; color: var(--ink-3); line-height: 1.6; }
+.sub-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.a-title { margin-top: 4px; }
+.profile-sec__head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.profile-sec__head h3 { margin-bottom: 8px; }
+.profile-sec .insp-quote { margin: 4px 0 14px; }
+.stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.stat-row .stat { padding: 14px 0; }
+.stat__num { display: block; font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.1; color: var(--ink); }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 24px; margin: 16px 0 0; }
+.metrics-grid div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.metrics-grid dt { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.metrics-grid dd { margin: 0; color: var(--ink-2); text-align: right; }
+.todo { list-style: none; padding: 0; margin: 0; }
+.todo li { display: flex; gap: 14px; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; line-height: 1.65; color: var(--ink-2); }
+.todo li .mono { flex: none; padding-top: 2px; }
 
-.year-block {
-  display: grid;
-  grid-template-columns: 52px 1fr;
-  gap: var(--s4);
-}
-
-.year {
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  color: var(--muted);
-  padding-top: 2px;
-}
-
-.timeline {
-  border-left: 1px solid var(--line);
-  padding-left: var(--s5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s5);
-  padding-bottom: var(--s5);
-}
-
-.point {
-  position: relative;
-}
-
-.point__dot {
-  position: absolute;
-  left: calc(-1 * var(--s5) - 4px);
-  top: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--surface);
-  border: 1.5px solid var(--line-strong);
-}
-
-.point__dot.is-last {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.point__statement {
-  font-family: var(--font-display);
-  font-size: var(--text-base);
-  line-height: 1.5;
-  margin-top: 4px;
-}
-
-.point__quote {
-  margin-top: 5px;
-  font-size: var(--text-xs);
-  line-height: 1.7;
-  color: var(--ink-3);
-  padding-left: 10px;
-  border-left: 2px solid var(--line);
-}
-
-.point__src {
-  display: inline-block;
-  margin-top: 5px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.recur {
-  padding-bottom: var(--s3);
-  border-bottom: 1px solid var(--line);
-}
-
-.recur:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.recur__count {
-  color: var(--accent);
-  font-size: var(--text-2xs);
-}
-
-.recur__text {
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  margin-top: 3px;
-}
-
-.recur__span {
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
-.change__row {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--ink-3);
-}
-
-.change__tag {
-  flex: none;
-  font-size: var(--text-2xs);
-  padding: 1px 6px;
-  border-radius: var(--r-xs);
-  background: var(--surface-2);
-  color: var(--muted);
-}
-
-.change__row--now {
-  color: var(--ink);
-}
-
-.change__row--now .change__tag {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.change__arrow {
-  padding: 1px 0 1px 15px;
-  color: var(--line-strong);
-  display: flex;
-}
-
-.change__tag {
-  width: 34px;
-  text-align: center;
-  flex: none;
-}
-
-.change__note {
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px solid var(--line);
-  font-size: var(--text-2xs);
-  line-height: 1.65;
-  color: var(--muted);
-}
-
-@media (max-width: 1180px) {
-  .profile-grid,
-  .opinion-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-
-.version-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  font-size: var(--text-xs);
-}
-
-.pillar-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-}
-
-.pillar-row strong {
-  display: block;
-  font-size: var(--text-xs);
-}
-
-.pillar-row .mono {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.pillar-row.is-archived {
-  opacity: 0.55;
-}
-
-.link--danger {
-  color: var(--bad);
-}
-
-</style>
+/* ── 观点地图：左 300px 时间线 + 右详情 ─────────────────────── */
+.opinion-list { width: 300px; }
+.opinion-year .year { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--ink-3); padding: 12px 0 6px; }
+.opinion-item .mono { display: block; font-size: 11px; margin-bottom: 3px; }
+.opinion-item__statement { display: block; font-family: var(--font-serif); font-size: 14.5px; line-height: 1.5; font-weight: 500; color: var(--ink-2); text-align: left; }
+.opinion-item.active .opinion-item__statement { color: var(--paper); }
+.opinion-item.active .mono { color: color-mix(in srgb, var(--paper) 60%, transparent); }
+.opinion-detail { flex: 1; min-width: 0; max-width: 680px; background: transparent; padding: 0; }
+.opinion-statement { font-family: var(--font-serif); font-stretch: 112%; font-size: 24px; line-height: 1.4; font-weight: 800; letter-spacing: -0.015em; color: var(--ink); margin: 8px 0 16px; }
+.opinion-detail .insp-quote { margin: 0 0 8px; }
+.cluster-list { border-top: 1px solid var(--rule); }
+.cluster-row { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.cluster-row__top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cluster-row__top strong { font-family: var(--font-serif); font-size: 16px; font-weight: 600; color: var(--ink); }
+.cluster-row p { margin-top: 6px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.cluster-row p.mono { font-size: 12px; color: var(--ink-3); }
+.change { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.change__row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.change__row--now p { color: var(--ink); font-weight: 500; }
+.change__tag { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); width: 30px; }
+.change__arrow { color: var(--ink-4); padding: 2px 0 2px 40px; }
+.change__note { margin: 6px 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--ink-3); padding-left: 40px; }
+@media (max-width: 1100px) {
+  .a-layout, .opinion-layout { flex-direction: column; }
+  .a-notes { flex-direction: row; flex-wrap: wrap; width: auto; gap: 14px; }
+  .opinion-list { width: 100%; }
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}</style>

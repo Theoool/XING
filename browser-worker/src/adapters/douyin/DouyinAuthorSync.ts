@@ -31,11 +31,11 @@ const NEXT_PAGE_TIMEOUT_MS = 15_000;
 const SCROLL_STEPS = 3;
 const SCROLL_STEP_MS = 900;
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
+export async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return true;
@@ -53,7 +53,7 @@ export function isDouyinAuthorUrl(url: string): boolean {
   }
 }
 
-function isLoginWall(page: Page): boolean {
+export function isLoginWall(page: Page): boolean {
   try {
     const parsed = new URL(page.url());
     return parsed.pathname.startsWith("/login") || parsed.hostname.includes("passport");
@@ -62,7 +62,7 @@ function isLoginWall(page: Page): boolean {
   }
 }
 
-async function looksLikeCaptcha(page: Page): Promise<boolean> {
+export async function looksLikeCaptcha(page: Page): Promise<boolean> {
   try {
     return await page.evaluate(() => {
       const bodyText = document.body?.innerText ?? "";
@@ -74,7 +74,7 @@ async function looksLikeCaptcha(page: Page): Promise<boolean> {
   }
 }
 
-async function scrollToBottom(page: Page): Promise<void> {
+export async function scrollToBottom(page: Page): Promise<void> {
   for (let step = 0; step < SCROLL_STEPS; step += 1) {
     await page.evaluate(() => {
       window.scrollTo(0, document.body.scrollHeight);

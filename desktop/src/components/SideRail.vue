@@ -1,62 +1,63 @@
 <script setup lang="ts">
-import {
-  ChevronDown,
-  ChevronsLeft,
-  ChevronsRight,
-  Activity,
-  Flame,
-  Bot,
-  Brain,
-  LibraryBig,
-  Lightbulb,
-  ListChecks,
-  LogOut,
-  MessageSquare,
-  PenLine,
-  Radar,
-  Send,
-  Settings,
-  Sparkles,
-  Sun,
-  Users,
-} from 'lucide-vue-next'
+import { ChevronDown } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { fetchTasks } from '@/api'
-import { initials } from '@/lib/format'
+import { useTaskCenter } from '@/composables/useTaskCenter'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
-
-const primaryItems = [
-  { to: '/', icon: Sun, label: '今天', hint: '下一步与完成' },
-  { to: '/discover', icon: Radar, label: '发现', hint: '线索与写作资格' },
-  { to: '/hotlist', icon: Flame, label: '热榜', hint: '各平台实时热搜' },
-  { to: '/viral', icon: Sparkles, label: '追爆款', hint: '拆解爆款，一键出稿' },
-  { to: '/authors', icon: Users, label: '作者追踪', hint: '拉作品、看快照、追爆款' },
-  { to: '/topics', icon: Lightbulb, label: '选题', hint: '判断写不写' },
-  { to: '/work', icon: PenLine, label: '创作', hint: '研究、写作、终审' },
-  { to: '/library', icon: LibraryBig, label: '资产', hint: '素材、成稿、知识' },
-  { to: '/publishing', icon: Send, label: '发布', hint: '设备、审批与分发' },
-]
-
-const toolItems = [
-  { to: '/ask', icon: MessageSquare, label: '问答', hint: '问资产，引用可回溯' },
-  { to: '/agent', icon: Bot, label: '助手', hint: '状态感知与行动' },
-  { to: '/memory', icon: Brain, label: '记忆', hint: '今天、摘要与长期事实' },
-  { to: '/operations', icon: Activity, label: '运营', hint: '战略、审核、RSS、决策' },
-]
+const { running, failed } = useTaskCenter()
 
 const ROLE_LABEL: Record<string, string> = { OWNER: '所有者', ADMIN: '管理员', EDITOR: '编辑', VIEWER: '只读' }
-const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
+
+const role = computed(() => app.currentWorkspace?.role ?? '')
+const canGovern = computed(() => ['OWNER', 'ADMIN', 'EDITOR'].includes(role.value))
+const roleText = computed(() => ROLE_LABEL[role.value] ?? '成员')
+
+/** 八个一级入口：工作 5 / 交付 2 / 治理 1。 */
+const groups = computed(() => [
+  {
+    label: '工作',
+    items: [
+      { key: 'home', to: '/', label: '今天' },
+      { key: 'discover', to: '/discover', label: '发现' },
+      { key: 'topics', to: '/topics', label: '选题' },
+      { key: 'works', to: '/work', label: '创作' },
+      { key: 'library', to: '/library', label: '资产' },
+    ],
+  },
+  {
+    label: '交付',
+    items: [
+      { key: 'publishing', to: '/publishing', label: '发布' },
+      { key: 'insight', to: '/insight', label: '洞察' },
+    ],
+  },
+  ...(canGovern.value
+    ? [{ label: '治理', items: [{ key: 'operations', to: '/operations', label: '运营' }] }]
+    : []),
+])
+
+const activeKey = computed(() => {
+  const p = route.path
+  if (p === '/') return 'home'
+  if (p.startsWith('/discover') || p.startsWith('/hotlist') || p.startsWith('/viral') || p.startsWith('/authors'))
+    return 'discover'
+  if (p.startsWith('/topics')) return 'topics'
+  if (p.startsWith('/work') || p.startsWith('/revise')) return 'works'
+  if (p.startsWith('/library') || p.startsWith('/knowledge')) return 'library'
+  if (p.startsWith('/publishing')) return 'publishing'
+  if (p.startsWith('/insight')) return 'insight'
+  if (p.startsWith('/operations')) return 'operations'
+  return ''
+})
 
 const wsOpen = ref(false)
 const userOpen = ref(false)
 const signingOut = ref(false)
-const runningCount = ref(0)
 const root = ref<HTMLElement | null>(null)
 
 function onDocClick(e: MouseEvent) {
@@ -64,6 +65,13 @@ function onDocClick(e: MouseEvent) {
     wsOpen.value = false
     userOpen.value = false
   }
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || (!wsOpen.value && !userOpen.value)) return
+  e.stopPropagation()
+  wsOpen.value = false
+  userOpen.value = false
 }
 
 /** 切换工作区时，如果当前停在某个详情页（/library/:id 之类），
@@ -78,6 +86,16 @@ function switchWorkspace(id: string) {
   if (seg.length > 1) void router.push(`/${seg[0]}`)
 }
 
+function toggleUserPop() {
+  userOpen.value = !userOpen.value
+  wsOpen.value = false
+}
+
+function goSettings() {
+  userOpen.value = false
+  void router.push('/settings')
+}
+
 async function signOut() {
   if (signingOut.value) return
   signingOut.value = true
@@ -89,390 +107,183 @@ async function signOut() {
     signingOut.value = false
   }
 }
-onMounted(async () => {
+
+onMounted(() => {
   document.addEventListener('mousedown', onDocClick)
-  if (app.currentWorkspaceId) {
-    const tasks = await fetchTasks(app.currentWorkspaceId).catch(() => [])
-    runningCount.value = tasks.filter((t) => ['PENDING', 'READY', 'RUNNING', 'RETRYING', 'WAITING'].includes(t.status)).length
-  }
+  window.addEventListener('keydown', onKey, true)
 })
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocClick))
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocClick)
+  window.removeEventListener('keydown', onKey, true)
+})
 
 const userLabel = computed(() => app.user?.display_name ?? '未登录')
+const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
 </script>
 
 <template>
-  <aside ref="root" class="rail" :class="{ 'rail--collapsed': app.railCollapsed }">
-    <div class="brand">
-      <div class="brand__mark">星</div>
-      <div v-if="!app.railCollapsed" class="col" style="min-width: 0">
-        <span class="brand__name">XING</span>
-        <span class="brand__sub">内容工作台</span>
+  <aside ref="root" class="rail" aria-label="主导航">
+    <div class="rail-brand">
+      <div class="brand-row">
+        <span class="brand-seal" aria-hidden="true">星</span>
+        <span class="brand-word">星</span>
+        <span class="brand-latin">XING</span>
+      </div>
+      <button class="brand-ws" title="切换工作区" :aria-expanded="wsOpen" @click="wsOpen = !wsOpen">
+        {{ app.currentWorkspace?.name ?? '选择工作区' }}
+        <ChevronDown :size="12" :stroke-width="1.5" />
+      </button>
+      <div v-if="wsOpen" class="rail-pop rail-pop--ws">
+        <div class="rp-label">工作区</div>
+        <button
+          v-for="w in app.workspaces"
+          :key="w.id"
+          class="rp-item"
+          :class="{ 'is-on': w.id === app.currentWorkspaceId }"
+          @click="switchWorkspace(w.id)"
+        >
+          <span class="ellip">{{ w.name }}</span>
+          <span class="rp-opt">{{ ROLE_LABEL[w.role ?? ''] ?? w.role ?? '—' }}</span>
+        </button>
       </div>
     </div>
 
-    <div v-if="!app.railCollapsed" class="ws-wrap">
-      <button class="ws-switch" @click="wsOpen = !wsOpen">
-        <i class="ws-switch__dot" />
-        <span class="truncate grow" style="text-align: left">{{ app.currentWorkspace?.name ?? '选择工作区' }}</span>
-        <ChevronDown :size="13" :stroke-width="1.7" class="text-rail-muted" />
-      </button>
-      <Transition name="pop">
-        <div v-if="wsOpen" class="ws-menu">
-          <div class="ws-menu__label">工作区</div>
-          <button
-            v-for="w in app.workspaces"
-            :key="w.id"
-            class="ws-menu__item"
-            :class="{ 'is-on': w.id === app.currentWorkspaceId }"
-            @click="switchWorkspace(w.id)"
-          >
-            <i class="ws-switch__dot" />
-            <span class="truncate">{{ w.name }}</span>
-            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ ROLE_LABEL[w.role ?? ''] ?? w.role ?? '—' }}</span>
-          </button>
-          <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
-        </div>
-      </Transition>
-    </div>
-
-    <nav class="nav">
-      <div v-if="!app.railCollapsed" class="nav__label">工作</div>
-      <RouterLink
-        v-for="item in primaryItems"
-        :key="item.to"
-        :to="item.to"
-        class="nav-item"
-        :class="{ 'is-active': isActive(item.to) }"
-        :title="app.railCollapsed ? item.label : item.hint"
-      >
-        <span class="nav-item__icon"><component :is="item.icon" :size="16" :stroke-width="1.7" /></span>
-        <template v-if="!app.railCollapsed">
-          <span>{{ item.label }}</span>
-        </template>
-      </RouterLink>
-
-      <div v-if="!app.railCollapsed" class="nav__label nav__label--tools">工具</div>
-      <RouterLink
-        v-for="item in toolItems"
-        :key="item.to"
-        :to="item.to"
-        class="nav-item nav-item--tool"
-        :class="{ 'is-active': isActive(item.to) }"
-        :title="app.railCollapsed ? item.label : item.hint"
-      >
-        <span class="nav-item__icon"><component :is="item.icon" :size="15" :stroke-width="1.7" /></span>
-        <template v-if="!app.railCollapsed">
-          <span>{{ item.label }}</span>
-        </template>
-      </RouterLink>
-
-      <div v-if="!app.railCollapsed" class="nav__label">系统</div>
-      <button
-        class="nav-item"
-        :class="{ 'is-active': route.path.startsWith('/settings') }"
-        title="设置"
-        @click="router.push('/settings')"
-      >
-        <span class="nav-item__icon"><Settings :size="16" :stroke-width="1.7" /></span>
-        <template v-if="!app.railCollapsed"><span>设置</span></template>
-      </button>
+    <nav class="rail-nav">
+      <div v-for="g in groups" :key="g.label" class="rail-group">
+        <div class="rail-label">{{ g.label }}</div>
+        <button
+          v-for="it in g.items"
+          :key="it.key"
+          class="nav-item"
+          :class="{ active: activeKey === it.key }"
+          :aria-current="activeKey === it.key ? 'page' : undefined"
+          @click="router.push(it.to)"
+        >
+          <span>{{ it.label }}</span>
+          <span v-if="it.key === 'home' && app.todayCount > 0" class="nav-cnt">{{ app.todayCount }}</span>
+        </button>
+      </div>
     </nav>
 
-    <div class="rail__foot">
-      <button v-if="!app.railCollapsed" class="rail-task" @click="router.push('/settings?tab=tasks')">
-        <ListChecks :size="14" :stroke-width="1.7" class="text-rail-muted" />
-        <span class="grow" style="text-align: left">任务队列</span>
-        <span v-if="runningCount" class="chip chip--info" style="height: 18px">
-          <i class="dot" />{{ runningCount }} 运行中
+    <div class="rail-bottom">
+      <button class="rail-tool" :title="`问资产（${app.modKey('/')}）`" @click="app.openDrawer('ask')">
+        <span>问资产</span><span class="rail-kbd">{{ app.modKey('/') }}</span>
+      </button>
+      <button class="rail-tool" :title="`助手（${app.modKey('J')}）`" @click="app.openDrawer('agent')">
+        <span>助手</span><span class="rail-kbd">{{ app.modKey('J') }}</span>
+      </button>
+      <button class="rail-tool" :title="`排字房（${app.altKey('T')}）`" @click="app.taskSlipOpen = !app.taskSlipOpen">
+        <span>排字</span>
+        <span class="rail-task">
+          <template v-if="running.length">
+            <i class="ring" /><span>{{ running.length }}</span>
+          </template>
+          <template v-else-if="failed.length">
+            <i class="dot dot--claret" /><span>{{ failed.length }}</span>
+          </template>
+          <template v-else>空闲</template>
         </span>
-        <span v-else class="mono" style="color: var(--rail-muted); font-size: var(--text-2xs)">空闲</span>
       </button>
 
-      <div class="user-wrap">
-        <button class="rail__user" :class="{ 'is-open': userOpen }" :title="userLabel" @click="userOpen = !userOpen">
-          <span class="avatar">{{ initials(userLabel) }}</span>
-          <span v-if="!app.railCollapsed" class="col" style="min-width: 0; gap: 0; text-align: left">
-            <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
-            <span class="truncate text-rail-role">
-              {{ ROLE_LABEL[app.currentWorkspace?.role ?? ''] ?? '—' }}
-            </span>
-          </span>
+      <button class="rail-user" title="账号与外观" :aria-expanded="userOpen" @click="toggleUserPop">
+        <span class="avatar">{{ avatarLetter }}</span>
+        <span class="rail-user-info">
+          <span class="rail-user-name ellip">{{ userLabel }}</span>
+          <span class="rail-user-role ellip">{{ roleText }} · {{ app.currentWorkspace?.name ?? '—' }}</span>
+        </span>
+      </button>
+
+      <div v-if="userOpen" class="rail-pop rail-pop--user">
+        <div class="rp-label">外观</div>
+        <button class="rp-item" @click="app.applyTheme('light')">
+          <span>留白</span><span class="rp-opt">{{ app.theme === 'light' ? '当前' : '切换' }}</span>
         </button>
-
-        <Transition name="pop">
-          <div v-if="userOpen" class="user-menu">
-            <div class="user-menu__head">
-            <span class="truncate" style="font-size: var(--text-sm); font-weight: 500">{{ userLabel }}</span>
-            <span class="truncate user-menu__mail">{{ app.user?.email ?? '—' }}</span>
-          </div>
-
-          <div class="user-menu__label">工作区</div>
-          <button
-            v-for="w in app.workspaces"
-            :key="w.id"
-            class="user-menu__item"
-            :class="{ 'is-on': w.id === app.currentWorkspaceId }"
-            @click="switchWorkspace(w.id)"
-          >
-            <i class="ws-switch__dot" />
-            <span class="truncate">{{ w.name }}</span>
-            <span class="mono" style="margin-left: auto; color: var(--muted)">{{ ROLE_LABEL[w.role ?? ''] ?? w.role ?? '—' }}</span>
-          </button>
-          <div v-if="!app.workspaces.length" class="ws-menu__empty">没有可用的工作区</div>
-
-          <div class="user-menu__sep" />
-          <button class="user-menu__item" @click="userOpen = false; router.push('/settings?tab=account')">
-            <Settings :size="14" :stroke-width="1.7" />
-            <span>账号设置</span>
-          </button>
-            <button v-if="!app.demoMode" class="user-menu__item is-danger" :disabled="signingOut" @click="signOut">
-              <LogOut :size="14" :stroke-width="1.7" />
-              <span>{{ signingOut ? '正在退出…' : '退出登录' }}</span>
-            </button>
-          </div>
-        </Transition>
+        <button class="rp-item" @click="app.applyTheme('dark')">
+          <span>墨夜</span><span class="rp-opt">{{ app.theme === 'dark' ? '当前' : '切换' }}</span>
+        </button>
+        <div class="rp-sep" />
+        <div class="rp-label">预览状态</div>
+        <button class="rp-item" @click="app.setGrain(!app.grain)">
+          <span>背景颗粒</span><span class="rp-opt">{{ app.grain ? '开' : '关' }}</span>
+        </button>
+        <button
+          class="rp-item"
+          @click="app.applyDensity(app.density === 'compact' ? 'comfortable' : 'compact')"
+        >
+          <span>界面密度</span><span class="rp-opt">{{ app.density === 'compact' ? '紧凑' : '舒适' }}</span>
+        </button>
+        <div class="rp-sep" />
+        <button class="rp-item" @click="goSettings"><span>设置</span><span class="rp-opt">打开</span></button>
+        <button class="rp-item rp-item--danger" :disabled="signingOut" @click="signOut">
+          <span>退出登录</span><span class="rp-opt">↗</span>
+        </button>
       </div>
 
-      <button class="rail-collapse" :title="app.railCollapsed ? '展开侧栏' : '收起侧栏'" :aria-label="app.railCollapsed ? '展开侧栏' : '收起侧栏'" @click="app.toggleRail()">
-        <component :is="app.railCollapsed ? ChevronsRight : ChevronsLeft" :size="14" :stroke-width="1.7" />
-        <span v-if="!app.railCollapsed">收起侧栏</span>
+      <button class="rail-tool rail-dir" :title="`收起目录（${app.modKey('B')}）`" @click="app.toggleRail()">
+        <span>目录</span><span class="rail-kbd">{{ app.modKey('B') }}</span>
       </button>
     </div>
   </aside>
 </template>
 
 <style scoped>
-.ws-wrap {
-  position: relative;
-}
-
-.ws-menu {
+.rail-pop {
   position: absolute;
-  left: var(--s3);
-  right: var(--s3);
-  top: calc(100% + 4px);
-  z-index: 30;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-2);
-  padding: 4px;
+  z-index: 60;
+  min-width: 208px;
+  background: var(--sheet);
+  border: 1px solid var(--rule-strong);
+  padding: 6px 0;
 }
-
-.pop-enter-active,
-.pop-leave-active {
-  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
+.rail-pop--ws {
+  left: 14px;
+  right: 14px;
+  top: 92px;
 }
-
-.pop-enter-from,
-.pop-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+.rail-pop--user {
+  left: 14px;
+  right: 14px;
+  bottom: 76px;
 }
-
-.user-wrap .pop-enter-from,
-.user-wrap .pop-leave-to {
-  transform: translateY(4px);
-}
-
-.ws-menu__label {
-  padding: 6px 8px 4px;
-  font-size: var(--text-2xs);
+.rp-label {
+  padding: 6px 12px 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--ink-3);
 }
-
-.ws-menu__item {
+.rp-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
-  padding: 7px 8px;
-  border-radius: var(--r-xs);
-  font-size: var(--text-sm);
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
   color: var(--ink-2);
   text-align: left;
 }
-
-.ws-menu,
-.user-menu {
+.rp-item:hover {
+  background: var(--sheet-2);
   color: var(--ink);
 }
-
-.ws-menu__item:hover {
-  background: var(--surface-2);
-}
-
-.ws-menu__item.is-on {
-  background: var(--accent-soft);
+.rp-item.is-on {
   color: var(--ink);
+  font-weight: 600;
 }
-
-.ws-menu__empty {
-  padding: 10px 8px;
-  font-size: var(--text-xs);
-  color: var(--muted);
+.rp-item--danger {
+  color: var(--claret);
 }
-
-.user-wrap {
-  position: relative;
+.rp-opt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
 }
-
-.user-menu {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 6px);
-  z-index: 30;
-  min-width: 200px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-2);
-  padding: 4px;
-}
-
-.user-menu__head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 8px 6px;
-}
-
-.user-menu__mail {
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.user-menu__label {
-  padding: 6px 8px 4px;
-  font-size: var(--text-2xs);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.user-menu__item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 8px;
-  border-radius: var(--r-xs);
-  font-size: var(--text-sm);
-  color: var(--ink-2);
-  text-align: left;
-}
-
-.user-menu__item:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.user-menu__item.is-on {
-  background: var(--accent-soft);
-  color: var(--ink);
-}
-
-.user-menu__item.is-danger {
-  color: var(--bad);
-}
-
-.user-menu__item:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.user-menu__sep {
+.rp-sep {
   height: 1px;
-  margin: 4px 6px;
-  background: var(--line);
+  margin: 6px 0;
+  background: var(--rule);
 }
-
-.rail__user.is-open {
-  background: var(--rail-active);
-}
-
-.rail-task {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-  border-radius: var(--r-sm);
-  font-size: var(--text-xs);
-  color: var(--rail-fg-2);
-  transition: background var(--t-fast), color var(--t-fast);
-}
-
-.rail-task:hover {
-  background: var(--rail-hover);
-  color: var(--rail-fg);
-}
-
-.rail-task .chip {
-  background: var(--rail-accent-soft);
-  border-color: transparent;
-  color: var(--rail-accent);
-}
-
-.rail-collapse {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: var(--r-sm);
-  font-size: var(--text-2xs);
-  color: var(--rail-muted);
-  transition: background var(--t-fast), color var(--t-fast);
-}
-
-.rail-collapse:hover {
-  color: var(--rail-fg);
-  background: var(--rail-hover);
-}
-
-.rail--collapsed .brand {
-  justify-content: center;
-  padding-left: 0;
-  padding-right: 0;
-}
-
-.rail--collapsed .nav {
-  padding-left: 10px;
-  padding-right: 10px;
-}
-
-.rail--collapsed .nav-item {
-  justify-content: center;
-  padding: 0;
-}
-
-.rail--collapsed .nav-item.is-active::before {
-  left: -10px;
-}
-
-.rail--collapsed .rail__foot {
-  align-items: center;
-}
-
-.rail--collapsed .rail__user {
-  justify-content: center;
-  padding: 4px;
-}
-
-.nav__label--tools {
-  margin-top: 8px;
-}
-
-.nav-item--tool {
-  height: 34px;
-  font-size: var(--text-sm);
-  color: var(--rail-fg-2);
-}
-
-.nav-item--tool:hover {
-  color: var(--rail-fg);
-}
-
 </style>

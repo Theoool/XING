@@ -106,7 +106,8 @@ async function cancel() {
 }
 
 async function remove() {
-  if (!window.confirm('删除这条历史任务记录？删除后不能恢复。')) return
+  const ok = await app.confirm({ title: '删除历史任务记录', body: '删除这条历史任务记录？删除后不能恢复。', confirmText: '删除', danger: true })
+  if (!ok) return
   busy.value = 'delete'
   try {
     await deleteTask(props.workspaceId, props.task.id)

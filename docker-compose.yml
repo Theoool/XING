@@ -136,6 +136,14 @@ x-app-env: &app-env
   MODEL_CONNECTIONS_ENABLED: ${MODEL_CONNECTIONS_ENABLED:-true}
   MODEL_CREDENTIAL_KEY: ${MODEL_CREDENTIAL_KEY:-}
   MODEL_CONNECTION_TEST_TIMEOUT: ${MODEL_CONNECTION_TEST_TIMEOUT:-20}
+  # 追爆款：视频字幕提取（本地 faster-whisper）。模型缓存放 worker 的 hf-cache 卷，
+  # 容器重建不丢，避免每次重下 460MB 模型；国内可设 VIRAL_ASR_HF_ENDPOINT=https://hf-mirror.com。
+  VIRAL_ASR_PROVIDER: ${VIRAL_ASR_PROVIDER:-faster_whisper}
+  VIRAL_ASR_MODEL: ${VIRAL_ASR_MODEL:-small}
+  VIRAL_ASR_DEVICE: ${VIRAL_ASR_DEVICE:-cpu}
+  VIRAL_ASR_COMPUTE_TYPE: ${VIRAL_ASR_COMPUTE_TYPE:-int8}
+  VIRAL_ASR_LANGUAGE: ${VIRAL_ASR_LANGUAGE:-auto}
+  VIRAL_ASR_HF_ENDPOINT: ${VIRAL_ASR_HF_ENDPOINT:-}
 
 services:
   db:
@@ -309,6 +317,8 @@ services:
     volumes:
       - ./src:/app/src
       - ./alembic:/app/alembic
+      # faster-whisper 模型缓存：下载一次后跨容器重建复用（否则每次都要重下 460MB）
+      - hf-cache:/root/.cache/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -335,3 +345,5 @@ volumes:
     name: xing-pgdata
   miniodata:
     name: xing-miniodata
+  hf-cache:
+    name: xing-hf-cache

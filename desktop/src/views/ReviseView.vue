@@ -130,7 +130,13 @@ async function send() {
 
 async function rewrite(index: number) {
   if (!activeConversation.value || !asset.value) return
-  const instruction = window.prompt('这一段要怎么改？', '更具体一些，保留原有引用')
+  const instruction = await app.prompt({
+    title: `重写第 ${index + 1} 段`,
+    body: '告诉助手这一段要怎么改；会生成新版本，不覆盖原稿。',
+    placeholder: '更具体一些，保留原有引用',
+    defaultValue: '更具体一些，保留原有引用',
+    confirmText: '开始重写',
+  })
   if (!instruction?.trim()) return
   busy.value = `segment-${index}`
   try {
@@ -160,7 +166,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead :title="asset?.title ?? '对话修订'">
+      <PageHead eyebrow="修订 · 对话修订" :title="asset?.title ?? '对话修订'" sub="左正文、右修订对话：改动以新版本保存，不覆盖原稿。">
         <template #actions>
           <button class="btn btn--sm" @click="router.push(`/library/${route.params.assetId}`)"><ArrowLeft :size="13" />回到资产</button>
           <button class="btn btn--sm" :disabled="loading" @click="load"><RefreshCw :size="13" />刷新</button>

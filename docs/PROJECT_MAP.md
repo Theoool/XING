@@ -74,7 +74,7 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 | 加表 / 加字段 | `alembic/versions/` 新迁移 | `models/`、`schemas/` |
 | 加后台任务 | `worker/handlers.py` 注册 | `<domain>/handler.py`、`services/` |
 | 改检索效果 | `retrieval/service.py` | `search/`、`knowledge/embedding.py` |
-| 改写作 prompt | `prompts/` | `agents/writer.py` |
+| 改写作 prompt | `prompts/writer.py` | `graphs/writer.py`、`worker/graph_writer*.py` |
 | 改文风评分 | `style/` | `services/voice_service.py` |
 | 改发布与数据回流 | `services/publication_service.py` | `api/v1/production/publications.py` |
 | 改权限 | `services/acl_service.py` | `core/authz.py`、`api/deps.py` |

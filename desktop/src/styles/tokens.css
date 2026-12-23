@@ -1,80 +1,64 @@
 /* ────────────────────────────────────────────────────────────────
-   XING 桌面端 · 设计令牌 v2「墨与纸 / Ink & Paper」
-   编辑部工作台：暖纸画布 + 墨色导轨 + 朱砂落款。
-   所有颜色、字号、间距、圆角、阴影、动效都从这里取值，
-   组件与页面不再书写裸色值。
+   XING 桌面端 · 令牌 v3「Signal Print / 信号印刷」
+   留白 · 墨黑 · 信号橙 / 零圆角 · 发丝线 · 无阴影
+
+   规范令牌（--paper / --ink / --cinnabar / --rule …）定义在
+   signal.css 的 :root 中；本文件只保留旧变量名到新令牌的别名，
+   让尚未重写的页面样式依然指向同一套取值。
    ──────────────────────────────────────────────────────────────── */
 
 :root {
-  color-scheme: light;
-
-  /* 纸面层次：paper 是窗口底，surface 是画布/卡片，2/3 逐级加深 */
-  --paper: #efeae0;
-  --surface: #fbf9f4;
-  --surface-2: #f2ede4;
-  --surface-3: #e5ded1;
-  --surface-4: #d6cdbc;
-
-  /* 墨色文字：ink 主文 / ink-2 次文 / ink-3 辅文 / muted 占位与元信息 */
-  --ink: #171410;
-  --ink-2: #3f392f;
-  --ink-3: #655d51;
-  --muted: #736a5d;
+  /* 纸面层次（旧名 → 新令牌） */
+  --surface: var(--sheet);
+  --surface-2: var(--sheet-2);
+  --surface-3: var(--sheet-3);
+  --surface-4: var(--sheet-3);
+  --muted: var(--ink-3);
 
   /* 分隔线 */
-  --line: #e3ddd1;
-  --line-strong: #cec5b4;
+  --line: var(--rule);
+  --line-strong: var(--rule-strong);
 
-  /* 朱砂：唯一强调色 —— 当前项、落款、主操作、危险确认 */
-  --accent: #b33f26;
-  --accent-hover: #97331f;
-  --accent-ink: #fff8f2;
-  --accent-soft: #f7e4db;
-  --accent-line: #e9c3b3;
+  /* 朱砂（旧 accent） */
+  --accent: var(--cinnabar);
+  --accent-hover: var(--cinnabar-strong);
+  --accent-ink: var(--primary-fg);
+  --accent-soft: var(--cinnabar-wash);
+  --accent-line: var(--cinnabar-line);
 
-  /* 语义色：低饱和、与纸面共处；仅表达状态，不做装饰 */
-  --ok: #236348;
-  --ok-soft: #e2efe7;
-  --warn: #7d5a12;
-  --warn-soft: #f4ecd8;
-  --bad: #a13227;
-  --bad-soft: #f8e5e2;
-  --info: #2f5875;
-  --info-soft: #e6eef3;
+  /* 语义色 */
+  --ok: var(--moss);
+  --ok-soft: var(--moss-wash);
+  --warn: var(--ochre);
+  --warn-soft: var(--ochre-wash);
+  --bad: var(--claret);
+  --bad-soft: var(--claret-wash);
+  --info: var(--indigo);
+  --info-soft: var(--indigo-wash);
 
-  /* 深色导轨：与浅色画布形成明确的前后景 */
-  --rail-bg: #16130f;
-  --rail-bg-2: #1d1915;
-  --rail-fg: #f5efe4;
-  --rail-fg-2: #cbc2b3;
-  --rail-muted: #8e8577;
-  --rail-line: rgb(245 239 228 / 0.09);
-  --rail-line-strong: rgb(245 239 228 / 0.16);
-  --rail-hover: rgb(245 239 228 / 0.065);
-  --rail-active: rgb(245 239 228 / 0.115);
-  --rail-accent: #f07c5b;
-  --rail-accent-soft: rgb(240 124 91 / 0.16);
+  /* 侧栏 */
+  --rail-bg-2: var(--rail-bg);
+  --rail-line-strong: rgb(255 255 255 / 0.2);
+  --rail-hover: var(--rail-active);
+  --rail-accent: var(--cinnabar);
+  --rail-accent-soft: rgb(255 61 0 / 0.16);
 
-  /* 字体 */
-  --font-ui: 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei',
-    system-ui, -apple-system, sans-serif;
-  --font-display: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong',
-    Georgia, serif;
-  --font-mono: 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', Consolas,
-    ui-monospace, monospace;
+  /* 字体（旧名） */
+  --font-ui: var(--font-sans);
+  --font-display: var(--font-serif);
 
-  /* 字号阶梯（桌面端密度优先，正文 14px） */
+  /* 字号阶梯 */
   --text-2xs: 11px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
-  --text-md: 15.5px;
-  --text-lg: 19px;
-  --text-xl: 25px;
-  --text-2xl: 34px;
-  --text-3xl: 46px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 30px;
+  --text-3xl: 40px;
 
-  /* 间距：4 的倍数，桌面端默认 8 */
+  /* 间距 */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -85,105 +69,31 @@
   --s10: 40px;
   --s12: 48px;
 
-  /* 圆角 */
-  --r-xs: 4px;
-  --r-sm: 7px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 20px;
+  /* 圆角：Signal Print 不用圆角；仅头像/墨点/开关豁免 */
+  --r-xl: 0px;
   --r-full: 999px;
 
-  /* 阴影：暖墨色投影，只用于浮层与悬浮反馈 */
-  --shadow-1: 0 1px 2px rgb(23 20 16 / 0.05), 0 1px 0 rgb(23 20 16 / 0.02);
-  --shadow-2: 0 10px 28px -14px rgb(23 20 16 / 0.28);
-  --shadow-3: 0 28px 68px -22px rgb(23 20 16 / 0.38);
+  /* 阴影：内容与浮纸都不投影，层级交给发丝线与明度 */
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: none;
 
-  /* 反白块：深色主题下退成深一层的纸，避免刺眼 */
-  --invert-bg: #171410;
-  --invert-fg: #fffaf0;
-  --invert-line: rgb(255 250 240 / 0.16);
+  /* 反白块 */
+  --invert-bg: var(--ink);
+  --invert-fg: var(--paper);
+  --invert-line: rgb(255 255 255 / 0.2);
 
   /* 窗口尺度 */
   --rail-w: 232px;
-  --rail-w-collapsed: 64px;
-  --titlebar-h: 44px;
-  --inspector-w: 360px;
-  --page-max: 1240px;
+  --rail-w-collapsed: 0px;
+  --titlebar-h: 46px;
+  --inspector-w: 400px;
+  --page-max: 1200px;
 
-  /* 动效：短促、只做位移与透明度，不做弹跳 */
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --t-fast: 130ms var(--ease);
-  --t-base: 240ms var(--ease);
-  --t-slow: 460ms var(--ease);
-}
-
-[data-theme='dark'] {
-  color-scheme: dark;
-
-  --paper: #0f0d0b;
-  --surface: #161311;
-  --surface-2: #1f1b17;
-  --surface-3: #2a241e;
-  --surface-4: #383028;
-
-  --ink: #f5efe3;
-  --ink-2: #cfc5b6;
-  --ink-3: #a3998a;
-  --muted: #918779;
-
-  --line: #2b251f;
-  --line-strong: #3e362d;
-
-  --accent: #ea7a59;
-  --accent-hover: #f38d6d;
-  --accent-ink: #1f0f09;
-  --accent-soft: #2c1913;
-  --accent-line: #51301f;
-
-  --ok: #6fc094;
-  --ok-soft: #16251c;
-  --warn: #d9ad5d;
-  --warn-soft: #261f12;
-  --bad: #e18875;
-  --bad-soft: #2c1713;
-  --info: #8fb8d6;
-  --info-soft: #14202a;
-
-  --rail-bg: #0c0a08;
-  --rail-bg-2: #13100d;
-  --rail-fg: #f5efe4;
-  --rail-fg-2: #c9c0b1;
-  --rail-muted: #877e70;
-  --rail-line: rgb(245 239 228 / 0.08);
-  --rail-line-strong: rgb(245 239 228 / 0.17);
-  --rail-hover: rgb(245 239 228 / 0.06);
-  --rail-active: rgb(245 239 228 / 0.11);
-  --rail-accent: #ee8263;
-  --rail-accent-soft: rgb(238 130 99 / 0.16);
-
-  --invert-bg: #1c1814;
-  --invert-fg: #f5efe3;
-  --invert-line: rgb(245 239 227 / 0.12);
-
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.42);
-  --shadow-2: 0 12px 32px -14px rgb(0 0 0 / 0.62);
-  --shadow-3: 0 32px 76px -24px rgb(0 0 0 / 0.78);
-}
-
-/* 键盘焦点：只在键盘导航时出现，鼠标点击不画圈 */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+  /* 动效（旧名） */
+  --ease: var(--ease-standard);
+  --ease-out: var(--ease-enter);
+  --t-fast: var(--dur-1) var(--ease-standard);
+  --t-base: var(--dur-2) var(--ease-standard);
+  --t-slow: var(--dur-3) var(--ease-standard);
 }

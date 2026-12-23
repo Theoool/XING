@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Zap } from 'lucide-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import {
   createModelConnection,
@@ -23,6 +24,7 @@ import {
   type ProviderPreset,
   type WorkspaceModelSettings,
 } from '@/api/models'
+import { queryKeys } from '@/api/queryKeys'
 import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -31,13 +33,9 @@ import { useAppStore } from '@/stores/app'
 
 const props = defineProps<{ workspaceId: string }>()
 const app = useAppStore()
+const queryClient = useQueryClient()
 
-const loading = ref(false)
 const busy = ref('')
-const userConnections = ref<ModelConnection[]>([])
-const workspaceConnections = ref<ModelConnection[]>([])
-const presets = ref<ProviderPreset[]>([])
-const settings = ref<WorkspaceModelSettings | null>(null)
 const modalOpen = ref(false)
 const scope = ref<'USER' | 'WORKSPACE'>('USER')
 const editing = ref<ModelConnection | null>(null)
@@ -60,6 +58,40 @@ const form = ref({
 const canManageWorkspace = computed(() =>
   ['OWNER', 'ADMIN'].includes(String(app.currentWorkspace?.role ?? '')),
 )
+
+const presetsQuery = useQuery({
+  queryKey: queryKeys.models.presets(),
+  queryFn: () => listProviderPresets().catch(() => []),
+})
+const userConnectionsQuery = useQuery({
+  queryKey: queryKeys.models.userConnections(),
+  queryFn: () => listModelConnections().catch(() => []),
+})
+const workspaceConnectionsQuery = useQuery({
+  queryKey: computed(() => queryKeys.models.workspaceConnections(props.workspaceId)),
+  queryFn: () => listWorkspaceModelConnections(props.workspaceId).catch(() => []),
+  enabled: computed(() => !!props.workspaceId && canManageWorkspace.value),
+})
+const settingsQuery = useQuery({
+  queryKey: computed(() => queryKeys.models.settings(props.workspaceId)),
+  queryFn: () => getWorkspaceModelSettings(props.workspaceId).catch(() => null),
+  enabled: computed(() => !!props.workspaceId),
+})
+
+const presets = computed<ProviderPreset[]>(() => presetsQuery.data.value ?? [])
+const userConnections = computed<ModelConnection[]>(() => userConnectionsQuery.data.value ?? [])
+const workspaceConnections = computed<ModelConnection[]>(
+  () => workspaceConnectionsQuery.data.value ?? [],
+)
+const settings = computed<WorkspaceModelSettings | null>(() => settingsQuery.data.value ?? null)
+const loading = computed(
+  () =>
+    presetsQuery.isLoading.value ||
+    userConnectionsQuery.isLoading.value ||
+    workspaceConnectionsQuery.isLoading.value ||
+    settingsQuery.isLoading.value,
+)
+
 const providerOptions = computed(() =>
   presets.value.map((item) => ({ value: item.key, label: item.label })),
 )
@@ -153,6 +185,62 @@ function payload() {
   }
 }
 
+async function invalidateModels() {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.models.userConnections() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.models.all(props.workspaceId) }),
+  ])
+}
+
+const modelsMutation = useMutation({
+  mutationFn: async (
+    input:
+      | { kind: 'save'; payload: ReturnType<typeof payload> }
+      | { kind: 'test'; item: ModelConnection; itemScope: 'USER' | 'WORKSPACE' }
+      | { kind: 'remove'; item: ModelConnection; itemScope: 'USER' | 'WORKSPACE' }
+      | { kind: 'default'; item: ModelConnection; itemScope: 'USER' | 'WORKSPACE' }
+      | { kind: 'embedding'; connectionId: string; embeddingModel: string | null },
+  ) => {
+    if (input.kind === 'save') {
+      if (editing.value) {
+        if (scope.value === 'USER') {
+          await updateModelConnection(editing.value.id, input.payload)
+        } else {
+          await updateWorkspaceModelConnection(props.workspaceId, editing.value.id, input.payload)
+        }
+      } else if (scope.value === 'USER') {
+        await createModelConnection(input.payload)
+      } else {
+        await createWorkspaceModelConnection(props.workspaceId, input.payload)
+      }
+      return null
+    }
+    if (input.kind === 'test') {
+      const result =
+        input.itemScope === 'USER'
+          ? await testModelConnection(input.item.id)
+          : await testWorkspaceModelConnection(props.workspaceId, input.item.id)
+      return { testResult: result }
+    }
+    if (input.kind === 'remove') {
+      if (input.itemScope === 'USER') await deleteModelConnection(input.item.id)
+      else await deleteWorkspaceModelConnection(props.workspaceId, input.item.id)
+      return null
+    }
+    if (input.kind === 'default') {
+      if (input.itemScope === 'USER') await setDefaultModelConnection(input.item.id)
+      else await setDefaultWorkspaceModelConnection(props.workspaceId, input.item.id)
+      return null
+    }
+    return {
+      settings: await updateWorkspaceModelSettings(props.workspaceId, {
+        embedding_connection_id: input.connectionId || null,
+        embedding_model: input.embeddingModel,
+      }),
+    }
+  },
+})
+
 async function save() {
   if (!form.value.name.trim()) {
     app.toast('请填写连接名称', 'bad')
@@ -172,20 +260,10 @@ async function save() {
   }
   busy.value = 'save'
   try {
-    if (editing.value) {
-      if (scope.value === 'USER') {
-        await updateModelConnection(editing.value.id, payload())
-      } else {
-        await updateWorkspaceModelConnection(props.workspaceId, editing.value.id, payload())
-      }
-    } else if (scope.value === 'USER') {
-      await createModelConnection(payload())
-    } else {
-      await createWorkspaceModelConnection(props.workspaceId, payload())
-    }
+    await modelsMutation.mutateAsync({ kind: 'save', payload: payload() })
     app.toast('模型连接已保存', 'ok')
     modalOpen.value = false
-    await load()
+    await invalidateModels()
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '保存失败', 'bad')
   } finally {
@@ -197,13 +275,16 @@ async function test(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE') {
   busy.value = `test:${item.id}`
   testResult.value = null
   try {
-    const result =
-      itemScope === 'USER'
-        ? await testModelConnection(item.id)
-        : await testWorkspaceModelConnection(props.workspaceId, item.id)
-    testResult.value = result
-    app.toast(result.ok ? '连接测试通过' : result.message || '连接测试失败', result.ok ? 'ok' : 'bad')
-    await load()
+    const result = await modelsMutation.mutateAsync({ kind: 'test', item, itemScope })
+    const tested = (result as { testResult?: ModelConnectionTestResult } | null)?.testResult
+    if (tested) {
+      testResult.value = tested
+      app.toast(
+        tested.ok ? '连接测试通过' : tested.message || '连接测试失败',
+        tested.ok ? 'ok' : 'bad',
+      )
+    }
+    await invalidateModels()
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '测试失败', 'bad')
   } finally {
@@ -212,13 +293,18 @@ async function test(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE') {
 }
 
 async function remove(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE') {
-  if (!window.confirm(`删除模型连接「${item.name}」？`)) return
+  const ok = await app.confirm({
+    title: '删除模型连接',
+    body: `删除模型连接「${item.name}」？正在使用它的任务不受影响，但之后不能再选到它。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   busy.value = `delete:${item.id}`
   try {
-    if (itemScope === 'USER') await deleteModelConnection(item.id)
-    else await deleteWorkspaceModelConnection(props.workspaceId, item.id)
+    await modelsMutation.mutateAsync({ kind: 'remove', item, itemScope })
     app.toast('已删除', 'ok')
-    await load()
+    await invalidateModels()
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '删除失败', 'bad')
   } finally {
@@ -229,10 +315,9 @@ async function remove(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE') {
 async function makeDefault(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE') {
   busy.value = `default:${item.id}`
   try {
-    if (itemScope === 'USER') await setDefaultModelConnection(item.id)
-    else await setDefaultWorkspaceModelConnection(props.workspaceId, item.id)
+    await modelsMutation.mutateAsync({ kind: 'default', item, itemScope })
     app.toast('已设为默认', 'ok')
-    await load()
+    await invalidateModels()
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '设置失败', 'bad')
   } finally {
@@ -243,43 +328,24 @@ async function makeDefault(item: ModelConnection, itemScope: 'USER' | 'WORKSPACE
 async function saveEmbedding(connectionId: string) {
   busy.value = 'embedding'
   try {
-    settings.value = await updateWorkspaceModelSettings(props.workspaceId, {
-      embedding_connection_id: connectionId || null,
-      embedding_model: connectionId
+    await modelsMutation.mutateAsync({
+      kind: 'embedding',
+      connectionId,
+      embeddingModel: connectionId
         ? workspaceConnections.value.find((item) => item.id === connectionId)?.embedding_model ?? null
         : null,
     })
-    app.toast(connectionId ? '工作区向量模型已更新，已有资产需要重建索引' : '已恢复平台默认向量模型', 'ok')
+    await invalidateModels()
+    app.toast(
+      connectionId ? '工作区向量模型已更新，已有资产需要重建索引' : '已恢复平台默认向量模型',
+      'ok',
+    )
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '保存失败', 'bad')
   } finally {
     busy.value = ''
   }
 }
-
-async function load() {
-  if (!props.workspaceId) return
-  loading.value = true
-  try {
-    const [p, mine, shared, wsSettings] = await Promise.all([
-      listProviderPresets().catch(() => []),
-      listModelConnections().catch(() => []),
-      canManageWorkspace.value
-        ? listWorkspaceModelConnections(props.workspaceId).catch(() => [])
-        : Promise.resolve([]),
-      getWorkspaceModelSettings(props.workspaceId).catch(() => null),
-    ])
-    presets.value = p
-    userConnections.value = mine
-    workspaceConnections.value = shared
-    settings.value = wsSettings
-  } finally {
-    loading.value = false
-  }
-}
-
-watch(() => props.workspaceId, () => void load())
-onMounted(() => void load())
 </script>
 
 <template>

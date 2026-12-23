@@ -7,7 +7,7 @@
 - ``compile_chat_rules``：对话（orchestrator 的 system rules）。
 
 原则：**缺必需材料就明确降级，不静默换成通用写作**。评审拿不到 brief 时，
-包里会写「（写作时没有记录反例）」，而不是假装没有反例这回事。
+包里会明确写出缺了什么，而不是假装没有反例这回事。
 """
 
 from __future__ import annotations

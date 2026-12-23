@@ -225,10 +225,12 @@ POST /workspaces/{ws}/authors/{author_id}/works/{work_id}/chase  → 202 {report
 - **`auto_chase`（T2.3）**：`complete_author_sync` 提交后若 `author.auto_chase` 为真，对本次新作品逐个建追爆款报告
   （每次最多 `AUTO_CHASE_MAX_PER_SYNC=3` 条），走 `WorkerSession`（browser-agent 的 RLS 上下文写不了 `viral_reports`）；
   失败只记 `author.auto_chase_failed` 日志，不影响同步提交。
-- **公众号（Phase 2，初版已落）**：`wechat_mp` 能力 + `WechatAuthorSync.ts`（mp 后台 `appmsg?action=list_ex`；
-  fakeid = 文章链接里的 `__biz`，贴该号任意一篇文章即可）→ 每页 5 条 `app_msg_list` 归一化成 `media_kind=article` 的
-  `AuthorWorkItem`。**未做**：按名称搜号（`searchbiz`）、作者资料快照（profile 暂缺，UI 显示 `__biz`）、
-  阅读数/点赞数（公众号无公开接口，`stats` 留空）。
+- **公众号（Phase 2）**：`wechat_mp` 能力 + `WechatAuthorSync.ts`：取 mp 后台 token，fakeid 支持
+  显式 id / 文章链接 `__biz` / 无 `__biz` 的短链（worker 打开文章页提取 `biz` 与昵称）/ 只给名称
+  （worker 调 mp 后台 `searchbiz` 按名称搜索，并回传 profile 昵称 / 头像 / 签名）。`pending:` 占位由
+  `complete` 的 `resolved_author_id` 回写为真实 fakeid；`appmsg?action=list_ex` 每页 5 条
+  `app_msg_list` 归一化成 `media_kind=article` 的 `AuthorWorkItem`。
+  **未做**：阅读数 / 点赞数（公众号无公开接口，`stats` 留空）。
 - **公众号文章补全文（T2.2）**：无视频的文本型作品在 chase 时用 `fetch_viral_link`（`_parse_wechat`）
   补正文 / 作者，解析失败退回摘要，再走既有 `analyze_viral` 文本链。
 - **开放平台走 HTTP 面（Phase 3）**：B 站 WBI、YouTube yt-dlp。

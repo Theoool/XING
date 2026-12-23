@@ -1,5 +1,5 @@
 import { Archive, FileText, FileUp, FolderClosed, Link, RefreshCw } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { archiveCollection, cancelImportJob, commitKnowledge, createCollection, deleteCollection, emptyTrash, exportAssetMarkdown, exportWorkspaceZip, fetchAssetTags, fetchCollections, fetchFactCheck, fetchTags, getAsset, getImportJob, importAsset, importFile, importFilesBatch, importOpmlBatch, importRssItemsBatch, importUrl, importUrlBatch, importZipBatch, listAssets, listTrash, markReady, presignKnowledge, purgeAsset, retryFailedImportItems, fetchVariants, detachVariant, restoreTrash, trashAsset, updateAsset, updateCollection, uploadToPresigned, waitForTask } from '@/api'
 import { listRssItems, type RssItem } from '@/api/operations'
@@ -51,6 +51,7 @@ const titleCandidates = ref<TitleCandidateSet | null>(null)
 const titleBusy = ref(false)
 let titlePollTimer: ReturnType<typeof setInterval> | null = null
 let titlePollStarted = 0
+let titlePollContentId: string | null = null
 const TITLE_POLL_MS = 2000
 const TITLE_POLL_MAX_MS = 120_000
 const TITLE_STYLE_LABEL: Record<string, string> = {
@@ -151,7 +152,7 @@ function itemStatusLabel(status: string): string {
 const versionsOpen = ref(false)
 const variantRows = ref<Asset[]>([])
 const variantLoading = ref(false)
-const assetVersions = ref<{ id: string; version_number: number; body: string; created_at: string; created_by: string | null }[]>([])
+const assetVersions = ref<{ id: string; version_number: number; title?: string | null; body: string; created_at: string; created_by: string | null }[]>([])
 const versionForm = ref({ title: '', body: '', summary: '' })
 
 const tagsOpen = ref(false)
@@ -257,6 +258,22 @@ function stopTitlePolling() {
     clearInterval(titlePollTimer)
     titlePollTimer = null
   }
+  titlePollContentId = null
+}
+
+/** 仅暂停计时器，保留正在轮询的资产，回到页面时可续上。 */
+function pauseTitlePolling() {
+  if (titlePollTimer !== null) {
+    clearInterval(titlePollTimer)
+    titlePollTimer = null
+  }
+}
+
+function resumeTitlePolling() {
+  if (titlePollTimer !== null || !titlePollContentId) return
+  if (titleCandidates.value?.status !== 'pending') return
+  const contentId = titlePollContentId
+  titlePollTimer = setInterval(() => void pollTitles(contentId), TITLE_POLL_MS)
 }
 
 async function pollTitles(contentId: string) {
@@ -298,6 +315,7 @@ async function pollTitles(contentId: string) {
 function startTitlePolling(contentId: string) {
   stopTitlePolling()
   titlePollStarted = Date.now()
+  titlePollContentId = contentId
   titlePollTimer = setInterval(() => void pollTitles(contentId), TITLE_POLL_MS)
 }
 
@@ -390,12 +408,29 @@ watch(
 )
 
 let offExport: (() => void) | null = null
+let libraryActivated = false
 onMounted(async () => {
   await load()
   await loadRefs()
   offExport = on('asset:export', () => {
     void exportAll()
   })
+})
+// 页面被缓存：离开时停掉后台轮询，回来时重新取列表并续上未结束的批次 / 标题轮询。
+onDeactivated(() => {
+  stopBatchPolling()
+  pauseTitlePolling()
+})
+onActivated(() => {
+  if (!libraryActivated) {
+    libraryActivated = true
+    return
+  }
+  void load()
+  void loadRefs()
+  const job = batchJob.value
+  if (job && !IMPORT_TERMINAL.has(job.status)) startBatchPolling(job)
+  resumeTitlePolling()
 })
 onBeforeUnmount(() => {
   offExport?.()
@@ -1018,7 +1053,12 @@ async function openVariants() {
 
 async function detachVariantRow(asset: Asset) {
   if (!detail.value) return
-  if (!window.confirm(`让「${asset.title}」脱离母资产？正文与版本都会保留。`)) return
+  const ok = await app.confirm({
+    title: '脱离母资产',
+    body: `让「${asset.title}」脱离母资产？正文与版本都会保留。`,
+    confirmText: '脱离',
+  })
+  if (!ok) return
   try {
     await detachVariant(app.currentWorkspaceId, asset.id)
     await openVariants()
@@ -1178,5 +1218,5 @@ const contentSegments = computed<ContentSegment[]>(() =>
 
 const conflictCount = computed(() => checks.value.filter((c) => c.verdict === 'CONFLICT').length)
 
-  return { IMPORT_TERMINAL, KIND_LABEL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, archiveOne, archiveTagRow, askEmpty, askPurge, assetTagIds, assetVersions, batchJob, batchProgressPercent, batchStatusText, canWrite, cancelBatch, checks, closeBatch, closePending, collectionBusy, collectionFilter, collectionFilterOptions, collectionForm, collectionKindLabel, collectionKindOptions, collectionMoveOptions, collectionOpen, collections, conflictCount, copyTitle, createNewCollection, createNewTag, deleteOne, detachVariantRow, detail, detailTab, doReady, doTrash, editCollectionName, editingCollection, exportAll, exportOne, exporting, extraBusy, filterByCollection, filteredNote, formatSize, fullDate, hasMore, illustrationOpen, illustrationRefreshKey, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, isSocialVariant, itemStatusLabel, loadMore, loading, loadingMore, moveToCollection, newTagForm, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onStudioSaved, onZipPicked, openAssetPermissions, openCollectionPermissions, openStudio, openTags, openTrash, openVariants, openVersions, contentSegments, pending, pendingCopy, permissionTarget, permissionsOpen, pickFile, pickFiles, pickOpml, pickZip, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, restoreOne, retryFailedBatch, reviseCurrent, router, rows, runPending, saveAssetTags, saveRename, saveVersion, select, selectAllRssItems, selectTitle, setImportMode, startRename, startWorkFromContent, status, statusOptions, studioOpen, studioPlatform, submitImport, tagRows, tagsOpen, titleBusy, titleCandidates, toggleRssSelection, trashLoading, trashOpen, trashRows, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, versionForm, versionsOpen, wechatOpen }
+  return { IMPORT_TERMINAL, KIND_LABEL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, archiveOne, archiveTagRow, askEmpty, askPurge, assetTagIds, assetVersions, batchJob, batchProgressPercent, batchStatusText, canWrite, cancelBatch, checks, closeBatch, closePending, collectionBusy, collectionFilter, collectionFilterOptions, collectionForm, collectionKindLabel, collectionKindOptions, collectionMoveOptions, collectionOpen, collections, conflictCount, copyTitle, createNewCollection, createNewTag, deleteOne, detachVariantRow, detail, detailTab, doReady, doTrash, editCollectionName, editingCollection, exportAll, exportOne, exporting, extraBusy, filterByCollection, filteredNote, formatSize, fullDate, hasMore, illustrationOpen, illustrationRefreshKey, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, isSocialVariant, itemStatusLabel, reload: load, loadMore, loading, loadingMore, moveToCollection, newTagForm, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onStudioSaved, onZipPicked, openAssetPermissions, openCollectionPermissions, openStudio, openTags, openTrash, openVariants, openVersions, contentSegments, pending, pendingCopy, permissionTarget, permissionsOpen, pickFile, pickFiles, pickOpml, pickZip, q, regenerateTitles, reindexCurrent, relativeTime, restoreCurrent, restoreOne, retryFailedBatch, reviseCurrent, router, rows, runPending, saveAssetTags, saveRename, saveVersion, select, selectAllRssItems, selectTitle, setImportMode, startRename, startWorkFromContent, status, statusOptions, studioOpen, studioPlatform, submitImport, tagRows, tagsOpen, titleBusy, titleCandidates, toggleRssSelection, trashLoading, trashOpen, trashRows, type, typeOptions, variantLoading, variantPlatformLabel, variantRows, versionForm, versionsOpen, wechatOpen }
 }

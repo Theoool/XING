@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
+from xing.content.evidence import strip_citation_markers
 from xing.core.errors import NonRetryableError
 from xing.creative import diversity
 from xing.graphs.state import GraphContext
@@ -184,7 +185,7 @@ def _edge_instruction(part: str) -> str:
 def _structure_instruction(match_title: str) -> str:
     return (
         f"这篇正文与最近文章《{match_title}》的结构太像（小标题 / 段落节律 / 首尾功能）。"
-        "保留核心判断、既有事实和全部 [n] 引用，重排整篇：换一个进入方式，"
+        "保留核心判断与既有事实（正文不要写 [n] 引用标记），重排整篇：换一个进入方式，"
         "至少改变两类结构维度（小标题、段落功能、叙事视角或时间线）；"
         "不要复用那篇文章的具体场景、物件、人物、动作、句式，也不要新增事实或引语。"
         "只输出改写后的完整正文 Markdown，不要标题，不要解释。"
@@ -212,7 +213,7 @@ async def draft(state: WriterState, runtime: Runtime[GraphContext]) -> dict[str,
     )
     messages = await WRITER_PROMPT.ainvoke({"user_prompt": str(state.get("prompt") or "")})
     response = await chat.llm.ainvoke(messages, config=chat.config())
-    text = str(response.content).strip()
+    text = strip_citation_markers(str(response.content)).strip()
     if not text:
         raise NonRetryableError("模型返回空正文", code="EMPTY_COMPLETION")
     return {"draft": text}
@@ -257,7 +258,7 @@ async def rewrite_edge(state: WriterState, runtime: Runtime[GraphContext]) -> di
     }
     if not parts:
         return {"round": int(state.get("round") or 0) + 1, "history": [record]}
-    new_text = parts[0] if part == "opening" else parts[-1]
+    new_text = strip_citation_markers(parts[0] if part == "opening" else parts[-1])
     body = (
         diversity.replace_first_paragraph(draft, new_text)
         if part == "opening"
@@ -287,7 +288,7 @@ async def rewrite_structure(
     response = await chat.llm.ainvoke(
         [SystemMessage(content=system), HumanMessage(content=prompt)], config=chat.config()
     )
-    candidate = str(response.content).strip()
+    candidate = strip_citation_markers(str(response.content)).strip()
     record: dict[str, object] = {
         "round": int(state.get("round") or 0),
         "part": "structure",

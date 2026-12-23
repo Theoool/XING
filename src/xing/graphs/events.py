@@ -11,6 +11,8 @@
 ``answer``        完整回答（``content``）
 ``done``          正常结束（``payload`` = 可选的终态摘要）
 ``error``         失败（``code`` + ``message``）
+``ui``            一张 UI block（``payload`` = ``{"block": {…}}``，白名单见 ``schemas/agent_ui``）
+``approval_request`` 图挂在写工具审批闸门（``payload`` = ``{run_id, calls, question}``）
 ================  ==============================================
 
 ``run_id`` 一律是 ``agent_runs.id``：同一轮对话里多次执行靠它区分。
@@ -22,7 +24,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EventType = Literal["intent", "tool", "tool_result", "delta", "answer", "done", "error"]
+EventType = Literal[
+    "intent",
+    "tool",
+    "tool_result",
+    "delta",
+    "answer",
+    "done",
+    "error",
+    "ui",
+    "approval_request",
+]
 
 
 class RunEvent(BaseModel):
@@ -68,6 +80,16 @@ class RunEvent(BaseModel):
     @classmethod
     def for_error(cls, code: str, message: str, *, run_id: str | None = None) -> RunEvent:
         return cls(type="error", code=code, message=message, run_id=run_id)
+
+    @classmethod
+    def for_ui(cls, block: dict[str, object], *, run_id: str | None = None) -> RunEvent:
+        return cls(type="ui", payload={"block": block}, run_id=run_id)
+
+    @classmethod
+    def for_approval_request(
+        cls, payload: dict[str, object], *, run_id: str | None = None
+    ) -> RunEvent:
+        return cls(type="approval_request", payload=payload, run_id=run_id)
 
     def sse(self) -> str:
         """按 SSE 帧格式序列化（``data: <json>\\n\\n``）。"""

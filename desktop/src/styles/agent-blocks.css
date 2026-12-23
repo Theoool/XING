@@ -1,0 +1,54 @@
+/* Agent 输出 block（@json-render/vue 渲染）— Signal Print：发丝线、等宽 kicker、平铺账本行；零圆角、无阴影。
+   刻度：抽屉容器 `drawer`（.drawer-body 上 container-type:inline-size），见 docs/architecture/AGENT_GENERATIVE_UI.md §5。 */
+
+.ab-wrap { margin: 6px 0 4px; }
+.ab-stack { display: flex; flex-direction: column; gap: 12px; }
+.ab { border-top: 1px solid var(--ink); padding-top: 6px; }
+.ab-kick { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+.ab-kick__name { color: var(--ink); font-weight: 600; }
+.ab-kick__title { margin-left: auto; font-family: var(--font-sans); font-size: 11.5px; letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+.ab-list { list-style: none; margin: 3px 0 0; padding: 0; }
+.ab-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--rule); min-height: 38px; }
+.ab-row:last-child { border-bottom: 0; }
+.ab-row--btn { padding: 0; }
+.ab-hit { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 0; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.ab-hit:hover .ab-title { text-decoration: underline; text-underline-offset: 3px; }
+.ab-hit:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.ab-num { flex: none; width: 18px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.ab-dot { flex: none; width: 6px; height: 6px; align-self: center; background: var(--ink-4); }
+.ab-dot--ok { background: var(--moss); }
+.ab-dot--wait { background: var(--ochre); }
+.ab-dot--bad { background: var(--claret); }
+.ab-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ab-title { font-family: var(--font-sans); font-size: 13.5px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.ab-title--mono { font-family: var(--font-mono); font-size: 12px; }
+.ab-snip { font-family: var(--font-sans); font-size: 12px; line-height: 1.5; color: var(--ink-3); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ab-meta { flex: none; font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+.ab-note { margin: 6px 0 0; font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); }
+.ab-ask { margin: 6px 0 2px; font-family: var(--font-sans); font-size: 13.5px; line-height: 1.6; color: var(--ink); }
+.ab-actions { display: flex; gap: 10px; margin-top: 10px; }
+.ab-btn { font-family: var(--font-mono); font-size: 11px; letter-spacing: .04em; padding: 6px 12px; border: 1px solid var(--ink); background: transparent; color: var(--ink); border-radius: 0; cursor: pointer; }
+.ab-btn:hover:not(:disabled) { border-color: var(--cinnabar); color: var(--cinnabar); }
+.ab-btn:disabled { opacity: .5; cursor: default; }
+.ab-btn--primary { background: var(--cinnabar); border-color: var(--cinnabar); color: var(--primary-fg); }
+.ab-btn--primary:hover:not(:disabled) { background: var(--cinnabar-strong); border-color: var(--cinnabar-strong); color: var(--primary-fg); }
+.ab-error { margin: 8px 0 0; font-family: var(--font-mono); font-size: 11px; color: var(--claret); }
+.ab-fallback { margin: 6px 0; font-family: var(--font-mono); font-size: 11px; line-height: 1.7; color: var(--ink-3); white-space: pre-wrap; }
+
+/* ---- 紧凑版 sources（内联脚注）与 tasks（单行账本）---- */
+.ab-chips { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 12px; }
+.ab-chip { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; padding: 1px 0; }
+.ab-chip__t { font-family: var(--font-sans); font-size: 12px; line-height: 1.55; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-tasks { list-style: none; margin: 2px 0 0; padding: 0; }
+.ab-task { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 0; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.ab-task:hover .ab-task__t { text-decoration: underline; text-underline-offset: 3px; }
+.ab-task:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.ab-task__t { flex: 1; min-width: 0; font-family: var(--font-sans); font-size: 12.5px; line-height: 1.5; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-task__s { flex: none; font-family: var(--font-mono); font-size: 10px; letter-spacing: .04em; color: var(--ink-3); }
+.ab-more { margin-top: 2px; padding: 1px 0; font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); background: none; border: 0; cursor: pointer; }
+.ab-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+@container drawer (width < 360px) {
+  .ab-snip, .ab-meta { display: none; }
+  .ab-actions { flex-direction: column; }
+  .ab-btn { width: 100%; }
+}

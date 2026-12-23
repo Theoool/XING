@@ -1,81 +1,61 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { ArrowRight, CheckCircle2, Flame, Radar, Upload } from 'lucide-vue-next'
-import { NButton, NEmpty, NProgress, NSkeleton, NTag } from 'naive-ui'
-import { computed } from 'vue'
+import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { fetchLeads } from '@/api'
 import type { Lead } from '@/api/types'
-import { listTopics } from '@/api/topics'
-import { fetchWorkList, type WorkSummary } from '@/api/work'
+import { fetchToday, type TodayWork } from '@/api/today'
+import { queryKeys } from '@/api/queryKeys'
 import PageHead from '@/components/PageHead.vue'
+import { useActivateRefresh } from '@/composables/useActivateRefresh'
 import { relativeTime } from '@/lib/format'
-import { FLOW_STEPS, isTopicCandidate, topicDisplayStatus, topicFacts, type FlowStepKey } from '@/lib/workflow'
+import { isTopicCandidate, topicFacts } from '@/lib/workflow'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
 const router = useRouter()
 const wsId = computed(() => app.currentWorkspaceId)
 
-const worksQuery = useQuery({
-  queryKey: computed(() => ['works', wsId.value]),
-  queryFn: () => fetchWorkList(wsId.value),
+const todayQuery = useQuery({
+  queryKey: computed(() => queryKeys.today(wsId.value)),
+  queryFn: () => fetchToday(wsId.value),
   enabled: computed(() => !!wsId.value),
-})
-const topicsQuery = useQuery({
-  queryKey: computed(() => ['topics', wsId.value, 'home']),
-  queryFn: () => listTopics(wsId.value, { limit: 100 }),
-  enabled: computed(() => !!wsId.value),
-})
-const leadsQuery = useQuery({
-  queryKey: computed(() => ['leads', 'hot', wsId.value, 'home']),
-  queryFn: () => fetchLeads(wsId.value, 'hot', 50, 48),
-  enabled: computed(() => !!wsId.value),
+  staleTime: 0,
 })
 
-const FLOW_LINKS: Record<FlowStepKey, string> = {
-  discover: '/discover',
-  topic: '/topics',
-  work: '/work',
-  done: '/work?tab=done',
-}
-const WORK_PRIORITY: Record<string, number> = {
-  WAITING_HUMAN: 0,
-  FAILED: 1,
-  RUNNING: 2,
-}
+// 页面被缓存：回到「今天」时重新拉一次，避免停在离开那一刻的快照。
+useActivateRefresh(() => todayQuery.refetch())
 
-const works = computed(() => worksQuery.data.value ?? [])
-const topics = computed(() => topicsQuery.data.value ?? [])
+const WORK_PRIORITY: Record<string, number> = { WAITING_HUMAN: 0, FAILED: 1, RUNNING: 2 }
+
+const works = computed<TodayWork[]>(() => todayQuery.data.value?.works ?? [])
+const topics = computed(() => todayQuery.data.value?.topics ?? [])
 const newLeads = computed<Lead[]>(() =>
-  (leadsQuery.data.value ?? []).filter((item) => {
+  (todayQuery.data.value?.leads ?? []).filter((item) => {
     const status = item.verdict?.status ?? 'NEW'
     return status === 'NEW' && !item.researching_topic_id
   }),
 )
-const leads = computed<Lead[]>(() => newLeads.value.slice(0, 5))
-
 const activeWorks = computed(() =>
   works.value
-    .filter((work) =>
-      work.run.status === 'RUNNING' || work.run.status === 'WAITING_HUMAN' || work.run.status === 'FAILED',
+    .filter(
+      (work) =>
+        work.status === 'RUNNING' || work.status === 'WAITING_HUMAN' || work.status === 'FAILED',
     )
     .sort(
       (a, b) =>
-        (WORK_PRIORITY[a.run.status] ?? 9) - (WORK_PRIORITY[b.run.status] ?? 9) ||
-        Date.parse(b.run.updated_at) - Date.parse(a.run.updated_at),
+        (WORK_PRIORITY[a.status] ?? 9) - (WORK_PRIORITY[b.status] ?? 9) ||
+        Date.parse(b.updated_at) - Date.parse(a.updated_at),
     ),
 )
-const focusWork = computed<WorkSummary | null>(() => activeWorks.value[0] ?? null)
-const queueWorks = computed(() => activeWorks.value.slice(1, 4))
 const doneWorks = computed(() =>
   works.value
-    .filter((work) => work.run.status === 'PASSED' || work.run.stage === 'done')
-    .sort((a, b) => Date.parse(b.run.updated_at) - Date.parse(a.run.updated_at)),
+    .filter((work) => work.status === 'PASSED' || work.stage === 'done')
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)),
 )
-const waitingCount = computed(() => works.value.filter((work) => work.run.status === 'WAITING_HUMAN').length)
-const topicsWithWorks = computed(() => new Set(works.value.map((work) => work.run.topic_id).filter(Boolean)))
+const waitingCount = computed(() => works.value.filter((work) => work.status === 'WAITING_HUMAN').length)
+const topicsWithWorks = computed(() => new Set(works.value.map((work) => work.topic_id).filter(Boolean)))
 const pendingTopicAll = computed(() =>
   topics.value.filter(
     (topic) =>
@@ -84,786 +64,329 @@ const pendingTopicAll = computed(() =>
       !topicsWithWorks.value.has(topic.id),
   ),
 )
-const pendingTopics = computed(() => pendingTopicAll.value.slice(0, 4))
 
-const counts = computed<Partial<Record<FlowStepKey, number>>>(() => ({
-  discover: newLeads.value.length,
-  topic: pendingTopicAll.value.length,
-  work: activeWorks.value.length,
-  done: doneWorks.value.length,
-}))
+const loading = computed(() => todayQuery.isLoading.value)
+const failed = computed(() => todayQuery.isError.value)
 
-const today = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
-const loading = computed(() => worksQuery.isLoading.value || topicsQuery.isLoading.value || leadsQuery.isLoading.value)
-const statusSummary = computed(() =>
-  loading.value
-    ? '正在整理今天的工作…'
-    : `${activeWorks.value.length} 件推进中 · ${waitingCount.value} 件待终审 · ${newLeads.value.length} 条新线索`,
+/* ── 刊头：周次 · 日期 ─────────────────────────────────────────── */
+const today = computed(() => {
+  const d = new Date()
+  const week = weekOfYear(d)
+  const md = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(d)
+  const wd = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(d)
+  return `第 ${week} 周 · ${md} ${wd}`
+})
+function weekOfYear(d: Date): number {
+  const start = new Date(d.getFullYear(), 0, 1)
+  return Math.ceil(((d.getTime() - start.getTime()) / 86400000 + start.getDay() + 1) / 7)
+}
+
+const deckText = computed(() => {
+  if (loading.value) return '正在整理今天的桌面…'
+  const parts: string[] = []
+  if (pendingTopicAll.value.length) parts.push(`${pendingTopicAll.value.length} 个选题等你判断`)
+  if (waitingCount.value) parts.push(`${waitingCount.value} 篇等你终审`)
+  if (activeWorks.value.length && !waitingCount.value) parts.push(`${activeWorks.value.length} 篇正在推进`)
+  if (newLeads.value.length) parts.push(`${newLeads.value.length} 条新线索`)
+  return parts.length ? `${parts.join('，')}。` : '桌面是空的：从发现或选题开始。'
+})
+
+/* 侧栏「今天」计数 = 真正等你的东西 */
+watch(
+  () => [pendingTopicAll.value.length, waitingCount.value] as const,
+  ([t, w]) => {
+    app.todayCount = t + w
+  },
+  { immediate: true },
 )
 
-function statusType(work: WorkSummary) {
-  if (work.run.status === 'WAITING_HUMAN') return 'warning'
-  if (work.run.status === 'FAILED') return 'error'
-  if (work.run.status === 'PASSED' || work.run.stage === 'done') return 'success'
-  return 'info'
+/* ── 焦点纸页：进行中的作品 > 待判断选题 > 未读线索 ─────────────── */
+interface FocusItem {
+  key: string
+  statusWord: string
+  statusCls: 'todo' | 'wait' | 'ok' | 'bad' | 'neutral'
+  title: string
+  reason: string
+  actionLabel: string
+  side: string[]
+  run: () => void
 }
 
-function statusTone(work: WorkSummary) {
-  if (work.run.status === 'WAITING_HUMAN') return 'warn'
-  if (work.run.status === 'FAILED') return 'bad'
-  return 'run'
-}
-
-function workStatus(work: WorkSummary) {
-  if (work.run.status === 'PASSED' || work.run.stage === 'done') return '已完稿'
-  if (work.run.status === 'WAITING_HUMAN') return '待终审'
-  if (work.run.status === 'FAILED') return '需要处理'
-  return work.run.stage_label
-}
-
-function workAction(work: WorkSummary) {
-  if (work.run.status === 'WAITING_HUMAN') return '去终审'
-  if (work.run.status === 'FAILED') return '处理问题'
-  return '继续调研'
-}
-
-function progressColor(work: WorkSummary) {
-  return work.run.status === 'WAITING_HUMAN' ? 'var(--warn)' : work.run.status === 'FAILED' ? 'var(--bad)' : 'var(--accent)'
-}
-
-function openWork(work: WorkSummary) {
-  void router.push(`/workflows/work_${work.run.id}`)
-}
-
-function openLead(item: Lead) {
-  void router.push({ path: '/discover', query: { tab: 'hot', lead: item.event_id } })
-}
-
-function openNewLeads() {
-  const first = leads.value[0]
-  if (first) {
-    openLead(first)
-    return
+const focusItems = computed<FocusItem[]>(() => {
+  const items: FocusItem[] = []
+  const waiting = activeWorks.value.filter((w) => w.status === 'WAITING_HUMAN')
+  for (const w of waiting) {
+    items.push({
+      key: `w-${w.id}`,
+      statusWord: '待你终审',
+      statusCls: 'todo',
+      title: `《${w.title}》等你终审`,
+      reason: w.reason || w.next_label || '终审检查已跑完，剩下的是由你决定去留。',
+      actionLabel: '进入终审',
+      side: ['来自 · 创作', `更新 · ${relativeTime(w.updated_at)}`, '预计 · 8 分钟'],
+      run: () => void router.push(`/workflows/work_${w.id}`),
+    })
   }
-  void router.push({ path: '/discover', query: { tab: 'hot' } })
+  for (const w of activeWorks.value.filter((x) => x.status !== 'WAITING_HUMAN')) {
+    items.push({
+      key: `w-${w.id}`,
+      statusWord: w.status === 'FAILED' ? '需要处理' : '进行中',
+      statusCls: w.status === 'FAILED' ? 'bad' : 'neutral',
+      title: `继续《${w.title}》`,
+      reason: w.reason || w.next_label || '工作流停在下一步，继续即可。',
+      actionLabel: '继续创作',
+      side: ['来自 · 创作', `更新 · ${relativeTime(w.updated_at)}`, `阶段 · ${w.stage_label}`],
+      run: () => void router.push(`/workflows/work_${w.id}`),
+    })
+  }
+  if (pendingTopicAll.value.length) {
+    const first = pendingTopicAll.value[0]
+    const facts = topicFacts(first)
+    items.push({
+      key: 'topics',
+      statusWord: '待你判断',
+      statusCls: 'todo',
+      title: `有 ${pendingTopicAll.value.length} 个选题等你判断`,
+      reason:
+        facts.thesis ||
+        first.description ||
+        `《${first.title}》证据最全，先定它，另外几条就不会一直悬着。`,
+      actionLabel: '去判断',
+      side: ['来自 · 选题池', `最新 · ${relativeTime(first.discovered_at)}`, '预计 · 6 分钟'],
+      run: () => void router.push('/topics'),
+    })
+  }
+  if (newLeads.value.length) {
+    const first = newLeads.value[0]
+    items.push({
+      key: 'leads',
+      statusWord: '新线索',
+      statusCls: 'wait',
+      title: `有 ${newLeads.value.length} 条新线索待看`,
+      reason: `最新一条：${first.title}`,
+      actionLabel: '去发现',
+      side: ['来自 · 发现', `最新 · ${relativeTime(first.published_at)}`, '预计 · 4 分钟'],
+      run: () => void router.push({ path: '/discover', query: { tab: 'hot' } }),
+    })
+  }
+  return items
+})
+
+const focusIdx = ref(0)
+const focus = computed<FocusItem | null>(() => focusItems.value[focusIdx.value % Math.max(1, focusItems.value.length)] ?? null)
+function swapFocus() {
+  if (focusItems.value.length < 2) return
+  focusIdx.value = (focusIdx.value + 1) % focusItems.value.length
 }
 
-function leadScore(item: Lead) {
-  return Math.round((item.verdict?.confidence ?? item.heat) * 100)
+/* ── 进行中（最多 2 条紧凑条目） ─────────────────────────────── */
+const inProgress = computed(() => activeWorks.value.slice(0, 2))
+
+function workStatusText(work: TodayWork) {
+  if (work.status === 'WAITING_HUMAN') return { word: '待你终审', cls: 'todo' as const }
+  if (work.status === 'FAILED') return { word: '需要处理', cls: 'bad' as const }
+  if (work.status === 'PASSED' || work.stage === 'done') return { word: '已完稿', cls: 'ok' as const }
+  return { word: '进行中', cls: 'neutral' as const }
+}
+function workAction(work: TodayWork) {
+  if (work.status === 'WAITING_HUMAN') return '进入终审'
+  if (work.status === 'FAILED') return '处理问题'
+  return '继续'
+}
+function openWork(work: TodayWork) {
+  void router.push(`/workflows/work_${work.id}`)
 }
 
-function leadMatch(item: Lead) {
-  const raw = item.asset_match_score ?? item.profile_match_score ?? item.strategy_match_score
-  return raw === undefined ? null : Math.round(raw * 100)
+/* ── 待你处理 Ledger（最多 5 行）：选题 / 线索 ─────────────────── */
+type PendingRow = {
+  key: string
+  kind: string
+  title: string
+  meta: string
+  action: string
+  run: () => void
 }
+const pendingRows = computed<PendingRow[]>(() => {
+  const rows: PendingRow[] = []
+  for (const t of pendingTopicAll.value.slice(0, 3)) {
+    const f = topicFacts(t)
+    rows.push({
+      key: `t-${t.id}`,
+      kind: '选题',
+      title: t.title,
+      meta: `${f.evidenceCount} 条证据 · ${relativeTime(t.discovered_at)}`,
+      action: '去判断',
+      run: () => void router.push('/topics'),
+    })
+  }
+  for (const l of newLeads.value.slice(0, 3)) {
+    rows.push({
+      key: `l-${l.event_id}`,
+      kind: '线索',
+      title: l.title,
+      meta: `${l.source_names?.[0] ?? '热榜'} · ${relativeTime(l.published_at)}`,
+      action: '查看',
+      run: () => void router.push({ path: '/discover', query: { tab: 'hot', lead: l.event_id } }),
+    })
+  }
+  return rows.slice(0, 5)
+})
 
-function leadMatchText(item: Lead) {
-  const value = leadMatch(item)
-  return value === null ? '匹配 —' : `匹配 ${value}`
+const doneOpen = ref(false)
+const doneRows = computed(() =>
+  doneWorks.value.slice(0, 6).map((w) => ({
+    key: w.id,
+    kind: '完稿',
+    title: `《${w.title}》`,
+    meta: relativeTime(w.updated_at),
+    run: () => openWork(w),
+  })),
+)
+
+function retryAll() {
+  void todayQuery.refetch()
 }
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-inner">
-      <PageHead :eyebrow="today" title="今天" :sub="statusSummary">
-        <template #actions>
-          <NButton secondary @click="router.push('/library?import=1')">
-            <template #icon><Upload :size="14" /></template>
-            导入资产
-          </NButton>
-          <NButton type="primary" @click="openNewLeads">
-            <template #icon><Radar :size="14" /></template>
-            看今天的新线索
-          </NButton>
-        </template>
-      </PageHead>
-
-      <nav class="home-flow" aria-label="内容工作流">
-        <RouterLink
-          v-for="step in FLOW_STEPS"
-          :key="step.key"
-          :to="FLOW_LINKS[step.key]"
-          class="home-flow__step"
-        >
-          <span class="mono home-flow__no">{{ step.no }}</span>
-          <span class="home-flow__label">{{ step.label }}</span>
-          <b v-if="counts[step.key] !== undefined" class="mono home-flow__count">{{ counts[step.key] }}</b>
-        </RouterLink>
-      </nav>
-
-      <div v-if="loading" class="col gap-4">
-        <NSkeleton height="150px" />
-        <NSkeleton height="180px" />
-      </div>
-
-      <template v-else>
-        <div class="home-grid">
-          <main class="home-main">
-            <section class="section works-section">
-              <div class="section__head">
-                <div>
-                  <h2>继续创作</h2>
-                </div>
-                <button class="link" @click="router.push('/work')">全部作品 <ArrowRight :size="12" /></button>
-              </div>
-
-              <div v-if="focusWork" class="work-board">
-                <article class="focus-work" :class="`focus-work--${statusTone(focusWork)}`">
-                  <div class="focus-work__top">
-                    <NTag :type="statusType(focusWork)" size="small">{{ workStatus(focusWork) }}</NTag>
-                    <span class="mono muted">{{ relativeTime(focusWork.run.updated_at) }}</span>
-                  </div>
-                  <h3>{{ focusWork.title }}</h3>
-                  <p class="focus-work__reason">{{ focusWork.run.reason }}</p>
-                  <div class="focus-work__foot">
-                    <div class="focus-work__progress">
-                      <NProgress
-                        type="line"
-                        :percentage="Math.round(focusWork.progress * 100)"
-                        :show-indicator="false"
-                        :height="4"
-                        :color="progressColor(focusWork)"
-                      />
-                      <span class="mono">{{ Math.round(focusWork.progress * 100) }}%</span>
-                      <span class="focus-work__next">{{ focusWork.nextLabel }}</span>
-                    </div>
-                    <NButton type="primary" size="small" @click="openWork(focusWork)">
-                      {{ workAction(focusWork) }}
-                      <ArrowRight :size="13" />
-                    </NButton>
-                  </div>
-                </article>
-
-                <div v-if="queueWorks.length" class="work-queue">
-                  <button
-                    v-for="work in queueWorks"
-                    :key="work.run.id"
-                    class="work-row"
-                    @click="openWork(work)"
-                  >
-                    <span class="work-row__status" :class="`is-${statusTone(work)}`">
-                      <i />{{ workStatus(work) }}
-                    </span>
-                    <strong class="work-row__title">{{ work.title }}</strong>
-                    <span class="work-row__next">{{ work.nextLabel }}</span>
-                    <span class="work-row__bar">
-                      <NProgress
-                        type="line"
-                        :percentage="Math.round(work.progress * 100)"
-                        :show-indicator="false"
-                        :height="3"
-                        :color="progressColor(work)"
-                      />
-                    </span>
-                    <span class="mono work-row__pct">{{ Math.round(work.progress * 100) }}%</span>
-                    <ArrowRight :size="14" class="work-row__arrow" />
-                  </button>
-                </div>
-              </div>
-
-              <div v-else class="empty-box">
-                <NEmpty description="没有进行中的作品">
-                  <template #extra>
-                    <NButton size="small" type="primary" @click="router.push('/topics')">去选题池挑一条</NButton>
-                  </template>
-                </NEmpty>
-              </div>
-            </section>
-
-            <section class="section topics-section">
-              <div class="section__head">
-                <div>
-                  <h2>待判断选题</h2>
-                </div>
-                <button class="link" @click="router.push('/topics')">去选题池 <ArrowRight :size="12" /></button>
-              </div>
-
-              <div v-if="pendingTopics.length" class="topic-stack">
-                <button
-                  v-for="topic in pendingTopics"
-                  :key="topic.id"
-                  class="topic-mini"
-                  @click="router.push(`/topics/${topic.id}`)"
-                >
-                  <div class="topic-mini__top">
-                    <NTag size="small" :type="topicDisplayStatus(topic).tone === 'accent' ? 'success' : 'default'">
-                      {{ topicDisplayStatus(topic).label }}
-                    </NTag>
-                    <span class="mono muted">{{ relativeTime(topic.discovered_at) }}</span>
-                  </div>
-                  <strong>{{ topic.title }}</strong>
-                  <span class="topic-mini__thesis">{{ topicFacts(topic).thesis || topic.description || '还没有形成一句判断' }}</span>
-                  <div class="topic-mini__foot">
-                    <span class="topic-mini__meta">{{ topicFacts(topic).stanceCount }} 立场 · {{ topicFacts(topic).evidenceCount }} 证据</span>
-                    <span class="topic-mini__cta">判断 <ArrowRight :size="11" /></span>
-                  </div>
-                </button>
-              </div>
-              <div v-else class="empty-box">
-                <NEmpty description="没有待判断的候选">
-                  <template #extra>
-                    <NButton size="small" @click="openNewLeads">去看新线索</NButton>
-                  </template>
-                </NEmpty>
-              </div>
-            </section>
-          </main>
-
-          <aside class="home-aside">
-            <section class="side-section">
-              <div class="section__head">
-                <div>
-                  <h2>新线索</h2>
-                </div>
-                <Flame :size="16" style="color: var(--accent)" />
-              </div>
-              <button
-                v-for="lead in leads"
-                :key="lead.event_id"
-                class="lead-mini"
-                @click="openLead(lead)"
-              >
-                <span class="lead-mini__score mono">{{ leadScore(lead) }}</span>
-                <span class="grow" style="min-width: 0">
-                  <strong>{{ lead.title }}</strong>
-                  <small>综合 {{ leadScore(lead) }} · {{ leadMatchText(lead) }} · {{ relativeTime(lead.published_at) }}</small>
-                </span>
-              </button>
-              <NEmpty v-if="!leads.length" description="还没有未处理的新线索" style="padding: 24px 0" />
-              <button class="side-more" @click="router.push({ path: '/discover', query: { tab: 'hot' } })">
-                查看全部线索 <ArrowRight :size="12" />
-              </button>
-            </section>
-
-            <button
-              v-if="doneWorks.length"
-              class="done-line"
-              @click="router.push(`/workflows/work_${doneWorks[0].run.id}`)"
-            >
-              <CheckCircle2 :size="14" />
-              <span class="done-line__label">最近完成</span>
-              <strong class="done-line__title">{{ doneWorks[0].title }}</strong>
-              <span class="mono">{{ relativeTime(doneWorks[0].run.updated_at) }}</span>
-              <ArrowRight :size="13" />
+  <section class="view active">
+    <div class="canvas">
+      <div class="wrap">
+        <PageHead :eyebrow="today" title="今天" :sub="deckText" display>
+          <template #actions>
+            <button class="btn btn--text btn--sm" @click="router.push('/topics')">
+              全部待办 {{ pendingTopicAll.length + waitingCount }}
             </button>
+            <button class="icon-btn" aria-label="更多" @click="app.helpOpen = true">
+              <MoreHorizontal :size="16" :stroke-width="1.5" />
+            </button>
+          </template>
+        </PageHead>
+
+        <!-- 排版骨架（首屏加载） -->
+        <div v-if="loading" class="focus-wrap">
+          <div class="focus-paper">
+            <div class="skeleton" style="width: 120px; height: 12px; margin-bottom: 18px" />
+            <div class="skeleton" style="width: 62%; height: 30px; margin-bottom: 14px" />
+            <div class="skeleton" style="width: 88%; height: 14px; margin-bottom: 8px" />
+            <div class="skeleton" style="width: 54%; height: 14px" />
+          </div>
+          <aside class="focus-side">
+            <div class="skeleton" style="height: 12px" />
+            <div class="skeleton" style="height: 12px" />
+            <div class="skeleton" style="height: 12px" />
           </aside>
         </div>
-      </template>
+
+        <div v-else-if="failed && !focusItems.length" class="state-fail" role="alert">
+          <p>没能载入今天的工作台：服务暂时不可用。</p>
+          <button class="btn btn--text btn--sm" @click="retryAll">重试</button>
+        </div>
+
+        <!-- 空账户：稿纸式起步页 -->
+        <div v-else-if="!focusItems.length" class="empty-manuscript">
+          <h3>这里还没有今天要做的事</h3>
+          <p>导入一批旧稿，或去发现里添加来源，选题与创作就会出现在这张桌面上。</p>
+          <div style="margin-top: 16px; display: flex; gap: 10px">
+            <button class="btn btn--primary" @click="router.push('/library?import=1')">导入资产</button>
+            <button class="btn btn--text" @click="router.push('/discover')">去发现</button>
+          </div>
+        </div>
+
+        <template v-else>
+          <!-- 焦点纸页 -->
+          <div v-if="focus" class="focus-wrap">
+            <article class="focus-paper">
+              <div class="focus-top">
+                <span class="sm" :class="`sm--${focus.statusCls}`"><i />{{ focus.statusWord }}</span>
+                <span class="mono">01 / {{ String(focusItems.length).padStart(2, '0') }}</span>
+              </div>
+              <h2 class="focus-title">{{ focus.title }}</h2>
+              <p class="focus-reason">{{ focus.reason }}</p>
+              <div class="focus-actions">
+                <button class="btn btn--primary" @click="focus.run()">{{ focus.actionLabel }}</button>
+                <button v-if="focusItems.length > 1" class="btn btn--text" @click="swapFocus">换一个</button>
+              </div>
+            </article>
+            <aside class="focus-side mono">
+              <div v-for="s in focus.side" :key="s">{{ s }}</div>
+            </aside>
+          </div>
+
+          <!-- 进行中 -->
+          <section v-if="inProgress.length" class="section" style="margin-top: 40px">
+            <div class="sec-head">
+              <h2 class="sec-title">进行中</h2>
+              <span class="sec-meta">{{ activeWorks.length }} 篇</span>
+            </div>
+            <div class="sheet-block">
+              <div v-for="w in inProgress" :key="w.id" class="row-simple" tabindex="0" @click="openWork(w)" @keydown.enter="openWork(w)">
+                <div class="row-main">
+                  <div class="entry-title">{{ w.title }}</div>
+                  <div class="row-sub">
+                    <span class="sm" :class="`sm--${workStatusText(w).cls}`"><i />{{ workStatusText(w).word }}</span>
+                    <span class="mono">{{ w.stage_label }} · {{ Math.round(w.progress * 100) }}%</span>
+                  </div>
+                </div>
+                <span class="cell-time">{{ relativeTime(w.updated_at) }}</span>
+                <div class="row-action">
+                  <button class="btn btn--inline" @click.stop="openWork(w)">{{ workAction(w) }}</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 待你处理 -->
+          <section v-if="pendingRows.length" class="section" style="margin-top: 36px">
+            <div class="sec-head">
+              <h2 class="sec-title">待你处理</h2>
+              <button class="btn btn--text btn--sm" style="margin-left: auto" @click="router.push('/topics')">查看全部</button>
+            </div>
+            <div class="sheet-block">
+              <div class="ledger">
+                <div class="ledger-head lg-home-pending">
+                  <span>类型</span><span>事项</span><span>来源 · 时间</span><span />
+                </div>
+                <div
+                  v-for="row in pendingRows"
+                  :key="row.key"
+                  class="ledger-row lg-home-pending"
+                  tabindex="0"
+                  @click="row.run()"
+                  @keydown.enter="row.run()"
+                >
+                  <span class="mono">{{ row.kind }}</span>
+                  <div class="row-main"><div class="entry-title">{{ row.title }}</div></div>
+                  <span class="cell-time">{{ row.meta }}</span>
+                  <div class="row-action">
+                    <button class="btn btn--inline" @click.stop="row.run()">{{ row.action }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 今日已完成（折叠成一行） -->
+          <section v-if="doneRows.length" class="section" style="margin-top: 28px">
+            <button class="done-toggle" :aria-expanded="doneOpen" @click="doneOpen = !doneOpen">
+              <component :is="doneOpen ? ChevronDown : ChevronRight" :size="14" :stroke-width="1.5" />
+              <span>今天完成 {{ doneWorks.length }} 件</span>
+            </button>
+            <div v-if="doneOpen" class="done-panel" style="margin-top: 8px">
+              <div class="sheet-block">
+                <div class="ledger">
+                  <div v-for="row in doneRows" :key="row.key" class="ledger-row lg-home-pending" @click="row.run()">
+                    <span class="mono">{{ row.kind }}</span>
+                    <div class="row-main"><div class="entry-title">{{ row.title }}</div></div>
+                    <span class="cell-time">{{ row.meta }}</span>
+                    <div class="row-action"><span class="sm sm--ok"><i />已完成</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </template>
+      </div>
     </div>
-  </div>
+  </section>
 </template>
-
-<style scoped>
-.home-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 28px;
-  align-items: start;
-}
-
-.home-main {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.home-flow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 20px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.home-flow__step {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  color: var(--ink-3);
-  transition: background var(--t-fast), color var(--t-fast);
-}
-
-.home-flow__step:hover {
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.home-flow__no {
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.home-flow__label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.home-flow__count {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-full);
-  background: var(--surface);
-  color: var(--accent);
-  font-size: 10px;
-  border: 1px solid var(--line);
-}
-
-.section__head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s4);
-  margin-bottom: 12px;
-}
-
-.section__head .eyebrow {
-  color: var(--accent);
-}
-
-.section__head h2 {
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 1.22;
-  letter-spacing: -0.015em;
-  margin-top: 4px;
-}
-
-.link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 2px;
-  border-radius: var(--r-xs);
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  transition: color var(--t-fast);
-}
-
-.link:hover {
-  color: var(--accent);
-}
-
-.work-board {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.focus-work {
-  position: relative;
-  padding: 10px 15px 10px 17px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.focus-work::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--accent);
-}
-
-.focus-work--warn::before {
-  background: var(--warn);
-}
-
-.focus-work--bad::before {
-  background: var(--bad);
-}
-
-.focus-work__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.focus-work h3 {
-  margin-top: 5px;
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.focus-work__reason {
-  margin-top: 2px;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.focus-work__foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 7px;
-}
-
-.focus-work__progress {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
-
-.focus-work__progress .n-progress {
-  width: 110px;
-  flex: none;
-}
-
-.focus-work__next {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.work-queue {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.work-row {
-  display: grid;
-  grid-template-columns: 74px minmax(120px, 1fr) minmax(70px, auto) 58px 34px 14px;
-  align-items: center;
-  gap: 9px;
-  height: 42px;
-  padding: 0 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  text-align: left;
-  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
-}
-
-.work-row:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
-  transform: translateX(2px);
-}
-
-.work-row__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--text-2xs);
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
-.work-row__status i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-.work-row__status.is-warn i {
-  background: var(--warn);
-}
-
-.work-row__status.is-bad i {
-  background: var(--bad);
-}
-
-.work-row__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  font-weight: 550;
-  color: var(--ink);
-}
-
-.work-row__next {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.work-row__bar {
-  display: block;
-}
-
-.work-row__pct {
-  text-align: right;
-  font-size: 10px;
-  color: var(--muted);
-}
-
-.work-row__arrow {
-  color: var(--muted);
-}
-
-.topic-stack {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.topic-mini {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  padding: 13px 14px 12px;
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
-}
-
-.topic-mini:hover {
-  border-color: var(--accent-line);
-  background: var(--surface);
-  transform: translateY(-1px);
-}
-
-.topic-mini__top,
-.topic-mini__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.topic-mini strong {
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topic-mini__thesis {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--ink-3);
-}
-
-.topic-mini__meta {
-  font-size: 10px;
-  color: var(--muted);
-}
-
-.topic-mini__cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--text-2xs);
-  color: var(--accent);
-}
-
-.home-aside {
-  position: sticky;
-  top: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.side-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 15px 16px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-}
-
-.side-section .section__head {
-  align-items: flex-start;
-  margin-bottom: 8px;
-}
-
-.side-section .eyebrow {
-  font-size: 10px;
-  color: var(--muted);
-}
-
-.side-section .section__head h2 {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: 1.25;
-  margin-top: 3px;
-}
-
-.lead-mini {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  margin: 0 -8px;
-  border-radius: var(--r-sm);
-  text-align: left;
-  transition: background var(--t-fast);
-}
-
-.lead-mini:hover {
-  background: var(--surface-2);
-}
-
-.lead-mini__score {
-  width: 32px;
-  height: 32px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--accent-line);
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11px;
-}
-
-.lead-mini strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  font-weight: 550;
-  line-height: 1.45;
-  color: var(--ink);
-}
-
-.lead-mini small {
-  display: block;
-  margin-top: 2px;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.side-more {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-end;
-  gap: 4px;
-  margin-top: 6px;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--accent);
-}
-
-.done-line {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  color: var(--ink-3);
-  text-align: left;
-  transition: border-color var(--t-fast), background var(--t-fast);
-}
-
-.done-line:hover {
-  border-color: var(--line-strong);
-  background: var(--surface);
-}
-
-.done-line svg:first-child {
-  color: var(--ok);
-  flex: none;
-}
-
-.done-line__label {
-  flex: none;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.done-line__title {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: 550;
-}
-
-.empty-box {
-  padding: 28px 20px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--r-lg);
-  background: var(--surface-2);
-}
-
-@media (max-width: 1160px) {
-  .home-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .home-aside {
-    position: static;
-  }
-}
-
-@media (max-width: 760px) {
-  .home-flow__no,
-  .home-flow__label {
-    display: none;
-  }
-
-  .topic-stack {
-    grid-template-columns: 1fr;
-  }
-
-  .work-row {
-    grid-template-columns: 70px minmax(0, 1fr) 14px;
-  }
-
-  .work-row__next,
-  .work-row__bar,
-  .work-row__pct {
-    display: none;
-  }
-}
-</style>

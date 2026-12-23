@@ -33,7 +33,7 @@
   "additionalProperties": false,
   "properties": {
     "queries": {
-      "description": "2 到 5 条检索需求，必须包含反例与数据",
+      "description": "2 到 5 条检索需求",
       "items": {
         "$ref": "#/$defs/SearchQuery"
       },

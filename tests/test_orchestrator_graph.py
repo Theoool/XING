@@ -355,6 +355,82 @@ async def test_stream_graph_maps_events_to_run_events(tenant) -> None:
     assert run.conversation_id == conv
 
 
+async def test_stream_graph_pauses_on_interrupt_with_approval_request(tenant) -> None:
+    """写工具审批闸门：流里只发 approval_request（没有 done），run 保持 RUNNING 等 resume。"""
+    ws, user, conv = tenant
+    with bind_worker_tenant(workspace_id=ws, user_id=user):
+        saver = InMemorySaver()
+        graph = _pause_graph().compile(checkpointer=saver)
+        events: list[RunEvent] = []
+        async for event in stream_graph(
+            graph,
+            agent_name="pause-stream-test",
+            workspace_id=ws,
+            user_id=user,
+            conversation_id=conv,
+            thread_id=str(conv),
+            input={"value": "hi"},
+            goal="中断流测试",
+        ):
+            events.append(event)
+
+        kinds = [event.type for event in events]
+        assert kinds == ["approval_request"], "挂起只发审批事件：不发 done、也不提前收尾"
+        payload = events[0].payload or {}
+        assert payload.get("type") == "approval_request"
+        assert payload.get("question") == "可以吗？"
+
+        runs = [row for row in await _runs(ws) if row.agent_name == "pause-stream-test"]
+        assert runs and runs[0].status == "RUNNING", "挂起的 run 不是终态"
+
+        # 批准 → 从挂起点继续跑完，由收尾方 finish_run（与 resume_chat 同口径）
+        from xing.llm.ledger import finish_run
+
+        resumed = await graph.ainvoke(
+            Command(resume={"approved": True}),
+            config={"configurable": {"thread_id": str(conv)}},
+            context=GraphContext(
+                workspace_id=ws,
+                run_id=runs[0].id,
+                agent_name="pause-stream-test",
+                user_id=user,
+                conversation_id=conv,
+            ),
+        )
+        assert resumed["ok"] is True
+        await finish_run(runs[0].id, output={"ok": True})
+        async with privileged_worker_session() as session:
+            refreshed = await session.get(AgentRun, runs[0].id)
+        assert refreshed is not None and refreshed.status == "SUCCEEDED"
+
+
+async def test_stream_graph_emits_ui_blocks_for_tool_results(tenant) -> None:
+    """工具结果 → 白名单 ui 块：task.create 出 task_list，收尾出 sources；块在 answer 之前。"""
+    ws, user, conv = tenant
+    events: list[RunEvent] = []
+    async for event in stream_graph(
+        orch.ORCHESTRATOR_GRAPH,
+        agent_name=orch.AGENT_NAME,
+        workspace_id=ws,
+        user_id=user,
+        conversation_id=conv,
+        input={"query": "写一篇关于选题的文章", "intent": "CREATE", "allow_write": True},
+        goal="块流式对话",
+        max_steps=orch.MAX_STEPS,
+        max_cost=Decimal("0.5"),
+        tools=_tools(),
+    ):
+        events.append(event)
+
+    kinds = [event.type for event in events]
+    assert "ui" in kinds
+    blocks = [(event.payload or {})["block"] for event in events if event.type == "ui"]
+    assert any(block.get("kind") == "task_list" for block in blocks)
+    assert any(block.get("kind") == "sources" for block in blocks)
+    assert all(block.get("v") == 1 for block in blocks)
+    assert kinds.index("ui") < kinds.index("answer") and kinds[-1] == "done"
+
+
 async def test_delegate_creates_task_with_parent_run(tenant) -> None:
     ws, user, conv = tenant
     with bind_worker_tenant(workspace_id=ws, user_id=user):

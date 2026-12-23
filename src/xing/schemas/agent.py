@@ -44,6 +44,8 @@ class AgentResumeOut(BaseModel):
     status: Literal["COMPLETED", "PENDING"]
     answer: str | None = None
     citations: list[dict[str, str]] = Field(default_factory=list)
+    #: ``PENDING`` 时的下一个审批载荷（``{run_id, calls, question}``），前端接着画审批卡。
+    pending: dict[str, Any] | None = None
 
 
 class AgentRunOut(BaseModel):

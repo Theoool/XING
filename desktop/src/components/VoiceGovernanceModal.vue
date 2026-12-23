@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref, watch } from 'vue'
 
 import { waitForTask } from '@/api'
+import { queryKeys } from '@/api/queryKeys'
 import {
   getVoice,
   getVoicePreview,
@@ -20,11 +22,8 @@ const props = defineProps<{ open: boolean; workspaceId: string }>()
 const emit = defineEmits<{ close: []; updated: [] }>()
 
 const app = useAppStore()
-const loading = ref(false)
+const queryClient = useQueryClient()
 const busy = ref('')
-const voice = ref<VoiceProfile | null>(null)
-const preview = ref('')
-const feedback = ref<VoiceFeedbackEvent[]>([])
 const form = ref({
   tone: '',
   habits: '',
@@ -32,6 +31,28 @@ const form = ref({
   avoidPatterns: '',
   locks: { tone: false, habits: false, banned: false, avoid_patterns: false },
 })
+
+const detailQuery = useQuery({
+  queryKey: computed(() => queryKeys.voice.detail(props.workspaceId)),
+  queryFn: () => getVoice(props.workspaceId, { kind: 'BODY', content_type: 'GENERAL' }),
+  enabled: computed(() => props.open && !!props.workspaceId),
+})
+const previewQuery = useQuery({
+  queryKey: computed(() => queryKeys.voice.preview(props.workspaceId)),
+  queryFn: () => getVoicePreview(props.workspaceId, { kind: 'BODY', content_type: 'GENERAL' }),
+  enabled: computed(() => props.open && !!props.workspaceId),
+})
+const feedbackQuery = useQuery({
+  queryKey: computed(() => queryKeys.voice.feedback(props.workspaceId)),
+  queryFn: () => listVoiceFeedback(props.workspaceId, 'PENDING', 20),
+  enabled: computed(() => props.open && !!props.workspaceId),
+})
+const voice = computed<VoiceProfile | null>(() => detailQuery.data.value ?? null)
+const preview = computed(() => previewQuery.data.value?.text ?? '')
+const feedback = computed<VoiceFeedbackEvent[]>(() => feedbackQuery.data.value ?? [])
+const loading = computed(
+  () => detailQuery.isLoading.value || previewQuery.isLoading.value || feedbackQuery.isLoading.value,
+)
 
 function splitItems(value: string): string[] {
   return value
@@ -41,7 +62,6 @@ function splitItems(value: string): string[] {
 }
 
 function applyVoice(detail: VoiceProfile) {
-  voice.value = detail
   form.value = {
     tone: detail.rules.tone ?? '',
     habits: (detail.rules.habits ?? []).join('\n'),
@@ -56,46 +76,72 @@ function applyVoice(detail: VoiceProfile) {
   }
 }
 
-async function load() {
+watch(
+  voice,
+  (detail) => {
+    if (detail) applyVoice(detail)
+  },
+  { immediate: true },
+)
+
+async function invalidateVoice() {
   if (!props.workspaceId) return
-  loading.value = true
-  try {
-    const [detail, shown, pending] = await Promise.all([
-      getVoice(props.workspaceId, { kind: 'BODY', content_type: 'GENERAL' }),
-      getVoicePreview(props.workspaceId, { kind: 'BODY', content_type: 'GENERAL' }),
-      listVoiceFeedback(props.workspaceId, 'PENDING', 20),
-    ])
-    applyVoice(detail)
-    preview.value = shown.text ?? ''
-    feedback.value = pending
-  } catch (error) {
-    app.toast(error instanceof Error ? error.message : '读取声音档案失败', 'bad')
-  } finally {
-    loading.value = false
-  }
+  await queryClient.invalidateQueries({ queryKey: queryKeys.voice.all(props.workspaceId) })
 }
+
+const voiceMutation = useMutation({
+  mutationFn: async (
+    input:
+      | {
+          kind: 'save'
+          payload: {
+            kind: 'BODY'
+            content_type: 'GENERAL'
+            tone: string
+            habits: string[]
+            banned: string[]
+            avoid_patterns: string[]
+            locked_fields: string[]
+          }
+        }
+      | { kind: 'rebuild' }
+      | { kind: 'resolve'; eventId: string; action: 'CONSUME' | 'REJECT' },
+  ) => {
+    if (input.kind === 'save') {
+      await patchVoiceRules(props.workspaceId, input.payload)
+      return
+    }
+    if (input.kind === 'rebuild') {
+      const task = await rebuildVoice(props.workspaceId, {
+        kind: 'BODY',
+        content_type: 'GENERAL',
+      })
+      await waitForTask(props.workspaceId, task.task_id)
+      return
+    }
+    await resolveVoiceFeedback(props.workspaceId, input.eventId, input.action)
+  },
+})
 
 async function saveRules() {
   busy.value = 'save'
   try {
     const locks = form.value.locks
-    const detail = await patchVoiceRules(props.workspaceId, {
-      kind: 'BODY',
-      content_type: 'GENERAL',
-      tone: form.value.tone.trim(),
-      habits: splitItems(form.value.habits),
-      banned: splitItems(form.value.banned),
-      avoid_patterns: splitItems(form.value.avoidPatterns),
-      locked_fields: Object.entries(locks)
-        .filter(([, locked]) => locked)
-        .map(([key]) => key),
+    await voiceMutation.mutateAsync({
+      kind: 'save',
+      payload: {
+        kind: 'BODY',
+        content_type: 'GENERAL',
+        tone: form.value.tone.trim(),
+        habits: splitItems(form.value.habits),
+        banned: splitItems(form.value.banned),
+        avoid_patterns: splitItems(form.value.avoidPatterns),
+        locked_fields: Object.entries(locks)
+          .filter(([, locked]) => locked)
+          .map(([key]) => key),
+      },
     })
-    applyVoice(detail)
-    const shown = await getVoicePreview(props.workspaceId, {
-      kind: 'BODY',
-      content_type: 'GENERAL',
-    })
-    preview.value = shown.text ?? ''
+    await invalidateVoice()
     app.toast('风格规则已保存为新版本', 'ok')
     emit('updated')
   } catch (error) {
@@ -108,12 +154,8 @@ async function saveRules() {
 async function rebuild() {
   busy.value = 'rebuild'
   try {
-    const task = await rebuildVoice(props.workspaceId, {
-      kind: 'BODY',
-      content_type: 'GENERAL',
-    })
-    await waitForTask(props.workspaceId, task.task_id)
-    await load()
+    await voiceMutation.mutateAsync({ kind: 'rebuild' })
+    await invalidateVoice()
     app.toast('已重新学习，锁定字段保持不变', 'ok')
     emit('updated')
   } catch (error) {
@@ -126,8 +168,10 @@ async function rebuild() {
 async function resolve(event: VoiceFeedbackEvent, action: 'CONSUME' | 'REJECT') {
   busy.value = event.id
   try {
-    await resolveVoiceFeedback(props.workspaceId, event.id, action)
-    feedback.value = feedback.value.filter((item) => item.id !== event.id)
+    await voiceMutation.mutateAsync({ kind: 'resolve', eventId: event.id, action })
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.voice.feedback(props.workspaceId),
+    })
     app.toast(action === 'CONSUME' ? '已采纳为学习信号' : '已忽略这条反馈', 'ok')
   } catch (error) {
     app.toast(error instanceof Error ? error.message : '处理反馈失败', 'bad')
@@ -139,7 +183,13 @@ async function resolve(event: VoiceFeedbackEvent, action: 'CONSUME' | 'REJECT') 
 watch(
   () => props.open,
   (open) => {
-    if (open) void load()
+    if (open) void invalidateVoice()
+  },
+)
+watch(
+  () => props.workspaceId,
+  () => {
+    if (props.open) void invalidateVoice()
   },
 )
 </script>

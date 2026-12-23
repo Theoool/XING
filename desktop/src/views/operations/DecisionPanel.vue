@@ -44,10 +44,22 @@ async function pick(row: Decision) {
 
 async function review(approve: boolean) {
   if (!selected.value) return
-  const comment = window.prompt(approve ? '批准备注（可选）' : '否决原因（可选）') ?? undefined
+  const comment = await app.prompt({
+    title: approve ? '批准决策' : '否决决策',
+    body: approve ? '可以留一句批准备注（可选）。' : '写下否决原因，方便之后回看为什么。',
+    placeholder: approve ? '例如：与本周战略一致' : '例如：证据不足，等补充',
+    confirmText: approve ? '批准' : '否决',
+    multiline: true,
+  })
+  if (comment === null) return
   busy.value = approve ? 'approve' : 'reject'
   try {
-    selected.value = await reviewDecision(app.currentWorkspaceId, selected.value.id, approve, comment)
+    selected.value = await reviewDecision(
+      app.currentWorkspaceId,
+      selected.value.id,
+      approve,
+      comment.trim() || undefined,
+    )
     await load(); app.toast(approve ? '已批准' : '已否决', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
   finally { busy.value = '' }
@@ -84,7 +96,7 @@ onMounted(load)
 <template>
   <div class="ops-layout">
     <aside class="card ops-list">
-      <div class="row" style="padding: 12px"><span class="section__title">决策记录</span><span class="spacer" /><button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="createOpen = true"><Plus :size="13" />记录</button></div>
+      <div class="row" style="padding: 12px"><span class="section__title">决策记录</span><span class="spacer" /><button class="btn btn--sm btn--secondary" :disabled="!canWrite" @click="createOpen = true"><Plus :size="13" />记录</button></div>
       <div v-if="loading" class="col gap-2" style="padding: 10px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
       <EmptyState v-else-if="!rows.length" title="还没有决策" body="选题、角度、发布方向都可以留下为什么。"><template #icon><Scale :size="18" /></template></EmptyState>
       <button v-for="d in rows" v-else :key="d.id" class="decision-row" :class="{ 'is-on': selected?.id === d.id }" @click="pick(d)">

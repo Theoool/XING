@@ -11,6 +11,7 @@
 | [PROJECT_LAYOUT.md](PROJECT_LAYOUT.md) | 目录与分层规则、新文件放哪、禁止事项 |
 | [PRD.md](PRD.md) | 产品需求：为谁解决什么问题 |
 | [design.md](../design.md) | 桌面端现行设计规范 v5「信号印刷 / Signal Print」（根目录；交互原型 [design-preview.html](../design-preview.html)） |
+| [website/README.md](../website/README.md) | 官方网站：本地预览、目录结构、设计基线与维护提示 |
 
 ## 架构与设计
 
@@ -23,10 +24,11 @@
 | [architecture/spec-1.0.md](architecture/spec-1.0.md) | 1.0 工程规格（8 周） |
 | [architecture/layers-v3.md](architecture/layers-v3.md) | 分层架构 v3 |
 | [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) | 现行 Agent 层规范（LangGraph + LangSmith，G1 收口后） |
-| [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) | Agent 层开发规范（LangGraph + LangSmith，重构期） |
 | [architecture/LANGGRAPH_REFACTOR_PLAN.md](architecture/LANGGRAPH_REFACTOR_PLAN.md) | LangGraph + LangSmith 重构计划与工作分发 |
 | [RECIPES.md](RECIPES.md) | 配方（Recipe）层：表、运行时、API、新增一版 |
 | [TOPIC_PIPELINE.md](TOPIC_PIPELINE.md) | 选题管线 |
+| [TOPIC_DECISION_SYSTEM.md](TOPIC_DECISION_SYSTEM.md) | 选题决策系统（受众问题 + 选题卡账本） |
+| [COMMENT_COLLECTION.md](COMMENT_COLLECTION.md) | 评论采集与受众问题抽取 |
 | [AUTH_DESIGN.md](AUTH_DESIGN.md) | 认证与权限 |
 | [MEMORY_AGENT_ARCHITECTURE.md](MEMORY_AGENT_ARCHITECTURE.md) | 记忆与 Agent 架构 |
 | [QUERY_LAYER_DESIGN.md](QUERY_LAYER_DESIGN.md) | 查询层 |
@@ -42,8 +44,10 @@
 | [architecture/CHASE_VIRAL.md](architecture/CHASE_VIRAL.md) | 一键追爆款（chase_viral）实验设计 |
 | [architecture/SOURCE_ADAPTER.md](architecture/SOURCE_ADAPTER.md) | 爆款源适配（source adapter）ADR |
 | [architecture/AUTHOR_TRACKING_PLAN.md](architecture/AUTHOR_TRACKING_PLAN.md) | 作者追踪 / 爆款源适配开发计划（T0.1–T1.9 已落地） |
+| [AUTHOR_CONTENT_ACQUISITION.md](AUTHOR_CONTENT_ACQUISITION.md) | 作者同步：文案获取与正文获取（重点需求） |
 | [architecture/BROWSER_PUBLISHING_P1.md](architecture/BROWSER_PUBLISHING_P1.md) | 浏览器发布 P1：设备配对与租约 |
 | [architecture/BROWSER_PUBLISHING_P2.md](architecture/BROWSER_PUBLISHING_P2.md) | 浏览器发布 P2：审批、安全重试与失败分类 |
+| [architecture/AGENT_GENERATIVE_UI.md](architecture/AGENT_GENERATIVE_UI.md) | Agent 输出响应式 UI（生成式 UI）方案调研与适配设计（声明式 UI block，调研稿） |
 
 ## 计划与审计（有日期，读前先看结论）
 

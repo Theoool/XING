@@ -12,7 +12,7 @@
  *    的气质打断，而自绘只多 30 行 IPC。macOS 保留红绿灯位置，用
  *    trafficLightPosition 让它们落在自绘栏里。
  */
-const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog, clipboard, nativeImage } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog, clipboard, nativeImage, screen } = require('electron')
 const http = require('node:http')
 const https = require('node:https')
 const fs = require('node:fs')
@@ -168,20 +168,43 @@ const browserWorker = new BrowserWorkerController({
 })
 let appPort = 0
 
+/** 还原上次窗口位置：尺寸不得小于最小窗口；坐标必须落在某个显示器的
+ *  可见工作区内，否则换显示器 / 拔掉外接屏后窗口会「打开在屏幕外」。 */
+function restoredWindowBounds(saved) {
+  const fallback = { width: 1440, height: 920 }
+  if (!saved || typeof saved !== 'object') return fallback
+  const width = Number.isFinite(saved.width) ? Math.max(1080, Math.round(saved.width)) : fallback.width
+  const height = Number.isFinite(saved.height) ? Math.max(680, Math.round(saved.height)) : fallback.height
+  const bounds = { width, height }
+  if (!Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return bounds
+  const x = Math.round(saved.x)
+  const y = Math.round(saved.y)
+  const visible = screen.getAllDisplays().some(({ workArea }) => {
+    const overlapX = Math.min(x + width, workArea.x + workArea.width) - Math.max(x, workArea.x)
+    const overlapY = Math.min(y + height, workArea.y + workArea.height) - Math.max(y, workArea.y)
+    // 顶部 46px 是自绘标题栏：必须落在屏幕内，否则窗口拖不回来。
+    const titleVisible = y >= workArea.y - 8 && y <= workArea.y + workArea.height - 80
+    return overlapX >= 160 && overlapY >= 120 && titleVisible
+  })
+  if (visible) Object.assign(bounds, { x, y })
+  return bounds
+}
+
 async function createWindow() {
   const saved = readSettings().window
+  const savedState = saved && typeof saved === 'object' ? saved : {}
   win = new BrowserWindow({
-    width: saved?.width ?? 1440,
-    height: saved?.height ?? 920,
-    x: saved?.x,
-    y: saved?.y,
+    ...restoredWindowBounds(savedState),
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    frame: false,
+    // macOS 必须保留原生 frame 才能显示红绿灯；titleBarStyle: hiddenInset 会把它
+    // 收进自绘顶栏。Windows / Linux 用无边框窗口 + 自绘三键。
+    frame: process.platform !== 'darwin',
+    autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     trafficLightPosition: { x: 14, y: 12 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#12100d' : '#f6f4ee',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0B0B0C' : '#FFFFFF',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -190,8 +213,22 @@ async function createWindow() {
       spellcheck: false,
     },
   })
+  // 自绘标题栏时不需要原生菜单栏；Alt 键也不应把系统菜单翻出来。
+  // macOS 的菜单在屏幕顶部全局栏，不受这里影响。
+  if (process.platform !== 'darwin') win.setMenuBarVisibility(false)
 
-  win.once('ready-to-show', () => win.show())
+  if (savedState.maximized) win.maximize()
+
+  let shown = false
+  const reveal = () => {
+    if (shown || !win || win.isDestroyed()) return
+    shown = true
+    win.show()
+  }
+  win.once('ready-to-show', reveal)
+  // 页面加载失败时 ready-to-show 可能永远不触发；兜底把窗口显示出来，
+  // 至少让用户看到错误页而不是一个没有界面的后台进程。
+  win.webContents.once('did-fail-load', () => reveal())
 
   // 设计走查用：XING_SHOT=<png 路径> 时渲染完截图并退出，不参与正常启动。
   if (process.env.XING_SHOT) {
@@ -211,8 +248,11 @@ async function createWindow() {
   win.loadURL(target)
 
   win.on('close', () => {
-    const b = win.getBounds()
-    writeSettings({ window: b })
+    if (win.isDestroyed()) return
+    // 最大化时 getBounds() 返回的是铺满屏幕后的尺寸；必须存 normal bounds，
+    // 否则下次启动会以「普通窗口但和屏幕一样大」的样子打开。
+    const b = win.getNormalBounds()
+    writeSettings({ window: { ...b, maximized: win.isMaximized() } })
   })
 
   // 应用只能留在自己的 origin。外链一律走系统浏览器，避免外部页面继承 preload。
@@ -231,6 +271,8 @@ async function createWindow() {
 
   win.on('maximize', () => win.webContents.send('window:state', { maximized: true }))
   win.on('unmaximize', () => win.webContents.send('window:state', { maximized: false }))
+  win.on('enter-full-screen', () => win.webContents.send('window:state', { maximized: true }))
+  win.on('leave-full-screen', () => win.webContents.send('window:state', { maximized: win.isMaximized() }))
 }
 
 /* ── 菜单 ─────────────────────────────────────────────────────── */

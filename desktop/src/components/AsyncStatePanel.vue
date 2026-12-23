@@ -14,9 +14,9 @@ withDefaults(
     loading: false,
     error: null,
     empty: false,
-    emptyTitle: '还没有内容',
+    emptyTitle: '这里还没有内容',
     emptyBody: '',
-    rows: 3,
+    rows: 4,
   },
 )
 
@@ -24,48 +24,34 @@ const emit = defineEmits<{ retry: [] }>()
 </script>
 
 <template>
+  <!-- 排版骨架：与真实行同高的发丝线占位（呼吸 2.4s），不做扫光 -->
   <div v-if="loading" class="state-stack" aria-busy="true" aria-live="polite">
-    <div v-for="i in rows" :key="i" class="state-skeleton" />
+    <div class="state-head mono">载入中</div>
+    <div v-for="i in rows" :key="i" class="state-row">
+      <span class="state-line" :style="{ width: `${64 - i * 6}%` }" />
+      <span class="state-line state-line--sub" :style="{ width: `${34 + i * 4}%` }" />
+    </div>
   </div>
-  <div v-else-if="error" class="state-box state-box--bad">
-    <strong>加载失败</strong>
-    <p>{{ error }}</p>
-    <button class="btn btn--sm" @click="emit('retry')">
-      <RefreshCw :size="13" />重试
-    </button>
+  <!-- 区块失败：2px 绛红左线 + 原因 + 重试 -->
+  <div v-else-if="error" class="state-fail" role="alert">
+    <p>没能载入：{{ error }}</p>
+    <button class="btn btn--text btn--sm" @click="emit('retry')"><RefreshCw :size="13" />重试</button>
   </div>
-  <div v-else-if="empty" class="state-box">
-    <strong>{{ emptyTitle }}</strong>
+  <!-- 稿纸空态 -->
+  <div v-else-if="empty" class="empty-manuscript">
+    <h3>{{ emptyTitle }}</h3>
     <p v-if="emptyBody">{{ emptyBody }}</p>
-    <slot name="empty-action" />
+    <div v-if="$slots['empty-action']" style="margin-top: 14px"><slot name="empty-action" /></div>
   </div>
   <slot v-else />
 </template>
 
 <style scoped>
-.state-stack { display: grid; gap: 10px; }
-.state-skeleton {
-  height: 86px;
-  border: 1px solid var(--line);
-  background: linear-gradient(90deg, var(--surface-2), var(--surface), var(--surface-2));
-  background-size: 240% 100%;
-  border-radius: var(--r-md);
-  animation: state-shimmer 1.4s var(--ease) infinite;
-}
-.state-box {
-  padding: 22px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--r-md);
-  background: var(--surface);
-}
-.state-box strong { display: block; font-size: var(--text-sm); }
-.state-box p { margin: 7px 0 12px; color: var(--muted); font-size: var(--text-xs); line-height: 1.7; }
-.state-box--bad { border-color: var(--bad); background: var(--bad-soft); }
-@keyframes state-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .state-skeleton { animation: none; }
-}
+.state-stack { display: grid; gap: 0; }
+.state-head { padding: 6px 0 10px; letter-spacing: 0.08em; }
+.state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
+.state-line--sub { height: 8px; opacity: 0.7; }
+.state-fail { border-left: 2px solid var(--claret); padding: 6px 0 6px 14px; }
+.state-fail p { font-size: 13px; line-height: 1.6; color: var(--ink-2); margin-bottom: 6px; }
 </style>

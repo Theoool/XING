@@ -16,15 +16,53 @@ import {
 import type { Workspace } from '@/api/types'
 
 type Theme = 'light' | 'dark'
+type Density = 'comfortable' | 'compact'
+export type DrawerMode = 'ask' | 'agent'
 
 const LS_THEME = 'xing.theme'
 const LS_WS = 'xing.workspace'
 const LS_RAIL = 'xing.rail'
+const LS_DENSITY = 'xing.density'
+const LS_GRAIN = 'xing.grain'
 
 export interface Toast {
   id: number
   text: string
   kind: 'plain' | 'ok' | 'bad'
+}
+
+/** 批注条的动作（撤销 / 查看）。同一时刻只有一条批注条。 */
+export interface SlipAction {
+  label: string
+  run: () => void
+}
+
+export interface ConfirmRequest {
+  title: string
+  body?: string
+  confirmText?: string
+  cancelText?: string
+  danger?: boolean
+}
+
+export interface PromptRequest {
+  title: string
+  body?: string
+  placeholder?: string
+  defaultValue?: string
+  confirmText?: string
+  cancelText?: string
+  /** 多行输入（段落改写说明等） */
+  multiline?: boolean
+}
+
+export interface Slip {
+  id: number
+  text: string
+  kind: 'plain' | 'ok' | 'bad'
+  action?: SlipAction
+  /** 停留时长（ms）：普通 4000，带动作 6000 */
+  duration: number
 }
 
 /** 桌面端原生的那部分能力。
@@ -79,9 +117,17 @@ declare global {
 
 export const useAppStore = defineStore('app', () => {
   const theme = ref<Theme>((localStorage.getItem(LS_THEME) as Theme) || 'light')
+  const density = ref<Density>((localStorage.getItem(LS_DENSITY) as Density) || 'comfortable')
+  const grain = ref<boolean>(localStorage.getItem(LS_GRAIN) === 'on')
   const railCollapsed = ref(localStorage.getItem(LS_RAIL) === '1')
   const paletteOpen = ref(false)
+  const helpOpen = ref(false)
+  const taskSlipOpen = ref(false)
+  const focusMode = ref(false)
+  const drawerMode = ref<DrawerMode | null>(null)
+  const drawerTab = ref<'chat' | 'memory'>('chat')
   const toasts = ref<Toast[]>([])
+  const slip = ref<Slip | null>(null)
   const workspaces = ref<Workspace[]>([])
   const currentWorkspaceId = ref<string>(localStorage.getItem(LS_WS) || '')
   const user = ref<{ id: string; display_name: string; email: string } | null>(null)
@@ -92,8 +138,30 @@ export const useAppStore = defineStore('app', () => {
     null,
   )
   const maximized = ref(false)
+  /** 侧栏「今天」后的待判断计数，由今天页写入 */
+  const todayCount = ref(0)
+  const confirmReq = ref<ConfirmRequest | null>(null)
+  let confirmResolver: ((ok: boolean) => void) | null = null
+  const promptReq = ref<PromptRequest | null>(null)
+  let promptResolver: ((value: string | null) => void) | null = null
 
   const isDesktop = computed(() => Boolean(window.xing?.isDesktop))
+  const isMac = computed(() => {
+    const platform = appInfo.value?.platform ?? navigator.platform ?? ''
+    return platform.toLowerCase().startsWith('mac') || platform.toLowerCase().includes('darwin')
+  })
+  /** 键帽上的修饰键记法：macOS 用符号，Windows / Linux 用文字。 */
+  const mod = computed(() => (isMac.value ? '⌘' : 'Ctrl'))
+  const alt = computed(() => (isMac.value ? '⌥' : 'Alt'))
+  function modKey(key: string): string {
+    return isMac.value ? `⌘${key}` : `Ctrl+${key}`
+  }
+  function altKey(key: string): string {
+    return isMac.value ? `⌥${key}` : `Alt+${key}`
+  }
+  function modShiftKey(key: string): string {
+    return isMac.value ? `⌘⇧${key}` : `Ctrl+Shift+${key}`
+  }
   const currentWorkspace = computed(
     () => workspaces.value.find((w) => w.id === currentWorkspaceId.value) ?? workspaces.value[0] ?? null,
   )
@@ -111,17 +179,99 @@ export const useAppStore = defineStore('app', () => {
     applyTheme(theme.value === 'light' ? 'dark' : 'light')
   }
 
+  function applyDensity(next: Density) {
+    density.value = next
+    document.documentElement.dataset.density = next
+    localStorage.setItem(LS_DENSITY, next)
+  }
+
+  function setGrain(on: boolean) {
+    grain.value = on
+    document.documentElement.dataset.grain = on ? 'on' : 'off'
+    localStorage.setItem(LS_GRAIN, on ? 'on' : 'off')
+  }
+
   function toggleRail() {
     railCollapsed.value = !railCollapsed.value
     localStorage.setItem(LS_RAIL, railCollapsed.value ? '1' : '0')
   }
 
-  function toast(text: string, kind: Toast['kind'] = 'plain') {
+  function setRailCollapsed(v: boolean) {
+    railCollapsed.value = v
+    localStorage.setItem(LS_RAIL, v ? '1' : '0')
+  }
+
+  function openDrawer(mode: DrawerMode) {
+    if (drawerMode.value === mode) {
+      drawerMode.value = null
+      return
+    }
+    drawerMode.value = mode
+    drawerTab.value = 'chat'
+    paletteOpen.value = false
+  }
+
+  function closeDrawer() {
+    drawerMode.value = null
+    drawerTab.value = 'chat'
+  }
+
+  function toggleFocusMode() {
+    focusMode.value = !focusMode.value
+  }
+
+  let slipTimer: ReturnType<typeof setTimeout> | null = null
+  function showSlip(text: string, opts: { kind?: Slip['kind']; action?: SlipAction; duration?: number } = {}) {
+    const kind = opts.kind ?? 'plain'
     const id = Date.now() + Math.random()
-    toasts.value.push({ id, text, kind })
-    setTimeout(() => {
-      toasts.value = toasts.value.filter((t) => t.id !== id)
-    }, 3200)
+    const duration = opts.duration ?? (opts.action ? 6000 : kind === 'bad' ? 6000 : 4000)
+    slip.value = { id, text, kind, action: opts.action, duration }
+    if (slipTimer) clearTimeout(slipTimer)
+    slipTimer = setTimeout(() => {
+      if (slip.value?.id === id) slip.value = null
+    }, duration)
+  }
+
+  function hideSlip() {
+    if (slipTimer) clearTimeout(slipTimer)
+    slipTimer = null
+    slip.value = null
+  }
+
+  /** 兼容旧调用：所有提示都走底部居中的批注条（单条，替代右下角 toast）。 */
+  function toast(text: string, kind: Toast['kind'] = 'plain', action?: SlipAction) {
+    const id = Date.now() + Math.random()
+    toasts.value = [{ id, text, kind }]
+    showSlip(text, { kind, action })
+  }
+
+  /** 全局确认：替代 window.confirm —— 480 浮弹、说明后果、危险按钮绛红实心。 */
+  function confirm(req: ConfirmRequest): Promise<boolean> {
+    confirmReq.value = req
+    return new Promise((resolve) => {
+      confirmResolver = resolve
+    })
+  }
+
+  function resolveConfirm(ok: boolean) {
+    confirmReq.value = null
+    confirmResolver?.(ok)
+    confirmResolver = null
+  }
+
+  /** 全局输入框（替代 window.prompt —— Electron 里它会阻塞渲染进程且无法随主题变化）。 */
+  function prompt(req: PromptRequest): Promise<string | null> {
+    promptResolver?.(null)
+    promptReq.value = req
+    return new Promise((resolve) => {
+      promptResolver = resolve
+    })
+  }
+
+  function resolvePrompt(value: string | null) {
+    promptReq.value = null
+    promptResolver?.(value)
+    promptResolver = null
   }
 
   function selectWorkspace(id: string) {
@@ -133,6 +283,8 @@ export const useAppStore = defineStore('app', () => {
     if (booted.value) return
     booted.value = true
     document.documentElement.dataset.theme = theme.value
+    document.documentElement.dataset.density = density.value
+    document.documentElement.dataset.grain = grain.value ? 'on' : 'off'
 
     const bridge = window.xing
     if (bridge) {
@@ -213,7 +365,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /** 演示模式：不碰后端，用内置样例把产品走一遍。
-   *  登录页与「接口」设置里都能进；界面上始终有「演示数据」标记。 */
+   *  登录页与「模型与连接」里都能进；界面上始终有「演示数据」细条。 */
   function enterDemo(silent = false) {
     setDataMode('demo')
     applyIdentity(demoIdentity.user, demoIdentity.workspaces)
@@ -231,6 +383,9 @@ export const useAppStore = defineStore('app', () => {
     currentWorkspaceId.value = ''
     localStorage.removeItem(LS_WS)
     paletteOpen.value = false
+    drawerMode.value = null
+    taskSlipOpen.value = false
+    helpOpen.value = false
   }
 
   watch(theme, (t) => {
@@ -239,9 +394,17 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     theme,
+    density,
+    grain,
     railCollapsed,
     paletteOpen,
+    helpOpen,
+    taskSlipOpen,
+    focusMode,
+    drawerMode,
+    drawerTab,
     toasts,
+    slip,
     workspaces,
     currentWorkspaceId,
     currentWorkspace,
@@ -251,12 +414,33 @@ export const useAppStore = defineStore('app', () => {
     authReady,
     appInfo,
     isDesktop,
+    isMac,
+    mod,
+    alt,
+    modKey,
+    altKey,
+    modShiftKey,
     maximized,
     demoMode,
     dataModeLabel,
+    todayCount,
+    confirmReq,
+    promptReq,
     applyTheme,
     toggleTheme,
+    applyDensity,
+    setGrain,
     toggleRail,
+    setRailCollapsed,
+    openDrawer,
+    closeDrawer,
+    toggleFocusMode,
+    confirm,
+    resolveConfirm,
+    prompt,
+    resolvePrompt,
+    showSlip,
+    hideSlip,
     toast,
     selectWorkspace,
     boot,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAppStore } from '@/stores/app'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowUpRight, Bot, CheckCircle2, FilePlus2, RotateCcw, X } from 'lucide-vue-next'
@@ -26,6 +27,7 @@ interface WorkerStatus {
   paired: boolean
 }
 
+const app = useAppStore()
 const props = defineProps<{ workspaceId: string; contentId: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const router = useRouter()
@@ -173,7 +175,12 @@ async function cancel(job: PublishJob) {
 }
 
 async function requeueReview(job: PublishJob) {
-  if (!window.confirm('请确认已检查平台编辑器或草稿，且不存在重复内容。确认后重新执行？')) return
+  const ok = await app.confirm({
+    title: '重新入队',
+    body: '请确认已检查平台编辑器或草稿，且不存在重复内容。确认后重新执行？',
+    confirmText: '重新执行',
+  })
+  if (!ok) return
   busy.value = true
   try {
     await requeuePublishJobAfterReview(props.workspaceId, job.id)

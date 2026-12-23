@@ -64,6 +64,8 @@ export interface ClaimedAuthorSyncJob {
   platform: string;
   platform_author_id: string;
   author_url: string | null;
+  /** 公众号按名称添加时的搜索词（searchbiz 的 query）；其他情况可为 null。 */
+  author_nickname?: string | null;
   page_limit: number;
   cursor: string | null;
   lease_id: string;
@@ -86,6 +88,8 @@ export interface ClaimedAuthorSyncJob {
 export interface AuthorSyncResult {
   outcome: AuthorSyncOutcome;
   profile?: AuthorProfileSnapshot | null;
+  /** 解析出的真实 platform_author_id（公众号按名称 / 短链添加时回写）。 */
+  resolved_author_id?: string | null;
   items: AuthorWorkItem[];
   has_more: boolean;
   cursor?: string | null;
@@ -99,6 +103,7 @@ export interface AuthorSyncCompletePayload {
   fencing_token: number;
   outcome: AuthorSyncOutcome;
   profile?: AuthorProfileSnapshot | null;
+  resolved_author_id?: string | null;
   items: AuthorWorkItem[];
   has_more: boolean;
   cursor?: string | null;
@@ -115,6 +120,8 @@ export interface AuthorSyncAdapterContext {
   jobId: string;
   platformAuthorId: string;
   authorUrl: string | null;
+  /** 公众号按名称添加时的搜索词；其他平台 / 场景可为 null。 */
+  authorNickname: string | null;
   pageLimit: number;
   cursor: string | null;
   onProgress?: (progress: AuthorSyncProgress) => Promise<void>;
@@ -133,4 +140,4 @@ export interface AuthorSyncAdapter {
  * 本机已实现的 author-sync 平台（心跳 capabilities 上报 `author_sync` 用）；
  * 与 Python registry `SOURCE_CAPABILITIES` 里的 platform 名一致。
  */
-export const AUTHOR_SYNC_PLATFORMS: readonly string[] = ["douyin"];
+export const AUTHOR_SYNC_PLATFORMS: readonly string[] = ["douyin", "wechat_mp"];

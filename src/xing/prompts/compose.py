@@ -198,13 +198,13 @@ def compose_revise(
     if evidence:
         chunks.append(render.numbered_evidence(evidence))
         chunks.append(
-            "修订时如果原文缺少引用锚点，只能用上面方括号里的编号补 [n]；"
+            "正文里不要写 [n] 这样的引用标记；原文里如果带着，改写时一并去掉。"
             "没有对应证据的句子不要硬加引用。"
         )
     if max_chars is not None:
         chunks.append(f"篇幅上限：改写后的正文不要超过 {max_chars} 字。")
     chunks.append(f"这是一篇已经写好的稿子，现在按下面的要求整体改写：{instruction.strip()}")
-    chunks.append("改写要保留原有的事实与材料引用；不要新增没有依据的数据、案例或引语。")
+    chunks.append("改写要保留原有的事实；不要新增没有依据的数据、案例或引语。")
     chunks.append("现有正文：\n<<<\n" + body.strip() + "\n>>>")
     chunks.append("请输出改写后的完整正文（Markdown），不要解释改了什么。")
     return revise_system(), "\n\n".join(chunks)

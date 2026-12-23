@@ -1,4 +1,5 @@
 import type { ClaimedAuthorSyncJob } from "../adapters/author-sync/contract.js";
+import type { ClaimedCommentSyncJob } from "../adapters/comment-sync/contract.js";
 import { normalizeApiBase } from "./DeviceStore.js";
 
 export class AgentApiError extends Error {
@@ -215,6 +216,38 @@ export class AgentClient {
     payload: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     return this.request("POST", `/api/v1/browser-agent/author-sync/${jobId}/complete`, {
+      token,
+      body: payload,
+      timeoutMs: 20_000,
+    });
+  }
+
+  claimCommentSync(token: string): Promise<ClaimedCommentSyncJob | null> {
+    return this.request<ClaimedCommentSyncJob | null>(
+      "POST",
+      "/api/v1/browser-agent/comment-sync/claim",
+      { token, body: {} },
+    );
+  }
+
+  heartbeatCommentSync(
+    token: string,
+    jobId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return this.request("POST", `/api/v1/browser-agent/comment-sync/${jobId}/heartbeat`, {
+      token,
+      body: payload,
+      timeoutMs: 10_000,
+    });
+  }
+
+  completeCommentSync(
+    token: string,
+    jobId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return this.request("POST", `/api/v1/browser-agent/comment-sync/${jobId}/complete`, {
       token,
       body: payload,
       timeoutMs: 20_000,

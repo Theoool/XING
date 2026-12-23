@@ -175,7 +175,7 @@ score = 100 * Σ(wᵢ·componentᵢ) / Σwᵢ   w = (0.45, 0.35, 0.20)，只对�
 | `viral.angle` | platform, source_title, gene_card, goal?, instruction? | `angles[3]{id,title,angle,hook,why_it_fits,differentiation,evidence_needed,risk_level,similarity_risk,score,recommended}` + `recommended_angle_id` | 1 步模型，max_cost 0.6，max_output_tokens 4000 |
 | `viral.draft` | platform, gene_card, angle, source_title, source_excerpt?, target_chars?, instruction? | `title`、`hook`、`body`、`structure[]`、`originality_check{rewritten_not_copied,new_angle_added,no_fabricated_facts}` | 1 步模型，max_cost 0.9，max_output_tokens 6000 |
 
-每个配方带 `definition.stub_shape`，保证 `LLM_PROVIDER=stub` 下整条链也能通过 schema 校验。
+stub provider 直接按 `output_schema` 合成响应，保证 `LLM_PROVIDER=stub` 下整条链也能通过 schema 校验。
 `viral.angle` 的 3 个角度由 `xing.viral.angles.normalize_angles()` 再做一次确定性整理：
 id 去重、`recommended` 与 `recommended_angle_id` 对齐、缺失推荐时回退到最高分。
 

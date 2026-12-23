@@ -76,10 +76,21 @@ async function doApprove() {
 
 async function doReject() {
   if (!selected.value) return
-  const comment = window.prompt('驳回原因（可选）') ?? undefined
+  const comment = await app.prompt({
+    title: '驳回稿件',
+    body: '写下驳回原因（可选），作者会在修订里看到。',
+    placeholder: '例如：第二节缺少数据支撑',
+    confirmText: '驳回',
+    multiline: true,
+  })
+  if (comment === null) return
   busy.value = 'reject'
   try {
-    selected.value = await rejectContent(app.currentWorkspaceId, selected.value.id, comment)
+    selected.value = await rejectContent(
+      app.currentWorkspaceId,
+      selected.value.id,
+      comment.trim() || undefined,
+    )
     await load(); app.toast('已驳回', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '驳回失败', 'bad') }
   finally { busy.value = '' }
@@ -169,7 +180,7 @@ onMounted(load)
 <template>
   <div class="ops-layout">
     <aside class="card ops-list">
-      <div class="row" style="padding: 12px; gap: 8px"><span class="section__title">内容</span><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="filter = filter === 'PENDING' ? 'ALL' : 'PENDING'; load()">{{ filter === 'PENDING' ? '全部' : '待审' }}</button><button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="createOpen = true"><Plus :size="13" />新建</button></div>
+      <div class="row" style="padding: 12px; gap: 8px"><span class="section__title">内容</span><span class="spacer" /><button class="btn btn--sm btn--ghost" @click="filter = filter === 'PENDING' ? 'ALL' : 'PENDING'; load()">{{ filter === 'PENDING' ? '全部' : '待审' }}</button><button class="btn btn--sm btn--secondary" :disabled="!canWrite" @click="createOpen = true"><Plus :size="13" />新建</button></div>
       <div v-if="loading" class="col gap-2" style="padding: 10px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
       <EmptyState v-else-if="!rows.length" title="没有待审内容" body="切换“全部”或从创作台生成初稿。"><template #icon><FileText :size="18" /></template></EmptyState>
       <button v-for="row in rows" v-else :key="row.id" class="review-row" :class="{ 'is-on': selected?.id === row.id }" @click="pick(row)">
@@ -207,7 +218,7 @@ onMounted(load)
         <div class="section" style="margin-top: var(--s5)">
           <div class="section__head"><span class="section__title">人工新增版本</span></div>
           <textarea v-model="versionBody" class="textarea mono" rows="5" />
-          <div class="row gap-2" style="margin-top: 8px"><input v-model="versionSummary" class="input grow" placeholder="变更说明" /><button class="btn btn--primary btn--sm" :disabled="!canWrite || busy === 'version' || !versionBody.trim()" @click="addVersion">保存版本</button></div>
+          <div class="row gap-2" style="margin-top: 8px"><input v-model="versionSummary" class="input grow" placeholder="变更说明" /><button class="btn btn--secondary btn--sm" :disabled="!canWrite || busy === 'version' || !versionBody.trim()" @click="addVersion">保存版本</button></div>
         </div>
       </template>
       <EmptyState v-else title="选一篇内容" body="左侧选择待审内容。"><template #icon><FileText :size="18" /></template></EmptyState>

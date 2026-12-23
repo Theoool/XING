@@ -76,5 +76,5 @@ def check_grounding(
         citation_range_ok=not out_of_range,
         out_of_range=out_of_range,
         unsupported_ratio=unsupported_ratio,
-        degraded=evidence_count == 0 or (evidence_count > 0 and anchors == 0),
+        degraded=evidence_count == 0,
     )

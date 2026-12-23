@@ -137,7 +137,7 @@ onMounted(load)
 <template>
   <div class="ops-layout">
     <aside class="card ops-list">
-      <div class="row" style="padding: 12px"><span class="section__title">战略列表</span><span class="spacer" /><button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />新建</button></div>
+      <div class="row" style="padding: 12px"><span class="section__title">战略列表</span><span class="spacer" /><button class="btn btn--sm btn--secondary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />新建</button></div>
       <div v-if="loading" class="col gap-2" style="padding: 10px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
       <EmptyState v-else-if="!strategies.length" title="还没有战略" body="先建一份，选题推荐和决策都会引用当前生效版本。"><template #icon><Rocket :size="18" /></template></EmptyState>
       <button v-for="s in strategies" v-else :key="s.id" class="strategy-row" :class="{ 'is-on': selected?.id === s.id }" @click="pick(s)">

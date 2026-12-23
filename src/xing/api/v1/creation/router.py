@@ -10,6 +10,7 @@ from xing.api.v1.creation import (
     creative,
     decisions,
     recipes,
+    topic_ledger,
     topics,
     viral,
     voice,
@@ -19,6 +20,7 @@ router = APIRouter()
 
 router.include_router(agent.router)
 router.include_router(topics.router)
+router.include_router(topic_ledger.router)
 router.include_router(decisions.router)
 router.include_router(ask.router)
 router.include_router(conversations.router)

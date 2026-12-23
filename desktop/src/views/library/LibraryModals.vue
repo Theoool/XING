@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { inject, ref, watch } from 'vue'
 import { FileText, FileUp, FolderClosed, FolderPlus, Archive, Loader2, RotateCcw, Trash2, Upload, X } from 'lucide-vue-next'
 import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -14,6 +14,18 @@ import { LIBRARY_CONTEXT } from './context'
 const controller = inject(LIBRARY_CONTEXT)
 if (!controller) throw new Error('LibraryModals must be used inside LibraryView')
 const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, app, archiveOne, archiveTagRow, askEmpty, askPurge, assetTagIds, assetVersions, batchJob, batchProgressPercent, batchStatusText, canWrite, cancelBatch, closeBatch, closePending, collectionBusy, collectionForm, collectionKindLabel, collectionKindOptions, collectionMoveOptions, collectionOpen, collections, createNewCollection, createNewTag, deleteOne, detail, editCollectionName, editingCollection, extraBusy, filterByCollection, formatSize, fullDate, illustrationOpen, illustrationRefreshKey, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, itemStatusLabel, newTagForm, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onStudioSaved, onZipPicked, openCollectionPermissions, pending, pendingCopy, permissionTarget, permissionsOpen, pickFile, pickFiles, pickOpml, pickZip, restoreOne, retryFailedBatch, runPending, saveAssetTags, saveRename, saveVersion, selectAllRssItems, setImportMode, startRename, studioOpen, studioPlatform, submitImport, tagRows, tagsOpen, toggleRssSelection, trashLoading, trashOpen, trashRows, versionForm, versionsOpen, wechatOpen } = controller
+const selectedVersionId = ref('')
+
+watch(versionsOpen, (open) => {
+  if (open) selectedVersionId.value = ''
+})
+
+function pickVersion(v: { id: string; version_number: number; body: string; title?: string | null }) {
+  selectedVersionId.value = v.id
+  versionForm.value.title = v.title || detail.value?.title || versionForm.value.title
+  versionForm.value.body = v.body
+  versionForm.value.summary = ''
+}
 </script>
 
 <template>
@@ -192,7 +204,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
               {{ batchJob.failed_items }} 失败 · {{ batchJob.cancelled_items }} 取消
             </span>
           </div>
-          <div class="batch-bar"><span :style="{ width: `${batchProgressPercent}%` }" /></div>
+          <div class="batch-progress"><span :style="{ width: `${batchProgressPercent}%` }" /></div>
           <div class="batch-items">
             <div v-for="item in batchJob.items.slice(0, 8)" :key="item.id" class="batch-item">
               <span class="batch-item__dot" :class="`is-${item.status.toLowerCase()}`" />
@@ -414,7 +426,15 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
     <BaseModal :open="versionsOpen" title="版本历史" subtitle="每次人工修改都新增一版，旧版永远保留。" :width="760" @close="versionsOpen = false">
       <div class="version-layout">
         <div class="version-list">
-          <button v-for="v in assetVersions" :key="v.id" class="version-item">
+          <button
+            v-for="v in assetVersions"
+            :key="v.id"
+            type="button"
+            class="version-item"
+            :class="{ 'is-on': selectedVersionId === v.id }"
+            :title="`载入 v${v.version_number} 到右侧，可另存为新版本`"
+            @click="pickVersion(v)"
+          >
             <span class="mono">v{{ v.version_number }}</span>
             <span class="grow">{{ fullDate(v.created_at) }}</span>
           </button>
@@ -456,3 +476,293 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, TAG_DIMENSION_OPTIONS, a
       @close="permissionsOpen = false"
     />
 </template>
+
+<style scoped>
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 132px;
+  padding: 20px;
+  border: 1px dashed var(--rule-strong);
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: center;
+  transition: border-color var(--dur-1), background var(--dur-1), color var(--dur-1);
+}
+.dropzone:hover {
+  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+}
+.dropzone strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.dropzone svg {
+  color: var(--ink-3);
+}
+.checkline {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.checkline input {
+  margin-top: 3px;
+  accent-color: var(--cinnabar);
+}
+.checkline em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.text-danger {
+  color: var(--claret);
+}
+.import-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--ink);
+  background: var(--sheet-2);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.batch-file-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.batch-rss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.batch-rss-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--ink);
+}
+.batch-rss-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+.batch-rss-row:hover {
+  background: var(--sheet-2);
+}
+.batch-rss-row input {
+  margin-top: 3px;
+  accent-color: var(--cinnabar);
+}
+.batch-rss-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.batch-rss-row__text strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.batch-rss-row__text em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.batch-panel {
+  padding: 14px 16px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+.batch-panel__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.batch-progress {
+  height: 4px;
+  background: var(--sheet-3);
+  overflow: hidden;
+}
+.batch-progress span {
+  display: block;
+  height: 100%;
+  background: var(--cinnabar);
+  transition: width var(--dur-2) linear;
+}
+.batch-items {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+}
+.batch-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.batch-item > .truncate {
+  flex: 1;
+  min-width: 0;
+}
+.batch-item__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.batch-item__dot.is-succeeded {
+  background: var(--moss);
+}
+.batch-item__dot.is-failed {
+  background: var(--claret);
+}
+.batch-item__dot.is-running,
+.batch-item__dot.is-pending {
+  background: var(--ochre);
+}
+.batch-item__status {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.batch-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.create-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.create-row > .input {
+  flex: 1;
+  min-width: 0;
+}
+.mgmt-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ink);
+}
+.mgmt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.mgmt-row .link {
+  flex: none;
+  font-size: 12px;
+}
+.mgmt-row__sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-layout {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.version-list {
+  width: 200px;
+  flex: none;
+  border-top: 1px solid var(--ink);
+}
+.version-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-align: left;
+  transition: background var(--dur-1), color var(--dur-1);
+}
+.version-item:hover {
+  background: var(--sheet-2);
+  color: var(--ink);
+}
+.version-item.is-on {
+  background: var(--ink);
+  color: var(--paper);
+}
+.version-item.is-on .mono {
+  color: var(--paper);
+}
+.tag-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+.tag-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.tag-choice em {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-style: normal;
+  color: var(--ink-3);
+}
+.tag-choice .link {
+  margin-left: auto;
+  font-size: 12px;
+}
+</style>

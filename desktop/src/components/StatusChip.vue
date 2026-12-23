@@ -9,11 +9,17 @@ const props = withDefaults(
 )
 
 const text = computed(() => props.label || STATUS_LABEL[props.status] || props.status)
-const tone = computed(() => (props.plain ? 'plain' : STATUS_TONE[props.status] ?? 'plain'))
+/** 旧色板 → 状态墨点：ok / wait / bad / neutral（info 与 plain 都是中性无点）。 */
+const cls = computed(() => {
+  if (props.plain) return 'neutral'
+  const tone = STATUS_TONE[props.status] ?? 'plain'
+  if (tone === 'ok') return 'ok'
+  if (tone === 'warn') return 'wait'
+  if (tone === 'bad') return 'bad'
+  return 'neutral'
+})
 </script>
 
 <template>
-  <span class="chip" :class="`chip--${tone}`">
-    <i class="dot" />{{ text }}
-  </span>
+  <span class="sm" :class="`sm--${cls}`"><i />{{ text }}</span>
 </template>

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.api.deps import ContentWrite, WorkspaceDb
+from xing.api.deps import ContentWrite, KnowledgeWrite, WorkspaceDb
 from xing.core.errors import ApiError
 from xing.models.author import AuthorSyncReason, AuthorWork, AuthorWorkSnapshot
 from xing.schemas.author import (
@@ -19,11 +20,23 @@ from xing.schemas.author import (
     AuthorOut,
     AuthorSyncQueuedOut,
     AuthorUpdateIn,
+    AuthorWorkBodyFetchOut,
+    AuthorWorkBodyOut,
     AuthorWorkOut,
     AuthorWorkSnapshotOut,
     AuthorWorksPageOut,
 )
-from xing.services import author_service, viral_service
+from xing.schemas.comment import AuthorCommentSyncOut, WorkCommentOut
+from xing.schemas.comment_questions import CommentQuestionExtractionOut
+from xing.schemas.knowledge import AssetOut
+from xing.services import (
+    author_body_service,
+    author_service,
+    comment_question_service,
+    comment_service,
+    knowledge_service,
+    viral_service,
+)
 from xing.storage import get_storage
 
 log = logging.getLogger(__name__)
@@ -119,6 +132,82 @@ async def sync_author(
             "已有进行中的同步任务，或还没有绑定对应的平台账号",
         )
     return AuthorSyncQueuedOut(job_id=job.id)
+
+
+@router.post(
+    "/{author_id}/comments/extract-questions",
+    response_model=CommentQuestionExtractionOut,
+    summary="从评论里抽受众问题并记入选题账本",
+    description=(
+        "规则预筛（问号 / 疑问词 / 求教词）→ LLM 合并同义问法 → 写入 audience_questions"
+        "（source=COMMENT，同一问题再被问只累加 frequency）。可用 work_id 只看某条作品的评论。"
+    ),
+)
+async def extract_comment_questions(
+    workspace_id: UUID,
+    author_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    work_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> CommentQuestionExtractionOut:
+    await author_service.get_tracked_author(
+        session, workspace_id=workspace_id, author_id=author_id
+    )
+    return await comment_question_service.extract_questions_from_comments(
+        session,
+        workspace_id=workspace_id,
+        author_id=author_id,
+        work_id=work_id,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/{author_id}/comments/sync",
+    response_model=AuthorCommentSyncOut,
+    status_code=202,
+    summary="打开该账号的评论采集并给最近作品排队",
+    description=(
+        "把 collect_comments 置为 true，并给该作者最近 limit 条作品各排一个评论采集任务"
+        "（经 browser-worker 领取）。平台不支持评论采集时 422。"
+    ),
+)
+async def sync_author_comments(
+    workspace_id: UUID,
+    author_id: UUID,
+    session: WorkspaceDb,
+    _: ContentWrite,
+    limit: int = Query(default=5, ge=1, le=20),
+) -> AuthorCommentSyncOut:
+    return await comment_service.enqueue_author_comment_sync(
+        session, workspace_id=workspace_id, author_id=author_id, limit=limit
+    )
+
+
+@router.get(
+    "/{author_id}/comments",
+    response_model=list[WorkCommentOut],
+    summary="该账号下已采集的评论",
+    description="按赞数倒序；可用 work_id 只看某条作品的评论。",
+)
+async def list_author_comments(
+    workspace_id: UUID,
+    author_id: UUID,
+    session: WorkspaceDb,
+    work_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[WorkCommentOut]:
+    await author_service.get_tracked_author(
+        session, workspace_id=workspace_id, author_id=author_id
+    )
+    return await comment_service.list_comments(
+        session,
+        workspace_id=workspace_id,
+        author_id=author_id,
+        work_id=work_id,
+        limit=limit,
+    )
 
 
 async def _latest_stats(
@@ -235,6 +324,124 @@ async def chase_author_work(
         stats=stats,
     )
     return AuthorChaseOut(report_id=report.id, task_id=task_id)
+
+
+def _work_body_out(work: AuthorWork) -> AuthorWorkBodyOut:
+    return AuthorWorkBodyOut(
+        work_id=work.id,
+        platform=cast(Any, work.platform),
+        media_kind=cast(Any, work.media_kind),
+        url=work.url,
+        title=work.title or "",
+        body_kind=work.body_kind,
+        body_source=work.body_source,
+        body_text=work.body_text,
+        body_chars=work.body_chars,
+        body_fetched_at=work.body_fetched_at,
+        body_error=work.body_error,
+    )
+
+
+@router.get(
+    "/{author_id}/works/{work_id}/body",
+    response_model=AuthorWorkBodyOut,
+    summary="作品正文",
+    description="公众号文章正文（#js_content）/ 抖音图文 desc / 抖音口播稿；没有就是空。",
+)
+async def get_author_work_body(
+    workspace_id: UUID,
+    author_id: UUID,
+    work_id: UUID,
+    session: WorkspaceDb,
+) -> AuthorWorkBodyOut:
+    await author_service.get_tracked_author(
+        session, workspace_id=workspace_id, author_id=author_id
+    )
+    work = await session.scalar(
+        select(AuthorWork).where(
+            AuthorWork.id == work_id,
+            AuthorWork.author_id == author_id,
+            AuthorWork.workspace_id == workspace_id,
+        )
+    )
+    if work is None:
+        raise ApiError(404, "AUTHOR_WORK_NOT_FOUND", "作品不存在")
+    return _work_body_out(work)
+
+
+@router.post(
+    "/{author_id}/works/{work_id}/body/fetch",
+    response_model=AuthorWorkBodyFetchOut,
+    summary="抓取作品正文（公众号文章正文 / 抖音口播稿）",
+    description=(
+        "按作品类型派发：wechat_mp 的 article → 排 fetch_author_body 抓文章正文；"
+        "douyin 的 video → 排 transcribe_author_work 转写口播稿（幂等）。"
+        "已有正文或平台不适用时 queued=false。"
+    ),
+)
+async def fetch_author_work_body(
+    workspace_id: UUID,
+    author_id: UUID,
+    work_id: UUID,
+    session: WorkspaceDb,
+    ctx: ContentWrite,
+) -> AuthorWorkBodyFetchOut:
+    await author_service.get_tracked_author(
+        session, workspace_id=workspace_id, author_id=author_id
+    )
+    work = await session.scalar(
+        select(AuthorWork).where(
+            AuthorWork.id == work_id,
+            AuthorWork.author_id == author_id,
+            AuthorWork.workspace_id == workspace_id,
+        )
+    )
+    if work is None:
+        raise ApiError(404, "AUTHOR_WORK_NOT_FOUND", "作品不存在")
+    task_id = await author_body_service.enqueue_work_body(
+        session, work=work, created_by=ctx.user_id
+    )
+    return AuthorWorkBodyFetchOut(queued=task_id is not None, task_id=task_id)
+
+
+@router.post(
+    "/{author_id}/works/{work_id}/body/to-knowledge",
+    response_model=AssetOut,
+    status_code=201,
+    summary="把作品正文存入知识库",
+    description=(
+        "把公众号正文 / 抖音口播稿 / 图文 desc 存成知识资产（text/markdown，sha256 去重），"
+        "与上传文件走同一条解析链路 —— 解析完成后可被知识库检索，也可挂到选题上。"
+    ),
+)
+async def save_work_body_to_knowledge(
+    workspace_id: UUID,
+    author_id: UUID,
+    work_id: UUID,
+    session: WorkspaceDb,
+    _: KnowledgeWrite,
+) -> AssetOut:
+    await author_service.get_tracked_author(
+        session, workspace_id=workspace_id, author_id=author_id
+    )
+    work = await session.scalar(
+        select(AuthorWork).where(
+            AuthorWork.id == work_id,
+            AuthorWork.author_id == author_id,
+            AuthorWork.workspace_id == workspace_id,
+        )
+    )
+    if work is None:
+        raise ApiError(404, "AUTHOR_WORK_NOT_FOUND", "作品不存在")
+    body = (work.body_text or "").strip()
+    if not body:
+        raise ApiError(
+            422, "AUTHOR_WORK_BODY_EMPTY", "这条作品还没有正文（先抓正文，或转写口播稿）"
+        )
+    base = (work.title or work.platform_work_id or "author-work").strip()[:80]
+    return await knowledge_service.import_text(
+        session, workspace_id=workspace_id, filename=f"{base}.md", text=body
+    )
 
 
 __all__ = ["router"]

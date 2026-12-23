@@ -13,6 +13,7 @@ from uuid import UUID
 
 import structlog
 
+from xing.content.evidence import strip_citation_markers
 from xing.core.errors import NonRetryableError
 from xing.graphs.rewriter import AGENT_NAME as REWRITER_AGENT
 from xing.graphs.rewriter import GRAPH as REWRITER_GRAPH
@@ -75,7 +76,7 @@ async def handle_rewrite_segment(task: TaskContext) -> dict[str, Any]:
         max_cost=legacy_rewriter._decimal(task.input.get("max_cost"), "0.3"),
     )
     draft = RewriteDraft.model_validate(out["draft"])
-    text = draft.body.strip()
+    text = strip_citation_markers(draft.body).strip()
     merged = legacy_rewriter._merge(
         body=version.body, index=index, text=text, expect_hash=target.hash
     )
@@ -157,7 +158,7 @@ async def handle_rewrite_content(task: TaskContext) -> dict[str, Any]:
         max_cost=legacy_rewriter._decimal(task.input.get("max_cost"), "1.0"),
     )
     draft = RewriteDraft.model_validate(out["draft"])
-    rewritten = draft.body.strip()
+    rewritten = strip_citation_markers(draft.body).strip()
     if rewritten == version.body.strip():
         if task.input.get("auto_revision"):
             return {

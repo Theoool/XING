@@ -30,9 +30,17 @@ from xing.schemas.browser_publishing import (
     PublishJobHeartbeatIn,
     PublishJobHeartbeatOut,
 )
+from xing.schemas.comment import (
+    ClaimedCommentSyncJobOut,
+    CommentSyncCompleteIn,
+    CommentSyncCompleteOut,
+    CommentSyncHeartbeatIn,
+    CommentSyncHeartbeatOut,
+)
 from xing.services import (
     author_service,
     browser_device_service,
+    comment_service,
     publish_collection_service,
     publish_job_service,
 )
@@ -111,6 +119,54 @@ async def complete_author_sync(
         session, device, job_id=job_id, payload=payload
     )
     return AuthorSyncCompleteOut(
+        job_id=row.id, state=row.state, attempt_count=row.attempt_count
+    )
+
+
+@router.post(
+    "/comment-sync/claim",
+    response_model=ClaimedCommentSyncJobOut | None,
+    summary="领取一个评论采集任务",
+)
+async def claim_comment_sync(
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> ClaimedCommentSyncJobOut | None:
+    return await comment_service.claim_next_comment_sync(session, device)
+
+
+@router.post(
+    "/comment-sync/{job_id}/heartbeat",
+    response_model=CommentSyncHeartbeatOut,
+    summary="续租评论采集任务",
+)
+async def heartbeat_comment_sync(
+    job_id: UUID,
+    payload: CommentSyncHeartbeatIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> CommentSyncHeartbeatOut:
+    expires_at = await comment_service.heartbeat_comment_sync(
+        session, device, job_id=job_id, payload=payload
+    )
+    return CommentSyncHeartbeatOut(lease_expires_at=expires_at)
+
+
+@router.post(
+    "/comment-sync/{job_id}/complete",
+    response_model=CommentSyncCompleteOut,
+    summary="提交评论采集结果或失败",
+)
+async def complete_comment_sync(
+    job_id: UUID,
+    payload: CommentSyncCompleteIn,
+    device: BrowserAgentCtx,
+    session: BrowserAgentDb,
+) -> CommentSyncCompleteOut:
+    row = await comment_service.complete_comment_sync(
+        session, device, job_id=job_id, payload=payload
+    )
+    return CommentSyncCompleteOut(
         job_id=row.id, state=row.state, attempt_count=row.attempt_count
     )
 

@@ -25,6 +25,10 @@ SET LOCAL app.workspace_id = :'wa';
 
 INSERT INTO contents (workspace_id, title, created_by) VALUES (:'wa', 'A 的内容', :'ua');
 INSERT INTO topics (workspace_id, title) VALUES (:'wa', 'A 的选题');
+INSERT INTO audience_questions (workspace_id, question, question_key)
+VALUES (:'wa', 'A 的受众问题', 'rls-check-key-a');
+INSERT INTO topic_cards (workspace_id, origin, dedupe_key, title, judgment)
+VALUES (:'wa', 'DEMAND', 'demand:rls-check', 'A 的选题卡', 'A 的一句判断');
 INSERT INTO agent_runs (workspace_id, agent_name, goal)
 VALUES (:'wa', 'writer', 'rls check') RETURNING id AS run_a \gset
 INSERT INTO llm_calls (workspace_id, run_id, model_provider, model_name, purpose, call_seq)
@@ -39,6 +43,8 @@ VALUES (:'wa', :'task_a', 'MEDIA', 'A 的检索词', 'tavily', 'OK');
 
 SELECT 'A@WA 可见内容' AS check, count(*) AS n FROM contents;
 SELECT 'A@WA 可见选题' AS check, count(*) AS n FROM topics;
+SELECT 'A@WA 可见受众问题' AS check, count(*) AS n FROM audience_questions;
+SELECT 'A@WA 可见选题卡' AS check, count(*) AS n FROM topic_cards;
 SELECT 'A@WA 可见 run' AS check, count(*) AS n FROM agent_runs;
 SELECT 'A@WA 可见 llm_call' AS check, count(*) AS n FROM llm_calls;
 SELECT 'A@WA 可见轨迹' AS check, count(*) AS n FROM retrieval_traces;
@@ -49,6 +55,8 @@ SET LOCAL app.workspace_id = :'wa';
 
 SELECT 'B@WA 可见内容(应 0)' AS check, count(*) AS n FROM contents;
 SELECT 'B@WA 可见选题(应 0)' AS check, count(*) AS n FROM topics;
+SELECT 'B@WA 可见受众问题(应 0)' AS check, count(*) AS n FROM audience_questions;
+SELECT 'B@WA 可见选题卡(应 0)' AS check, count(*) AS n FROM topic_cards;
 SELECT 'B@WA 可见 run(应 0)' AS check, count(*) AS n FROM agent_runs;
 SELECT 'B@WA 可见 llm_call(应 0)' AS check, count(*) AS n FROM llm_calls;
 SELECT 'B@WA 可见轨迹(应 0)' AS check, count(*) AS n FROM retrieval_traces;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAppStore } from '@/stores/app'
 import { ref, watch } from 'vue'
 import { History, Lightbulb, Sparkles, Trash2 } from 'lucide-vue-next'
 
@@ -8,6 +9,7 @@ import { errorMessage } from '@/api/client'
 import { deleteCreativeIdea, deleteCreativeSession, fetchIdeas, fetchSessions, fetchSignals } from '@/api'
 import type { CreativeSignal, Idea, Session } from '@/api/types'
 
+const app = useAppStore()
 const props = defineProps<{ workspaceId: string }>()
 
 const open = ref(false)
@@ -50,7 +52,8 @@ async function choose(session: Session) {
 }
 
 async function removeSession(session: Session) {
-  if (!window.confirm(`删除会话「${session.goal || '未命名'}」及其未采纳创意？`)) return
+  const ok = await app.confirm({ title: '删除会话', body: `删除会话「${session.goal || '未命名'}」及其未采纳创意？`, confirmText: '删除', danger: true })
+  if (!ok) return
   try {
     await deleteCreativeSession(props.workspaceId, session.id)
     if (selected.value?.id === session.id) {
@@ -65,7 +68,8 @@ async function removeSession(session: Session) {
 }
 
 async function removeIdea(idea: Idea) {
-  if (!window.confirm(`删除创意「${idea.title}」？`)) return
+  const ok = await app.confirm({ title: '删除创意', body: `删除创意「${idea.title}」？`, confirmText: '删除', danger: true })
+  if (!ok) return
   try {
     await deleteCreativeIdea(props.workspaceId, idea.id)
     if (selected.value) await choose(selected.value)

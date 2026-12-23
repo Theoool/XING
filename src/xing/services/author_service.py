@@ -39,7 +39,7 @@ from xing.schemas.browser_author_sync import (
     ClaimedAuthorSyncJobOut,
 )
 from xing.schemas.browser_publishing import PlatformAccountOut
-from xing.services import activity_service
+from xing.services import activity_service, author_body_service, author_cover, comment_service
 from xing.services.browser_device_service import BrowserDeviceContext
 from xing.sources.registry import get_capability
 
@@ -206,6 +206,8 @@ async def create_tracked_author(
         sync_interval_seconds=interval,
         next_sync_at=now,
         auto_chase=payload.auto_chase,
+        is_own_account=payload.is_own_account,
+        collect_transcripts=payload.collect_transcripts,
         created_by=user_id,
     )
     session.add(author)
@@ -256,6 +258,10 @@ async def update_tracked_author(
         author.sync_interval_seconds = payload.sync_interval_seconds
     if payload.auto_chase is not None:
         author.auto_chase = payload.auto_chase
+    if payload.is_own_account is not None:
+        author.is_own_account = payload.is_own_account
+    if payload.collect_transcripts is not None:
+        author.collect_transcripts = payload.collect_transcripts
     if payload.status is not None:
         author.status = payload.status
         if payload.status == TrackedAuthorStatus.ACTIVE:
@@ -587,9 +593,14 @@ async def _upsert_works(
     author: TrackedAuthor,
     payload: AuthorSyncCompleteIn,
     now: datetime,
-) -> list[AuthorWork]:
-    """把一页作品写进 author_works（upsert），返回本次新出现的作品。"""
+) -> tuple[list[AuthorWork], list[tuple[AuthorWork, str]]]:
+    """把一页作品写进 author_works（upsert）。
+
+    返回 ``(本次新出现的作品, 还要拷封面的 (work, cover_url) 列表)``：
+    平台封面 URL 是带签名的短时效链接，必须在本次请求里趁热下进 MinIO。
+    """
     new_works: list[AuthorWork] = []
+    cover_tasks: list[tuple[AuthorWork, str]] = []
     for item in payload.items:
         stats = item.stats.model_dump(exclude_none=True) if item.stats is not None else {}
         media = item.media.model_dump(exclude_none=True) if item.media is not None else {}
@@ -634,8 +645,11 @@ async def _upsert_works(
                 work.media_urls = media
             work.is_available = True
             work.last_seen_at = now
+        author_body_service.fill_caption_body(work)
         await _record_snapshot(session, work=work, stats=stats, now=now)
-    return new_works
+        if item.cover_url and not work.cover_key:
+            cover_tasks.append((work, item.cover_url))
+    return new_works, cover_tasks
 
 
 async def _auto_chase_new_works(author: TrackedAuthor, new_works: list[AuthorWork]) -> int:
@@ -752,7 +766,7 @@ async def complete_author_sync(
             return row
         author.platform_author_id = resolved_id
 
-    new_works = await _upsert_works(session, author=author, payload=payload, now=now)
+    new_works, cover_tasks = await _upsert_works(session, author=author, payload=payload, now=now)
     if payload.profile is not None:
         _apply_profile(author, payload.profile)
     author.last_sync_at = now
@@ -824,9 +838,25 @@ async def complete_author_sync(
         )
     await commit_phase(session)
 
+    # 封面：平台外链短时效 → 趁热拷进 MinIO（失败不阻断，cover_key 留空下次再试）。
+    if cover_tasks:
+        await author_cover.cache_covers(session, cover_tasks)
+
     # auto_chase：本次新出现的作品 → 自动各建一份「追爆款」报告。
     if author.auto_chase and new_works:
         await _auto_chase_new_works(author, new_works)
+
+    # collect_comments 开：本次新出现的作品 → 自动排评论采集（传本次任务的 account）。
+    if author.collect_comments and new_works:
+        account = await session.get(PlatformAccount, row.platform_account_id)
+        if account is not None:
+            await comment_service.enqueue_comment_sync_for_new_works(
+                session, works=new_works, account=account
+            )
+
+    # 正文（公众号）：新出现的文章 → 排 fetch_author_body（独立会话写 tasks）。
+    if new_works:
+        await author_body_service.auto_enqueue_for_author_sync(author=author, works=new_works)
 
     return row
 

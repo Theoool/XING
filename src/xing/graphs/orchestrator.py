@@ -42,6 +42,11 @@ from langgraph.types import interrupt
 from xing.core.config import settings
 from xing.graphs.state import GraphContext
 from xing.graphs.tools import tools_for
+from xing.graphs.ui_blocks import (
+    approval_card_block,
+    blocks_from_citations,
+    blocks_from_tool_result,
+)
 from xing.models.runtime import LlmPurpose
 from xing.prompts.orchestrator import SYSTEM_PROMPT
 from xing.services import agent_approval_service, agent_notes_service, context_service
@@ -79,6 +84,8 @@ class OrchestratorState(TypedDict, total=False):
     deterministic: bool
     answer: str
     citations: list[dict[str, str]]
+    #: 本轮产出的 UI block（``ui`` 事件已发过的同一批；落库进 message.metadata.blocks）
+    ui_blocks: Annotated[list[dict[str, Any]], operator.add]
 
 
 # ---------------------------------------------------------------- 节点
@@ -167,6 +174,7 @@ async def run_tools(state: OrchestratorState, runtime: Runtime[GraphContext]) ->
     out_messages: list[ToolMessage] = []
     scratch: list[dict[str, Any]] = []
     used: list[str] = []
+    blocks: list[dict[str, Any]] = []
     bounded = calls if state.get("deterministic") else calls[:MAX_TOOL_CALLS_PER_STEP]
     for call in bounded:
         name = str(call.get("name") or "")
@@ -195,6 +203,9 @@ async def run_tools(state: OrchestratorState, runtime: Runtime[GraphContext]) ->
                 "citations": len(result.get("citations") or []),
             },
         )
+        for block in blocks_from_tool_result(name, result):
+            _emit(runtime, {"type": "ui", "block": block})
+            blocks.append(block)
         out_messages.append(
             ToolMessage(
                 content=_render_tool_result(result),
@@ -202,7 +213,12 @@ async def run_tools(state: OrchestratorState, runtime: Runtime[GraphContext]) ->
                 name=name,
             )
         )
-    return {"messages": out_messages, "scratch": scratch, "tools_used": used}
+    return {
+        "messages": out_messages,
+        "scratch": scratch,
+        "tools_used": used,
+        "ui_blocks": blocks,
+    }
 
 
 async def request_approval(
@@ -226,6 +242,12 @@ async def request_approval(
         "calls": pending,
         "question": "以下写操作需要你确认后才会执行",
     }
+    # 审批卡是唯一交互块：挂起前先发给前端（同 id 重发 = 覆盖）。
+    pending_block = approval_card_block(
+        run_id=str(ctx.run_id), calls=pending, question=str(payload["question"])
+    )
+    if pending_block is not None:
+        _emit(runtime, {"type": "ui", "block": pending_block})
     thread_id = str(ctx.conversation_id or ctx.run_id)
     async with ctx.session() as session:
         await agent_approval_service.open_pending(
@@ -241,7 +263,15 @@ async def request_approval(
         await agent_approval_service.decide(
             session, workspace_id=ctx.workspace_id, run_id=ctx.run_id, approved=approved
         )
-    return {"approved": approved}
+    # 裁决后的同一张卡（同 id；state: pending → approved / rejected）。
+    # 落进 state：resume 收尾写 message.metadata.blocks 时以它为准。
+    decided_block = approval_card_block(
+        run_id=str(ctx.run_id),
+        calls=pending,
+        question=str(payload["question"]),
+        state="approved" if approved else "rejected",
+    )
+    return {"approved": approved, "ui_blocks": [decided_block] if decided_block else []}
 
 
 async def write_answer(state: OrchestratorState, runtime: Runtime[GraphContext]) -> dict[str, Any]:
@@ -252,8 +282,11 @@ async def write_answer(state: OrchestratorState, runtime: Runtime[GraphContext])
     if not text:
         text = _fallback_answer(state, last_ai)
     citations = _collect_citations(list(state.get("scratch") or []))
+    source_blocks = blocks_from_citations(citations)
+    for block in source_blocks:
+        _emit(runtime, {"type": "ui", "block": block})
     _emit(runtime, {"type": "answer", "text": text, "citations": citations})
-    return {"answer": text, "citations": citations}
+    return {"answer": text, "citations": citations, "ui_blocks": source_blocks}
 
 
 

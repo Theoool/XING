@@ -45,15 +45,16 @@ class StrategyPillar:
 class StrategyGates:
     """Editorial thresholds derived from ``editorial_gates_target``.
 
-    Defaults preserve the historical gate behavior. Once a strategy declares an
-    explicit target, the target wins -- including its relaxed essay settings.
+    Defaults no longer require counterpoints (``require_counterpoints=False``).
+    Once a strategy declares an explicit target, the target wins -- including
+    its relaxed essay settings.
     """
 
     configured: bool = False
     require_thesis: bool = True
     min_outline_sections: int = 3
     require_evidence: bool = True
-    require_counterpoints: bool = True
+    require_counterpoints: bool = False
     min_bandwidth: float = 0.08
     require_anchors_for_factual_claims: bool = False
 
@@ -202,7 +203,7 @@ def _gates(config: Mapping[str, Any]) -> StrategyGates:
         require_thesis=bool(raw.get("require_thesis", True)),
         min_outline_sections=min_sections,
         require_evidence=require_evidence,
-        require_counterpoints=bool(raw.get("require_counterpoints", True)),
+        require_counterpoints=bool(raw.get("require_counterpoints", False)),
         min_bandwidth=min_bandwidth,
         require_anchors_for_factual_claims=bool(
             raw.get("require_anchors_for_factual_claims", False)

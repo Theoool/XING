@@ -177,117 +177,31 @@ defineExpose({ close })
 </template>
 
 <style scoped>
-.bsel {
-  display: inline-block;
-  min-width: 0;
-  vertical-align: middle;
-}
-
+.bsel { display: inline-block; min-width: 0; vertical-align: middle; }
 .bsel__btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 35px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 10px 0 12px;
+  border: 1px solid var(--rule-strong); border-radius: 0; background: var(--paper); color: var(--ink);
+  font-family: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+  transition: border-color var(--dur-1), box-shadow var(--dur-1);
 }
-
-.bsel__btn:hover:not(:disabled) {
-  border-color: var(--ink-3);
-}
-
-.bsel--open .bsel__btn,
-.bsel__btn:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.bsel__btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.bsel__btn--sm {
-  height: 28px;
-  padding: 0 8px;
-  font-size: var(--text-xs);
-}
-
-.bsel__label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bsel__label--empty {
-  color: var(--muted);
-}
-
-.bsel__chev {
-  flex: none;
-  color: var(--muted);
-  transition: transform var(--t-fast);
-}
-
-.bsel--open .bsel__chev {
-  transform: rotate(180deg);
-}
-
+.bsel__btn:hover:not(:disabled) { border-color: var(--ink-3); }
+.bsel--open .bsel__btn, .bsel__btn:focus-visible { outline: none; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.bsel__btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.bsel__btn--sm { height: 30px; padding: 0 8px 0 10px; font-size: 12.5px; }
+.bsel__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bsel__label--empty { color: var(--ink-3); }
+.bsel__chev { flex: none; color: var(--ink-3); transition: transform var(--dur-1); }
+.bsel--open .bsel__chev { transform: rotate(180deg); }
 .bsel__menu {
-  position: fixed;
-  z-index: 90;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
-  box-shadow: var(--shadow-3);
+  position: fixed; z-index: 290; max-height: 280px; overflow-y: auto; padding: 4px 0;
+  background: var(--sheet); border: 1px solid var(--rule-strong); border-radius: 0;
 }
-
-.bsel-enter-active,
-.bsel-leave-active {
-  transition: opacity 110ms ease-out, transform 110ms ease-out;
-}
-
-.bsel-enter-from,
-.bsel-leave-to {
-  opacity: 0;
-  transform: translateY(-3px);
-}
-
+.bsel-enter-active, .bsel-leave-active { transition: opacity var(--dur-1) var(--ease-standard); }
+.bsel-enter-from, .bsel-leave-to { opacity: 0; }
 .bsel__opt {
-  display: block;
-  width: 100%;
-  padding: 6px 9px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
+  display: block; width: 100%; padding: 7px 12px; border: 0; border-radius: 0; background: transparent;
+  color: var(--ink-2); font-family: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
 }
-
-.bsel__opt--active {
-  background: var(--surface-2);
-}
-
-.bsel__opt--sel {
-  color: var(--accent);
-  font-weight: 500;
-}
+.bsel__opt--active { background: var(--sheet-2); color: var(--ink); }
+.bsel__opt--sel { color: var(--cinnabar); font-weight: 600; }
 </style>

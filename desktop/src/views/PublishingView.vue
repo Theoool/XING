@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { CheckCircle2, CircleAlert, Clock3, Plus, RefreshCw, Radio } from 'lucide-vue-next'
 
 import { listAssets } from '@/api'
 import { errorMessage } from '@/api/client'
@@ -26,7 +26,9 @@ import {
   type PublishJobDetail,
   type PublishJobUpdateInput,
 } from '@/api/publishing'
+import { queryKeys } from '@/api/queryKeys'
 import type { Asset } from '@/api/types'
+import { useBrowserWorker } from '@/composables/useBrowserWorker'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import PageHead from '@/components/PageHead.vue'
 import CreatePublishJobModal from '@/components/publication/CreatePublishJobModal.vue'
@@ -39,41 +41,48 @@ import { buildWechatSnapshot } from '@/lib/wechatSnapshot'
 import { useAppStore } from '@/stores/app'
 
 type QueueFilter = 'all' | 'active' | 'awaiting' | 'published' | 'issues'
-interface WorkerStatus {
-  available: boolean
-  version: string | null
-  running: boolean
-  pid: number | null
-  paired: boolean
-  lastError: string | null
-}
 
 const app = useAppStore()
 const route = useRoute()
-const workspaceId = computed(() => app.currentWorkspaceId)
-const devices = ref<BrowserDevice[]>([])
-const accounts = ref<PlatformAccount[]>([])
-const jobs = ref<PublishJob[]>([])
-const assets = ref<Asset[]>([])
-const details = ref<Record<string, PublishJobDetail>>({})
-const collectionMap = ref<Record<string, CollectionJob[]>>({})
-const worker = ref<WorkerStatus | null>(null)
-const loading = ref(false)
-const busy = ref(false)
-const error = ref<string | null>(null)
+const queryClient = useQueryClient()
+const wsId = computed(() => app.currentWorkspaceId)
+const workspaceId = wsId
+const actionError = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const queueFilter = ref<QueueFilter>('all')
 const createOpen = ref(false)
 const approvalJob = ref<PublishJob | null>(null)
-const approvalSaving = ref(false)
 const detailJob = ref<PublishJob | null>(null)
-const detailLoading = ref(false)
 const editJob = ref<PublishJob | null>(null)
-const editSaving = ref(false)
 const editError = ref<string | null>(null)
 const removeTarget = ref<PublishJob | null>(null)
-let pollTimer: ReturnType<typeof setTimeout> | null = null
-let unsubscribeWorker: (() => void) | null = null
+
+const devicesQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.devices(wsId.value)),
+  queryFn: () => listBrowserDevices(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const accountsQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.accounts(wsId.value)),
+  queryFn: () => listPlatformAccounts(wsId.value),
+  enabled: computed(() => !!wsId.value),
+})
+const jobsQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.jobs(wsId.value)),
+  queryFn: () => listPublishJobs(wsId.value),
+  enabled: computed(() => !!wsId.value),
+  refetchInterval: (query) =>
+    query.state.data?.some((job) => ['QUEUED', 'PREPARING'].includes(job.state)) ? 2400 : false,
+})
+const assetsQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.assets(wsId.value)),
+  queryFn: () => listAssets(wsId.value, { status: 'READY', limit: 100 }),
+  enabled: computed(() => !!wsId.value),
+})
+const devices = computed<BrowserDevice[]>(() => devicesQuery.data.value ?? [])
+const accounts = computed<PlatformAccount[]>(() => accountsQuery.data.value ?? [])
+const jobs = computed<PublishJob[]>(() => jobsQuery.data.value ?? [])
+const assets = computed<Asset[]>(() => assetsQuery.data.value ?? [])
 
 const activeAccounts = computed(() =>
   accounts.value.filter(
@@ -91,11 +100,175 @@ const stats = computed(() => ({
   ).length,
   published: jobs.value.filter((job) => job.state === 'PUBLISHED').length,
 }))
-const detail = computed(() => (detailJob.value ? details.value[detailJob.value.id] ?? null : null))
-const detailCollections = computed(() => (detailJob.value ? collectionMap.value[detailJob.value.id] ?? [] : []))
-const detailAccount = computed(() =>
-  detailJob.value ? accounts.value.find((row) => row.id === detailJob.value?.platform_account_id) ?? null : null,
+
+const hasPendingJob = computed(() =>
+  jobs.value.some((job) => ['QUEUED', 'PREPARING'].includes(job.state)),
 )
+const detailIds = computed(() => jobs.value.slice(0, 12).map((job) => job.id))
+const listDetailsQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.details(wsId.value, detailIds.value)),
+  queryFn: async () => {
+    const entries = await Promise.all(
+      detailIds.value.map(async (id) => [id, await getPublishJobDetail(wsId.value, id)] as const),
+    )
+    return Object.fromEntries(entries) as Record<string, PublishJobDetail>
+  },
+  enabled: computed(() => !!wsId.value && detailIds.value.length > 0),
+  refetchInterval: () => (hasPendingJob.value ? 2400 : false),
+})
+const details = computed<Record<string, PublishJobDetail>>(() => listDetailsQuery.data.value ?? {})
+
+const activeDetailJob = computed(() => {
+  const current = detailJob.value
+  if (!current) return null
+  return jobs.value.find((row) => row.id === current.id) ?? current
+})
+const detailQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.job(wsId.value, detailJob.value?.id ?? '')),
+  queryFn: () => getPublishJobDetail(wsId.value, detailJob.value!.id),
+  enabled: computed(() => !!wsId.value && !!detailJob.value),
+  refetchInterval: () =>
+    detailJob.value && ['QUEUED', 'PREPARING'].includes(detailJob.value.state) ? 2400 : false,
+})
+const collectionsQuery = useQuery({
+  queryKey: computed(() => queryKeys.publishing.collections(wsId.value, detailJob.value?.id ?? '')),
+  queryFn: () => listPublishJobCollections(wsId.value, detailJob.value!.id),
+  enabled: computed(() => !!wsId.value && !!detailJob.value),
+  refetchInterval: () =>
+    detailJob.value && ['QUEUED', 'PREPARING'].includes(detailJob.value.state) ? 2400 : false,
+})
+const detail = computed<PublishJobDetail | null>(() => {
+  const current = detailJob.value
+  if (!current) return null
+  return detailQuery.data.value ?? details.value[current.id] ?? null
+})
+const detailCollections = computed<CollectionJob[]>(() => collectionsQuery.data.value ?? [])
+const detailLoading = computed(
+  () =>
+    Boolean(detailJob.value) &&
+    (detailQuery.isLoading.value || collectionsQuery.isLoading.value),
+)
+const detailAccount = computed(() =>
+  detailJob.value
+    ? accounts.value.find((row) => row.id === detailJob.value?.platform_account_id) ?? null
+    : null,
+)
+const loading = computed(
+  () =>
+    devicesQuery.isLoading.value ||
+    accountsQuery.isLoading.value ||
+    jobsQuery.isLoading.value ||
+    assetsQuery.isLoading.value,
+)
+const loadError = computed(() => {
+  const failed = [devicesQuery, accountsQuery, jobsQuery, assetsQuery].find((query) => query.isError.value)
+  return failed ? errorMessage(failed.error.value) : null
+})
+const error = computed(() => actionError.value ?? loadError.value)
+
+const invalidatePublishing = async () => {
+  if (!wsId.value) return
+  await queryClient.invalidateQueries({ queryKey: queryKeys.publishing.all(wsId.value) })
+}
+
+const {
+  worker,
+  refresh: refreshWorkerStatus,
+  startIfNeeded: startWorkerIfNeeded,
+} = useBrowserWorker({
+  onJobEvent: () => void invalidatePublishing().catch(() => undefined),
+})
+
+const approvalMutation = useMutation({
+  mutationFn: async (jobId: string) => {
+    await approvePublishJob(wsId.value, jobId)
+    return enqueuePublishJob(wsId.value, jobId)
+  },
+})
+const recreateMutation = useMutation({
+  mutationFn: async (job: PublishJob) => {
+    const title = String(job.payload.title ?? '')
+    const body = String(job.payload.body ?? '')
+    let html: string | undefined
+    if (job.platform === 'WECHAT' && wsId.value) {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: wsId.value,
+        contentId: job.content_id,
+        versionNumber: job.content_version_number,
+        title,
+        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
+        body,
+      })
+      html = snapshot.html
+    }
+    return createPublishJob(wsId.value, job.content_id, {
+      platform_account_id: job.platform_account_id,
+      title,
+      body,
+      ...(html ? { html } : {}),
+    })
+  },
+})
+const editJobMutation = useMutation({
+  mutationFn: async (input: { job: PublishJob; payload: PublishJobUpdateInput }) => {
+    const { job, payload } = input
+    const accountId = payload.platform_account_id ?? job.platform_account_id
+    const targetPlatform = accounts.value.find((row) => row.id === accountId)?.platform ?? job.platform
+    const nextPayload: PublishJobUpdateInput = { ...payload }
+    if (targetPlatform === 'WECHAT' && wsId.value) {
+      const snapshot = await buildWechatSnapshot({
+        workspaceId: wsId.value,
+        contentId: job.content_id,
+        versionNumber: job.content_version_number,
+        title: payload.title ?? String(job.payload.title ?? ''),
+        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
+        body: payload.body ?? String(job.payload.body ?? ''),
+      })
+      nextPayload.html = snapshot.html
+    } else {
+      nextPayload.html = null
+    }
+    return updatePublishJob(wsId.value, job.id, nextPayload)
+  },
+})
+const removeJobMutation = useMutation({
+  mutationFn: async (job: PublishJob) => deletePublishJob(wsId.value, job.id),
+})
+type QueueMutationInput =
+  | { kind: 'retry'; job: PublishJob }
+  | { kind: 'cancel'; job: PublishJob }
+  | { kind: 'requeue'; job: PublishJob }
+  | { kind: 'mark'; job: PublishJob }
+const queueMutation = useMutation({
+  mutationFn: async (input: QueueMutationInput) => {
+    if (input.kind === 'retry') {
+      await enqueuePublishJob(wsId.value, input.job.id)
+      return null
+    }
+    if (input.kind === 'cancel') {
+      await cancelPublishJob(wsId.value, input.job.id)
+      return null
+    }
+    if (input.kind === 'requeue') {
+      await requeuePublishJobAfterReview(wsId.value, input.job.id)
+      return null
+    }
+    return markPublishJobPublished(wsId.value, input.job.id)
+  },
+})
+
+const busy = computed(() =>
+  [
+    approvalMutation,
+    recreateMutation,
+    editJobMutation,
+    removeJobMutation,
+    queueMutation,
+  ].some((mutation) => mutation.isPending.value),
+)
+const approvalSaving = computed(() => approvalMutation.isPending.value)
+const editSaving = computed(() => editJobMutation.isPending.value)
+
 const removeBody = computed(() => {
   const job = removeTarget.value
   if (!job) return ''
@@ -110,150 +283,56 @@ function openFromQuery() {
   const id = typeof route.query.job === 'string' ? route.query.job : ''
   if (!id) return
   const job = jobs.value.find((row) => row.id === id)
-  if (job) void openDetail(job)
-}
-
-function clearPoll() {
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
-  }
-}
-
-async function refreshWorkerStatus() {
-  const bridge = window.xing?.browserWorker
-  if (!bridge) {
-    worker.value = null
-    return
-  }
-  try {
-    worker.value = (await bridge.status()) as WorkerStatus
-  } catch {
-    worker.value = null
-  }
-}
-
-async function loadJobDetails(rows: PublishJob[]) {
-  const targets = rows.slice(0, 12)
-  if (!workspaceId.value || !targets.length) {
-    details.value = {}
-    return
-  }
-  const entries = await Promise.all(
-    targets.map(async (job) => [job.id, await getPublishJobDetail(workspaceId.value, job.id)] as const),
-  )
-  details.value = Object.fromEntries(entries)
-  if (detailJob.value) {
-    const active = targets.find((row) => row.id === detailJob.value?.id)
-    if (active) detailJob.value = active
-  }
-}
-
-async function refreshJobs() {
-  if (!workspaceId.value) return
-  clearPoll()
-  jobs.value = await listPublishJobs(workspaceId.value)
-  await loadJobDetails(jobs.value)
-  if (jobs.value.some((job) => ['QUEUED', 'PREPARING'].includes(job.state))) {
-    pollTimer = setTimeout(() => void refreshJobs().catch(() => undefined), 2400)
-  }
-  if (detailJob.value) await loadDetailCollections(detailJob.value.id)
+  if (job && detailJob.value?.id !== job.id) openDetail(job)
 }
 
 async function loadAll() {
-  if (!workspaceId.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const [deviceRows, accountRows, jobRows, assetRows] = await Promise.all([
-      listBrowserDevices(workspaceId.value),
-      listPlatformAccounts(workspaceId.value),
-      listPublishJobs(workspaceId.value),
-      listAssets(workspaceId.value, { status: 'READY', limit: 100 }),
-    ])
-    devices.value = deviceRows
-    accounts.value = accountRows
-    jobs.value = jobRows
-    assets.value = assetRows
-    await loadJobDetails(jobRows)
-    await refreshWorkerStatus()
-    clearPoll()
-    if (jobRows.some((job) => ['QUEUED', 'PREPARING'].includes(job.state))) {
-      pollTimer = setTimeout(() => void refreshJobs().catch(() => undefined), 2400)
-    }
-    openFromQuery()
-  } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    loading.value = false
-  }
+  if (!wsId.value) return
+  actionError.value = null
+  await Promise.all([
+    devicesQuery.refetch(),
+    accountsQuery.refetch(),
+    jobsQuery.refetch(),
+    assetsQuery.refetch(),
+  ])
+  await refreshWorkerStatus()
+  openFromQuery()
 }
 
-async function loadDetailCollections(jobId: string) {
-  if (!workspaceId.value) return
-  try {
-    const rows = await listPublishJobCollections(workspaceId.value, jobId)
-    collectionMap.value = { ...collectionMap.value, [jobId]: rows }
-  } catch {
-    collectionMap.value = { ...collectionMap.value, [jobId]: [] }
-  }
-}
-
-async function openDetail(job: PublishJob) {
+function openDetail(job: PublishJob) {
+  actionError.value = null
   detailJob.value = job
-  detailLoading.value = true
-  error.value = null
-  try {
-    const [jobDetail, rows] = await Promise.all([
-      getPublishJobDetail(workspaceId.value, job.id),
-      listPublishJobCollections(workspaceId.value, job.id),
-    ])
-    details.value = { ...details.value, [job.id]: jobDetail }
-    collectionMap.value = { ...collectionMap.value, [job.id]: rows }
-    detailJob.value = jobDetail
-  } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    detailLoading.value = false
-  }
 }
 
 function requestCreate() {
   if (!activeAccounts.value.length) {
-    error.value = '请先在右侧完成设备配对，并为当前活动设备绑定平台账号'
+    actionError.value = '请先在右侧完成设备配对，并为当前活动设备绑定平台账号'
     return
   }
   if (!assets.value.length) {
-    error.value = '当前工作区还没有 READY 成稿'
+    actionError.value = '当前工作区还没有 READY 成稿'
     return
   }
   createOpen.value = true
 }
 
 async function afterJobCreated(job: PublishJob) {
-  jobs.value = [job, ...jobs.value.filter((row) => row.id !== job.id)]
   approvalJob.value = job
   notice.value = '任务已创建，请审核内容后入队'
-  await refreshJobs()
+  await invalidatePublishing()
 }
 
 async function confirmApproval() {
-  if (!approvalJob.value) return
-  approvalSaving.value = true
-  error.value = null
+  if (!approvalJob.value || approvalSaving.value) return
+  actionError.value = null
   try {
-    await approvePublishJob(workspaceId.value, approvalJob.value.id)
-    await enqueuePublishJob(workspaceId.value, approvalJob.value.id)
+    await approvalMutation.mutateAsync(approvalJob.value.id)
     approvalJob.value = null
     notice.value = '内容已批准并加入本机队列'
-    if (window.xing?.browserWorker && !worker.value?.running && worker.value?.paired) {
-      window.xing.browserWorker.start().then((status) => (worker.value = status as WorkerStatus)).catch(() => undefined)
-    }
-    await refreshJobs()
+    await startWorkerIfNeeded()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    approvalSaving.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
@@ -263,36 +342,14 @@ function openReview(job: PublishJob) {
 }
 
 async function recreateJob(job: PublishJob) {
-  busy.value = true
-  error.value = null
+  actionError.value = null
   try {
-    const title = String(job.payload.title ?? '')
-    const body = String(job.payload.body ?? '')
-    let html: string | undefined
-    if (job.platform === 'WECHAT' && workspaceId.value) {
-      const snapshot = await buildWechatSnapshot({
-        workspaceId: workspaceId.value,
-        contentId: job.content_id,
-        versionNumber: job.content_version_number,
-        title,
-        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
-        body,
-      })
-      html = snapshot.html
-    }
-    const created = await createPublishJob(workspaceId.value, job.content_id, {
-      platform_account_id: job.platform_account_id,
-      title,
-      body,
-      ...(html ? { html } : {}),
-    })
+    const created = await recreateMutation.mutateAsync(job)
     approvalJob.value = created
     notice.value = '已根据原任务重新创建，请再次审核内容'
-    await refreshJobs()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    busy.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
@@ -310,36 +367,16 @@ function closeEditJob() {
 }
 
 async function saveEditedJob(payload: PublishJobUpdateInput) {
-  if (!editJob.value || editSaving.value || !workspaceId.value) return
-  editSaving.value = true
+  if (!editJob.value || editSaving.value || !wsId.value) return
   editError.value = null
-  error.value = null
+  actionError.value = null
   try {
-    const job = editJob.value
-    const accountId = payload.platform_account_id ?? job.platform_account_id
-    const targetPlatform = accounts.value.find((row) => row.id === accountId)?.platform ?? job.platform
-    const nextPayload: PublishJobUpdateInput = { ...payload }
-    if (targetPlatform === 'WECHAT') {
-      const snapshot = await buildWechatSnapshot({
-        workspaceId: workspaceId.value,
-        contentId: job.content_id,
-        versionNumber: job.content_version_number,
-        title: payload.title ?? String(job.payload.title ?? ''),
-        summary: assets.value.find((row) => row.id === job.content_id)?.summary ?? null,
-        body: payload.body ?? String(job.payload.body ?? ''),
-      })
-      nextPayload.html = snapshot.html
-    } else {
-      nextPayload.html = null
-    }
-    await updatePublishJob(workspaceId.value, job.id, nextPayload)
+    await editJobMutation.mutateAsync({ job: editJob.value, payload })
     editJob.value = null
     notice.value = '发布任务已更新，请重新审核内容'
-    await refreshJobs()
+    await invalidatePublishing()
   } catch (cause) {
     editError.value = errorMessage(cause)
-  } finally {
-    editSaving.value = false
   }
 }
 
@@ -350,183 +387,130 @@ function requestRemoveJob(job: PublishJob) {
 
 async function confirmRemoveJob() {
   const target = removeTarget.value
-  if (!target || !workspaceId.value || busy.value) return
-  busy.value = true
-  error.value = null
+  if (!target || !wsId.value || busy.value) return
+  actionError.value = null
   try {
-    await deletePublishJob(workspaceId.value, target.id)
+    await removeJobMutation.mutateAsync(target)
     removeTarget.value = null
     notice.value = '发布任务已删除'
-    await refreshJobs()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
+    actionError.value = errorMessage(cause)
     removeTarget.value = null
-  } finally {
-    busy.value = false
   }
 }
 
 async function reloadDetailCollections() {
-  if (detailJob.value) await loadDetailCollections(detailJob.value.id)
+  if (detailJob.value) await collectionsQuery.refetch()
 }
 
 async function retryJob(job: PublishJob) {
-  busy.value = true
-  error.value = null
+  actionError.value = null
   try {
-    await enqueuePublishJob(workspaceId.value, job.id)
+    await queueMutation.mutateAsync({ kind: 'retry', job })
     notice.value = job.state === 'APPROVED' ? '任务已加入本机队列' : '任务已进入安全重试队列'
-    if (window.xing?.browserWorker && !worker.value?.running && worker.value?.paired) {
-      worker.value = (await window.xing.browserWorker.start()) as WorkerStatus
-    }
-    await refreshJobs()
+    await startWorkerIfNeeded()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    busy.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
 async function cancelJob(job: PublishJob) {
-  busy.value = true
-  error.value = null
+  actionError.value = null
   try {
-    await cancelPublishJob(workspaceId.value, job.id)
+    await queueMutation.mutateAsync({ kind: 'cancel', job })
     notice.value = job.state === 'AWAITING_FINAL_CLICK' ? '任务已关闭，平台草稿不会被删除' : '任务已取消'
     if (detailJob.value?.id === job.id) detailJob.value = null
-    await refreshJobs()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    busy.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
 async function requeueReview(job: PublishJob) {
-  if (!window.confirm('请确认已检查平台编辑器或草稿，且不存在重复内容。确认后重新执行这个任务？')) return
-  busy.value = true
-  error.value = null
+  const ok = await app.confirm({
+    title: '重新入队',
+    body: '请确认已检查平台编辑器或草稿，且不存在重复内容。确认后重新执行这个任务？',
+    confirmText: '重新执行',
+  })
+  if (!ok) return
+  actionError.value = null
   try {
-    await requeuePublishJobAfterReview(workspaceId.value, job.id)
+    await queueMutation.mutateAsync({ kind: 'requeue', job })
     notice.value = '任务已按人工确认重新入队'
-    if (window.xing?.browserWorker && !worker.value?.running && worker.value?.paired) {
-      worker.value = (await window.xing.browserWorker.start()) as WorkerStatus
-    }
-    await refreshJobs()
+    await startWorkerIfNeeded()
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    busy.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
 async function markPublished(job: PublishJob) {
-  busy.value = true
-  error.value = null
+  actionError.value = null
   try {
-    const result = await markPublishJobPublished(workspaceId.value, job.id)
+    const result = await queueMutation.mutateAsync({ kind: 'mark', job })
+    if (!result || !('scheduled_collections' in result)) return
     notice.value = `已确认为人工发布；采样计划：${Object.keys(result.scheduled_collections).join(' / ') || '暂无'}`
-    await refreshJobs()
-    if (detailJob.value?.id === job.id) {
-      await openDetail(result.job)
-    }
+    await invalidatePublishing()
   } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    busy.value = false
+    actionError.value = errorMessage(cause)
   }
 }
 
-onMounted(() => {
-  unsubscribeWorker = window.xing?.browserWorker?.onEvent((payload) => {
-    if (payload.type === 'status' && payload.status && typeof payload.status === 'object') {
-      worker.value = payload.status as WorkerStatus
-    }
-    if (payload.type === 'event') {
-      const event = payload.event as Record<string, unknown> | undefined
-      if (event && String(event.event).startsWith('job.')) {
-        void refreshJobs().catch(() => undefined)
-      }
-    }
-  }) ?? null
-  void loadAll()
-})
-watch(workspaceId, () => void loadAll())
-watch(() => route.query.job, openFromQuery)
-onBeforeUnmount(() => {
-  clearPoll()
-  unsubscribeWorker?.()
-})
+watch([() => route.query.job, jobs], openFromQuery)
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-inner page-inner--wide publishing-page">
-      <PageHead
-        eyebrow="Distribution"
-        title="发布中心"
-        sub="集中管理本机 Chrome Worker、平台账号、内容审批、草稿准备与发布后采样。"
-      >
-        <template #actions>
-          <button class="btn btn--ghost btn--sm" :disabled="loading" @click="loadAll">
-            <RefreshCw :size="13" />刷新
-          </button>
-          <button class="btn btn--primary btn--sm" :disabled="busy" @click="requestCreate">
-            <Plus :size="13" />新建发布任务
-          </button>
-        </template>
-      </PageHead>
+  <section class="view active">
+    <div class="canvas">
+      <div class="wrap publishing-page">
+        <PageHead
+          eyebrow="栏目 / 交付"
+          title="发布"
+          :sub="`${stats.preparing} 个任务正在准备，${stats.awaiting} 个待审批，${stats.issues} 个异常 · 本机 Worker ${worker?.running ? '在线' : '离线'}`"
+        >
+          <template #actions>
+            <button class="btn btn--text btn--sm" :disabled="loading" @click="loadAll">刷新</button>
+            <button class="btn btn--primary" :disabled="busy" @click="requestCreate">新建发布</button>
+          </template>
+        </PageHead>
 
-      <div v-if="error" class="publishing-banner publishing-banner--bad">{{ error }}</div>
-      <div v-else-if="notice" class="publishing-banner">{{ notice }}</div>
+        <div v-if="error" class="state-fail" role="alert" style="margin-bottom: 14px">
+          <p>{{ error }}</p>
+          <button class="btn btn--text btn--sm" @click="loadAll">重试</button>
+        </div>
+        <div v-else-if="notice" class="mono" style="margin-bottom: 12px">{{ notice }}</div>
 
-      <section class="publishing-stats" aria-label="发布概览">
-        <div class="stat-card">
-          <span class="stat-card__icon" :class="{ 'is-live': worker?.running }"><Radio :size="17" /></span>
-          <div><span>本机 Worker</span><strong>{{ worker?.running ? '在线' : '离线' }}</strong><em>{{ stats.activeDevices }} 台可用设备</em></div>
+        <div class="publishing-layout">
+          <PublishingQueue
+            v-model:filter="queueFilter"
+            :jobs="jobs"
+            :accounts="accounts"
+            :details="details"
+            :loading="loading"
+            :busy="busy"
+            @refresh="loadAll"
+            @select="openDetail"
+            @review="openReview"
+            @retry="retryJob"
+            @cancel="cancelJob"
+            @mark-published="markPublished"
+            @requeue-review="requeueReview"
+            @recreate="recreateJob"
+            @edit="openEditJob"
+            @remove="requestRemoveJob"
+          />
+          <PublishingSetupPanel
+            :workspace-id="workspaceId"
+            :devices="devices"
+            :accounts="accounts"
+            :worker="worker"
+            @changed="loadAll"
+            @worker-updated="worker = $event"
+            @notice="notice = $event"
+          />
         </div>
-        <div class="stat-card">
-          <span class="stat-card__icon"><Clock3 :size="17" /></span>
-          <div><span>正在准备</span><strong>{{ stats.preparing }}</strong><em>已审批或执行中的任务</em></div>
-        </div>
-        <div class="stat-card">
-          <span class="stat-card__icon stat-card__icon--warn"><CircleAlert :size="17" /></span>
-          <div><span>待人工处理</span><strong>{{ stats.awaiting + stats.issues }}</strong><em>{{ stats.awaiting }} 待发表 · {{ stats.issues }} 异常</em></div>
-        </div>
-        <div class="stat-card">
-          <span class="stat-card__icon stat-card__icon--ok"><CheckCircle2 :size="17" /></span>
-          <div><span>已确认发布</span><strong>{{ stats.published }}</strong><em>公众号自动进入采样</em></div>
-        </div>
-      </section>
-
-      <div class="publishing-layout">
-        <PublishingQueue
-          v-model:filter="queueFilter"
-          :jobs="jobs"
-          :accounts="accounts"
-          :details="details"
-          :loading="loading"
-          :busy="busy"
-          @refresh="loadAll"
-          @select="openDetail"
-          @review="openReview"
-          @retry="retryJob"
-          @cancel="cancelJob"
-          @mark-published="markPublished"
-          @requeue-review="requeueReview"
-          @recreate="recreateJob"
-          @edit="openEditJob"
-          @remove="requestRemoveJob"
-        />
-        <PublishingSetupPanel
-          :workspace-id="workspaceId"
-          :devices="devices"
-          :accounts="accounts"
-          :worker="worker"
-          @changed="loadAll"
-          @worker-updated="worker = $event"
-          @notice="notice = $event"
-        />
       </div>
     </div>
 
@@ -549,7 +533,7 @@ onBeforeUnmount(() => {
     <PublishJobDetailModal
       :open="Boolean(detailJob)"
       :workspace-id="workspaceId"
-      :job="detailJob"
+      :job="activeDetailJob"
       :detail="detail"
       :collections="detailCollections"
       :account="detailAccount"
@@ -582,24 +566,11 @@ onBeforeUnmount(() => {
       :on-confirm="confirmRemoveJob"
       @close="removeTarget = null"
     />
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.publishing-page { display: grid; gap: 22px; }
-.publishing-banner { padding: 10px 13px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--text-xs); }
-.publishing-banner--bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 25%, var(--line)); background: var(--bad-soft); }
-.publishing-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.stat-card { display: flex; align-items: center; gap: 12px; padding: 14px 15px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
-.stat-card__icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 11px; color: var(--info); background: var(--info-soft); }
-.stat-card__icon.is-live { color: var(--ok); background: var(--ok-soft); }
-.stat-card__icon--warn { color: var(--warn); background: var(--warn-soft); }
-.stat-card__icon--ok { color: var(--ok); background: var(--ok-soft); }
-.stat-card > div { display: grid; gap: 1px; min-width: 0; }
-.stat-card span { color: var(--muted); font-size: var(--text-2xs); }
-.stat-card strong { font-family: var(--font-display); font-size: var(--text-xl); line-height: 1.15; }
-.stat-card em { color: var(--muted); font-size: var(--text-2xs); font-style: normal; }
-.publishing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
-@media (max-width: 1180px) { .publishing-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .publishing-layout { grid-template-columns: 1fr; } }
-@media (max-width: 680px) { .publishing-stats { grid-template-columns: 1fr; } }
+.publishing-page { display: grid; gap: 0; }
+.publishing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
+@media (max-width: 1180px) { .publishing-layout { grid-template-columns: 1fr; } }
 </style>

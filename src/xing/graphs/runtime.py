@@ -229,6 +229,7 @@ async def stream_graph(
         rid = str(run_id)
         final: dict[str, Any] = {"run_id": rid}
         ctx_token = set_context(ctx)
+        interrupted = False
         try:
             async for mode, chunk in graph.astream(
                 dict(input),
@@ -236,6 +237,15 @@ async def stream_graph(
                 context=ctx,
                 stream_mode=["custom", "updates", "messages"],
             ):
+                if mode == "updates" and isinstance(chunk, dict) and chunk.get("__interrupt__"):
+                    # 图挂在 interrupt()（写工具审批闸门）：run 保持 RUNNING，等
+                    # POST /runs/{id}/resume 收尾 —— 与 invoke_graph 同口径，
+                    # 不发 done、不 finish_run（否则挂起的 run 会被错记成完成）。
+                    interrupted = True
+                    pending = interrupt_payload(chunk.get("__interrupt__"))
+                    if pending is not None:
+                        yield RunEvent.for_approval_request(pending, run_id=rid)
+                    continue
                 event = _to_event(mode, chunk, rid)
                 if event is not None:
                     yield event
@@ -251,6 +261,8 @@ async def stream_graph(
             return
         finally:
             reset_context(ctx_token)
+        if interrupted:
+            return
         await finish_run(run_id, output=final)
         yield RunEvent.for_done(run_id=rid, **{"has_answer": bool(final.get("answer"))})
     finally:
@@ -285,6 +297,11 @@ def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
                 payload=payload,
                 run_id=run_id,
             )
+        if kind == "ui":
+            block = chunk.get("block")
+            if not isinstance(block, dict):
+                return None
+            return RunEvent.for_ui(block, run_id=run_id)
         return None
     if mode == "messages":
         # chunk = (message_chunk, metadata)
@@ -297,6 +314,22 @@ def _to_event(mode: str, chunk: Any, run_id: str) -> RunEvent | None:
         text = getattr(message_chunk, "content", "")
         if isinstance(text, str) and text:
             return RunEvent.for_delta(text, run_id=run_id)
+    return None
+
+
+def interrupt_payload(raw: Any) -> dict[str, object] | None:
+    """``__interrupt__`` 的原始值 → 可 JSON 化的 dict（没有就 None）。
+
+    LangGraph 给的是 ``Interrupt(value=...)`` 的元组（``ainvoke`` 的返回值里可能被
+    ``_as_dict`` 转成别的形状），这里两种都认。
+    """
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    for item in items:
+        value: Any = getattr(item, "value", None)
+        if value is None and isinstance(item, Mapping):
+            value = item.get("value", item)
+        if isinstance(value, Mapping):
+            return {str(key): val for key, val in value.items()}
     return None
 
 
@@ -365,4 +398,4 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-__all__ = ["RECURSION_SLACK", "build_config", "invoke_graph", "stream_graph"]
+__all__ = ["RECURSION_SLACK", "build_config", "interrupt_payload", "invoke_graph", "stream_graph"]

@@ -39,6 +39,8 @@ class SourceCapability:
     #: 单次 backfill 的最大页数（每页 author_sync_page_size 条）
     max_pages_per_sync: int = 1
     note: str = ""
+    #: 能否采集该平台作品下的评论正文（默认 false）。
+    supports_comments: bool = False
 
 
 SOURCE_CAPABILITIES: dict[str, SourceCapability] = {
@@ -48,12 +50,16 @@ SOURCE_CAPABILITIES: dict[str, SourceCapability] = {
         transport="browser",
         supports_author_works=True,
         supports_media=True,
+        supports_comments=True,
         metric_keys=("likes", "comments", "shares", "saves"),
         requires_login=True,
         default_interval_seconds=21600,
         min_interval_seconds=900,
         max_pages_per_sync=10,
-        note="游客只返回作者作品首页 20 条（guest_fallback）；翻页需要登录态。",
+        note=(
+            "游客只返回作者作品首页 20 条（guest_fallback）；翻页需要登录态。"
+            "评论正文：截 /aweme/v1/web/comment/list/ 响应，只取默认排序前几页。"
+        ),
     ),
     "wechat_mp": SourceCapability(
         platform="wechat_mp",

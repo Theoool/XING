@@ -1,6 +1,7 @@
 /** 作者追踪（author tracking）：作者 → 作品 → 快照 → 追爆款。 */
 import { http } from './client'
 import { ws } from './index/shared'
+import type { KnowledgeAsset } from './types'
 
 export type AuthorPlatform = 'douyin' | 'wechat_mp'
 export type TrackedAuthorStatus = 'ACTIVE' | 'AUTH_REQUIRED' | 'ERROR' | 'PAUSED'
@@ -27,6 +28,12 @@ export interface Author {
   consecutive_failures: number
   last_error: Record<string, unknown> | null
   auto_chase: boolean
+  /** 是否已打开该账号的评论采集（POST .../comments/sync 打开）。 */
+  collect_comments: boolean
+  /** 是不是创作者自己的账号（评论抽题的 owner=self / competitor）。 */
+  is_own_account: boolean
+  /** 是否转写该账号视频的口播稿（抖音口播稿 → 作品正文）。 */
+  collect_transcripts: boolean
   created_at: string
   updated_at: string
 }
@@ -50,6 +57,30 @@ export interface AuthorWork {
   first_seen_at: string
   last_seen_at: string
   latest_stats: Record<string, unknown>
+  /** 正文元信息（列表不带正文文本；文本走 getAuthorWorkBody）。 */
+  body_kind: string | null
+  body_chars: number | null
+  body_fetched_at: string | null
+  body_error: string | null
+}
+
+export interface AuthorWorkBody {
+  work_id: string
+  platform: AuthorPlatform
+  media_kind: AuthorWorkMediaKind
+  url: string
+  title: string
+  body_kind: string | null
+  body_source: string | null
+  body_text: string | null
+  body_chars: number | null
+  body_fetched_at: string | null
+  body_error: string | null
+}
+
+export interface AuthorWorkBodyFetch {
+  queued: boolean
+  task_id: string | null
 }
 
 export interface AuthorWorkSnapshot {
@@ -65,14 +96,21 @@ export interface AuthorWorksPage {
 
 export interface AuthorCreateInput {
   url?: string
+  platform?: AuthorPlatform
+  /** 公众号按名称添加时的搜索词（worker 调 searchbiz 解析 fakeid）。 */
+  nickname?: string
   platform_author_id?: string
   sync_interval_seconds?: number
   auto_chase?: boolean
+  is_own_account?: boolean
+  collect_transcripts?: boolean
 }
 
 export interface AuthorUpdateInput {
   sync_interval_seconds?: number
   auto_chase?: boolean
+  is_own_account?: boolean
+  collect_transcripts?: boolean
   status?: 'ACTIVE' | 'PAUSED'
 }
 
@@ -132,6 +170,39 @@ export function listAuthorWorkSnapshots(
 ): Promise<AuthorWorkSnapshot[]> {
   return http.get<AuthorWorkSnapshot[]>(
     `${ws(workspaceId)}/authors/${authorId}/works/${workId}/snapshots`,
+  )
+}
+
+export function getAuthorWorkBody(
+  workspaceId: string,
+  authorId: string,
+  workId: string,
+): Promise<AuthorWorkBody> {
+  return http.get<AuthorWorkBody>(
+    `${ws(workspaceId)}/authors/${authorId}/works/${workId}/body`,
+  )
+}
+
+export function fetchAuthorWorkBody(
+  workspaceId: string,
+  authorId: string,
+  workId: string,
+): Promise<AuthorWorkBodyFetch> {
+  return http.post<AuthorWorkBodyFetch>(
+    `${ws(workspaceId)}/authors/${authorId}/works/${workId}/body/fetch`,
+    {},
+  )
+}
+
+/** 把作品正文（公众号正文 / 口播稿 / 图文 desc）存进知识库：返回知识资产（异步解析）。 */
+export function saveWorkBodyToKnowledge(
+  workspaceId: string,
+  authorId: string,
+  workId: string,
+): Promise<KnowledgeAsset> {
+  return http.post<KnowledgeAsset>(
+    `${ws(workspaceId)}/authors/${authorId}/works/${workId}/body/to-knowledge`,
+    {},
   )
 }
 

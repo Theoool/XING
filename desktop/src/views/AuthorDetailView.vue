@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton } from 'naive-ui'
+import { NButton } from '@/components/ui/naive-shim'
 import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-vue-next'
 
 import {
@@ -16,6 +16,8 @@ import {
   type AuthorWorkSnapshot,
 } from '@/api/authors'
 import { describeError } from '@/api/client'
+import AuthorCommentsPanel from '@/components/AuthorCommentsPanel.vue'
+import AuthorWorkBodyPanel from '@/components/AuthorWorkBodyPanel.vue'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -33,10 +35,13 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const syncing = ref(false)
 const toggling = ref(false)
+const togglingOwn = ref(false)
+const togglingTranscripts = ref(false)
 const chasingId = ref('')
 const errorText = ref('')
 
 const snapshotWorkId = ref('')
+const bodyWorkId = ref('')
 const snapshots = ref<AuthorWorkSnapshot[]>([])
 const snapshotLoading = ref(false)
 
@@ -186,6 +191,34 @@ async function toggleAutoChase() {
   }
 }
 
+async function toggleOwnAccount() {
+  if (!wsId.value || !author.value || togglingOwn.value) return
+  togglingOwn.value = true
+  try {
+    author.value = await updateAuthor(wsId.value, author.value.id, {
+      is_own_account: !author.value.is_own_account,
+    })
+  } catch (error) {
+    errorText.value = describeError(error)
+  } finally {
+    togglingOwn.value = false
+  }
+}
+
+async function toggleTranscripts() {
+  if (!wsId.value || !author.value || togglingTranscripts.value) return
+  togglingTranscripts.value = true
+  try {
+    author.value = await updateAuthor(wsId.value, author.value.id, {
+      collect_transcripts: !author.value.collect_transcripts,
+    })
+  } catch (error) {
+    errorText.value = describeError(error)
+  } finally {
+    togglingTranscripts.value = false
+  }
+}
+
 async function chase(work: AuthorWork) {
   if (!wsId.value || chasingId.value) return
   chasingId.value = work.id
@@ -199,6 +232,10 @@ async function chase(work: AuthorWork) {
   } finally {
     chasingId.value = ''
   }
+}
+
+function toggleBody(work: AuthorWork) {
+  bodyWorkId.value = bodyWorkId.value === work.id ? '' : work.id
 }
 
 async function toggleSnapshots(work: AuthorWork) {
@@ -227,7 +264,7 @@ watch(authorId, () => void loadAuthor())
 <template>
   <div class="page">
     <div class="page-inner">
-      <button class="back-link" type="button" @click="router.push('/authors')">
+      <button class="back-link" type="button" @click="router.push('/discover?tab=authors')">
         <ArrowLeft :size="14" /> 作者追踪
       </button>
 
@@ -250,6 +287,17 @@ watch(authorId, () => void loadAuthor())
             </NButton>
             <NButton size="small" :loading="toggling" @click="toggleAutoChase">
               自动追爆款：{{ author.auto_chase ? '开' : '关' }}
+            </NButton>
+            <NButton size="small" :loading="togglingOwn" @click="toggleOwnAccount">
+              我的号：{{ author.is_own_account ? '开' : '关' }}
+            </NButton>
+            <NButton
+              v-if="author.platform === 'douyin'"
+              size="small"
+              :loading="togglingTranscripts"
+              @click="toggleTranscripts"
+            >
+              口播稿：{{ author.collect_transcripts ? '开' : '关' }}
             </NButton>
           </template>
         </PageHead>
@@ -302,7 +350,17 @@ watch(authorId, () => void loadAuthor())
                 <NButton size="tiny" @click="toggleSnapshots(work)">
                   {{ snapshotWorkId === work.id ? '收起快照' : '快照' }}
                 </NButton>
+                <NButton size="tiny" @click="toggleBody(work)">
+                  {{ bodyWorkId === work.id ? '收起正文' : work.body_chars ? `正文 ${work.body_chars} 字` : '正文' }}
+                </NButton>
               </div>
+              <AuthorWorkBodyPanel
+                v-if="bodyWorkId === work.id"
+                :workspace-id="wsId"
+                :author-id="authorId"
+                :work="work"
+                @refreshed="loadAuthor"
+              />
               <div v-if="snapshotWorkId === work.id" class="snap-list">
                 <span v-if="snapshotLoading" class="snap-empty">正在读取快照…</span>
                 <span v-else-if="!snapshots.length" class="snap-empty">还没有快照</span>
@@ -327,6 +385,8 @@ watch(authorId, () => void loadAuthor())
         <div v-if="nextCursor" class="load-more">
           <NButton size="small" :loading="loadingMore" @click="loadMore">加载更多</NButton>
         </div>
+
+        <AuthorCommentsPanel :author-id="authorId" :platform="author.platform" />
       </template>
     </div>
   </div>

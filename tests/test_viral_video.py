@@ -339,3 +339,32 @@ async def test_upload_video_rejects_bad_type_and_empty_file(client):
     )
     assert empty.status_code == 422
     assert empty.json()["code"] == "VIRAL_VIDEO_EMPTY"
+
+
+def test_hf_endpoint_takes_effect_before_huggingface_hub_import():
+    """回归：viral_asr_hf_endpoint 必须在 huggingface_hub import 之前生效。
+
+    huggingface_hub.constants.ENDPOINT 是 import 时从 HF_ENDPOINT 求值的模块常量，
+    而 faster_whisper.download_model() 调 snapshot_download 时并不传 endpoint；
+    以前在 faster_whisper import 之后才 set os.environ，镜像配置等于空转。
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import xing.viral.transcribe\n"
+        "import huggingface_hub.constants as c\n"
+        "print('ENDPOINT=' + c.ENDPOINT)\n"
+        "print('XET=' + str(c.HF_HUB_DISABLE_XET))\n"
+    )
+    env = {**os.environ, "VIRAL_ASR_HF_ENDPOINT": "https://hf-mirror.example"}
+    env.pop("HF_ENDPOINT", None)
+    env.pop("HF_HUB_DISABLE_XET", None)
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.splitlines()
+    assert "ENDPOINT=https://hf-mirror.example" in lines, out.stdout
+    assert "XET=True" in lines, out.stdout

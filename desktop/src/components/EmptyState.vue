@@ -3,12 +3,10 @@ withDefaults(defineProps<{ title: string; body?: string }>(), { body: '' })
 </script>
 
 <template>
-  <div class="empty">
-    <div class="empty__icon">
-      <slot name="icon" />
-    </div>
-    <div class="empty__title">{{ title }}</div>
-    <p v-if="body" class="empty__body">{{ body }}</p>
-    <slot name="action" />
+  <div class="empty-manuscript">
+    <div class="empty__icon"><slot name="icon" /></div>
+    <h3>{{ title }}</h3>
+    <p v-if="body">{{ body }}</p>
+    <div v-if="$slots.action" style="margin-top: 14px"><slot name="action" /></div>
   </div>
 </template>

@@ -3,8 +3,7 @@
  * 统一确认框。
  *
  * 为什么不用 ``window.confirm``：Electron 下它是渲染进程的同步阻塞对话框，
- * 样式由系统绘制、无法随主题变化，而且会挡住整个窗口的合成 —— 用户点完
- * 「删除」后如果焦点在输入框里，弹出的确认框可能落在窗口外。多个页面各自
+ * 样式由系统绘制、无法随主题变化，而且会挡住整个窗口的合成。多个页面各自
  * 写一个 ``window.confirm`` 还会让「危险操作长什么样」变得不一致。
  *
  * ``danger`` 只影响按钮颜色，不影响文案：红色本身不是理由，文案要说清
@@ -57,17 +56,17 @@ async function confirm() {
 </script>
 
 <template>
-  <BaseModal :open="open" :title="title" :width="440" @close="emit('close')">
-    <p v-if="body" class="muted" style="font-size: var(--text-sm); line-height: 1.7">{{ body }}</p>
+  <BaseModal :open="open" :title="title" :width="480" @close="emit('close')">
+    <p v-if="body" style="font-size: 13.5px; line-height: 1.75; color: var(--ink-2)">{{ body }}</p>
     <template #footer>
-      <button class="btn" :disabled="busy" @click="emit('close')">{{ cancelText }}</button>
+      <button class="btn btn--text" :disabled="busy" @click="emit('close')">{{ cancelText }}</button>
       <button
         class="btn"
-        :class="danger ? 'btn--danger' : 'btn--primary'"
+        :class="danger ? 'btn--danger-solid' : 'btn--primary'"
         :disabled="busy"
         @click="confirm"
       >
-        {{ busy ? '处理中…' : confirmText }}
+        {{ busy ? '正在处理…' : confirmText }}
       </button>
     </template>
   </BaseModal>

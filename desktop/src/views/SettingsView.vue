@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   Building2,
   FileText,
@@ -19,7 +20,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -65,6 +66,7 @@ import {
   type TaskRetry,
   type TaskTrace,
 } from '@/api/recipes-tasks'
+import { queryKeys } from '@/api/queryKeys'
 import type { KnowledgeAsset, Recipe, Task, Tool, Workspace, WorkspaceInvite, WorkspaceMember } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
 import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
@@ -76,6 +78,10 @@ import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
+const route = useRoute()
+const router = useRouter()
+const queryClient = useQueryClient()
+const wsId = computed(() => app.currentWorkspaceId)
 
 function errorText(error: Record<string, unknown> | null | undefined) {
   if (!error) return ''
@@ -86,8 +92,6 @@ function resetOnboarding() {
   localStorage.removeItem('xing.onboarding.dismissed')
   app.toast('已重置，回到首页就能看到引导', 'ok')
 }
-const route = useRoute()
-const router = useRouter()
 
 type Tab = 'appearance' | 'models' | 'account' | 'workspace' | 'members' | 'tasks' | 'about'
 const requestedTab = typeof route.query.tab === 'string' ? route.query.tab : ''
@@ -97,43 +101,26 @@ const initialTab: Tab = ['appearance', 'models', 'account', 'workspace', 'member
     ? 'about'
     : 'appearance'
 const tab = ref<Tab>(initialTab)
-const tasks = ref<Task[]>([])
 const testing = ref(false)
 const testResult = ref<null | { ok: boolean; text: string }>(null)
-
-const members = ref<WorkspaceMember[]>([])
-const invites = ref<WorkspaceInvite[]>([])
-const archivedWorkspaces = ref<Workspace[]>([])
-const membersLoading = ref(false)
 const inviteForm = ref<{ email: string; role: 'ADMIN' | 'EDITOR' | 'VIEWER' }>({
   email: '',
   role: 'EDITOR',
 })
 const inviteLink = ref('')
 const inviteBusy = ref(false)
-
-const recipes = ref<Recipe[]>([])
-const tools = ref<Tool[]>([])
-const knowledgeAssets = ref<KnowledgeAsset[]>([])
-const registryLoading = ref(false)
-
 const profileForm = ref({ display_name: '', avatar_url: '' })
 const passwordForm = ref({ current: '', next: '', confirm: '' })
-const authSessions = ref<AuthSession[]>([])
 const accountBusy = ref('')
 const actionBusy = ref('')
 const workspaceName = ref('')
 const newWorkspaceName = ref('')
 const workspaceBusy = ref('')
 const acceptLink = ref('')
-const queueStatus = ref<QueueStatus | null>(null)
 const trailOpen = ref(false)
-const trailLoading = ref(false)
-const trail = ref<TaskTrace | null>(null)
-const trailRetries = ref<TaskRetry[]>([])
+const trailTaskId = ref('')
 const recipeOpen = ref(false)
 const recipeForm = ref({ key: '', input: '{}', goal: '', version: 1 })
-const recipeRunBusy = ref(false)
 const recipeRunOpen = ref(false)
 const recipeRunDetail = ref<RecipeRun | null>(null)
 
@@ -150,57 +137,229 @@ const tabs = [
 watch(tab, (t) => {
   router.replace({ query: { ...route.query, tab: t } })
 })
-
 watch(
   () => route.query.tab,
   (t) => {
     if (typeof t === 'string' && tabs.some((x) => x.key === t)) tab.value = t as Tab
   },
 )
+watch(
+  () => app.currentWorkspace?.name,
+  (name) => {
+    if (name) workspaceName.value = name
+  },
+  { immediate: true },
+)
+watch(
+  () => app.user?.display_name,
+  (name) => {
+    if (name && !profileForm.value.display_name) profileForm.value.display_name = name
+  },
+  { immediate: true },
+)
 
-onMounted(async () => {
-  const wsId = app.currentWorkspaceId
-  if (!wsId) return
-  const [t] = await Promise.all([
-    fetchTasks(wsId).catch(() => []),
-    loadMembers(),
-    loadRegistry(),
-    loadAccount(),
-    loadWorkspace(),
-    loadQueue(),
-    loadArchivedWorkspaces(),
-  ])
-  tasks.value = t
+const tasksQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.tasks(wsId.value)),
+  queryFn: () => fetchTasks(wsId.value).catch(() => []),
+  enabled: computed(() => !!wsId.value),
+})
+const queueQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.queue(wsId.value)),
+  queryFn: () => getQueueStatus(wsId.value).catch(() => null),
+  enabled: computed(() => !!wsId.value),
+})
+const membersQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.members(wsId.value)),
+  queryFn: () => listMembers(wsId.value).catch(() => []),
+  enabled: computed(() => !!wsId.value),
+})
+const invitesQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.invites(wsId.value)),
+  queryFn: () => listInvites(wsId.value).catch(() => []),
+  enabled: computed(() => !!wsId.value),
+})
+const archivedQuery = useQuery({
+  queryKey: queryKeys.settings.archivedWorkspaces(),
+  queryFn: async () => {
+    const all = await listWorkspaces(true).catch(() => [])
+    return all.filter((workspace) => workspace.status === 'ARCHIVED')
+  },
+  enabled: computed(() => app.authed),
+})
+const registryQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.registry(wsId.value)),
+  queryFn: async () => {
+    const [recipes, tools, knowledgeAssets] = await Promise.all([
+      listRecipes(wsId.value).catch(() => []),
+      listTools(wsId.value).catch(() => []),
+      listKnowledgeAssets(wsId.value).catch(() => []),
+    ])
+    return { recipes, tools, knowledgeAssets }
+  },
+  enabled: computed(() => !!wsId.value),
+})
+const accountQuery = useQuery({
+  queryKey: queryKeys.settings.sessions(),
+  queryFn: () => listAuthSessions().catch(() => []),
+  enabled: computed(() => app.authed),
+})
+const trailQuery = useQuery({
+  queryKey: computed(() => queryKeys.settings.trail(wsId.value, trailTaskId.value)),
+  queryFn: async () => {
+    const [detail, retries] = await Promise.all([
+      getTaskTrail(wsId.value, trailTaskId.value),
+      listTaskRetries(wsId.value, trailTaskId.value).catch(() => []),
+    ])
+    return { detail, retries }
+  },
+  enabled: computed(() => !!wsId.value && !!trailTaskId.value && trailOpen.value),
 })
 
+const tasks = computed<Task[]>(() => tasksQuery.data.value ?? [])
+const queueStatus = computed<QueueStatus | null>(() => queueQuery.data.value ?? null)
+const members = computed<WorkspaceMember[]>(() => membersQuery.data.value ?? [])
+const invites = computed<WorkspaceInvite[]>(() => invitesQuery.data.value ?? [])
+const archivedWorkspaces = computed<Workspace[]>(() => archivedQuery.data.value ?? [])
+const membersLoading = computed(() => membersQuery.isLoading.value || invitesQuery.isLoading.value)
+const recipes = computed<Recipe[]>(() => registryQuery.data.value?.recipes ?? [])
+const tools = computed<Tool[]>(() => registryQuery.data.value?.tools ?? [])
+const knowledgeAssets = computed<KnowledgeAsset[]>(() => registryQuery.data.value?.knowledgeAssets ?? [])
+const registryLoading = computed(() => registryQuery.isFetching.value)
+const authSessions = computed<AuthSession[]>(() => accountQuery.data.value ?? [])
+const trail = computed<TaskTrace | null>(() => trailQuery.data.value?.detail ?? null)
+const trailRetries = computed<TaskRetry[]>(() => trailQuery.data.value?.retries ?? [])
+const trailLoading = computed(() => trailQuery.isLoading.value)
+
+const inviteMutation = useMutation({
+  mutationFn: async (
+    input:
+      | { kind: 'create'; email: string; role: 'ADMIN' | 'EDITOR' | 'VIEWER' }
+      | { kind: 'resend'; id: string }
+      | { kind: 'revoke'; id: string },
+  ): Promise<{ link: string } | null> => {
+    if (input.kind === 'create') {
+      const created = await createInvite(wsId.value, { email: input.email, role: input.role })
+      return { link: created.link }
+    }
+    if (input.kind === 'resend') {
+      const out = await resendInvite(wsId.value, input.id)
+      return { link: out.link }
+    }
+    await revokeInvite(wsId.value, input.id)
+    return null
+  },
+})
+const memberMutation = useMutation({
+  mutationFn: async (
+    input:
+      | { kind: 'role'; member: WorkspaceMember; role: 'ADMIN' | 'EDITOR' | 'VIEWER' }
+      | { kind: 'remove'; member: WorkspaceMember }
+      | { kind: 'transfer'; member: WorkspaceMember },
+  ) => {
+    if (input.kind === 'role') {
+      await updateMemberRole(wsId.value, input.member.user_id, input.role)
+      return
+    }
+    if (input.kind === 'remove') {
+      await removeMember(wsId.value, input.member.user_id)
+      return
+    }
+    await transferOwnership(wsId.value, input.member.user_id)
+  },
+})
+const accountMutation = useMutation({
+  mutationFn: async (
+    input:
+      | { kind: 'profile'; displayName: string; avatarUrl: string | null }
+      | { kind: 'password'; current?: string; next: string }
+      | { kind: 'resend' }
+      | { kind: 'kick'; sessionId: string }
+      | { kind: 'revoke-others' },
+  ) => {
+    if (input.kind === 'profile') {
+      await updateProfile({ display_name: input.displayName, avatar_url: input.avatarUrl })
+      return
+    }
+    if (input.kind === 'password') {
+      await changePassword({ current_password: input.current, new_password: input.next })
+      return
+    }
+    if (input.kind === 'resend') {
+      await resendVerification()
+      return
+    }
+    if (input.kind === 'kick') {
+      await revokeAuthSession(input.sessionId)
+      return
+    }
+    await revokeOtherSessions()
+  },
+})
+const workspaceMutation = useMutation({
+  mutationFn: async (
+    input:
+      | { kind: 'rename'; workspaceId: string; name: string }
+      | { kind: 'archive'; workspaceId: string }
+      | { kind: 'restore'; workspaceId: string }
+      | { kind: 'delete'; workspaceId: string }
+      | { kind: 'leave'; workspaceId: string }
+      | { kind: 'create'; name: string }
+      | { kind: 'accept'; token: string },
+  ) => {
+    if (input.kind === 'rename') {
+      return updateWorkspace(input.workspaceId, { name: input.name })
+    }
+    if (input.kind === 'archive') {
+      return updateWorkspace(input.workspaceId, { status: 'ARCHIVED' })
+    }
+    if (input.kind === 'restore') {
+      return updateWorkspace(input.workspaceId, { status: 'ACTIVE' })
+    }
+    if (input.kind === 'delete') {
+      await deleteWorkspace(input.workspaceId)
+      return null
+    }
+    if (input.kind === 'leave') {
+      await leaveWorkspace(input.workspaceId)
+      return null
+    }
+    if (input.kind === 'create') {
+      return createWorkspace(input.name)
+    }
+    return acceptInvite(input.token)
+  },
+})
+const recipeRunMutation = useMutation({
+  mutationFn: async (input: { key: string; input: Record<string, unknown>; goal?: string; version?: number }) => {
+    const ref = await runRecipe(wsId.value, input.key, input)
+    const done = await waitForTask(wsId.value, ref.task_id, () => undefined, 1200, 180000)
+    const runId = typeof done.output?.recipe_run_id === 'string' ? done.output.recipe_run_id : ''
+    return runId ? getRecipeRun(wsId.value, runId) : null
+  },
+})
+const knowledgeMutation = useMutation({
+  mutationFn: async (row: KnowledgeAsset) => {
+    await deleteKnowledgeAsset(wsId.value, row.id)
+  },
+})
+const recipeRunBusy = computed(() => recipeRunMutation.isPending.value)
+
+async function invalidateSettings(...prefixes: Array<readonly unknown[]>) {
+  const targets = prefixes.length ? prefixes : [queryKeys.settings.all(wsId.value)]
+  await Promise.all(targets.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+}
+
 async function loadArchivedWorkspaces() {
-  try {
-    const all = await listWorkspaces(true)
-    archivedWorkspaces.value = all.filter((w) => w.status === 'ARCHIVED')
-  } catch {
-    archivedWorkspaces.value = []
-  }
+  await queryClient.invalidateQueries({ queryKey: queryKeys.settings.archivedWorkspaces() })
 }
 
 async function loadMembers() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId) return
-  membersLoading.value = true
-  try {
-    const [m, i] = await Promise.all([
-      listMembers(wsId).catch(() => []),
-      listInvites(wsId).catch(() => []),
-    ])
-    members.value = m
-    invites.value = i
-  } finally {
-    membersLoading.value = false
-  }
+  await invalidateSettings(queryKeys.settings.members(wsId.value), queryKeys.settings.invites(wsId.value))
 }
 
 function onAdvancedToggle(event: Event) {
   const details = event.currentTarget as HTMLDetailsElement
-  if (details.open && !recipes.value.length) void loadRegistry()
+  if (details.open && !recipes.value.length) void registryQuery.refetch()
 }
 
 const TASK_LABELS: Record<string, string> = {
@@ -214,38 +373,22 @@ function taskLabel(type: string) {
 }
 
 async function loadRegistry() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId || registryLoading.value) return
-  registryLoading.value = true
-  try {
-    const [s, t, k] = await Promise.all([
-      listRecipes(wsId).catch(() => []),
-      listTools(wsId).catch(() => []),
-      listKnowledgeAssets(wsId).catch(() => []),
-    ])
-    recipes.value = s
-    tools.value = t
-    knowledgeAssets.value = k
-  } finally {
-    registryLoading.value = false
-  }
+  if (!wsId.value) return
+  await registryQuery.refetch()
 }
 
 async function loadAccount() {
-  profileForm.value = {
-    display_name: app.user?.display_name ?? '',
-    avatar_url: '',
-  }
-  authSessions.value = await listAuthSessions().catch(() => [])
+  await accountQuery.refetch()
 }
 
 async function saveProfile() {
   if (!profileForm.value.display_name.trim()) return
   accountBusy.value = 'profile'
   try {
-    await updateProfile({
-      display_name: profileForm.value.display_name.trim(),
-      avatar_url: profileForm.value.avatar_url.trim() || null,
+    await accountMutation.mutateAsync({
+      kind: 'profile',
+      displayName: profileForm.value.display_name.trim(),
+      avatarUrl: profileForm.value.avatar_url.trim() || null,
     })
     await app.refreshIdentity()
     app.toast('个人资料已更新', 'ok')
@@ -260,12 +403,13 @@ async function savePassword() {
   }
   accountBusy.value = 'password'
   try {
-    await changePassword({
-      current_password: passwordForm.value.current || undefined,
-      new_password: passwordForm.value.next,
+    await accountMutation.mutateAsync({
+      kind: 'password',
+      current: passwordForm.value.current || undefined,
+      next: passwordForm.value.next,
     })
     passwordForm.value = { current: '', next: '', confirm: '' }
-    await loadAccount()
+    await accountQuery.refetch()
     app.toast('密码已更新，其他设备需要重新登录', 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '修改密码失败', 'bad') }
   finally { accountBusy.value = '' }
@@ -274,24 +418,32 @@ async function savePassword() {
 async function resendEmail() {
   if (actionBusy.value) return
   actionBusy.value = 'verify-email'
-  try { await resendVerification(); app.toast('验证邮件已发送', 'ok') }
-  catch (e) { app.toast(e instanceof Error ? e.message : '发送失败', 'bad') }
+  try {
+    await accountMutation.mutateAsync({ kind: 'resend' })
+    app.toast('验证邮件已发送', 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '发送失败', 'bad') }
   finally { actionBusy.value = '' }
 }
 
 async function kickSession(session: AuthSession) {
   if (session.current || actionBusy.value) return
   actionBusy.value = `session:${session.id}`
-  try { await revokeAuthSession(session.id); await loadAccount(); app.toast('设备已退出', 'ok') }
-  catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
+  try {
+    await accountMutation.mutateAsync({ kind: 'kick', sessionId: session.id })
+    await accountQuery.refetch()
+    app.toast('设备已退出', 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
   finally { actionBusy.value = '' }
 }
 
 async function revokeOtherDevices() {
   if (actionBusy.value) return
   actionBusy.value = 'revoke-others'
-  try { await revokeOtherSessions(); await loadAccount(); app.toast('其他设备已退出', 'ok') }
-  catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
+  try {
+    await accountMutation.mutateAsync({ kind: 'revoke-others' })
+    await accountQuery.refetch()
+    app.toast('其他设备已退出', 'ok')
+  } catch (e) { app.toast(e instanceof Error ? e.message : '操作失败', 'bad') }
   finally { actionBusy.value = '' }
 }
 
@@ -303,7 +455,11 @@ async function renameWorkspace() {
   if (!app.currentWorkspaceId || !workspaceName.value.trim()) return
   workspaceBusy.value = 'rename'
   try {
-    await updateWorkspace(app.currentWorkspaceId, { name: workspaceName.value.trim() })
+    await workspaceMutation.mutateAsync({
+      kind: 'rename',
+      workspaceId: app.currentWorkspaceId,
+      name: workspaceName.value.trim(),
+    })
     await app.refreshIdentity()
     loadWorkspace()
     app.toast('工作区已改名', 'ok')
@@ -378,7 +534,7 @@ async function archiveCurrentWorkspace() {
   if (!app.currentWorkspaceId) return
   workspaceBusy.value = 'archive'
   try {
-    await updateWorkspace(app.currentWorkspaceId, { status: 'ARCHIVED' })
+    await workspaceMutation.mutateAsync({ kind: 'archive', workspaceId: app.currentWorkspaceId })
     await app.refreshIdentity()
     app.selectWorkspace(app.workspaces[0]?.id ?? '')
     loadWorkspace()
@@ -391,7 +547,7 @@ async function archiveCurrentWorkspace() {
 async function restoreArchived(workspace: Workspace) {
   workspaceBusy.value = 'restore'
   try {
-    await updateWorkspace(workspace.id, { status: 'ACTIVE' })
+    await workspaceMutation.mutateAsync({ kind: 'restore', workspaceId: workspace.id })
     await app.refreshIdentity()
     await loadArchivedWorkspaces()
     app.toast(`已恢复「${workspace.name}」`, 'ok')
@@ -403,7 +559,7 @@ async function deleteOne(workspace: Workspace | null) {
   if (!workspace) return
   workspaceBusy.value = 'delete'
   try {
-    await deleteWorkspace(workspace.id)
+    await workspaceMutation.mutateAsync({ kind: 'delete', workspaceId: workspace.id })
     await app.refreshIdentity()
     await loadArchivedWorkspaces()
     loadWorkspace()
@@ -417,7 +573,7 @@ async function leaveCurrentWorkspace() {
   if (!app.currentWorkspaceId) return
   workspaceBusy.value = 'leave'
   try {
-    await leaveWorkspace(app.currentWorkspaceId)
+    await workspaceMutation.mutateAsync({ kind: 'leave', workspaceId: app.currentWorkspaceId })
     await app.refreshIdentity()
     loadWorkspace()
     void loadMembers()
@@ -429,18 +585,22 @@ async function leaveCurrentWorkspace() {
 async function transferTo(member: WorkspaceMember | null) {
   if (!member) return
   try {
-    await transferOwnership(app.currentWorkspaceId, member.user_id)
+    await memberMutation.mutateAsync({ kind: 'transfer', member })
     await app.refreshIdentity()
     await loadMembers()
     app.toast(`所有权已转让给 ${member.display_name}`, 'ok')
   } catch (e) { app.toast(e instanceof Error ? e.message : '转让失败', 'bad') }
+  finally { closeDanger() }
 }
 
 async function createNewWorkspace() {
   if (!newWorkspaceName.value.trim()) return
   workspaceBusy.value = 'create'
   try {
-    const created = await createWorkspace(newWorkspaceName.value.trim())
+    const created = (await workspaceMutation.mutateAsync({
+      kind: 'create',
+      name: newWorkspaceName.value.trim(),
+    })) as Workspace
     await app.refreshIdentity()
     app.selectWorkspace(created.id)
     newWorkspaceName.value = ''
@@ -460,7 +620,7 @@ async function acceptInvitation() {
     token = url.searchParams.get('token') || raw
   } catch { /* 用户可能直接粘贴 token */ }
   try {
-    const out = await acceptInvite(token)
+    const out = (await workspaceMutation.mutateAsync({ kind: 'accept', token })) as { role: string }
     await app.refreshIdentity()
     acceptLink.value = ''
     app.toast(`已加入工作区（${roleLabel[out.role] ?? '成员'}）`, 'ok')
@@ -468,31 +628,19 @@ async function acceptInvitation() {
   finally { workspaceBusy.value = '' }
 }
 
-async function loadQueue() {
-  const wsId = app.currentWorkspaceId
-  if (wsId) queueStatus.value = await getQueueStatus(wsId).catch(() => null)
-}
-
 async function refreshTasks() {
-  const wsId = app.currentWorkspaceId
-  if (!wsId) return
-  tasks.value = await fetchTasks(wsId).catch(() => [])
-  await loadQueue()
+  if (!wsId.value) return
+  await invalidateSettings(queryKeys.settings.tasks(wsId.value), queryKeys.settings.queue(wsId.value))
 }
 
 async function openTrail(taskId: string) {
+  trailTaskId.value = taskId
   trailOpen.value = true
-  trailLoading.value = true
-  trail.value = null
-  trailRetries.value = []
-  try {
-    const [detail, retries] = await Promise.all([
-      getTaskTrail(app.currentWorkspaceId, taskId),
-      listTaskRetries(app.currentWorkspaceId, taskId).catch(() => []),
-    ])
-    trail.value = detail
-    trailRetries.value = retries
-  } finally { trailLoading.value = false }
+  if (wsId.value) {
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.settings.trail(wsId.value, taskId),
+    })
+  }
 }
 
 function openRecipeRun(recipe: Recipe) {
@@ -506,25 +654,23 @@ function openRecipeRun(recipe: Recipe) {
 }
 
 async function submitRecipeRun() {
-  recipeRunBusy.value = true
   try {
     const parsed = JSON.parse(recipeForm.value.input)
     if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) throw new Error('输入必须是 JSON 对象')
-    const ref = await runRecipe(app.currentWorkspaceId, recipeForm.value.key, {
-      input: parsed,
+    const detail = await recipeRunMutation.mutateAsync({
+      key: recipeForm.value.key,
+      input: parsed as Record<string, unknown>,
       goal: recipeForm.value.goal || undefined,
       version: recipeForm.value.version || undefined,
     })
-    const done = await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1200, 180000)
-    const runId = typeof done.output?.recipe_run_id === 'string' ? done.output.recipe_run_id : ''
-    if (runId) {
-      recipeRunDetail.value = await getRecipeRun(app.currentWorkspaceId, runId)
+    if (detail) {
+      recipeRunDetail.value = detail
       recipeRunOpen.value = true
     }
     recipeOpen.value = false
     app.toast('配方执行完成', 'ok')
+    await refreshTasks()
   } catch (e) { app.toast(e instanceof Error ? e.message : '执行失败', 'bad') }
-  finally { recipeRunBusy.value = false }
 }
 
 const roleLabel: Record<string, string> = {
@@ -563,13 +709,16 @@ async function createNewInvite() {
   if (!email || !canInvite.value) return
   inviteBusy.value = true
   try {
-    const created = await createInvite(app.currentWorkspaceId, {
+    const result = await inviteMutation.mutateAsync({
+      kind: 'create',
       email,
       role: inviteForm.value.role,
     })
-    inviteLink.value = created.link
+    if (result?.link) {
+      inviteLink.value = result.link
+      await navigator.clipboard?.writeText(result.link).catch(() => undefined)
+    }
     inviteForm.value = { email: '', role: 'EDITOR' }
-    await navigator.clipboard?.writeText(created.link).catch(() => undefined)
     app.toast('邀请链接已创建并复制，7 天内有效', 'ok')
     await loadMembers()
   } catch (e) {
@@ -588,9 +737,9 @@ async function copyInvite() {
 async function changeRole(member: WorkspaceMember, role: string) {
   if (!canManage.value || member.role === 'OWNER') return
   try {
-    await updateMemberRole(app.currentWorkspaceId, member.user_id, role as 'ADMIN' | 'EDITOR' | 'VIEWER')
-    member.role = role as WorkspaceMember['role']
+    await memberMutation.mutateAsync({ kind: 'role', member, role: role as 'ADMIN' | 'EDITOR' | 'VIEWER' })
     app.toast(`已将 ${member.display_name} 改为${roleLabel[role]}`, 'ok')
+    await loadMembers()
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '改角色失败', 'bad')
     await loadMembers()
@@ -600,13 +749,13 @@ async function changeRole(member: WorkspaceMember, role: string) {
 function removeOne(member: WorkspaceMember | null) {
   if (!member || !canManage.value || member.role === 'OWNER') return
   return (async () => {
-  try {
-    await removeMember(app.currentWorkspaceId, member.user_id)
-    members.value = members.value.filter((m) => m.user_id !== member.user_id)
-    app.toast('成员已移除', 'ok')
-  } catch (e) {
-    app.toast(e instanceof Error ? e.message : '移除失败', 'bad')
-  }
+    try {
+      await memberMutation.mutateAsync({ kind: 'remove', member })
+      app.toast('成员已移除', 'ok')
+      await loadMembers()
+    } catch (e) {
+      app.toast(e instanceof Error ? e.message : '移除失败', 'bad')
+    }
   })()
 }
 
@@ -614,9 +763,9 @@ async function revokeOne(invite: WorkspaceInvite) {
   if (actionBusy.value) return
   actionBusy.value = `invite-revoke:${invite.id}`
   try {
-    await revokeInvite(app.currentWorkspaceId, invite.id)
-    invites.value = invites.value.filter((i) => i.id !== invite.id)
+    await inviteMutation.mutateAsync({ kind: 'revoke', id: invite.id })
     app.toast('邀请已撤销', 'ok')
+    await loadMembers()
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '撤销失败', 'bad')
   } finally { actionBusy.value = '' }
@@ -626,9 +775,11 @@ async function resendOne(invite: WorkspaceInvite) {
   if (actionBusy.value) return
   actionBusy.value = `invite-resend:${invite.id}`
   try {
-    const out = await resendInvite(app.currentWorkspaceId, invite.id)
-    inviteLink.value = out.link
-    await navigator.clipboard?.writeText(out.link).catch(() => undefined)
+    const result = await inviteMutation.mutateAsync({ kind: 'resend', id: invite.id })
+    if (result?.link) {
+      inviteLink.value = result.link
+      await navigator.clipboard?.writeText(result.link).catch(() => undefined)
+    }
     await loadMembers()
     app.toast('邀请已重发并复制，7 天内有效', 'ok')
   } catch (e) {
@@ -638,8 +789,8 @@ async function resendOne(invite: WorkspaceInvite) {
 
 async function removeKnowledge(row: KnowledgeAsset) {
   try {
-    await deleteKnowledgeAsset(app.currentWorkspaceId, row.id)
-    knowledgeAssets.value = knowledgeAssets.value.filter((x) => x.id !== row.id)
+    await knowledgeMutation.mutateAsync(row)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.settings.registry(wsId.value) })
     app.toast('原件已删除', 'ok')
   } catch (e) {
     app.toast(e instanceof Error ? e.message : '删除失败', 'bad')
@@ -659,7 +810,7 @@ const toolSideEffectLabel: Record<string, string> = {
 <template>
   <div class="page">
     <div class="page-inner" style="max-width: 960px">
-      <PageHead title="设置" />
+      <PageHead eyebrow="偏好 / 设置" title="设置" sub="外观即时生效；表单类修改需要保存。" />
 
       <div class="settings">
         <nav class="settings__nav">
@@ -670,7 +821,6 @@ const toolSideEffectLabel: Record<string, string> = {
             :class="{ 'is-on': tab === t.key }"
             @click="tab = t.key"
           >
-            <component :is="t.icon" :size="14" :stroke-width="1.7" />
             {{ t.label }}
           </button>
         </nav>
@@ -689,7 +839,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span class="theme-card__preview theme-card__preview--light">
                     <span class="tp-rail" /><span class="tp-line" /><span class="tp-line tp-line--short" />
                   </span>
-                  <span class="row gap-2"><Sun :size="13" />纸面<Check v-if="app.theme === 'light'" :size="13" style="margin-left: auto; color: var(--accent)" /></span>
+                  <span class="row gap-2"><Sun :size="13" />留白<Check v-if="app.theme === 'light'" :size="13" style="margin-left: auto; color: var(--accent)" /></span>
                 </button>
                 <button
                   class="theme-card"
@@ -699,7 +849,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span class="theme-card__preview theme-card__preview--dark">
                     <span class="tp-rail" /><span class="tp-line" /><span class="tp-line tp-line--short" />
                   </span>
-                  <span class="row gap-2"><Moon :size="13" />墨面<Check v-if="app.theme === 'dark'" :size="13" style="margin-left: auto; color: var(--accent)" /></span>
+                  <span class="row gap-2"><Moon :size="13" />墨夜<Check v-if="app.theme === 'dark'" :size="13" style="margin-left: auto; color: var(--accent)" /></span>
                 </button>
               </div>
             </div>
@@ -715,6 +865,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   class="toggle"
                   :class="{ 'is-on': app.railCollapsed }"
                   role="switch"
+                  aria-label="默认收起侧栏"
                   :aria-checked="app.railCollapsed"
                   @click="app.toggleRail()"
                 >
@@ -956,11 +1107,11 @@ const toolSideEffectLabel: Record<string, string> = {
             <div class="block">
               <h2 class="block__title">快捷键</h2>
               <div class="keys">
-                <div><kbd class="kbd">⌘K</kbd><span>命令面板 / 搜索资产</span></div>
-                <div><kbd class="kbd">⌘N</kbd><span>新建创作</span></div>
-                <div><kbd class="kbd">⌘I</kbd><span>导入资产</span></div>
-                <div><kbd class="kbd">⌘⇧L</kbd><span>切换主题</span></div>
-                <div><kbd class="kbd">⌘1–8</kbd><span>在八个主入口之间跳转</span></div>
+                <div><kbd class="kbd">{{ app.modKey('K') }}</kbd><span>命令面板 / 搜索资产</span></div>
+                <div><kbd class="kbd">{{ app.modKey('N') }}</kbd><span>新建创作</span></div>
+                <div><kbd class="kbd">{{ app.modKey('I') }}</kbd><span>导入资产</span></div>
+                <div><kbd class="kbd">{{ app.modShiftKey('L') }}</kbd><span>切换主题</span></div>
+                <div><kbd class="kbd">{{ app.modKey('1–8') }}</kbd><span>在八个主入口之间跳转</span></div>
               </div>
             </div>
 
@@ -1070,591 +1221,99 @@ const toolSideEffectLabel: Record<string, string> = {
   </BaseModal>
 </template>
 
+
 <style scoped>
-.settings {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: var(--s8);
-  align-items: start;
-}
-
-.settings__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  position: sticky;
-  top: 0;
-}
-
+.settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 44px; align-items: start; }
+.settings__nav { display: flex; flex-direction: column; border-top: 1px solid var(--rule); position: sticky; top: 0; }
 .settings__tab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: var(--r-sm);
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  text-align: left;
+  position: relative; display: flex; align-items: center; height: 38px; padding: 0 12px;
+  font-size: 13.5px; font-weight: 500; color: var(--ink-3); text-align: left; border-bottom: 1px solid var(--rule);
+  transition: color var(--dur-1), background var(--dur-1);
 }
+.settings__tab:hover { color: var(--ink); background: var(--sheet-2); }
+.settings__tab.is-on { color: var(--ink); font-weight: 700; }
+.settings__tab.is-on::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; background: var(--cinnabar); }
+.settings__tab svg { display: none; }
+.settings__body { max-width: 680px; min-width: 0; }
 
-.settings__tab:hover {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-
-.settings__tab.is-on {
-  background: var(--surface-3);
-  color: var(--ink);
-  font-weight: 500;
-}
-
-.settings__tab.is-on svg {
-  color: var(--accent);
-}
-
-.settings__body {
-  min-width: 0;
-}
-
-.block {
-  padding-bottom: var(--s6);
-  margin-bottom: var(--s6);
-  border-bottom: 1px solid var(--line);
-}
-
-.block:last-child {
-  border-bottom: none;
-}
-
+.block { margin-bottom: 44px; }
+.block:last-child { margin-bottom: 0; }
 .block__title {
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  margin-bottom: 4px;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-3); margin-bottom: 14px;
 }
+.block__sub { font-size: 12.5px; color: var(--ink-3); margin-top: 4px; }
+.block__note { font-size: 12.5px; line-height: 1.6; color: var(--ink-3); margin-top: 10px; }
 
-.block__sub {
-  font-size: var(--text-xs);
-  color: var(--muted);
-  line-height: 1.65;
-  margin-bottom: var(--s4);
-  max-width: 62ch;
-}
-
-.block__note {
-  margin-top: var(--s4);
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  line-height: 1.65;
-}
-
-.block__note code {
-  font-family: var(--font-mono);
-  background: var(--surface-2);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-
-.theme-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--s3);
-  max-width: 520px;
-}
-
+/* 主题：两块纸样 200×120，当前项右下角 6px 朱砂圈点 */
+.theme-grid { display: flex; gap: 16px; }
 .theme-card {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 8px;
-  background: var(--surface);
-  text-align: left;
-  font-size: var(--text-xs);
+  width: 200px; border: 1px solid var(--rule-strong); background: var(--paper); padding: 0; text-align: left;
+  display: flex; flex-direction: column; transition: border-color var(--dur-1);
 }
+.theme-card:hover { border-color: var(--ink); }
+.theme-card.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.theme-card__preview { position: relative; display: block; height: 104px; padding: 14px 14px 0 52px; border-bottom: 1px solid var(--rule); }
+.theme-card__preview--light { background: #ffffff; }
+.theme-card__preview--dark { background: #0b0b0c; }
+.theme-card__preview .tp-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 38px; background: #0a0a0a; }
+.theme-card__preview--dark .tp-rail { background: #050505; border-right: 1px solid #1c1c1f; }
+.theme-card__preview .tp-line { display: block; height: 6px; background: #e4e4e4; margin-bottom: 8px; }
+.theme-card__preview--dark .tp-line { background: #232326; }
+.theme-card__preview .tp-line--short { width: 52%; }
+.theme-card > .row { padding: 10px 12px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.theme-card.is-on > .row::after { content: ''; width: 8px; height: 8px; margin-left: auto; border: 1.5px solid var(--cinnabar); border-radius: 50%; }
 
-.theme-card.is-on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.theme-card__preview {
-  display: block;
-  height: 78px;
-  border-radius: var(--r-sm);
-  margin-bottom: 8px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  position: relative;
-  overflow: hidden;
-}
-
-.theme-card__preview--light {
-  background: #f6f4ee;
-}
-
-.theme-card__preview--dark {
-  background: #12100d;
-  border-color: #2c2620;
-}
-
-.tp-rail {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 26%;
-  background: rgba(120, 110, 95, 0.12);
-  border-right: 1px solid rgba(120, 110, 95, 0.2);
-}
-
-.tp-line {
-  display: block;
-  height: 5px;
-  width: 54%;
-  margin-left: 34%;
-  margin-bottom: 7px;
-  border-radius: 2px;
-  background: rgba(120, 110, 95, 0.32);
-}
-
-.tp-line:first-of-type {
-  margin-top: 4px;
-  height: 9px;
-  width: 44%;
-}
-
-.tp-line--short {
-  width: 38%;
-}
-
-.setting-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-  padding: var(--s3) 0;
-  border-top: 1px solid var(--line);
-}
-
-.setting-row__label {
-  display: block;
-  font-size: var(--text-sm);
-}
-
-.setting-row__hint {
-  display: block;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  margin-top: 2px;
-}
-
+/* 开关：方轨 38×22，开 = 朱砂 */
 .toggle {
-  margin-left: auto;
-  width: 34px;
-  height: 19px;
-  border-radius: var(--r-full);
-  background: var(--surface-3);
-  border: 1px solid var(--line-strong);
-  padding: 2px;
-  transition: background var(--t-fast);
+  width: 38px; height: 24px; border: 1px solid var(--ink-3); background: var(--sheet-2); position: relative; flex: none;
+  transition: background var(--dur-1), border-color var(--dur-1);
 }
+/* 视觉 38×24，点击热区扩到 34px 高，避免太小难点。 */
+.toggle::after { content: ''; position: absolute; inset: -5px -4px; }
+.toggle span { position: absolute; left: 3px; top: 4px; width: 14px; height: 14px; background: var(--ink-3); transition: transform var(--dur-1), background var(--dur-1); }
+.toggle.is-on { background: var(--cinnabar); border-color: var(--cinnabar); }
+.toggle.is-on span { transform: translateX(16px); background: #fff; }
 
-.toggle span {
-  display: block;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  transition: transform var(--t-fast);
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.setting-row:last-of-type { border-bottom: 1px solid var(--rule); }
+.setting-row__label { display: block; font-size: 13.5px; color: var(--ink); }
+.setting-row__hint { display: block; margin-top: 3px; font-size: 12.5px; color: var(--ink-3); line-height: 1.5; }
+
+.kv-row { display: flex; gap: 16px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.kv-row__k { width: 96px; flex: none; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.kv-row__v { flex: 1; min-width: 0; color: var(--ink-2); }
+.setting-row + .kv-row { margin-top: 4px; }
+
+.members, .sessions, .tasks { display: flex; flex-direction: column; }
+.member, .session-row, .task, .member-role, .invite-row, .advanced-row, .recipe-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule);
 }
-
-.toggle.is-on {
-  background: var(--accent);
-  border-color: var(--accent);
+.member:last-child, .session-row:last-child, .task:last-child, .invite-row:last-child, .advanced-row:last-child { border-bottom: 1px solid var(--rule); }
+.member .avatar { width: 28px; height: 28px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-weight: 800; font-size: 12px; flex: none; }
+.member__name { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.member__mail { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.task__kind { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); width: 108px; flex: none; }
+.task__meta { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.task__err { font-size: 12px; color: var(--claret); }
+.task__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.invite-box { border-left: 2px solid var(--ochre); padding: 6px 0 6px 14px; margin-top: 12px; }
+.invite-link { display: block; margin-top: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--indigo); word-break: break-all; }
+.invite-list { margin-top: 10px; }
+.create-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.advanced-details { border: 1px solid var(--rule); padding: 0 16px; margin-bottom: 16px; }
+.advanced-details summary { cursor: pointer; padding: 12px 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.advanced-body { padding-bottom: 14px; }
+.advanced-list { display: flex; flex-direction: column; }
+.advanced-sources { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.registry-card, .queue-card { border-top: 1px solid var(--rule); padding: 12px 0; }
+.trace-json { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
+.testResult { font-size: 12.5px; margin-top: 8px; }
+.recipeRunDetail { margin-top: 10px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 1100px) {
+  .settings { grid-template-columns: 1fr; gap: 20px; }
+  .settings__nav { flex-direction: row; flex-wrap: wrap; border: 0; position: static; }
+  .settings__tab { border-bottom: 1px solid var(--rule); }
 }
-
-.toggle.is-on span {
-  transform: translateX(15px);
-  background: #fff;
-}
-
-.kv-row {
-  display: flex;
-  gap: var(--s4);
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-sm);
-}
-
-.kv-row__k {
-  width: 92px;
-  flex: none;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-.kv-row__v {
-  color: var(--ink-2);
-  word-break: break-all;
-}
-
-.todo {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.todo li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.todo svg {
-  color: var(--muted);
-}
-
-.members {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  overflow: hidden;
-}
-
-.member {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: 10px var(--s4);
-  border-bottom: 1px solid var(--line);
-}
-
-.member:last-child {
-  border-bottom: none;
-}
-
-.member__name {
-  display: block;
-  font-size: var(--text-sm);
-}
-
-.member__mail {
-  display: block;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.tasks {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  overflow: hidden;
-}
-
-.task {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: 10px var(--s4);
-  border-bottom: 1px solid var(--line);
-}
-
-.task:last-child {
-  border-bottom: none;
-}
-
-.task__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  flex: none;
-}
-
-.task__dot.is-running { background: var(--info); }
-.task__dot.is-succeeded { background: var(--ok); }
-.task__dot.is-failed { background: var(--bad); }
-
-.task__kind {
-  display: block;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.task__meta {
-  display: block;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.task__err {
-  display: block;
-  font-size: var(--text-2xs);
-  color: var(--bad);
-}
-
-.keys {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px 24px;
-  max-width: 560px;
-}
-
-.keys > div {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.spin {
-  animation: spin 900ms linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-
-.invite-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: var(--s4);
-  margin-bottom: var(--s4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.invite-link {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 9px;
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.invite-link .truncate {
-  flex: 1;
-  min-width: 0;
-}
-
-.member-role {
-  width: 96px;
-  height: 28px;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
-.invite-list {
-  margin-top: var(--s5);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--line);
-}
-
-.invite-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-xs);
-}
-
-.link--danger {
-  color: var(--bad);
-}
-
-.registry {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.registry-card {
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-}
-
-.registry-card p {
-  margin: 7px 0 0;
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--ink-2);
-}
-
-.registry-meta {
-  display: block;
-  margin-top: 7px;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.create-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-
-
-
-.permission-box {
-  margin-top: var(--s5);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--line);
-}
-
-
-
-.queue-card {
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-  padding: 10px 12px;
-  margin-bottom: var(--s3);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-}
-
-.queue-card > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.queue-card span {
-  font-size: var(--text-sm);
-}
-
-.queue-card em {
-  font-style: normal;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.trace-json {
-  white-space: pre-wrap;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: 1.55;
-  color: var(--ink-2);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  padding: 10px;
-  max-height: 300px;
-  overflow: auto;
-}
-
-.session-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  font-size: var(--text-xs);
-  background: var(--surface);
-}
-
-.session-row strong {
-  display: block;
-  font-size: var(--text-xs);
-}
-
-.session-row .mono {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.session-row.is-current {
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
-}
-
-.sessions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.advanced-details {
-  margin-top: var(--s6);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--line);
-}
-
-.advanced-details summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  list-style: none;
-}
-
-.advanced-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.advanced-details summary::before {
-  content: '+';
-  width: 16px;
-  font-family: var(--font-mono);
-}
-
-.advanced-details[open] summary::before {
-  content: '−';
-}
-
-.advanced-body {
-  display: grid;
-  gap: 8px;
-  margin-top: var(--s3);
-  padding: var(--s4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.advanced-list,
-.advanced-sources {
-  display: grid;
-  gap: 6px;
-}
-
-.advanced-sources {
-  margin-top: var(--s2);
-}
-
-.advanced-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-size: var(--text-xs);
-}
-
-.advanced-row .muted {
-  flex: 1;
-  min-width: 0;
-}
-
 </style>

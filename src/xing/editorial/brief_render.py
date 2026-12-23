@@ -32,14 +32,14 @@ def render_brief(title: str, brief: dict[str, Any]) -> str:
         str(item).strip() for item in brief.get("counterpoints") or [] if str(item).strip()
     ]
     if counterpoints:
-        lines.append("必须回应的反例：")
+        lines.append("可供回应的反例：")
         lines.extend(f"- {item}" for item in counterpoints)
 
     refs = brief.get("evidence_refs") or []
     if refs:
         lines.append(
             f"证据：系统会附上 {len(refs)} 条带编号的检索材料。"
-            "只能用这些材料里的事实与数字，引用时标 [编号]；材料里没有的一律不写。"
+            "只能用这些材料里的事实与数字；正文不要写 [编号] 这类引用标记；材料里没有的一律不写。"
         )
     return "\n".join(lines)
 

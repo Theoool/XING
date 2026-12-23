@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import {
   ArrowLeft,
   ExternalLink,
@@ -6,7 +6,7 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-vue-next'
-import { NButton, NEmpty, NInput, NSelect, NSkeleton, NTag } from 'naive-ui'
+import { NButton, NEmpty, NInput, NSelect, NSkeleton, NTag } from '@/components/ui/naive-shim'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -231,7 +231,7 @@ onMounted(() => load(true))
 <template>
   <div class="page">
     <div class="page-inner">
-      <PageHead title="全部线索">
+      <PageHead eyebrow="发现 / 阅览全部" title="全部线索" sub="按来源分组：只保留能与你资产求交集的条目；抓正文与提炼线索都在行内。">
         <template #actions>
           <NButton secondary @click="router.push('/discover')">
             <template #icon><ArrowLeft :size="14" /></template>
@@ -492,5 +492,19 @@ onMounted(() => load(true))
   justify-content: center;
   padding: var(--s5);
 }
+/* ---- v5 · Signal Print 覆盖 ---- */
+.reader-filter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.check-label { font-size: 12.5px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
+.source-groups { display: grid; gap: 28px; }
+.source-group { border-top: 2px solid var(--ink); }
+.source-group__head { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 12px 0 8px; border-bottom: 1px solid var(--rule); }
+.source-group__domain { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
+.event-rows { display: block; }
+.event-row { padding: 16px 0; border-bottom: 1px solid var(--rule); }
+.event-row:hover { background: var(--sheet-2); }
+.event-row h3 { font-family: var(--font-serif); font-size: 16px; line-height: 1.45; font-weight: 500; color: var(--ink); margin: 6px 0 4px; }
+.event-row p { font-size: 13px; line-height: 1.65; color: var(--ink-3); max-width: 52em; }
+.event-row__meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.event-row__actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 </style>
 

@@ -180,7 +180,7 @@ async def test_review_failure_advances_into_revision(client: AsyncClient, worksp
     assert "开头太绕" in rewrites[0].input["instruction"]
 
 
-async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
+async def test_gate_draft_reads_grounding_without_anchor_warning(
     client: AsyncClient, workspace: dict
 ) -> None:
     content = await client.post(
@@ -216,7 +216,7 @@ async def test_gate_draft_reads_grounding_and_flags_zero_anchors(
     assert gate.passed is True
     assert gate.blocking is False
     codes = {item.code for item in gate.findings}
-    assert "ZERO_ANCHORS" in codes
+    assert "ZERO_ANCHORS" not in codes
     assert "LOW_BANDWIDTH" in codes
 
 

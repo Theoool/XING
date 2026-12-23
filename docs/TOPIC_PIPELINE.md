@@ -9,6 +9,10 @@
 >
 > 配套阅读：归档的 `AGENT_DESIGN.md` §4.1（Orchestrator 只派发）、§5（Runtime 契约）、
 > §13（任务图与预算）。
+>
+> **选题之前**的决策账本（受众问题 → 选题卡 → promote 进本链）见
+> `TOPIC_DECISION_SYSTEM.md`：账本里 `topic-ledger` 的 `/cards/{id}/promote` 会创建
+> 本链第一步 `expand_topics`（`seed_type=direction`，方向 = 标题 + 判断 + 受众）。
 
 ---
 

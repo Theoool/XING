@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bot, KeyRound, Link2, Play, RefreshCw, ShieldOff, Square } from 'lucide-vue-next'
 import {
   createPairingCode,
   createPlatformAccount,
@@ -52,11 +51,6 @@ const visibleDevices = computed(() => props.devices.filter((row) => row.status !
 const duplicateBinding = computed(() => props.accounts.find((row) => row.device_id === selectedDeviceId.value && row.platform === platform.value && row.profile_key === profileKey.value.trim()) ?? null)
 const selectedDeviceIsActive = computed(() => activeDevices.value.some((row) => row.id === selectedDeviceId.value))
 watch(activeDevices, (rows) => { if (!rows.length) showPairing.value = true }, { immediate: true })
-const workerTone = computed(() => {
-  if (!props.worker) return ''
-  if (!props.worker.available) return 'chip--warn'
-  return props.worker.running ? 'chip--ok' : 'chip--warn'
-})
 const workerText = computed(() => {
   if (!props.worker) return '浏览器模式'
   if (!props.worker.available) return 'Worker 未构建'
@@ -64,6 +58,17 @@ const workerText = computed(() => {
   return props.worker.running ? 'Worker 在线' : 'Worker 已停止'
 })
 
+const workerSm = computed<'ok' | 'wait' | 'neutral'>(() => {
+  if (!props.worker) return 'neutral'
+  if (!props.worker.available) return 'wait'
+  return props.worker.running ? 'ok' : 'wait'
+})
+function accountSm(account: PlatformAccount): 'ok' | 'wait' | 'bad' | 'neutral' {
+  if (account.status === 'DISABLED' || accountDevice(account)?.status !== 'ACTIVE') return 'bad'
+  if (account.status === 'READY') return 'ok'
+  if (account.status === 'AUTH_REQUIRED') return 'wait'
+  return 'neutral'
+}
 watch(
   () => props.devices,
   (rows) => {
@@ -87,13 +92,6 @@ function accountStatusText(account: PlatformAccount): string {
   const device = accountDevice(account)
   if (!device || device.status !== 'ACTIVE') return '设备已撤销'
   return accountStatusLabel[account.status] || account.status
-}
-
-function accountTone(account: PlatformAccount): string {
-  if (account.status === 'DISABLED' || accountDevice(account)?.status !== 'ACTIVE') return 'chip--bad'
-  if (account.status === 'READY') return 'chip--ok'
-  if (account.status === 'AUTH_REQUIRED') return 'chip--warn'
-  return ''
 }
 
 function runAction(action: () => Promise<void>) {
@@ -202,112 +200,97 @@ async function copyPairing() {
 }
 </script>
 
+
 <template>
   <aside class="setup">
-    <section class="setup__hero">
-      <div class="setup__heading">
-        <div class="setup__icon"><Bot :size="19" /></div>
-        <div>
-          <span class="eyebrow">Local Worker</span>
-          <h2>本机执行设备</h2>
-        </div>
-      </div>
-      <span class="chip" :class="workerTone">
-        <i class="dot" />{{ workerText }}
-      </span>
-      <p class="setup__copy">
-        Chrome Profile 与登录态只保存在本机。XING 只下发任务与内容，不接收 Cookie 或密码。
-      </p>
-      <div class="setup__actions">
-        <button
-          v-if="worker?.paired && !worker.running"
-          class="btn btn--primary btn--sm"
-          :disabled="busy"
-          @click="startWorker"
-        >
-          <Play :size="13" />启动 Worker
-        </button>
-        <button v-if="worker?.running" class="btn btn--sm" :disabled="busy" @click="stopWorker">
-          <Square :size="12" />停止
-        </button>
-        <button class="btn btn--ghost btn--sm" :disabled="busy" @click="refreshWorker">
-          <RefreshCw :size="12" />刷新状态
-        </button>
-      </div>
-      <div v-if="worker?.lastError" class="setup__error">{{ worker.lastError }}</div>
-    </section>
+    <div class="sec-head">
+      <h2 class="sec-title">平台与设备</h2>
+      <span class="sec-meta">{{ activeDevices.length }} 台设备 · {{ enabledAccounts.length }} 个账号</span>
+    </div>
 
-    <section class="setup__section">
-      <div class="setup__section-head">
-        <div>
-          <span class="eyebrow">Pairing</span>
-          <h3>添加本机</h3>
+    <div class="sheet-block">
+      <div class="ledger">
+        <div class="ledger-head lg-setup"><span>名称</span><span>状态</span><span /></div>
+
+        <!-- 本机 Worker -->
+        <div class="ledger-row lg-setup">
+          <div class="row-main">
+            <div class="entry-title">本机 Worker</div>
+            <div class="entry-sub">Chrome Profile 与登录态只保存在本机；XING 只下发任务与内容，不接收 Cookie 或密码。</div>
+          </div>
+          <span class="sm" :class="`sm--${workerSm}`"><i />{{ workerText }}</span>
+          <div class="row-action">
+            <button v-if="worker?.paired && !worker.running" class="btn btn--inline" :disabled="busy" @click="startWorker">启动</button>
+            <button v-if="worker?.running" class="btn btn--text btn--sm" :disabled="busy" @click="stopWorker">停止</button>
+            <button class="btn btn--text btn--sm" :disabled="busy" @click="refreshWorker">刷新</button>
+          </div>
         </div>
-        <KeyRound :size="16" class="muted" />
+
+        <!-- 已配对设备 -->
+        <div v-for="device in visibleDevices" :key="device.id" class="ledger-row lg-setup">
+          <div class="row-main">
+            <div class="entry-title">{{ device.name }}</div>
+            <div class="entry-meta">
+              {{ device.agent_version || '未上报版本' }} · {{ device.os || '—' }} · {{ device.token_prefix || '—' }}
+            </div>
+          </div>
+          <span class="sm" :class="`sm--${device.status === 'ACTIVE' ? 'ok' : device.status === 'REVOKED' ? 'neutral' : 'wait'}`">
+            <i />{{ deviceStatusLabel[device.status] || device.status }}
+          </span>
+          <div class="row-action">
+            <button v-if="device.status === 'ACTIVE'" class="btn btn--text btn--sm" :disabled="busy" @click="revokeDevice(device)">撤销</button>
+          </div>
+        </div>
+
+        <!-- 平台账号 -->
+        <div v-for="account in enabledAccounts" :key="account.id" class="ledger-row lg-setup">
+          <div class="row-main">
+            <div class="entry-title">{{ account.display_name }}</div>
+            <div class="entry-meta">
+              {{ platformLabel[account.platform] }} · {{ account.profile_key }} · {{ accountDevice(account)?.name || '未知设备' }}
+            </div>
+          </div>
+          <span class="sm" :class="`sm--${accountSm(account)}`"><i />{{ accountStatusText(account) }}</span>
+          <div class="row-action" />
+        </div>
       </div>
-      <div v-if="activeDevices.length && !showPairing" class="setup__paired-note">
-        <span>当前工作区已有 {{ activeDevices.length }} 台已激活设备</span>
-        <button class="btn btn--ghost btn--sm" @click="showPairing = true">添加其他设备</button>
+    </div>
+
+    <div v-if="worker?.lastError" class="state-fail" role="alert" style="margin-top: 12px">
+      <p>{{ worker.lastError }}</p>
+    </div>
+    <div v-if="error" class="state-fail" role="alert" style="margin-top: 12px">
+      <p>{{ error }}</p>
+    </div>
+
+    <!-- 配对 -->
+    <div class="setup-block">
+      <div class="sec-head"><span class="sec-kicker">添加本机</span></div>
+      <div v-if="activeDevices.length && !showPairing" class="row gap-3" style="flex-wrap: wrap">
+        <span class="mono">当前工作区已有 {{ activeDevices.length }} 台已激活设备</span>
+        <button class="btn btn--text btn--sm" @click="showPairing = true">添加其他设备</button>
       </div>
-      <div v-else class="setup__pair-form">
-        <input v-model="pairName" class="input" placeholder="例如：办公室 Mac / 家中 Windows" />
-        <button class="btn btn--primary btn--sm" :disabled="busy" @click="createPairing">
-          <Link2 :size="13" />生成配对码
-        </button>
+      <div v-else class="row gap-2" style="flex-wrap: wrap">
+        <input v-model="pairName" class="input" style="max-width: 240px" placeholder="例如：办公室 Mac / 家中 Windows" />
+        <button class="btn btn--secondary btn--sm" :disabled="busy" @click="createPairing">生成配对码</button>
       </div>
-      <div v-if="pairing" class="setup__pair-code">
+      <div v-if="pairing" class="pair-code">
         <div>
-          <span class="muted">10 分钟内有效，仅可兑换一次</span>
+          <span class="mono">10 分钟内有效，仅可兑换一次</span>
           <strong class="mono">{{ pairing.code }}</strong>
         </div>
-        <button class="btn btn--sm" @click="copyPairing">复制</button>
+        <button class="btn btn--text btn--sm" @click="copyPairing">复制</button>
       </div>
-      <div v-if="visibleDevices.length" class="setup__devices">
-        <div v-for="device in visibleDevices" :key="device.id" class="setup__device">
-          <div class="setup__device-main">
-            <strong>{{ device.name }}</strong>
-            <span class="mono muted">{{ device.agent_version || '未上报版本' }} · {{ device.os || '—' }} · {{ device.token_prefix || '—' }}</span>
-          </div>
-          <span class="chip" :class="device.status === 'ACTIVE' ? 'chip--ok' : ''">{{ deviceStatusLabel[device.status] || device.status }}</span>
-          <button
-            v-if="device.status === 'ACTIVE'"
-            class="icon-btn"
-            title="撤销设备"
-            :disabled="busy"
-            @click="revokeDevice(device)"
-          >
-            <ShieldOff :size="14" />
-          </button>
-        </div>
-      </div>
-      <div v-else class="setup__empty">还没有配对设备。</div>
-    </section>
+    </div>
 
-    <section class="setup__section">
-      <div class="setup__section-head">
-        <div>
-          <span class="eyebrow">Profiles</span>
-          <h3>平台账号</h3>
-        </div>
-        <span class="muted">{{ enabledAccounts.length }} 个可用</span>
-      </div>
-      <div v-if="enabledAccounts.length" class="setup__accounts">
-        <div v-for="account in enabledAccounts" :key="account.id" class="setup__account">
-          <div>
-            <strong>{{ account.display_name }}</strong>
-            <span class="mono muted">{{ platformLabel[account.platform] }} · {{ account.profile_key }} · {{ accountDevice(account)?.name || '未知设备' }}</span>
-          </div>
-          <span class="chip" :class="accountTone(account)">
-            {{ accountStatusText(account) }}
-          </span>
-        </div>
-      </div>
-      <div v-else class="setup__empty">还没有可用平台账号。</div>
-      <div v-if="activeDevices.length" class="setup__bind">
-        <select v-model="selectedDeviceId" class="input">
+    <!-- 绑定平台账号 -->
+    <div v-if="activeDevices.length" class="setup-block">
+      <div class="sec-head"><span class="sec-kicker">绑定平台账号</span></div>
+      <div class="setup-bind">
+        <select v-model="selectedDeviceId" class="select">
           <option v-for="device in activeDevices" :key="device.id" :value="device.id">{{ device.name }}</option>
         </select>
-        <select v-model="platform" class="input">
+        <select v-model="platform" class="select">
           <option value="WECHAT">公众号</option>
           <option value="XIAOHONGSHU">小红书</option>
           <option value="DOUYIN">抖音</option>
@@ -315,47 +298,31 @@ async function copyPairing() {
         <input v-model="profileKey" class="input mono" placeholder="profile key" />
         <input v-model="accountName" class="input" placeholder="账号显示名" />
         <button
-          class="btn btn--sm"
+          class="btn btn--secondary btn--sm"
           :disabled="busy || !selectedDeviceIsActive || Boolean(duplicateBinding) || !profileKey.trim() || !accountName.trim()"
           @click="bindAccount"
         >
           {{ duplicateBinding ? '该 Profile 已绑定' : '绑定 Profile' }}
         </button>
       </div>
-      <p v-if="duplicateBinding" class="setup__duplicate">
+      <p v-if="duplicateBinding" class="mono" style="margin-top: 8px">
         已绑定为「{{ duplicateBinding.display_name }}」，可以直接在发布任务里选择，无需重复绑定。
       </p>
-    </section>
-
-    <div v-if="error" class="setup__error">{{ error }}</div>
+    </div>
   </aside>
 </template>
 
 <style scoped>
-.setup { display: grid; gap: 12px; align-content: start; }
-.setup__hero, .setup__section { padding: 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
-.setup__hero { background: linear-gradient(145deg, var(--surface), var(--surface-2)); }
-.setup__heading { display: flex; align-items: center; gap: 10px; }
-.setup__heading h2 { margin-top: 2px; font-family: var(--font-display); font-size: var(--text-lg); }
-.setup__icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: var(--accent-ink); background: var(--accent); }
-.setup__copy { margin: 12px 0; color: var(--muted); font-size: var(--text-xs); line-height: 1.65; }
-.setup__actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.setup__error { margin-top: 10px; padding: 8px 10px; border-radius: var(--r-sm); color: var(--bad); background: var(--bad-soft); font-size: var(--text-xs); }
-.setup__section-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
-.setup__section-head h3 { margin-top: 2px; font-family: var(--font-display); font-size: var(--text-md); }
-.setup__pair-form, .setup__bind { display: grid; gap: 8px; }
-.setup__pair-form { grid-template-columns: minmax(0, 1fr) auto; }
-.setup__duplicate { margin: 8px 0 0; padding: 9px 10px; border-radius: var(--r-sm); background: var(--info-soft); color: var(--info); font-size: var(--text-2xs); }
-.setup__paired-note { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 11px; border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--text-xs); }
-.setup__pair-code { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding: 12px; border: 1px dashed var(--accent); border-radius: var(--r-md); background: var(--accent-soft); }
-.setup__pair-code div { display: grid; gap: 3px; }
-.setup__pair-code strong { font-size: var(--text-lg); color: var(--accent); letter-spacing: 0.08em; }
-.setup__devices, .setup__accounts { display: grid; gap: 6px; margin-top: 12px; }
-.setup__device, .setup__account { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); }
-.setup__device-main, .setup__account > div { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.setup__device span, .setup__account span { font-size: var(--text-2xs); }
-.setup__empty { padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-xs); text-align: center; }
-.icon-btn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); }
-.icon-btn:hover { color: var(--bad); background: var(--bad-soft); }
-@media (max-width: 920px) { .setup__pair-form { grid-template-columns: 1fr; } }
+.setup { min-width: 0; }
+.lg-setup { grid-template-columns: minmax(0, 1fr) 112px auto; column-gap: 14px; }
+.setup-block { margin-top: 24px; }
+.setup-block .sec-head { margin-bottom: 8px; }
+.setup-bind { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.setup-bind .btn { justify-self: start; }
+.setup-bind input, .setup-bind select { width: 100%; }
+.pair-code {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ink); background: var(--sheet-2);
+}
+.pair-code strong { display: block; margin-top: 2px; font-size: 18px; letter-spacing: 0.12em; color: var(--ink); }
 </style>

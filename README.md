@@ -28,6 +28,7 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 
 - 前端 <http://localhost:5174>
 - API 文档 <http://localhost:8000/docs>
+- 官网静态站 <http://localhost:4175>（在根目录运行 `python -m http.server 4175 --directory website`）
 - 就绪检查 <http://localhost:8000/readyz>
 - 数据库客户端：`./dev.sh tools` → <http://localhost:8080>（服务器填 `db`，用户名 `xing`，密码 `xing_dev_pwd`，库 `xing`）
 
@@ -294,16 +295,18 @@ scoped 角色继承 worker/app 的合并表权限，但本身是 `NOBYPASSRLS`�
 上下文。无 actor 的历史系统任务仍以 `xing_worker` 执行，必须继续靠显式 `workspace_id`
 过滤与复合外键守租户边界。
 
-### Agent 运行时
+### Agent 运行时（LangGraph）
 
-`src/xing/agents/` 四个文件，边界很硬：
+Agent = `StateGraph`，目录固定三层（规范见 `docs/architecture/LANGGRAPH_AGENT_SPEC.md`）：
 
-| 文件 | 职责 | 不做什么 |
-| --- | --- | --- |
-| `pricing.py` | 模型单价 + **预留上界**（字符数当输入上界，`max_output_tokens` 当输出上界） | 不猜价格，未知模型直接报错 |
-| `provider.py` | `complete()` 一个方法；`stub`（确定性）/ `openai` | 不做工具调用、不做重试 |
-| `runtime.py` | step 循环、预算预留、调用录制、回放 | 不含任何业务语义 |
-| `writer.py` | 第一个真实 Agent：任务 → `contents` + v1 | 不写 `tasks.status` |
+| 目录 | 职责 |
+| --- | --- |
+| `src/xing/graphs/` | 一张图一个模块（`<agent>.py`）；`runtime.invoke_graph` 统一开 `agent_runs`、挂 `LedgerCallback`、绑 RLS、收尾 |
+| `src/xing/llm/` | 模型网关：`factory.chat_model` 是唯一实例化 `ChatOpenAI` 的地方；`structured()` 做结构化输出与降级；`ledger.py` 记账 |
+| `src/xing/prompts/` | 版本化提示词（`ChatPromptTemplate`，`PROMPT_ID` / `PROMPT_VERSION` / `PROMPT`），不碰 IO |
+
+任务仍由 `tasks` 队列调度：`worker/handlers.py` 的 `get_handler()` 图优先，
+21 个 agent task_type 都有 `@graph_handler`。旧 `src/xing/agents/` 已删除。
 
 ```bash
 # 造一个 write_content 任务，worker 会产出草稿并记账

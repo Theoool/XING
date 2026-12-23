@@ -365,6 +365,74 @@ async def import_url(
     return AssetOut.model_validate(asset)
 
 
+async def import_text(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    filename: str,
+    text: str,
+    storage: Storage | None = None,
+) -> AssetOut:
+    """把一段纯文本（作者作品正文 / 口播稿）存成知识资产，走与文件相同的解析链路。
+
+    与 ``import_url`` 同一套：sha256 去重 → 写对象 → 落 PENDING → 排 ``parse_knowledge``。
+    解析完成后知识条目进入知识库，可被检索，也可挂到选题上。
+    """
+    store = storage or get_storage()
+    data = text.encode("utf-8")
+    digest = sha256_hex(data)
+
+    existing = (
+        await session.execute(
+            select(KnowledgeAsset).where(
+                KnowledgeAsset.workspace_id == workspace_id,
+                KnowledgeAsset.sha256 == digest,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return AssetOut.model_validate(existing)
+
+    asset_id = await _next_id(session)
+    safe_name = (filename or "author-work.md").strip()[:200] or "author-work.md"
+    key = asset_key(workspace_id, asset_id, safe_name)
+    await store.put(key, data, content_type="text/markdown; charset=utf-8")
+    asset = KnowledgeAsset(
+        id=asset_id,
+        workspace_id=workspace_id,
+        filename=safe_name,
+        mime="text/markdown",
+        size_bytes=len(data),
+        sha256=digest,
+        storage_key=key,
+        status="PENDING",
+    )
+    session.add(asset)
+    try:
+        await session.flush()
+        await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
+    except IntegrityError:
+        await session.rollback()
+        await _discard_storage(store, key)
+        winner = (
+            await session.execute(
+                select(KnowledgeAsset).where(
+                    KnowledgeAsset.workspace_id == workspace_id,
+                    KnowledgeAsset.sha256 == digest,
+                )
+            )
+        ).scalar_one_or_none()
+        if winner is None:
+            raise
+        return AssetOut.model_validate(winner)
+    except BaseException:
+        await session.rollback()
+        await _discard_storage(store, key)
+        raise
+    await session.refresh(asset)
+    return AssetOut.model_validate(asset)
+
+
 async def cancel_upload(
     session: AsyncSession,
     *,

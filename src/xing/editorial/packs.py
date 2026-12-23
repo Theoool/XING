@@ -105,10 +105,8 @@ class ReviewPack:
             lines.append(f"- 核心论点：{self.thesis}")
         lines.append("")
         if self.counterpoints:
-            lines.append("必须回应的反例（正文若没回应，记 issue）：")
+            lines.append("可供回应的反例（有记录时才列，不强制每条都回应）：")
             lines.extend(f"- {item}" for item in self.counterpoints)
-        else:
-            lines.append("必须回应的反例：（写作时没有记录反例）")
         lines.append("")
         if self.evidence_gaps:
             lines.append("证据缺口（写作时已声明，正文不得假装已解决）：")

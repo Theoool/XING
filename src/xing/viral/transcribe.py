@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 
@@ -141,7 +143,53 @@ _MODEL_CACHE: dict[tuple[str, str, str], Any] = {}
 _MODEL_LOCK = threading.Lock()
 
 
+def _apply_hf_env() -> None:
+    """把 ``viral_asr_hf_endpoint`` 写进 huggingface_hub 认的环境变量。
+
+    时机很关键：``huggingface_hub.constants`` 的 ``ENDPOINT`` / ``HF_URL_HOSTS`` /
+    ``HF_HUB_DISABLE_XET`` 都是 **import 时** 从环境变量求值的模块常量，而
+    ``faster_whisper.download_model`` 调 ``snapshot_download`` 时并不传 endpoint ——
+    等 import 完再改 ``os.environ`` 是空转，模型仍然从 huggingface.co 拉。
+    所以要在 ``faster_whisper`` / ``huggingface_hub`` 首次 import 之前调用。
+    """
+
+    endpoint = (settings.viral_asr_hf_endpoint or "").strip()
+    if not endpoint:
+        return
+    os.environ.setdefault("HF_ENDPOINT", endpoint)
+    # Xet CAS 只有官方 hub 提供；镜像站不支持，开着会卡死在 xet 下载上。
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
+
+def _sync_hf_constants() -> None:
+    """兜底：huggingface_hub 若在本模块之前已被 import，同步它 import 时固化的常量。"""
+
+    endpoint = (settings.viral_asr_hf_endpoint or "").strip()
+    if not endpoint:
+        return
+    constants: Any = sys.modules.get("huggingface_hub.constants")
+    if constants is None or getattr(constants, "ENDPOINT", endpoint) == endpoint:
+        return
+    constants.ENDPOINT = endpoint
+    if hasattr(constants, "HUGGINGFACE_CO_URL_TEMPLATE"):
+        constants.HUGGINGFACE_CO_URL_TEMPLATE = (
+            endpoint + "/{repo_id}/resolve/{revision}/{filename}"
+        )
+    if hasattr(constants, "HF_URL_HOSTS"):
+        host = urlsplit(endpoint).hostname
+        if host:
+            constants.HF_URL_HOSTS = frozenset({*constants.HF_URL_HOSTS, host.lower()})
+    if hasattr(constants, "HF_HUB_DISABLE_XET"):
+        constants.HF_HUB_DISABLE_XET = True
+
+
+# worker 启动导入 handler 时会先 import 本模块 —— 赶在任何 huggingface_hub
+# import 之前把镜像地址写进环境变量（否则配置形同虚设）。
+_apply_hf_env()
+
+
 def _load_whisper_model() -> Any:
+    _apply_hf_env()
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
@@ -150,9 +198,7 @@ def _load_whisper_model() -> Any:
             code="VIRAL_ASR_UNAVAILABLE",
         ) from exc
 
-    endpoint = (settings.viral_asr_hf_endpoint or "").strip()
-    if endpoint:
-        os.environ.setdefault("HF_ENDPOINT", endpoint)
+    _sync_hf_constants()
 
     key = (settings.viral_asr_model, settings.viral_asr_device, settings.viral_asr_compute_type)
     with _MODEL_LOCK:

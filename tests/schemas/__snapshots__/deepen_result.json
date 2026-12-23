@@ -48,7 +48,7 @@
   "additionalProperties": false,
   "properties": {
     "counterpoints": {
-      "description": "必须回应的反例",
+      "description": "可回应的反例（材料里有才写，可为空）",
       "items": {
         "type": "string"
       },

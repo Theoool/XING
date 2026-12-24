@@ -319,5 +319,5 @@ onBeforeUnmount(() => unsubscribe?.())
 .quick-job__main { display: grid; gap: 3px; min-width: 0; }
 .quick-job__main span { font-size: var(--text-2xs); }
 .quick-pub__empty { padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); text-align: center; font-size: var(--text-xs); }
-@media (max-width: 760px) { .quick-pub__composer, .quick-job { grid-template-columns: 1fr; } .quick-job { align-items: flex-start; } .quick-pub__composer { display: grid; } }
+@media (width <= 760px) { .quick-pub__composer, .quick-job { grid-template-columns: 1fr; } .quick-job { align-items: flex-start; } .quick-pub__composer { display: grid; } }
 </style>

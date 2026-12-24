@@ -18,6 +18,7 @@
     "test:proxy": "node scripts/proxy-test.cjs",
     "test:oauth": "node scripts/oauth-test.cjs",
     "shot": "node scripts/shot.cjs",
+    "qa:responsive": "node scripts/responsive-matrix.cjs",
     "shot:wechat": "node scripts/shot-wechat-modal.cjs",
     "qa:wechat": "node scripts/qa-wechat-copy.cjs",
     "qa:studio": "node scripts/qa-studio.cjs",

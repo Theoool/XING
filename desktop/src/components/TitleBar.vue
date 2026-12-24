@@ -8,6 +8,7 @@ import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
 const route = useRoute()
+const emit = defineEmits<{ 'toggle-rail': [] }>()
 const { activeCount, failed, running } = useTaskCenter()
 
 const title = computed(() => (route.meta.title as string) ?? 'XING')
@@ -39,9 +40,10 @@ async function close() {
   <header class="topbar" :style="isMac ? 'padding-left:86px' : undefined">
     <div class="top-left">
       <button
+        v-if="app.authed"
         class="btn btn--text btn--sm top-dir"
         :title="`展开目录（${app.modKey('B')}）`"
-        @click="app.toggleRail()"
+        @click="emit('toggle-rail')"
       >
         目录 <span class="mono">{{ app.modKey('B') }}</span>
       </button>

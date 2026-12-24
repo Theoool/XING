@@ -783,7 +783,7 @@ watch(
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 980px) {
+@media (width <= 980px) {
   .visual-workspace {
     grid-template-columns: 200px minmax(0, 1fr);
   }
@@ -803,7 +803,7 @@ watch(
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .visual-head {
     flex-direction: column;
   }

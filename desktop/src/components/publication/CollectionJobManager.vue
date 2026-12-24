@@ -380,7 +380,7 @@ function canDelete(row: CollectionJob): boolean {
 .sampling__confirm-text { color: var(--muted); font-size: var(--text-2xs); }
 .sampling__hint { font-size: var(--text-2xs); }
 .sampling__empty { padding: 15px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-xs); text-align: center; }
-@media (max-width: 640px) {
+@media (width <= 640px) {
   .sampling__row { flex-wrap: wrap; }
   .sampling__actions { max-width: none; width: 100%; justify-content: flex-start; padding-left: 48px; }
   .sampling__form { grid-template-columns: 1fr; }

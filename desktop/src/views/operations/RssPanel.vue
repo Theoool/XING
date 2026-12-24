@@ -408,7 +408,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.rss-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s3); }
+.rss-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: var(--s3); }
 .stat-card { padding: 14px 16px; }
 .stat-card span { display: block; font-size: var(--text-xl); color: var(--ink); }
 .stat-card em { display: block; margin-top: 2px; font-style: normal; font-size: var(--text-2xs); color: var(--muted); }

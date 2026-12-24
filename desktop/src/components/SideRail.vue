@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { ChevronDown } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useTaskCenter } from '@/composables/useTaskCenter'
 import { useAppStore } from '@/stores/app'
 
+/** overlay 表示窄屏覆盖态（由 App 驱动）；桌面折叠仍由 app.railCollapsed 控制。 */
+const props = withDefaults(defineProps<{ overlay?: boolean; open?: boolean }>(), {
+  overlay: false,
+  open: false,
+})
+
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
 const { running, failed } = useTaskCenter()
+const toggleRail = inject<() => void>('toggleRail', () => app.toggleRail())
 
 const ROLE_LABEL: Record<string, string> = { OWNER: '所有者', ADMIN: '管理员', EDITOR: '编辑', VIEWER: '只读' }
 
@@ -122,7 +129,14 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
 </script>
 
 <template>
-  <aside ref="root" class="rail" aria-label="主导航">
+  <aside
+    ref="root"
+    class="rail"
+    aria-label="主导航"
+    :role="props.overlay && props.open ? 'dialog' : undefined"
+    :aria-modal="props.overlay && props.open ? 'true' : undefined"
+    :inert="props.overlay ? !props.open : app.railCollapsed"
+  >
     <div class="rail-brand">
       <div class="brand-row">
         <span class="brand-seal" aria-hidden="true">星</span>
@@ -219,7 +233,7 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
         </button>
       </div>
 
-      <button class="rail-tool rail-dir" :title="`收起目录（${app.modKey('B')}）`" @click="app.toggleRail()">
+      <button class="rail-tool rail-dir" :title="`收起目录（${app.modKey('B')}）`" @click="toggleRail()">
         <span>目录</span><span class="rail-kbd">{{ app.modKey('B') }}</span>
       </button>
     </div>

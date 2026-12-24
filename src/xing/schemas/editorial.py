@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -13,6 +14,10 @@ class EditorialRunCreate(BaseModel):
     content_id: UUID | None = None
     #: 用户定义的文章最大限度（字符数）。为空时按内容类型默认档位。
     max_chars: int | None = Field(default=None, ge=200, le=50000)
+    #: 写成什么体裁（ARTICLE / VIDEO_SCRIPT / POST / AUDIO / OTHER）。为空按 ARTICLE。
+    content_type: (
+        Literal["ARTICLE", "VIDEO_SCRIPT", "AUDIO", "POST", "OTHER"] | None
+    ) = None
 
 
 class EditorChoice(BaseModel):
@@ -52,6 +57,7 @@ class EditorialRunOut(BaseModel):
     attempt: int
     max_rounds: int
     max_chars: int | None = None
+    content_type: str | None = None
     topic_id: UUID | None = None
     content_id: UUID | None = None
     next_action: str

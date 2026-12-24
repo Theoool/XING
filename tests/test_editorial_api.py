@@ -91,6 +91,56 @@ async def test_topic_run_starts_research_and_waits(client: AsyncClient, workspac
     assert [item["id"] for item in listed.json()] == [run_id]
 
 
+async def test_run_create_carries_content_type_into_draft_task(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """content_type 必须从建 run 一路传到 write_content 的入参。
+
+    不传时 writer 永远按 ARTICLE 的篇幅档写，VIDEO_SCRIPT / POST 的金标走不到
+    对应的体裁。
+    """
+    from xing.models.editorial import EditorialRun
+
+    ws = UUID(workspace["id"])
+    topic_id = await _seed_topic(ws)
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"topic_id": str(topic_id), "content_type": "VIDEO_SCRIPT"},
+    )
+    assert created.status_code == 201, created.text
+    run_id = UUID(created.json()["run"]["id"])
+    assert created.json()["run"]["content_type"] == "VIDEO_SCRIPT"
+
+    async with privileged_worker_session() as session:
+        run = await session.get(EditorialRun, run_id)
+        assert run is not None
+        assert (run.state or {}).get("content_type") == "VIDEO_SCRIPT"
+        # 把 run 摆到写作阶段，看它排出来的 write_content 入参。
+        run.stage = "draft"
+        task_id = await editorial_service._enqueue_stage(  # noqa: SLF001
+            session, run, "draft", run.created_by
+        )
+        await session.commit()
+        assert task_id is not None
+        task = await session.get(Task, task_id)
+        assert task is not None
+        assert task.task_type == "write_content"
+        assert task.input["content_type"] == "VIDEO_SCRIPT"
+
+
+async def test_run_create_rejects_unknown_content_type(
+    client: AsyncClient, workspace: dict
+) -> None:
+    ws = UUID(workspace["id"])
+    topic_id = await _seed_topic(ws)
+    response = await client.post(
+        f"{API}/workspaces/{workspace['id']}/editorial/runs",
+        json={"topic_id": str(topic_id), "content_type": "BANANA"},
+    )
+    assert response.status_code == 422, response.text
+
+
 async def test_review_failure_advances_into_revision(client: AsyncClient, workspace: dict) -> None:
     content = await client.post(
         f"{API}/workspaces/{workspace['id']}/contents",

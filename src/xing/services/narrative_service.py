@@ -39,7 +39,8 @@ from xing.services import ip_narrative_service
 log = structlog.get_logger(__name__)
 
 MAX_COST = Decimal("0.2")
-MAX_OUTPUT_TOKENS = 1600
+#: 2–3 个骨架（每个 3–8 节）+ rationale，实测 1600 会被截断成 LengthFinishReasonError。
+MAX_OUTPUT_TOKENS = 3200
 #: 至少要有几个骨架才算「有得选」。
 MIN_SKELETONS = 2
 

@@ -34,7 +34,7 @@ from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.db.worker import WorkerSession, bind_worker_tenant
 from xing.knowledge import usage
-from xing.llm import direct
+from xing.knowledge.embedding import embed_texts_batched
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.conversation import Conversation
 from xing.models.core import WorkspaceMember, WorkspaceRole
@@ -603,8 +603,10 @@ async def _attribute_paragraphs(
     if not paragraphs:
         return None
     try:
-        vectors = await direct.embed_texts(
-            run_id, texts=[*paragraphs, *(item.body for item in evidence)]
+        # 供应商单次 embedding 最多 10 行（settings.embedding_batch）：一段正文加证据
+        # 很容易超过。不分批会 400 → 归因静默降级，unsupported_ratio 恒为 None。
+        vectors = await embed_texts_batched(
+            run_id, [*paragraphs, *(item.body for item in evidence)]
         )
     except Exception as exc:  # noqa: BLE001 —— 归因失败不该让稿子生不出来
         log.warning("agent.attribution_failed", error=str(exc)[:200])

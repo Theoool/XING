@@ -162,5 +162,5 @@ const deletable = () => ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(props.task
 .task-edit__json { min-height: 220px; resize: vertical; user-select: text; }
 .field { display: grid; gap: 5px; }
 .field__label { color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
-@media (max-width: 640px) { .task-edit__grid { grid-template-columns: 1fr; } }
+@media (width <= 640px) { .task-edit__grid { grid-template-columns: 1fr; } }
 </style>

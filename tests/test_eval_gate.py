@@ -38,7 +38,7 @@ def _good_summary(slug: str) -> dict:
 
 
 def test_report_gate_accepts_results_above_thresholds(tmp_path: Path) -> None:
-    summaries = [_good_summary(f"topic-{index}") for index in range(12)]
+    summaries = [_good_summary(f"topic-{index}") for index in range(23)]
     report = _write_report(tmp_path / "index.json", summaries)
     assert check_report(report, ROOT) == []
 
@@ -64,3 +64,23 @@ def test_report_gate_rejects_errors_degradation_and_weak_results(tmp_path: Path)
     assert any("引用完整率" in issue for issue in issues)
     assert any("检索降级率" in issue for issue in issues)
     assert any("无支撑段落" in issue for issue in issues)
+
+
+def test_report_gate_accepts_review_pass_waiting_human(tmp_path: Path) -> None:
+    """评审 PASS 后停人工终审（WAITING_HUMAN）算通过，不能被当成 0 通过率。"""
+    summaries = [
+        {**_good_summary(f"topic-{index}"), "status": "WAITING_HUMAN", "verdict": "PASS"}
+        for index in range(23)
+    ]
+    report = _write_report(tmp_path / "index.json", summaries)
+    assert check_report(report, ROOT) == []
+
+
+def test_report_gate_rejects_waiting_human_without_pass_verdict(tmp_path: Path) -> None:
+    summaries = [
+        {**_good_summary(f"topic-{index}"), "status": "WAITING_HUMAN", "verdict": "FAIL"}
+        for index in range(23)
+    ]
+    report = _write_report(tmp_path / "index.json", summaries)
+    issues = check_report(report, ROOT)
+    assert any("通过率" in issue for issue in issues)

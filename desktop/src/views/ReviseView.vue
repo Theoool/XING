@@ -215,7 +215,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
 </template>
 
 <style scoped>
-.revise-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--s4); height: calc(100vh - 210px); min-height: 600px; }
+.revise-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--s4); height: calc(100dvh - 210px); min-height: 420px; }
 .revise-doc, .revise-chat { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .segments { flex: 1; overflow: auto; padding: 14px; }
 .seg { display: flex; gap: 11px; padding: 10px; border-radius: var(--r-sm); border: 1px solid transparent; }
@@ -228,5 +228,9 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
 .rmsg p { margin-top: 4px; white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.7; color: var(--ink-2); }
 .revise-composer { padding: 12px; border-top: 1px solid var(--line); background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; }
 .revise-composer .textarea { resize: none; }
-@media (max-width: 1100px) { .revise-layout { grid-template-columns: 1fr; height: auto; } .revise-chat { min-height: 420px; } }
+@container viewport (width < 960px) {
+  .revise-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .revise-doc { max-height: 60dvh; }
+  .revise-chat { min-height: 360px; max-height: 70dvh; }
+}
 </style>

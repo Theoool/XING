@@ -252,6 +252,7 @@ onMounted(load)
 <style scoped>
 .ops-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--s4); min-height: 620px; }
 .ops-list, .ops-detail { min-height: 0; overflow: auto; }
+@container viewport (width < 960px) { .ops-list { max-height: 280px; border-bottom: 1px solid var(--rule); } }
 .review-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 11px 12px; border: 0; border-top: 1px solid var(--line); text-align: left; background: transparent; cursor: pointer; }
 .review-row:hover, .review-row.is-on { background: var(--surface-2); }
 .ops-detail { padding: var(--s5); }
@@ -260,5 +261,5 @@ onMounted(load)
 .review-pre { white-space: pre-wrap; font-family: var(--font-body); font-size: var(--text-sm); line-height: 1.8; color: var(--ink-2); padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); max-height: 420px; overflow: auto; }
 .review-side { border-left: 1px solid var(--line); padding-left: var(--s4); }
 .version-row { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
-@media (max-width: 1100px) { .ops-layout { grid-template-columns: 1fr; } .review-grid { grid-template-columns: 1fr; } }
+@container viewport (width < 960px) { .ops-layout { grid-template-columns: 1fr; } .review-grid { grid-template-columns: 1fr; } }
 </style>

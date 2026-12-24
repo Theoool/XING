@@ -32,8 +32,10 @@ def _golden_dirs() -> list[Path]:
     return sorted(path for path in GOLDEN.iterdir() if path.is_dir())
 
 
-def test_twelve_golden_topics():
-    assert len(_golden_dirs()) == 12
+def test_golden_topic_count_meets_gate_floor():
+    gate = json.loads((ROOT / "evals" / "gate.json").read_text(encoding="utf-8"))
+    assert len(_golden_dirs()) >= int(gate["golden_count_min"])
+    assert len(_golden_dirs()) >= 12  # 2026-12-24 从 12 扩到 23
 
 
 def test_slugs_are_unique_and_match_dirs():
@@ -79,3 +81,51 @@ def test_score_template_header():
     with (RUBRICS / "scores.csv").open(encoding="utf-8", newline="") as fh:
         header = next(csv.reader(fh))
     assert header == ["run_ts", "slug", *DIMENSIONS, "备注"]
+
+
+IP_CARDS = ROOT / "evals" / "ip_cards"
+
+
+def _ip_cards() -> list[dict]:
+    paths = sorted(IP_CARDS.glob("*.json"))
+    return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+
+
+def test_ip_cards_cover_three_content_types() -> None:
+    cards = _ip_cards()
+    assert {card["id"] for card in cards} >= {"banfo", "xiaolinshuo", "xushiyu"}
+    assert {card["content_type"] for card in cards} == {"ARTICLE", "VIDEO_SCRIPT", "POST"}
+
+
+@pytest.mark.parametrize("card", _ip_cards(), ids=lambda card: card["id"])
+def test_ip_card_fields(card: dict) -> None:
+    for key in ("id", "display_name", "content_type", "positioning", "domain", "target_audience"):
+        assert isinstance(card.get(key), str) and card[key].strip(), key
+    assert card["content_type"] in {"ARTICLE", "POST", "VIDEO_SCRIPT", "AUDIO", "OTHER"}
+    voice = card["voice"]
+    assert voice["tone"].strip() and voice["habits"] and voice["banned"]
+    for exemplar in card["exemplars"]:
+        assert exemplar["role"] in {"OPENING", "TRANSITION", "CLOSING", "TITLE_SET"}
+        assert 40 <= len(exemplar["text"]) <= 400
+    assert card["topics"]
+    for topic in card["topics"]:
+        for key in ("slug", "title", "angle", "audience", "source_hint"):
+            assert isinstance(topic.get(key), str) and topic[key].strip(), key
+        assert len(topic["must_cover"]) >= 3
+
+
+@pytest.mark.parametrize("card", _ip_cards(), ids=lambda card: card["id"])
+def test_ip_card_style_section_fits_prompt_budget(card: dict) -> None:
+    from xing.knowledge.chunker import estimate_tokens
+    from xing.style import context as style_context
+
+    section = style_context.render(
+        fingerprint={},
+        rules=dict(card["voice"]),
+        exemplars=[(item["role"], item["text"]) for item in card["exemplars"]],
+        confidence=0.5,
+    )
+    assert section, "风格段渲染为空"
+    for block in ("【你的表达习惯】", "【硬约束】", "【语感参照】"):
+        assert block in section, block
+    assert estimate_tokens(section) <= style_context.STYLE_TOKENS

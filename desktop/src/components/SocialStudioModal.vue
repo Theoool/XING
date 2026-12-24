@@ -1009,7 +1009,7 @@ watch(
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 1080px) {
+@media (width <= 1080px) {
   .studio {
     grid-template-columns: 224px minmax(0, 1fr);
   }
@@ -1029,7 +1029,7 @@ watch(
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .studio {
     grid-template-columns: 1fr;
   }

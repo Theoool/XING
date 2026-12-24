@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AnnotationSlip from '@/components/AnnotationSlip.vue'
@@ -35,6 +35,13 @@ import LoginView from '@/views/LoginView.vue'
 const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
+
+/* ── 响应式窗口：内容列 < 1024 时侧栏为覆盖式抽屉 ───────────────── */
+const narrowQuery = window.matchMedia('(width < 1024px)')
+const narrow = ref(narrowQuery.matches)
+const railOpen = ref(false)
+const railHidden = computed(() => (narrow.value ? !railOpen.value : app.railCollapsed))
+let railReturnFocus: HTMLElement | null = null
 
 /* 路由：抽屉深链与纸页滚动位置 */
 const viewportEl = ref<HTMLElement | null>(null)
@@ -79,6 +86,7 @@ watch(
   () => route.fullPath,
   (to) => {
     app.paletteOpen = false
+    if (narrow.value && railOpen.value) closeRail(false)
     const drawer = route.meta.drawer as 'ask' | 'agent' | undefined
     if (drawer && app.drawerMode !== drawer) {
       app.drawerMode = drawer
@@ -125,20 +133,46 @@ const G_MAP: Record<string, string> = {
   o: '/operations',
 }
 
-/* ── 响应式窗口：< 1024 时侧栏为覆盖式抽屉 ─────────────────────── */
-const narrowQuery = window.matchMedia('(max-width: 1023px)')
-const narrow = ref(narrowQuery.matches)
-const railOpen = ref(false)
+/** 打开覆盖式抽屉时把焦点移进目录；关闭时还给触发它的按钮。 */
+function focusRail() {
+  void nextTick(() => {
+    const target = document.querySelector<HTMLElement>('.rail .nav-item.active, .rail .nav-item')
+    target?.focus()
+  })
+}
+
+function openRail() {
+  railReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  railOpen.value = true
+  focusRail()
+}
+
+function closeRail(restoreFocus = true) {
+  if (!railOpen.value) return
+  railOpen.value = false
+  const el = railReturnFocus
+  railReturnFocus = null
+  if (restoreFocus && el?.isConnected) void nextTick(() => el.focus())
+}
+
 function onNarrowChange(e: MediaQueryListEvent) {
   narrow.value = e.matches
-  if (!e.matches) railOpen.value = false
+  if (!e.matches) {
+    railOpen.value = false
+    railReturnFocus = null
+  }
 }
-const railHidden = computed(() => (narrow.value ? !railOpen.value : app.railCollapsed))
 
 function toggleRail() {
-  if (narrow.value) railOpen.value = !railOpen.value
-  else app.toggleRail()
+  if (narrow.value) {
+    if (railOpen.value) closeRail()
+    else openRail()
+  } else {
+    app.toggleRail()
+  }
 }
+
+provide('toggleRail', toggleRail)
 
 function exitDemo() {
   setDataMode('live')
@@ -167,6 +201,11 @@ function onKeyDown(e: KeyboardEvent) {
     }
     if (app.taskSlipOpen) {
       app.taskSlipOpen = false
+      e.preventDefault()
+      return
+    }
+    if (narrow.value && railOpen.value) {
+      closeRail()
       e.preventDefault()
       return
     }
@@ -431,9 +470,17 @@ const appClass = computed(() => ({
 
 <template>
   <div class="app" :class="appClass">
-    <SideRail v-if="app.authed" />
+    <button
+      v-if="narrow && railOpen"
+      type="button"
+      class="rail-scrim"
+      aria-label="关闭目录"
+      tabindex="-1"
+      @click="closeRail()"
+    />
+    <SideRail v-if="app.authed" :overlay="narrow" :open="railOpen" />
     <div class="work">
-      <TitleBar />
+      <TitleBar @toggle-rail="toggleRail" />
       <div v-if="app.demoMode && app.authed" class="demo-strip">
         <span>演示数据 · 不写入后端</span>
         <button @click="exitDemo">退出</button>

@@ -195,13 +195,14 @@ onMounted(load)
 <style scoped>
 .ops-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--s4); min-height: 620px; }
 .ops-list, .ops-detail { min-height: 0; overflow: auto; }
+@container viewport (width < 960px) { .ops-list { max-height: 280px; border-bottom: 1px solid var(--rule); } }
 .strategy-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 11px 12px; border: 0; border-top: 1px solid var(--line); text-align: left; background: transparent; cursor: pointer; }
 .strategy-row:hover, .strategy-row.is-on { background: var(--surface-2); }
 .ops-detail { padding: var(--s5); }
-.config-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: var(--s5); }
+.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-top: var(--s5); }
 .config-grid > div { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
 .config-k { display: block; font-size: var(--text-2xs); color: var(--muted); }
 .config-v { display: block; margin-top: 5px; font-size: var(--text-sm); line-height: 1.55; color: var(--ink-2); }
 .version-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
-@media (max-width: 1100px) { .ops-layout { grid-template-columns: 1fr; } }
+@container viewport (width < 960px) { .ops-layout { grid-template-columns: 1fr; } }
 </style>

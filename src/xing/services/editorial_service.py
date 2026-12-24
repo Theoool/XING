@@ -59,7 +59,7 @@ async def create_run(
     user_id: UUID,
     topic_id: UUID | None,
     content_id: UUID | None,
-    max_chars: int | None = None,
+    max_chars: int | None = None, content_type: str | None = None,
 ) -> tuple[EditorialRun, control.Decision, UUID | None]:
     if (topic_id is None) == (content_id is None):
         raise ApiError(422, "RUN_SOURCE_REQUIRED", "必须且只能指定 topic_id 或 content_id")
@@ -103,7 +103,7 @@ async def create_run(
         status=EditorialRunStatus.RUNNING,
         attempt=0,
         max_rounds=2,
-        state={"task_ids": [], "max_chars": max_chars},
+        state={"task_ids": [], "max_chars": max_chars, "content_type": content_type or "ARTICLE"},
         created_by=user_id,
     )
     session.add(run)
@@ -710,6 +710,7 @@ async def _enqueue_stage(
                 "source_lead": lead,
                 "actor_id": str(user_id),
                 "max_chars": (run.state or {}).get("max_chars"),
+                "content_type": (run.state or {}).get("content_type") or "ARTICLE",
                 "editorial_run_id": str(run.id),
             },
             created_by=user_id,

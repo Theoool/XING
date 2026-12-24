@@ -1,5 +1,5 @@
 {
-  "golden_count_min": 12,
+  "golden_count_min": 23,
   "live": {
     "min_pass_rate": 0.8,
     "min_cite_ok_rate": 0.9,

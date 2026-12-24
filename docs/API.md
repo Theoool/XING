@@ -1,6 +1,6 @@
 # XING API 参考
 
-> **版本** `0.1.0` · **生成时间** 2026-12-24 01:29 中国标准时间
+> **版本** `0.1.0` · **生成时间** 2026-12-24 03:28 中国标准时间
 > **覆盖范围** 328 条路径 · 407 个操作 · 403 个 Schema · 17 个业务域
 > **已废弃** 6 个操作（保持兼容，不再演进；见[附录 D](#sec-deprecated)）
 > **机器可读** `GET /openapi.json`（仅 `APP_DEBUG=true`） · **交互式调试** `GET /docs`
@@ -4063,6 +4063,7 @@ start / end 都省略 = 今天起两周；只给一端 = 另一端顺延两周�
 | `topic_id` | string \| null | 否 | — | — |
 | `content_id` | string \| null | 否 | — | — |
 | `max_chars` | integer \| null | 否 | — | — |
+| `content_type` | string \| null | 否 | — | — |
 
 **响应**
 
@@ -13209,6 +13210,7 @@ Request an article draft from an existing BRIEF asset.
 | `topic_id` | string \| null | 否 | — | — |
 | `content_id` | string \| null | 否 | — | — |
 | `max_chars` | integer \| null | 否 | — | — |
+| `content_type` | string \| null | 否 | — | — |
 
 <a id="schema-EditorialRunOut"></a>
 ### EditorialRunOut
@@ -13223,6 +13225,7 @@ Request an article draft from an existing BRIEF asset.
 | `attempt` | integer | 是 | — | — |
 | `max_rounds` | integer | 是 | — | — |
 | `max_chars` | integer \| null | 否 | — | — |
+| `content_type` | string \| null | 否 | — | — |
 | `topic_id` | string \| null | 否 | — | — |
 | `content_id` | string \| null | 否 | — | — |
 | `next_action` | string | 是 | — | — |

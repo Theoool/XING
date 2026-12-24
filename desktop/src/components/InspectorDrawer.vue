@@ -36,7 +36,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
       <div v-if="open" class="drawer-scrim" @mousedown.self="emit('close')">
         <aside
           class="side-drawer"
-          :style="{ width: `min(${width}px, 100vw)` }"
+          :style="{ '--drawer-w': `${width}px` }"
           role="dialog"
           aria-modal="true"
           :aria-label="title || '详情'"
@@ -68,12 +68,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   animation: pageFade var(--dur-2) var(--ease-standard);
 }
 .drawer-scrim .side-drawer {
+  width: min(var(--drawer-w, 520px), 100vw);
   height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--paper);
   border-left: 2px solid var(--ink);
   animation: drawerIn var(--dur-2) var(--ease-enter);
+}
+@media (width < 720px) {
+  .drawer-scrim .side-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+  .side-drawer__head { padding: 16px 10px 12px 16px; }
+  .side-drawer__body { padding: 16px 16px 24px; }
 }
 .side-drawer__head {
   flex: none;

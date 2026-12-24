@@ -173,7 +173,7 @@ let appPort = 0
 function restoredWindowBounds(saved) {
   const fallback = { width: 1440, height: 920 }
   if (!saved || typeof saved !== 'object') return fallback
-  const width = Number.isFinite(saved.width) ? Math.max(1080, Math.round(saved.width)) : fallback.width
+  const width = Number.isFinite(saved.width) ? Math.max(720, Math.round(saved.width)) : fallback.width
   const height = Number.isFinite(saved.height) ? Math.max(680, Math.round(saved.height)) : fallback.height
   const bounds = { width, height }
   if (!Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return bounds
@@ -195,8 +195,8 @@ async function createWindow() {
   const savedState = saved && typeof saved === 'object' ? saved : {}
   win = new BrowserWindow({
     ...restoredWindowBounds(savedState),
-    minWidth: 1080,
-    minHeight: 680,
+    minWidth: 720,
+    minHeight: 560,
     show: false,
     // macOS 必须保留原生 frame 才能显示红绿灯；titleBarStyle: hiddenInset 会把它
     // 收进自绘顶栏。Windows / Linux 用无边框窗口 + 自绘三键。

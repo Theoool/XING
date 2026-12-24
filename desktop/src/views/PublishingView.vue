@@ -572,5 +572,5 @@ watch([() => route.query.job, jobs], openFromQuery)
 <style scoped>
 .publishing-page { display: grid; gap: 0; }
 .publishing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
-@media (max-width: 1180px) { .publishing-layout { grid-template-columns: 1fr; } }
+@container viewport (width < 960px) { .publishing-layout { grid-template-columns: 1fr; } }
 </style>

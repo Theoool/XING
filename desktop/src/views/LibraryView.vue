@@ -535,7 +535,7 @@ onBeforeUnmount(clearDeskHandlers)
 .lib-tags { display: flex; gap: 4px; overflow: hidden; }
 .lib-detail {
   border: 1px solid var(--rule-strong); background: var(--paper);
-  display: flex; flex-direction: column; max-height: calc(100vh - 190px); position: sticky; top: 16px;
+  display: flex; flex-direction: column; max-height: calc(100dvh - 190px); position: sticky; top: 16px;
 }
 .lib-detail__head { padding: 20px 24px 14px; border-bottom: 1px solid var(--rule); }
 .lib-detail__title { font-family: var(--font-serif); font-stretch: 112%; font-size: 24px; line-height: 1.3; font-weight: 800; letter-spacing: -0.015em; color: var(--ink); margin-top: 8px; flex: 1; }
@@ -552,9 +552,12 @@ onBeforeUnmount(clearDeskHandlers)
 .state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
-@media (max-width: 1280px) {
+@container viewport (width < 1040px) {
   .lib:has(.lib-detail) { grid-template-columns: minmax(0, 1fr); }
-  .lib-detail { position: fixed; top: 0; right: 0; bottom: 0; width: 560px; max-width: 100vw; max-height: none; z-index: 120; border: 0; border-left: 2px solid var(--ink); }
+  .lib-detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); max-width: 100vw; max-height: none; z-index: 120; border: 0; border-left: 2px solid var(--ink); }
+}
+@container viewport (width < 720px) {
+  .lib-detail { width: 100vw; border-left: 0; }
 }
 .typeset { border-left: 2px solid var(--rule-strong); padding-left: 14px; }
 .typeset-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
@@ -565,7 +568,7 @@ onBeforeUnmount(clearDeskHandlers)
 .lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px auto; column-gap: 12px; }
 .lib:has(.lib-detail) .lg-library > :nth-child(3),
 .lib:has(.lib-detail) .lg-library > :nth-child(5) { display: none; }
-@media (max-width: 1280px) {
+@container viewport (width < 1040px) {
   .lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px 92px auto; column-gap: 12px; }
   .lib:has(.lib-detail) .lg-library > :nth-child(3) { display: none; }
   .lib:has(.lib-detail) .lg-library > :nth-child(5) { display: inline; }

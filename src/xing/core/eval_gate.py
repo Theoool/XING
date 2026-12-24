@@ -211,7 +211,11 @@ def check_report(report_path: Path, root: Path) -> list[str]:
     def rate(items: list[dict[str, Any]], predicate) -> float:
         return sum(1 for item in items if predicate(item)) / len(items) if items else 0.0
 
-    pass_rate = rate(ok, lambda item: item.get("status") == "PASSED")
+    def _passed(item: dict[str, Any]) -> bool:
+        """通过 = 机器评审放行。终态 PASSED，或评审 PASS 后停在人工终审（WAITING_HUMAN）。"""
+        return item.get("status") == "PASSED" or str(item.get("verdict") or "").upper() == "PASS"
+
+    pass_rate = rate(ok, _passed)
     if pass_rate < float(live.get("min_pass_rate", 0.0)):
         issues.append(f"通过率 {pass_rate:.3f} 低于阈值 {live.get('min_pass_rate')}")
     cite_rate = rate(ok, lambda item: item.get("must_cite_ok") is True)

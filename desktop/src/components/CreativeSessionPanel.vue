@@ -174,5 +174,5 @@ watch(open, (value) => {
 .session-signal p, .session-idea p { margin: 0; font-size: var(--text-xs); line-height: 1.6; }
 .session-idea strong { font-size: var(--text-xs); }
 .session-section .eyebrow { display: inline-flex; align-items: center; gap: 5px; }
-@media (max-width: 900px) { .session-layout { grid-template-columns: 1fr; } }
+@container viewport (width < 720px) { .session-layout { grid-template-columns: 1fr; } }
 </style>

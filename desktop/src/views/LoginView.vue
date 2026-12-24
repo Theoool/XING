@@ -261,8 +261,13 @@ async function githubLogin() {
   font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; color: var(--ink-3);
 }
 .auth__or::before, .auth__or::after { content: ''; flex: 1; height: 1px; background: var(--rule); }
-@media (max-width: 900px) {
+@container viewport (width < 900px) {
   .auth { grid-template-columns: 1fr; }
   .auth::before { display: none; }
+}
+@container viewport (width < 720px) {
+  .auth__form-wrap { padding: 28px 20px; }
+  .auth__brandline { margin-bottom: 28px; }
+  .auth__title { font-size: 30px; }
 }
 </style>

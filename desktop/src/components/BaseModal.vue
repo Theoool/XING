@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
         <div
           ref="modal"
           class="modal"
-          :style="{ width: `min(${width}px, calc(100vw - 48px))` }"
+          :style="{ width: `${width}px` }"
           role="dialog"
           aria-modal="true"
           :aria-label="title"

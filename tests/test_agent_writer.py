@@ -25,6 +25,7 @@ from xing.content.length import guide_for
 from xing.core.config import settings
 from xing.db.worker import dispose as dispose_worker
 from xing.db.worker import privileged_worker_session
+from xing.llm import direct as runtime
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.runtime import AgentRun, AgentRunStatus, LlmCall
 from xing.models.task import Task, TaskStatus
@@ -444,7 +445,7 @@ async def test_attribution_ratio_counts_unsupported_paragraphs(monkeypatch):
         assert len(texts) == 3
         return [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
 
-    monkeypatch.setattr(writer.direct, "embed_texts", fake_embed)
+    monkeypatch.setattr(runtime, "embed_texts", fake_embed)
     ratio = await writer._attribute_paragraphs(run_id=uuid4(), body=body, evidence=evidence)
     assert ratio == 0.5
 
@@ -457,12 +458,31 @@ async def test_attribution_disabled_skips_embedding(monkeypatch):
         called.append(True)
         return []
 
-    monkeypatch.setattr(writer.direct, "embed_texts", fake_embed)
+    monkeypatch.setattr(runtime, "embed_texts", fake_embed)
     ratio = await writer._attribute_paragraphs(
         run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
     )
     assert ratio is None
     assert called == []
+
+
+async def test_attribution_embeds_in_batches(monkeypatch):
+    """段落 + 证据一次超过 embedding_batch 时要分批，不能一把梭（供应商 400）。"""
+    monkeypatch.setattr(settings, "grounding_attribution", True)
+    monkeypatch.setattr(settings, "embedding_batch", 2)
+    paragraph = "这是一段足够长的正文，用来触发段落归因。" * 3
+    body = "\n\n".join([paragraph] * 3)
+    evidence = [_evidence_line("原文" * 30)]
+    calls: list[int] = []
+
+    async def fake_embed(run_id, *, texts, step_no=0, provider=None):
+        calls.append(len(texts))
+        return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(runtime, "embed_texts", fake_embed)
+    ratio = await writer._attribute_paragraphs(run_id=uuid4(), body=body, evidence=evidence)
+    assert calls == [2, 2]
+    assert ratio == 0.0
 
 
 async def test_attribution_failure_does_not_block_writing(monkeypatch):
@@ -471,7 +491,7 @@ async def test_attribution_failure_does_not_block_writing(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("embedding down")
 
-    monkeypatch.setattr(writer.direct, "embed_texts", boom)
+    monkeypatch.setattr(runtime, "embed_texts", boom)
     ratio = await writer._attribute_paragraphs(
         run_id=uuid4(), body="一段足够长的正文。" * 10, evidence=[_evidence_line("原文" * 30)]
     )

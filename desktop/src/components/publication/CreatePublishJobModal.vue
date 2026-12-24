@@ -222,5 +222,5 @@ async function submit() {
 .create__error { padding: 9px 11px; border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--text-xs); }
 .create__blocked { display: grid; justify-items: center; gap: 6px; padding: 60px 20px; border: 1px dashed var(--line-strong); border-radius: var(--r-lg); color: var(--muted); text-align: center; }
 .create__blocked strong { color: var(--ink); }
-@media (max-width: 880px) { .create { grid-template-columns: 1fr; } }
+@media (width <= 880px) { .create { grid-template-columns: 1fr; } }
 </style>

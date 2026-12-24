@@ -1,11 +1,11 @@
-"""跑金标：把 12 个选题各走一遍编辑流程，留下可比较的指标。
+"""跑金标：把 evals/golden 下的选题各走一遍编辑流程，留下可比较的指标。
 
 这不是 CI 测试。它真的调模型、真的检索、真的花钱 —— 目的只有一个：
 用真实产出校准 G3 / G6 / G7 的阈值，而不是在代码里拍一个看着顺眼的数。
 
 用法（仓库根目录，容器内外都可以，需要真实 key）：
 
-    python scripts/eval/eval_run.py                 # 全部 12 个
+    python scripts/eval/eval_run.py                 # 全部金标（2026-12-24 起 23 条）
     python scripts/eval/eval_run.py --limit 2       # 先跑两个验脚本
     python scripts/eval/eval_run.py --only ai-pilot-to-production
 
@@ -111,6 +111,7 @@ async def _create_topic(workspace_id: UUID, meta: dict) -> UUID:
                 "audience": meta.get("audience") or "",
                 "must_cover": meta.get("must_cover") or [],
                 "source_hint": meta.get("source_hint") or "",
+                "content_type": meta.get("content_type") or "ARTICLE",
                 "eval_slug": meta["slug"],
             },
         )
@@ -263,6 +264,7 @@ async def run_one(
             user_id=user_id,
             topic_id=topic_id,
             content_id=None,
+            content_type=str(meta.get("content_type") or "ARTICLE"),
         )
         run_id = run.id
 

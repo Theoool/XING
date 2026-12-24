@@ -1,6 +1,6 @@
 # 桌面端响应式 UI · 方案调研与适配设计
 
-> 调研日期：2026-12-23 · 状态：调研稿（未实施）
+> 调研日期：2026-12-23 · 实施日期：2026-12-24 · 状态：已落地（P0/P1 完成，P2 部分完成）
 > 范围：`desktop/`（Electron 33 = Chromium 130 · Vue 3 · Vite · Naive UI）
 > 约束：不改 `design.md` v5「Signal Print」的视觉语言，只改「版面随可用宽度变化的方式」
 > 姊妹篇：Agent 输出里的结构化块（工具结果 / 引用 / 审批卡）走**自己的 `drawer` 容器刻度**，不受本文的 viewport 刻度约束 → [docs/architecture/AGENT_GENERATIVE_UI.md](../../docs/architecture/AGENT_GENERATIVE_UI.md) §5
@@ -186,31 +186,39 @@
 
 ## 4. 落地计划
 
-### P0 · 壳层与底座（0.5–1 人日）
+### P0 · 壳层与底座（已完成）
 
-- [ ] `.app{height:100dvh}`；`.viewport{container: viewport / inline-size}`
-- [ ] rail 抽屉补全：`.rail-scrim`、Esc、路由变更收起、焦点归还、`aria-modal` / `inert`
-- [ ] `media` 写法统一为 range 语法；壳层只留 `width < 1024px`、`height < 720px`
-- [ ] `signal.css` 的 `232px` 改引用 `--rail-w`；核销 `--titlebar-h` 与实际 40px 的偏差
-- [ ] 账本表外包 `.ledger-scroll{overflow-x:auto}`（先止损，不等卡化）
-- [ ] 修 `ReviseView` 的 `calc(100vh - 210px)`
+- [x] `.app{height:100dvh}`；容器查询声明在 `.work`（`container: viewport / inline-size`，与 `.viewport` 等宽，且不改变 `LibraryView .lib-detail` 的 fixed 包含块）
+- [x] rail 抽屉补全：`.rail-scrim` 遮罩、Esc 关闭、路由变更收起、焦点进入目录并归还触发按钮、`aria-modal` / `inert`、`transform` 过渡
+- [x] `media` 写法统一为 range 语法；壳层只留 `width < 1024px`、`width < 720px`、`height < 720px`、`height < 560px`
+- [x] `signal.css` 的 `232px` 改引用 `--rail-w`；`--titlebar-h` 校正为 40px 并被 `.topbar` / `.inspector` 引用
+- [x] 账本表：compact 档 `.ledger{overflow-x:auto}` + 各 `.lg-*` 最小宽度兜底（横向滚动，不静默裁切）
+- [x] 修 `ReviseView` 的 `calc(100vh - 210px)` → `100dvh`，单列时取消硬高度
+- [x] Electron `minWidth` 1080 → 720、`minHeight` 680 → 560，窄窗与抽屉模式可直接触达
 
-### P1 · 页面迁移（1–2 人日）
+### P1 · 页面迁移（已完成）
 
-- [ ] 26 条页面/组件级 `max-width` media query → `@container viewport (width < 960px / < 720px)`（`signal.css` 6 + 组件 12 + 视图 14 分三批）
-- [ ] 双栏 grid 统一 `minmax(0,1fr) clamp(300px, 34cqw, 380px)`，`<960` 单列
-- [ ] 18 个 `.lg-*` 模板补 wide / compact 两档（优先：library、topics、tasks、pub、rss、models）
-- [ ] 固定列表单/统计 grid 改 `auto-fit`
-- [ ] `drawer/inspector/lib-detail` 宽度改 `min(…,100%)`，compact 全屏
-- [ ] 复测 `LibraryView .lib-detail`（容器化后 fixed 的包含块变化）
+- [x] 页面/组件级断点迁到 `@container viewport`（`signal.css` 页面总表置于文件末尾覆盖 v5 同名规则；视图/面板 scoped 样式各自迁移）
+- [x] 双栏 grid（opinion / ops / review / publishing / revise / settings / library / workflow / login）`<960` 单列（library 详情 `<1040` 转覆盖层）
+- [x] 账本模板 compact 档横向滚动兜底；`lg-topics` / `lg-library` 收列规则迁为容器查询
+- [x] 固定列统计/表单 grid 改 `auto-fit` + `minmax(min(100%, …), 1fr)`（运营指标、决策元信息、战略配置、RSS 统计、发布指标、设置表单）
+- [x] `drawer / inspector / side-drawer / lib-detail` 宽度收敛（`min(…,100vw)`，`<720` 全屏）
+- [x] 复测 `.lib-detail`：容器改挂 `.work` 后 fixed 相对工作区定位，覆盖层不随列表滚动
+- [x] 弹窗（`BaseModal` / Help / Palette）修正居中方式为 flex，`max-width:100%` 在窄屏真正生效
 
-### P2 · 打磨（0.5 人日）
+### P2 · 打磨（部分完成）
 
-- [ ] `h1.h-display` 等展示字 `text-wrap: balance`，正文段 `text-wrap: pretty`
-- [ ] `--page-pad` 流体化；short 刻度压 `--canvas-top/--sect-gap`
-- [ ] 弹窗 `max-height: calc(100dvh - 32px)`；`BaseModal` 宽度上限复核
-- [ ] compact 档提示「建议紧凑密度」（不自动改）
-- [ ] 缩放路径复核：Ctrl +/−/0 在 150%、200% 下无裁切；`webFrame.setVisualZoomLevelLimits` 是否要禁触控板捏合
+- [x] 展示字 `text-wrap: balance`、正文段 `text-wrap: pretty`
+- [x] `--page-pad` 流体化 `clamp(20px, 2.4vw, 40px)`；short 刻度压 `--canvas-top/--sect-gap`
+- [x] 弹窗/抽屉 `max-height: calc(100dvh - …)`；`BaseModal` 宽度上限复核（540 宽下 516px 居中）
+- [ ] compact 档提示「建议紧凑密度」（不自动改）—— 暂不做
+- [x] 缩放路径复核：以 720×453 / 540×340 CSS 视口等价验收 150% / 200% 缩放，无横向裁切；触控板捏合策略暂不动
+
+### 实施备注（与调研稿的差异）
+
+1. 容器挂载点：`.work` 而非 `.viewport`。`.viewport` 是滚动容器且含 `overflow`，同时 `container-type` 会成为 fixed 后代的包含块，会让 `LibraryView .lib-detail` 跟随列表滚动；`.work` 与 `.viewport` 等宽，效果等价且规避该风险。
+2. 账本止损未新增 `.ledger-scroll` 包裹层（18 处模板逐一改 DOM 侵入大），改为 compact 档 `.ledger` 自身横向滚动 + 模板 `min-width`。
+3. 验收脚本：`desktop/scripts/responsive-matrix.cjs`（`npm run qa:responsive`），覆盖 6 视口 × 9 路由 + rail 抽屉行为，截图写入 `.shots/responsive/`。
 
 ## 5. 验收：截图矩阵 + 自动断言
 

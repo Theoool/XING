@@ -1310,8 +1310,8 @@ const toolSideEffectLabel: Record<string, string> = {
 .trace-json { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
 .testResult { font-size: 12.5px; margin-top: 8px; }
 .recipeRunDetail { margin-top: 10px; }
-.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-@media (max-width: 1100px) {
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+@container viewport (width < 960px) {
   .settings { grid-template-columns: 1fr; gap: 20px; }
   .settings__nav { flex-direction: row; flex-wrap: wrap; border: 0; position: static; }
   .settings__tab { border-bottom: 1px solid var(--rule); }

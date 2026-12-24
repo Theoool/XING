@@ -1237,7 +1237,7 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 .spin { animation: wf-spin 1s linear infinite; }
 @keyframes wf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-@media (max-width: 900px) {
+@container viewport (width < 720px) {
   .wf-layout, .wf-human { grid-template-columns: 1fr; }
   .wf-overview__top { display: grid; }
   .wf-overview__meta { justify-content: flex-start; }
@@ -1283,7 +1283,7 @@ const pageSub = computed(() => snapshot.value?.summary ?? '正在读取工作流
 .wf-detail-body { border-radius: 0; background: var(--paper); }
 .wf-stat-grid div { border-radius: 0; background: var(--paper); }
 .wf-stance { border-radius: 0; background: var(--paper); }
-@media (max-width: 1100px) {
+@container viewport (width < 960px) {
   .wf-timeline { grid-template-columns: 1fr; }
   .wf-steps { position: static; }
 }

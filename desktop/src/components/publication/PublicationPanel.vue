@@ -321,10 +321,14 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
 .metrics-table__head { background: var(--surface-2); color: var(--muted); }
 .metrics-table__row { border-top: 1px solid var(--line); }
 .metrics-form { display: grid; gap: 10px; }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 1100px) {
-  .metrics-summary, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+@container viewport (width < 960px) {
+  .metrics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container viewport (width < 720px) {
+  .metrics-table { overflow-x: auto; }
+  .metrics-table__head, .metrics-table__row { min-width: 560px; }
 }
 </style>

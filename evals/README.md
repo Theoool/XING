@@ -15,6 +15,18 @@ evals/
 └── .runs/                # 跑分产物，已 gitignore
 ```
 
+## 金标来源与扩充（2026-12-24）
+
+- **原始 12 条**：人工选题（AI / 商业 / 跨境），全部 `ARTICLE`。
+- **2026-12-24 扩充 11 条**：来自 dev 库 `topics.brief` 的真实选题（angle / thesis / audience），
+  主题覆盖 AI ×4、睡眠 ×2、文娱 / 内容工业 ×3、体育 ×2；`content_type` 覆盖
+  `ARTICLE` / `POST` / `VIDEO_SCRIPT`。每条目录下 `notes.md` 记了来源 topic id 与标注日期。
+- 新条目的 `expected.json`（`must_answer` / `forbidden_claims`）**是草案**，需人工复核后才作门禁依据。
+- `evals/gate.json` 的 `golden_count_min` 随之为 **23**：报告样本数 < 23 不算通过。
+- 人工评分模板：`evals/rubrics/scores.csv`（表头固定：`run_ts, slug, 8 维, 备注`），目前仍是 0 条。
+
+---
+
 ## 跑分
 
 ```bash
@@ -159,3 +171,34 @@ python scripts/eval/eval_gate.py --experiment evals/.runs/opinion/experiment.jso
 - 工作区质量看板新增 Agent 口径：无效输出率、结构化输出降级率、LLM P95 延迟与
   调用失败率（`analytics_service.quality_stats`）。
 
+
+## IP 风格评测（`ip_cards`，2026-12-24）
+
+`evals/ip_cards/*.json` 是「IP 风格成稿 / 脚本 / 文案」评测用的 **IP 测试卡**：一张卡 = 一个
+人格（落 `ip_profiles`）+ 一份风格规格（落 `creator_voices` 的 rules 与语感参照）。卡里不摘
+原文——`exemplars` 是按公开风格仿写的锚点（不是原句）。
+
+| 卡 | 体裁 | 一句话 |
+|---|---|---|
+| `banfo.json` | `ARTICLE` | 半佛仙人：暴躁吐槽、讲账、掀桌 |
+| `xiaolinshuo.json` | `VIDEO_SCRIPT` | 小Lin说：语速快、比喻多、像唠嗑 |
+| `xushiyu.json` | `POST` | 深夜徐老师：闺蜜夜聊、先共情再给动作 |
+
+```bash
+# 零费用：校验卡片 + 打印会进写作提示词的风格段（默认 dry-run，不连库不调模型）
+python scripts/eval/eval_ip_voice.py
+
+# 真跑（花钱）：每张卡一个独立 workspace，每个 topic 走一遍 editorial
+XING_ALLOW_PAID_EVALS=1 python scripts/eval/eval_ip_voice.py --run-live
+```
+
+产物在 `evals/.runs-ip/<ts>/<card>/<slug>/{summary.json, body.md}`。单个 topic 的读数：
+
+- `verdict` / `score`：`review_content` 的机器评审结论（与 gate 的「通过」同口径）
+- `chars` 与 `guide`：篇幅是否落在该体裁的档位里（ARTICLE 1400–2600 / VIDEO_SCRIPT 500–1000 / POST 200–500）
+- `slop`：`xing.style.slop.scan` 的机械 AI 腔分
+- `style_band`：与卡片 `metrics_target`（手估，未经原语料校准）逐项对比，**只观察，不做门禁**
+- 人工 8 维见 `evals/rubrics/editorial.md`，记录填 `evals/rubrics/scores.csv`
+
+门禁口径：`check_report` 的「通过」= `status == PASSED` **或** `verdict == PASS`
+（评审 PASS 后停在人工终审 `WAITING_HUMAN` 也算通过——否则真实终态永远是 0 通过率）。

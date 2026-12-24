@@ -858,7 +858,7 @@ const changeLabel: Record<string, string> = {
 .hot__title { font-family: var(--font-serif); font-size: 17px; line-height: 1.4; font-weight: 600; color: var(--ink); margin: 4px 0 6px; }
 .hot__summary { font-size: 13.5px; line-height: 1.65; color: var(--ink-3); max-width: 52em; }
 .hot__fit { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--rule-strong); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
-.hot__bars { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 10px 28px; margin-top: 12px; }
+.hot__bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px 28px; margin-top: 12px; }
 .bar-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) 32px; align-items: center; gap: 10px; }
 .bar-item span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 .bar-item em { text-align: right; }
@@ -901,7 +901,7 @@ const changeLabel: Record<string, string> = {
 .field-block { padding: 10px 0; border-top: 1px solid var(--rule); }
 .field-block__label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-3); }
 .field-block__value { margin-top: 4px; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
-@media (max-width: 1100px) { .opinion-grid { grid-template-columns: 1fr; } }
+@container viewport (width < 960px) { .opinion-grid { grid-template-columns: 1fr; } }
 
 /* ── 画像：A 型阅读纸页 ─────────────────────────────────────── */
 .a-notes { gap: 8px; color: var(--ink-3); line-height: 1.6; }
@@ -910,7 +910,7 @@ const changeLabel: Record<string, string> = {
 .profile-sec__head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .profile-sec__head h3 { margin-bottom: 8px; }
 .profile-sec .insp-quote { margin: 4px 0 14px; }
-.stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .stat-row .stat { padding: 14px 0; }
 .stat__num { display: block; font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.1; color: var(--ink); }
 .metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 24px; margin: 16px 0 0; }
@@ -943,7 +943,7 @@ const changeLabel: Record<string, string> = {
 .change__tag { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); width: 30px; }
 .change__arrow { color: var(--ink-4); padding: 2px 0 2px 40px; }
 .change__note { margin: 6px 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--ink-3); padding-left: 40px; }
-@media (max-width: 1100px) {
+@container viewport (width < 960px) {
   .a-layout, .opinion-layout { flex-direction: column; }
   .a-notes { flex-direction: row; flex-wrap: wrap; width: auto; gap: 14px; }
   .opinion-list { width: 100%; }

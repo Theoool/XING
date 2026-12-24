@@ -705,7 +705,7 @@ onBeforeUnmount(() => {
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .wx-layout {
     grid-template-columns: 1fr;
   }
@@ -715,7 +715,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 620px) {
+@media (width <= 620px) {
   .theme-grid {
     grid-template-columns: 1fr 1fr;
   }

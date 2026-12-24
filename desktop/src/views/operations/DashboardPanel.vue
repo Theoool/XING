@@ -90,10 +90,10 @@ onMounted(load)
 .metric-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .metric-card > .row { font-size: var(--text-xs); }
 .cost-num { font-family: var(--font-mono); font-size: var(--text-xl); color: var(--ink); }
-.bucket-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.bucket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; margin-top: 10px; }
 .bucket-card { padding: 12px 14px; }
 .bucket-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
 .bucket-row:last-child { border-bottom: 0; }
 .bucket-row .truncate { flex: 1; min-width: 0; }
-@media (max-width: 1100px) { .bucket-grid { grid-template-columns: 1fr; } }
+@container viewport (width < 960px) { .bucket-grid { grid-template-columns: 1fr; } }
 </style>

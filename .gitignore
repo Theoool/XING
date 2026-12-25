@@ -67,3 +67,10 @@ desktop/backups/
 
 # Agent 工具产物（技能包缓存等，可由 .agents 清单重建）
 desktop/.agents/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

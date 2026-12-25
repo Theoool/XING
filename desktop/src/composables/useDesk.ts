@@ -17,6 +17,12 @@ export interface DeskRowHandlers {
   submit?: () => void
   /** 批量条动作：勾选 ≥ 1 行时底部浮出 */
   batch?: Array<{ label: string; run: (ids: string[]) => void }>
+  /** 受控勾选：页面用 useBatchSelection 管理状态时，X 键交给页面切换。 */
+  toggleCheck?: (id: string) => void
+  /** 受控勾选的已选数量，Esc 与批量条据此判断是否处于批量态。 */
+  checkedCount?: () => number
+  /** 清空受控勾选。 */
+  clearChecks?: () => void
 }
 
 let handlers: DeskRowHandlers = {}
@@ -74,9 +80,19 @@ export function moveSelection(delta: number) {
 export function toggleCheckOnSelection() {
   const el = selectedRow()
   if (!el || !el.dataset.rowId) return
+  if (handlers.toggleCheck) {
+    handlers.toggleCheck(el.dataset.rowId)
+    window.dispatchEvent(new CustomEvent('desk:checked-change'))
+    return
+  }
   const on = !el.classList.contains('checked')
   el.classList.toggle('checked', on)
   window.dispatchEvent(new CustomEvent('desk:checked-change'))
+}
+
+export function checkedCount(): number {
+  if (handlers.checkedCount) return handlers.checkedCount()
+  return checkedRows().length
 }
 
 export function checkedRows(): HTMLElement[] {
@@ -84,6 +100,11 @@ export function checkedRows(): HTMLElement[] {
 }
 
 export function clearChecked() {
+  if (handlers.clearChecks) {
+    handlers.clearChecks()
+    window.dispatchEvent(new CustomEvent('desk:checked-change'))
+    return
+  }
   for (const el of checkedRows()) el.classList.remove('checked')
   window.dispatchEvent(new CustomEvent('desk:checked-change'))
 }

@@ -17,7 +17,7 @@ import TitleBar from '@/components/TitleBar.vue'
 import { setDataMode } from '@/api'
 import {
   activateSelected,
-  checkedRows,
+  checkedCount,
   clearChecked,
   clearSelection,
   getDeskHandlers,
@@ -228,7 +228,7 @@ function onKeyDown(e: KeyboardEvent) {
       e.preventDefault()
       return
     }
-    if (checkedRows().length) {
+    if (checkedCount() > 0) {
       clearChecked()
       e.preventDefault()
       return

@@ -10,6 +10,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 RssSourceStatus = Literal["ACTIVE", "PAUSED"]
+#: 派生状态：INVALID = 连续失败被系统自动暂停（失效）；
+#: FAILING = 仍有失败计数但还没到自动暂停；PAUSED = 用户手动暂停。
+RssSourceState = Literal["ACTIVE", "PAUSED", "FAILING", "INVALID"]
+RssBatchAction = Literal["PAUSE", "RESUME", "DELETE", "COLLECT"]
 RssRunStatus = Literal["RUNNING", "SUCCEEDED", "FAILED", "SKIPPED"]
 RssTriggerType = Literal["SCHEDULE", "MANUAL", "API"]
 RssFeedKind = Literal["ARTICLE", "HOT_LIST"]
@@ -116,6 +120,7 @@ class RssSourceOut(BaseModel):
     source_platform: str
     feed_kind: RssFeedKind
     status: RssSourceStatus
+    state: RssSourceState
     fetch_interval_minutes: int
     include_keywords: list[str]
     exclude_keywords: list[str]
@@ -159,6 +164,8 @@ class RssStatsOut(BaseModel):
     sources_paused: int
     sources_due: int
     sources_failing: int
+    #: 连续失败达到上限、被系统自动暂停的失效源数量。
+    sources_invalid: int = 0
     #: 队列中/执行中的 RSS 采集任务数。
     tasks_queued: int
     tasks_running: int
@@ -175,6 +182,33 @@ class RssStatsOut(BaseModel):
 class RssCollectDueOut(BaseModel):
     enqueued: int
     due: int
+
+
+class RssBatchIn(BaseModel):
+    """批量操作选中源。一次最多 500 个，重复 ID 自动去重。"""
+
+    action: RssBatchAction
+    source_ids: list[UUID] = Field(min_length=1, max_length=500)
+
+    @field_validator("source_ids")
+    @classmethod
+    def _dedupe(cls, value: list[UUID]) -> list[UUID]:
+        seen: set[UUID] = set()
+        cleaned: list[UUID] = []
+        for item in value:
+            if item in seen:
+                continue
+            seen.add(item)
+            cleaned.append(item)
+        return cleaned
+
+
+class RssBatchOut(BaseModel):
+    action: RssBatchAction
+    requested: int
+    affected: int
+    skipped: int
+    task_id: UUID | None = None
 
 
 class RssItemOut(BaseModel):

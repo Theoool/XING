@@ -30,8 +30,9 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/sources` | 源列表，支持 `status` / `q` |
+| GET | `/sources` | 源列表，支持 `status` / `state` / `q` |
 | POST | `/sources` | 添加源 |
+| POST | `/sources/batch` | 批量处理选中源：`PAUSE` / `RESUME` / `DELETE` / `COLLECT`（1–500 个，自动去重） |
 | GET | `/sources/{id}` | 源详情 |
 | PATCH | `/sources/{id}` | 修改名称、URL、间隔、暂停/恢复、关键词 |
 | DELETE | `/sources/{id}` | 删除源（运行记录级联删除，事件保留但源指针置空） |
@@ -39,7 +40,21 @@
 | POST | `/collect-due` | 把当前 workspace 到期源入队；可给外部 cron 调用 |
 | GET | `/runs` | 采集运行记录（键集分页） |
 | GET | `/sources/{id}/runs` | 单源运行记录 |
-| GET | `/stats` | 监控摘要：源状态、到期数、任务数、24h 运行/入库数、最近错误 |
+| GET | `/stats` | 监控摘要：源状态、失效数（`sources_invalid`）、到期数、任务数、24h 运行/入库数、最近错误 |
+
+### 源状态（`state`，派生字段）
+
+| 值 | 含义 | 可执行操作 |
+|---|---|---|
+| `ACTIVE` | 启用且无连续失败 | 刷新、编辑、暂停、删除 |
+| `FAILING` | 仍有连续失败计数但尚未自动暂停 | 刷新、编辑、暂停、删除 |
+| `INVALID` | 连续失败达到 `RSS_AUTO_PAUSE_AFTER_FAILURES`，被系统自动暂停（失效） | 恢复（`RESUME`/PATCH `ACTIVE`，清零失败并重新调度）、编辑 URL、删除 |
+| `PAUSED` | 用户手动暂停 | 恢复、编辑、删除 |
+
+`GET /sources?state=INVALID` 只返回失效源；`POST /sources/batch` 对上述任意状态均可执行。
+批量 `COLLECT` 把选中源合并进一个 `collect_rss` 任务（`input.source_ids`，`force=true`）；
+不存在的 ID 计入 `skipped`，不会让整批失败。批量删除同样遵守跨工作区副本同步，
+已采集事件与已导入资产保留。
 
 采集任务也能通过通用任务接口查看：
 

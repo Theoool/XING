@@ -253,6 +253,21 @@ class RssSource(Base):
         ),
     )
 
+    @property
+    def state(self) -> str:
+        """界面上的一级状态：把「失效 / 异常 / 手动暂停 / 启用」一次说清。
+
+        auto_paused 是连续失败达到阈值后系统写入的结果，代表这份订阅已经
+        失效；单看 status=PAUSED 无法区分用户主动暂停还是系统放弃。
+        """
+        if self.auto_paused:
+            return "INVALID"
+        if self.consecutive_failures > 0:
+            return "FAILING"
+        if self.status == "PAUSED":
+            return "PAUSED"
+        return "ACTIVE"
+
     def __repr__(self) -> str:
         return f"<RssSource {self.id} {self.name!r}>"
 

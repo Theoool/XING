@@ -38,6 +38,9 @@ from xing.rss import feed_store
 from xing.rss.parser import FeedItem
 from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport
 from xing.schemas.rss import (
+    RssBatchAction,
+    RssBatchIn,
+    RssBatchOut,
     RssCollectDueOut,
     RssRunOut,
     RssRunStatus,
@@ -195,6 +198,7 @@ async def list_sources(
     workspace_id: UUID,
     user_id: UUID | None = None,
     status: str | None = None,
+    state: str | None = None,
     query: str | None = None,
     limit: int = 100,
 ) -> list[RssSourceOut]:
@@ -206,12 +210,31 @@ async def list_sources(
     stmt = select(RssSource).where(RssSource.workspace_id == workspace_id)
     if status:
         stmt = stmt.where(RssSource.status == status)
+    if state == "INVALID":
+        stmt = stmt.where(RssSource.auto_paused.is_(True))
+    elif state == "FAILING":
+        stmt = stmt.where(
+            RssSource.auto_paused.is_(False),
+            RssSource.consecutive_failures > 0,
+        )
+    elif state == "PAUSED":
+        stmt = stmt.where(
+            RssSource.status == "PAUSED",
+            RssSource.auto_paused.is_(False),
+            RssSource.consecutive_failures == 0,
+        )
+    elif state == "ACTIVE":
+        stmt = stmt.where(
+            RssSource.status == "ACTIVE",
+            RssSource.consecutive_failures == 0,
+        )
     if query:
         pattern = f"%{query}%"
         stmt = stmt.where(
             RssSource.name.ilike(pattern)
             | RssSource.url.ilike(pattern)
             | func.coalesce(RssSource.category, "").ilike(pattern)
+            | func.coalesce(RssSource.last_error, "").ilike(pattern)
         )
     stmt = stmt.order_by(RssSource.created_at.desc()).limit(limit)
     sources = (await session.execute(stmt)).scalars().all()
@@ -499,6 +522,101 @@ async def delete_source(
     await session.flush()
 
 
+async def batch_sources(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    payload: RssBatchIn,
+) -> RssBatchOut:
+    """批量暂停 / 恢复 / 删除 / 刷新选中源。
+
+    逐条复用单源路径，保持跨工作区副本同步与事件保留规则一致；不存在的
+    ID 不报错，计入 skipped，避免一个失效 ID 让整批操作失败。
+    """
+    requested_ids = payload.source_ids
+    found_ids = set(
+        (
+            await session.execute(
+                select(RssSource.id).where(
+                    RssSource.workspace_id == workspace_id,
+                    RssSource.id.in_(requested_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    existing = [sid for sid in requested_ids if sid in found_ids]
+    skipped = len(requested_ids) - len(existing)
+    action: RssBatchAction = payload.action
+
+    if not existing:
+        return RssBatchOut(
+            action=action, requested=len(requested_ids), affected=0, skipped=skipped
+        )
+
+    if action == "DELETE":
+        for source_id in existing:
+            await delete_source(
+                session,
+                workspace_id=workspace_id,
+                source_id=source_id,
+                user_id=user_id,
+            )
+        return RssBatchOut(
+            action=action,
+            requested=len(requested_ids),
+            affected=len(existing),
+            skipped=skipped,
+        )
+
+    if action in ("PAUSE", "RESUME"):
+        target = "PAUSED" if action == "PAUSE" else "ACTIVE"
+        for source_id in existing:
+            await update_source(
+                session,
+                workspace_id=workspace_id,
+                source_id=source_id,
+                user_id=user_id,
+                payload=RssSourceUpdate(status=target),  # type: ignore[arg-type]
+            )
+        return RssBatchOut(
+            action=action,
+            requested=len(requested_ids),
+            affected=len(existing),
+            skipped=skipped,
+        )
+
+    now = _now()
+    digest = hashlib.sha1(
+        ",".join(sorted(str(source_id) for source_id in existing)).encode("utf-8")
+    ).hexdigest()[:12]
+    task = await task_service.create_task(
+        session,
+        workspace_id=workspace_id,
+        payload=TaskCreate(
+            task_type=COLLECT_TASK_TYPE,
+            priority=5,
+            input={
+                "source_id": str(existing[0]),
+                "source_ids": [str(source_id) for source_id in existing],
+                "trigger": "MANUAL",
+                "force": True,
+            },
+            dedup_key=f"rss:batch:{digest}:{int(now.timestamp() // 60)}",
+        ),
+        created_by=user_id,
+    )
+    return RssBatchOut(
+        action=action,
+        requested=len(requested_ids),
+        affected=len(existing),
+        skipped=skipped,
+        task_id=task.id,
+    )
+
+
 async def enqueue_source(
     session: AsyncSession,
     *,
@@ -603,9 +721,12 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
                     RssSource.status == "ACTIVE",
                     RssSource.next_run_at <= now,
                 ),
-                func.count().filter(RssSource.consecutive_failures > 0),
+                func.count().filter(
+                    RssSource.auto_paused.is_(False), RssSource.consecutive_failures > 0
+                ),
                 func.max(RssSource.last_run_at),
                 func.max(RssSource.last_success_at),
+                func.count().filter(RssSource.auto_paused.is_(True)),
             ).where(RssSource.workspace_id == workspace_id)
         )
     ).one()
@@ -614,6 +735,7 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
     paused = int(source_row[2] or 0)
     due = int(source_row[3] or 0)
     failing = int(source_row[4] or 0)
+    invalid = int(source_row[7] or 0)
 
     task_rows = (
         await session.execute(
@@ -668,6 +790,7 @@ async def stats(session: AsyncSession, *, workspace_id: UUID) -> RssStatsOut:
         sources_paused=paused,
         sources_due=due,
         sources_failing=failing,
+        sources_invalid=invalid,
         tasks_queued=tasks_queued,
         tasks_running=tasks_running,
         runs_24h=int(run_row[0] or 0),

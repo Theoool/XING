@@ -14,7 +14,6 @@
 const http = require('node:http')
 const { URL } = require('node:url')
 
-const CALLBACK_PATH = '/callback'
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000
 
 const PAGE_HEADERS = {

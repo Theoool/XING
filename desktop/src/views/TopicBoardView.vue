@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { MoreHorizontal, Search } from 'lucide-vue-next'
+import { Ban, MoreHorizontal, Search, Trash2 } from 'lucide-vue-next'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -8,12 +8,17 @@ import { deleteTopic, getTopicDecision, getTopicReadiness, listTopics, recommend
 import { cancelWork, createWorkFromSelectedTopic, fetchWorkList, startWorkFromTopic } from '@/api/work'
 import { queryKeys } from '@/api/queryKeys'
 import { createWorkflow } from '@/api/workflows'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import PageHead from '@/components/PageHead.vue'
-import { clearChecked, setDeskHandlers, clearDeskHandlers } from '@/composables/useDesk'
+import { useBatchSelection } from '@/composables/useBatchSelection'
+import { setDeskHandlers, clearDeskHandlers } from '@/composables/useDesk'
 import { useActivateRefresh } from '@/composables/useActivateRefresh'
 import { closeInspector, inspector, openInspector } from '@/composables/useInspector'
+import type { BatchActionItem } from '@/lib/batch'
+import { runBatchItems } from '@/lib/batch'
 import { relativeTime } from '@/lib/format'
 import { isTopicCandidate, nextActionLabel, topicDisplayStatus, topicFacts } from '@/lib/workflow'
 import { useAppStore } from '@/stores/app'
@@ -398,31 +403,66 @@ watch(
   },
 )
 
-/* ── 批量动作：勾选 ≥1 行时底部浮出 ───────────────────────────── */
-function chosenTopics(ids: string[]): Topic[] {
-  return topics.value.filter((t) => ids.includes(t.id))
+/* ── 批量动作：勾选当前可见选题后，由共用操作条发起 ─────────────── */
+const batch = useBatchSelection(rows)
+const {
+  selectedIds,
+  selectedRows,
+  selectedCount,
+  allSelected,
+  someSelected,
+  isSelected,
+  toggle: toggleBatch,
+  toggleAll: toggleBatchAll,
+  clear: clearBatchSelection,
+} = batch
+const batchBusy = ref<'REJECT' | 'DELETE' | ''>('')
+const batchActions = computed<BatchActionItem[]>(() => [
+  { key: 'REJECT', label: '否决', icon: Ban, disabled: Boolean(batchBusy.value) },
+  { key: 'DELETE', label: '删除', icon: Trash2, danger: true, disabled: Boolean(batchBusy.value) },
+])
+
+function onBatchAction(key: string) {
+  if (key === 'REJECT') void batchReject()
+  else if (key === 'DELETE') void batchDelete()
 }
 
-async function batchReject(ids: string[]) {
-  const list = chosenTopics(ids).filter((t) => t.status !== 'REJECTED')
-  if (!list.length) return
+async function batchReject() {
+  if (batchBusy.value) return
+  const list = selectedRows.value.filter((topic) => topic.status !== 'REJECTED')
+  if (!list.length) {
+    app.toast('选中的选题已经否决', 'ok')
+    return
+  }
   const ok = await app.confirm({
     title: `否决 ${list.length} 条选题`,
     body: '它们会移到「已否决」，之后仍可以在那一栏恢复。',
     confirmText: '否决',
   })
   if (!ok) return
-  let failed = 0
-  for (const t of list) {
-    await rejectTopic(wsId.value, t.id, { reason: '批量否决' }).catch(() => failed++)
+  batchBusy.value = 'REJECT'
+  try {
+    const out = await runBatchItems(list, (topic) =>
+      rejectTopic(wsId.value, topic.id, { reason: '批量否决' }),
+    )
+    clearBatchSelection()
+    invalidate()
+    app.toast(
+      out.failed
+        ? `已否决 ${out.succeeded} 条，${out.failed} 条失败`
+        : `已否决 ${out.succeeded} 条`,
+      out.failed ? 'bad' : 'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '批量否决失败', 'bad')
+  } finally {
+    batchBusy.value = ''
   }
-  clearChecked()
-  invalidate()
-  app.toast(failed ? `已否决 ${list.length - failed} 条，${failed} 条失败` : `已否决 ${list.length} 条`, failed ? 'bad' : 'ok')
 }
 
-async function batchDelete(ids: string[]) {
-  const list = chosenTopics(ids)
+async function batchDelete() {
+  if (batchBusy.value) return
+  const list = [...selectedRows.value]
   if (!list.length) return
   const ok = await app.confirm({
     title: `删除 ${list.length} 条选题`,
@@ -431,13 +471,22 @@ async function batchDelete(ids: string[]) {
     danger: true,
   })
   if (!ok) return
-  let failed = 0
-  for (const t of list) {
-    await deleteTopic(wsId.value, t.id).catch(() => failed++)
+  batchBusy.value = 'DELETE'
+  try {
+    const out = await runBatchItems(list, (topic) => deleteTopic(wsId.value, topic.id))
+    clearBatchSelection()
+    invalidate()
+    app.toast(
+      out.failed
+        ? `已删除 ${out.succeeded} 条，${out.failed} 条被跳过`
+        : `已删除 ${out.succeeded} 条`,
+      out.failed ? 'bad' : 'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '批量删除失败', 'bad')
+  } finally {
+    batchBusy.value = ''
   }
-  clearChecked()
-  invalidate()
-  app.toast(failed ? `已删除 ${list.length - failed} 条，${failed} 条被跳过` : `已删除 ${list.length} 条`, failed ? 'bad' : 'ok')
 }
 
 function registerDesk() {
@@ -460,21 +509,25 @@ function registerDesk() {
         rejectOpen.value = true
       }
     },
-    batch: [
-      { label: '否决', run: (ids) => void batchReject(ids) },
-      { label: '删除', run: (ids) => void batchDelete(ids) },
-    ],
+    toggleCheck: (id) => toggleBatch(id),
+    checkedCount: () => selectedCount.value,
+    clearChecks: () => clearBatchSelection(),
   })
+}
+
+function releaseDesk() {
+  clearDeskHandlers()
+  clearBatchSelection()
 }
 
 onMounted(() => {
   openFromUrl()
   registerDesk()
 })
-// 页面被缓存：离开时交还桌面处理器，回到本页时重新登记并刷新数据。
+// 页面被缓存：离开时交还桌面处理器与勾选，回到本页时重新登记并刷新数据。
 onActivated(registerDesk)
-onDeactivated(clearDeskHandlers)
-onBeforeUnmount(clearDeskHandlers)
+onDeactivated(releaseDesk)
+onBeforeUnmount(releaseDesk)
 useActivateRefresh(() => {
   void topicsQuery.refetch()
   void worksQuery.refetch()
@@ -535,6 +588,19 @@ const TABS: { key: Tab; label: string }[] = [
           </div>
         </div>
 
+        <BatchActionBar
+          class="topics-batch"
+          :selected-count="selectedIds.length"
+          :visible-count="rows.length"
+          :all-selected="allSelected"
+          :actions="batchActions"
+          unit="条选题"
+          label="选题批量操作"
+          @action="onBatchAction"
+          @toggle-all="toggleBatchAll"
+          @clear="clearBatchSelection"
+        />
+
         <div class="sheet-block">
           <div v-if="loading" class="state-stack">
             <div v-for="i in 5" :key="i" class="state-row">
@@ -556,7 +622,12 @@ const TABS: { key: Tab; label: string }[] = [
 
           <div v-else class="ledger">
             <div class="ledger-head lg-topics">
-              <span />
+              <BatchCheckBox
+                :checked="allSelected"
+                :indeterminate="someSelected"
+                label="全选当前选题"
+                @toggle="toggleBatchAll"
+              />
               <span>标题</span>
               <span>证据</span>
               <span>状态</span>
@@ -567,13 +638,19 @@ const TABS: { key: Tab; label: string }[] = [
               v-for="topic in rows"
               :key="topic.id"
               class="ledger-row lg-topics"
-              :class="{ selected: selectedId === topic.id }"
+              :class="{ selected: selectedId === topic.id, 'is-checked': isSelected(topic.id) }"
               :data-row-id="topic.id"
               tabindex="0"
               @click="pick(topic)"
               @keydown.enter="pick(topic)"
             >
-              <span class="row-chk"><span class="chk" /></span>
+              <span class="row-chk" :class="{ 'is-on': isSelected(topic.id) }">
+                <BatchCheckBox
+                  :checked="isSelected(topic.id)"
+                  :label="`选择 ${topic.title}`"
+                  @toggle="toggleBatch(topic.id)"
+                />
+              </span>
               <div class="row-main">
                 <div class="entry-title clamp-2">{{ topic.title }}</div>
                 <div class="entry-sub clamp-2">
@@ -697,4 +774,6 @@ const TABS: { key: Tab; label: string }[] = [
 .state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
+
+.topics-batch { margin-bottom: 14px; }
 </style>

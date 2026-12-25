@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ArrowUpRight, FileDown, Inbox, Loader2, Plus, Radio, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, FileDown, Inbox, Loader2, Pause, Play, Plus, Radio, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import {
+  batchRssSources,
   collectDueRss,
   collectRssSource,
   createRssSource,
@@ -13,15 +14,21 @@ import {
   listRssRuns,
   listRssSources,
   updateRssSource,
+  type RssBatchAction,
   type RssItem,
   type RssRun,
   type RssSource,
+  type RssSourceState,
   type RssStats,
 } from '@/api/operations'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { useBatchSelection } from '@/composables/useBatchSelection'
+import type { BatchActionItem } from '@/lib/batch'
 import { fullDate, relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
@@ -35,6 +42,9 @@ const modalOpen = ref(false)
 const editing = ref<RssSource | null>(null)
 const search = ref('')
 const categoryFilter = ref('')
+const stateFilter = ref<'ALL' | RssSourceState>('ALL')
+const batchBusy = ref('')
+const batchDeleteOpen = ref(false)
 const form = ref({
   name: '',
   url: '',
@@ -51,12 +61,57 @@ const categoryOptions = computed(() => [
   { value: '', label: '全部分类' },
   ...categories.value.map((c) => ({ value: c, label: c })),
 ])
+const stateOptions = [
+  { value: 'ALL', label: '全部状态' },
+  { value: 'ACTIVE', label: '启用中' },
+  { value: 'FAILING', label: '异常' },
+  { value: 'INVALID', label: '失效' },
+  { value: 'PAUSED', label: '已暂停' },
+]
 const visibleSources = computed(() => sources.value.filter((row) => {
+  if (stateFilter.value !== 'ALL' && row.state !== stateFilter.value) return false
   if (categoryFilter.value && row.category !== categoryFilter.value) return false
   const q = search.value.trim().toLowerCase()
   if (!q) return true
-  return row.name.toLowerCase().includes(q) || row.url.toLowerCase().includes(q) || (row.feed_title ?? '').toLowerCase().includes(q)
+  return (
+    row.name.toLowerCase().includes(q) ||
+    row.url.toLowerCase().includes(q) ||
+    (row.feed_title ?? '').toLowerCase().includes(q) ||
+    (row.last_error ?? '').toLowerCase().includes(q)
+  )
 }))
+const batch = useBatchSelection(visibleSources)
+const { selectedIds, allSelected, someSelected, isSelected, toggle, toggleAll, clear: clearSelection } = batch
+
+const batchActions = computed<BatchActionItem[]>(() => [
+  { key: 'PAUSE', label: '暂停', icon: Pause, disabled: Boolean(batchBusy.value) },
+  { key: 'RESUME', label: '恢复启用', icon: Play, disabled: Boolean(batchBusy.value) },
+  {
+    key: 'COLLECT',
+    label: '刷新选中',
+    icon: RefreshCw,
+    disabled: Boolean(batchBusy.value),
+    busy: batchBusy.value === 'COLLECT',
+  },
+  { key: 'DELETE', label: '删除', icon: Trash2, danger: true, disabled: Boolean(batchBusy.value) },
+])
+
+function onBatchAction(key: string) {
+  void runBatch(key as RssBatchAction)
+}
+
+function stateLabel(state: RssSourceState) {
+  if (state === 'INVALID') return '失效'
+  if (state === 'FAILING') return '异常'
+  if (state === 'PAUSED') return '已暂停'
+  return '启用中'
+}
+
+function stateChipClass(state: RssSourceState) {
+  if (state === 'ACTIVE') return 'chip--ok'
+  if (state === 'FAILING' || state === 'INVALID') return 'chip--bad'
+  return 'chip--warn'
+}
 
 const canWrite = computed(() => app.currentWorkspace?.permissions?.includes('event:write') || app.currentWorkspace?.role === 'OWNER')
 
@@ -229,6 +284,69 @@ async function confirmRemove() {
   }
 }
 
+async function toggleStatus(row: RssSource) {
+  const next = row.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
+  busy.value = `status-${row.id}`
+  try {
+    await updateRssSource(app.currentWorkspaceId, row.id, { status: next })
+    await load()
+    app.toast(next === 'ACTIVE' ? '已恢复并重新启用' : '已暂停订阅', 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '操作失败', 'bad')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function runBatch(action: RssBatchAction) {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value) return
+  if (action === 'DELETE') {
+    batchDeleteOpen.value = true
+    return
+  }
+  batchBusy.value = action
+  try {
+    const out = await batchRssSources(app.currentWorkspaceId, { action, source_ids: ids })
+    const label: Record<string, string> = {
+      PAUSE: '已暂停',
+      RESUME: '已恢复启用',
+      COLLECT: '已排入采集队列',
+      DELETE: '已删除',
+    }
+    const skipped = out.skipped ? `（跳过 ${out.skipped} 个）` : ''
+    app.toast(`${label[action]} ${out.affected} 个源${skipped}`, 'ok')
+    if (action !== 'COLLECT') clearSelection()
+    await load()
+    if (action === 'COLLECT') setTimeout(() => void load(), 1500)
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '批量操作失败', 'bad')
+  } finally {
+    batchBusy.value = ''
+  }
+}
+
+async function confirmBatchRemove() {
+  const ids = [...selectedIds.value]
+  if (!ids.length) return
+  batchBusy.value = 'DELETE'
+  try {
+    const out = await batchRssSources(app.currentWorkspaceId, { action: 'DELETE', source_ids: ids })
+    batchDeleteOpen.value = false
+    clearSelection()
+    await load()
+    if (itemSource.value && !sources.value.some((row) => row.id === itemSource.value)) {
+      itemSource.value = ''
+      void loadItems()
+    }
+    app.toast(`已删除 ${out.affected} 个源`, 'ok')
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '批量删除失败', 'bad')
+  } finally {
+    batchBusy.value = ''
+  }
+}
+
 watch(itemSource, () => {
   if (view.value === 'items') void loadItems()
 })
@@ -254,36 +372,69 @@ onMounted(() => {
 
     <template v-if="view === 'sources'">
     <div class="rss-stats">
-      <div class="card stat-card"><span class="mono">{{ stats?.sources_total ?? '—' }}</span><em>源总数</em></div>
-      <div class="card stat-card"><span class="mono">{{ stats?.sources_active ?? '—' }}</span><em>启用</em></div>
+      <button class="card stat-card" :class="{ 'is-on': stateFilter === 'ALL' }" @click="stateFilter = 'ALL'"><span class="mono">{{ stats?.sources_total ?? '—' }}</span><em>源总数</em></button>
+      <button class="card stat-card" :class="{ 'is-on': stateFilter === 'ACTIVE' }" @click="stateFilter = 'ACTIVE'"><span class="mono">{{ stats?.sources_active ?? '—' }}</span><em>启用</em></button>
       <div class="card stat-card"><span class="mono">{{ stats?.sources_due ?? '—' }}</span><em>到期</em></div>
-      <div class="card stat-card"><span class="mono">{{ stats?.sources_failing ?? '—' }}</span><em>失败</em></div>
+      <button class="card stat-card" :class="{ 'is-on': stateFilter === 'FAILING' }" @click="stateFilter = 'FAILING'"><span class="mono">{{ stats?.sources_failing ?? '—' }}</span><em>异常</em></button>
+      <button class="card stat-card" :class="{ 'is-on': stateFilter === 'INVALID' }" @click="stateFilter = 'INVALID'"><span class="mono">{{ stats?.sources_invalid ?? '—' }}</span><em>失效</em></button>
     </div>
 
-    <div class="row gap-2">
+    <div class="row gap-2" style="flex-wrap: wrap">
       <span class="section__title">新闻源</span>
       <span class="mono muted">{{ visibleSources.length }} / {{ sources.length }}</span>
-      <input v-model="search" class="input" style="width: 220px; height: 30px" placeholder="搜索名称或 URL" />
-      <BaseSelect v-model="categoryFilter" :options="categoryOptions" width="120px" size="sm" />
+      <input v-model="search" class="input" style="width: 200px; height: 30px" placeholder="搜索名称、URL 或错误" />
+      <BaseSelect v-model="stateFilter" :options="stateOptions" width="108px" size="sm" />
+      <BaseSelect v-model="categoryFilter" :options="categoryOptions" width="108px" size="sm" />
       <span class="spacer" />
       <button class="btn btn--sm" :disabled="!canWrite || busy === 'due'" @click="collectAllDue"><RefreshCw :size="13" />刷新全部</button>
       <button class="btn btn--sm btn--primary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />添加订阅</button>
     </div>
 
+    <BatchActionBar
+      :selected-count="selectedIds.length"
+      :visible-count="visibleSources.length"
+      :all-selected="allSelected"
+      :actions="batchActions"
+      :disabled="!canWrite"
+      unit="个源"
+      label="RSS 源批量操作"
+      @action="onBatchAction"
+      @toggle-all="toggleAll"
+      @clear="clearSelection"
+    />
+
     <div class="card">
       <div v-if="loading" class="col gap-2" style="padding: 12px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 48px" /></div>
       <EmptyState v-else-if="!sources.length" title="还没有订阅源" body="添加订阅源，自动收集更新。"><template #icon><Radio :size="18" /></template></EmptyState>
-      <EmptyState v-else-if="!visibleSources.length" title="没有匹配的订阅源" body="换个关键词或分类。"><template #icon><Radio :size="18" /></template></EmptyState>
-      <div v-for="s in visibleSources" v-else :key="s.id" class="rss-row">
-        <div class="grow" style="min-width: 0">
-          <div class="row gap-2"><strong class="truncate">{{ s.name }}</strong><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ s.status === 'ACTIVE' ? '启用中' : '已暂停' }}</span><span v-if="s.auto_paused" class="chip chip--bad">自动暂停</span></div>
-          <span class="rss-url mono truncate">{{ s.url }}</span>
-          <span class="mono muted">上次 {{ s.last_run_at ? relativeTime(s.last_run_at) : '—' }} · 每 {{ s.fetch_interval_minutes }} 分钟<template v-if="s.last_error"> · {{ s.last_error }}</template></span>
+      <EmptyState v-else-if="!visibleSources.length" title="没有匹配的订阅源" body="换个关键词、状态或分类。"><template #icon><Radio :size="18" /></template></EmptyState>
+      <template v-else>
+        <div v-if="visibleSources.length" class="rss-row rss-row--head">
+          <BatchCheckBox
+            :checked="allSelected"
+            :indeterminate="someSelected"
+            label="全选当前订阅源"
+            @toggle="toggleAll"
+          />
+          <span class="mono muted">全选当前 {{ visibleSources.length }} 个</span>
         </div>
-        <button class="btn btn--sm" :disabled="!canWrite || busy === `collect-${s.id}`" @click="collect(s)"><Loader2 v-if="busy === `collect-${s.id}`" :size="13" class="spin" /><RefreshCw v-else :size="13" />刷新</button>
-        <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openEdit(s)">编辑</button>
-        <button class="icon-btn" :disabled="!canWrite" @click="remove(s)"><Trash2 :size="13" /></button>
-      </div>
+        <div v-for="s in visibleSources" :key="s.id" class="rss-row" :class="{ 'is-checked': isSelected(s.id) }">
+          <BatchCheckBox :checked="isSelected(s.id)" :label="`选择 ${s.name}`" @toggle="toggle(s.id)" />
+          <div class="grow" style="min-width: 0">
+            <div class="row gap-2">
+              <strong class="truncate">{{ s.name }}</strong>
+              <span class="chip" :class="stateChipClass(s.state)">{{ stateLabel(s.state) }}</span>
+              <span v-if="s.state === 'FAILING' || s.state === 'INVALID'" class="mono muted">连续失败 {{ s.consecutive_failures }} 次</span>
+            </div>
+            <span class="rss-url mono truncate">{{ s.url }}</span>
+            <span class="mono muted">上次 {{ s.last_run_at ? relativeTime(s.last_run_at) : '—' }} · 每 {{ s.fetch_interval_minutes }} 分钟<template v-if="s.last_error"> · {{ s.last_error }}</template></span>
+          </div>
+          <button v-if="s.state === 'INVALID' || s.state === 'PAUSED'" class="btn btn--sm" :disabled="!canWrite || busy === `status-${s.id}`" @click="toggleStatus(s)"><Play :size="13" />恢复</button>
+          <button v-else class="btn btn--sm" :disabled="!canWrite || busy === `status-${s.id}`" @click="toggleStatus(s)"><Pause :size="13" />暂停</button>
+          <button class="btn btn--sm" :disabled="!canWrite || busy === `collect-${s.id}`" @click="collect(s)"><Loader2 v-if="busy === `collect-${s.id}`" :size="13" class="spin" /><RefreshCw v-else :size="13" />刷新</button>
+          <button class="btn btn--sm btn--ghost" :disabled="!canWrite" @click="openEdit(s)">编辑</button>
+          <button class="icon-btn" :disabled="!canWrite" @click="remove(s)"><Trash2 :size="13" /></button>
+        </div>
+      </template>
     </div>
 
     <div class="section">
@@ -384,6 +535,16 @@ onMounted(() => {
     </BaseModal>
 
     <ConfirmDialog
+      :open="batchDeleteOpen"
+      :title="`批量删除 ${selectedIds.length} 个订阅源`"
+      :body="`将删除选中的 ${selectedIds.length} 个订阅源，并从你的其他可编辑工作区同步移除对应配置；已采集的内容与已导入的资产会保留。`"
+      :confirm-text="`删除 ${selectedIds.length} 个源`"
+      danger
+      :on-confirm="confirmBatchRemove"
+      @close="batchDeleteOpen = false"
+    />
+
+    <ConfirmDialog
       :open="sourceToDelete !== null"
       title="删除订阅源"
       :body="`删除「${sourceToDelete?.name ?? ''}」后会同时从你的其他可编辑工作区移除这份共享订阅，不再采集新内容。已经采集到的内容与已导入的资产都会保留。`"
@@ -408,12 +569,16 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.rss-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: var(--s3); }
-.stat-card { padding: 14px 16px; }
+.rss-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); gap: var(--s3); }
+.stat-card { padding: 14px 16px; text-align: left; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; }
+.stat-card:hover { border-color: var(--ink-3); }
+.stat-card.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .stat-card span { display: block; font-size: var(--text-xl); color: var(--ink); }
 .stat-card em { display: block; margin-top: 2px; font-style: normal; font-size: var(--text-2xs); color: var(--muted); }
-.rss-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.rss-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .rss-row:last-child { border-bottom: 0; }
+.rss-row.is-checked { background: var(--cinnabar-wash); }
+.rss-row--head { padding: 7px 14px; background: var(--surface-2); }
 .rss-url { display: block; margin: 3px 0; font-size: var(--text-2xs); color: var(--ink-3); max-width: 560px; }
 .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); width: fit-content; }
 .seg__btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); font-size: var(--text-xs); cursor: pointer; }

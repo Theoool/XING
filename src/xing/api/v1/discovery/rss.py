@@ -19,6 +19,8 @@ from xing.schemas.rss import (
     HotSourceHealthOut,
     HotSourcePresetOut,
     HotSourceProvisionOut,
+    RssBatchIn,
+    RssBatchOut,
     RssCollectDueOut,
     RssItemOut,
     RssItemPage,
@@ -40,6 +42,7 @@ async def list_sources(
     session: WorkspaceDb,
     user_id: CurrentUserId,
     status: Annotated[str | None, Query(pattern="^(ACTIVE|PAUSED)$")] = None,
+    state: Annotated[str | None, Query(pattern="^(ACTIVE|PAUSED|FAILING|INVALID)$")] = None,
     q: str | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
 ) -> list[RssSourceOut]:
@@ -48,6 +51,7 @@ async def list_sources(
         workspace_id=workspace_id,
         user_id=user_id,
         status=status,
+        state=state,
         query=q,
         limit=limit,
     )
@@ -67,6 +71,24 @@ async def create_source(
     _perm: EventWrite,
 ) -> RssSourceOut:
     return await rss_service.create_source(
+        session, workspace_id=workspace_id, user_id=user_id, payload=payload
+    )
+
+
+@router.post(
+    "/sources/batch",
+    response_model=RssBatchOut,
+    summary="批量处理 RSS 源",
+)
+async def batch_sources(
+    workspace_id: UUID,
+    payload: RssBatchIn,
+    session: WorkspaceDb,
+    user_id: CurrentUserId,
+    _perm: EventWrite,
+) -> RssBatchOut:
+    """批量暂停 / 恢复 / 删除 / 刷新。失效（自动暂停）源同样适用。"""
+    return await rss_service.batch_sources(
         session, workspace_id=workspace_id, user_id=user_id, payload=payload
     )
 

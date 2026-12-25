@@ -3,18 +3,24 @@ import { useQuery } from '@tanstack/vue-query'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref } from 'vue'
 import {
   Archive, Copy, Download, History, Images, LayoutTemplate, MessageSquare,
-  PenLine, RefreshCw, RotateCcw, Search, ShieldCheck, X,
+  PenLine, RefreshCw, RotateCcw, Search, ShieldCheck, Trash2, X,
 } from 'lucide-vue-next'
 
 import { trashAsset, updateAsset } from '@/api'
+import { archiveAsset } from '@/api/assets-advanced'
 import { getKnowledgeItem, listKnowledgeItems, type KnowledgeItemBrief } from '@/api/knowledge'
 import { useRoute } from 'vue-router'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ArticleReader from '@/components/article/ArticleReader.vue'
 import PageHead from '@/components/PageHead.vue'
 import LibraryModals from './library/LibraryModals.vue'
-import { clearChecked, clearDeskHandlers, setDeskHandlers } from '@/composables/useDesk'
+import { useBatchSelection } from '@/composables/useBatchSelection'
+import { clearDeskHandlers, setDeskHandlers } from '@/composables/useDesk'
 import { openInspector } from '@/composables/useInspector'
+import type { BatchActionItem } from '@/lib/batch'
+import { runBatchItems } from '@/lib/batch'
 import { LIBRARY_CONTEXT } from './library/context'
 import { useLibraryController } from './library/useLibraryController'
 
@@ -71,24 +77,83 @@ async function openKnowledge(k: KnowledgeItemBrief) {
       : [],
   })
 }
-/* ── 键盘与批量：Enter 打开、X 勾选、底部批量条移入回收站 ─────── */
-async function batchTrash(ids: string[]) {
-  if (!ids.length) return
+/* ── 批量管理：资产列表共用 BatchActionBar，只对当前可见资产生效 ── */
+const batch = useBatchSelection(computed(() => (knowledgeTab.value ? [] : rows.value)))
+const {
+  selectedIds,
+  selectedRows,
+  selectedCount,
+  allSelected,
+  someSelected,
+  isSelected,
+  toggle: toggleBatch,
+  toggleAll: toggleBatchAll,
+  clear: clearBatchSelection,
+} = batch
+const batchBusy = ref<'ARCHIVE' | 'TRASH' | ''>('')
+const batchActions = computed<BatchActionItem[]>(() => [
+  { key: 'ARCHIVE', label: '归档', icon: Archive, disabled: Boolean(batchBusy.value) },
+  { key: 'TRASH', label: '移入回收站', icon: Trash2, danger: true, disabled: Boolean(batchBusy.value) },
+])
+
+function onBatchAction(key: string) {
+  if (key === 'ARCHIVE') void batchArchive()
+  else if (key === 'TRASH') void batchTrash()
+}
+
+async function batchArchive() {
+  if (!canWrite.value || batchBusy.value) return
+  const list = selectedRows.value.filter((row) => row.status !== 'ARCHIVED')
+  if (!list.length) {
+    app.toast('选中的资产已经归档', 'ok')
+    return
+  }
+  batchBusy.value = 'ARCHIVE'
+  try {
+    const out = await runBatchItems(list, (row) => archiveAsset(app.currentWorkspaceId, row.id))
+    clearBatchSelection()
+    await controller.reload()
+    app.toast(
+      out.failed
+        ? `已归档 ${out.succeeded} 项，${out.failed} 项失败`
+        : `已归档 ${out.succeeded} 项`,
+      out.failed ? 'bad' : 'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '归档失败', 'bad')
+  } finally {
+    batchBusy.value = ''
+  }
+}
+
+async function batchTrash() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value || !canWrite.value) return
   const ok = await app.confirm({
     title: `移入回收站 ${ids.length} 项`,
     body: '它们会在回收站保留 30 天，期间可以随时恢复；版本、标签与引用关系都不变。',
     confirmText: '移入回收站',
+    danger: true,
   })
   if (!ok) return
-  let failed = 0
-  for (const id of ids) await trashAsset(app.currentWorkspaceId, id).catch(() => failed++)
-  clearChecked()
-  await controller.reload()
-  app.toast(
-    failed ? `已移入 ${ids.length - failed} 项，${failed} 项失败` : `已移入回收站 ${ids.length} 项`,
-    failed ? 'bad' : 'ok',
-  )
+  batchBusy.value = 'TRASH'
+  try {
+    const out = await runBatchItems(ids, (id) => trashAsset(app.currentWorkspaceId, id))
+    clearBatchSelection()
+    await controller.reload()
+    app.toast(
+      out.failed
+        ? `已移入回收站 ${out.succeeded} 项，${out.failed} 项失败`
+        : `已移入回收站 ${out.succeeded} 项`,
+      out.failed ? 'bad' : 'ok',
+    )
+  } catch (e) {
+    app.toast(e instanceof Error ? e.message : '移入回收站失败', 'bad')
+  } finally {
+    batchBusy.value = ''
+  }
 }
+
 /* ── 行内编辑：双击标题 → 底线输入，Enter 保存 / Esc 取消 / 失焦保存 ── */
 const renameId = ref('')
 const renameDraft = ref('')
@@ -144,15 +209,22 @@ function registerDesk() {
   setDeskHandlers({
     open: (id) => select(id),
     advance: (id) => select(id),
-    batch: [{ label: '移入回收站', run: (ids) => void batchTrash(ids) }],
+    toggleCheck: (id) => toggleBatch(id),
+    checkedCount: () => selectedCount.value,
+    clearChecks: () => clearBatchSelection(),
   })
 }
 
+function releaseDesk() {
+  clearDeskHandlers()
+  clearBatchSelection()
+}
+
 onMounted(registerDesk)
-// 页面被缓存：离开时交还 Enter / X 桌面处理器，回到本页时重新登记。
+// 页面被缓存：离开时交还 Enter / X 桌面处理器与勾选，回到本页时重新登记。
 onActivated(registerDesk)
-onDeactivated(clearDeskHandlers)
-onBeforeUnmount(clearDeskHandlers)
+onDeactivated(releaseDesk)
+onBeforeUnmount(releaseDesk)
 </script>
 
 <template>
@@ -230,7 +302,7 @@ onBeforeUnmount(clearDeskHandlers)
                 @click="openKnowledge(k)"
                 @keydown.enter="openKnowledge(k)"
               >
-                <span class="row-chk"><span class="chk" /></span>
+                <span />
                 <div class="row-main">
                   <div class="entry-title ellip">{{ k.title || k.excerpt.slice(0, 36) || '未命名条目' }}</div>
                   <div class="entry-meta"><span class="ellip">{{ k.excerpt }}</span></div>
@@ -258,6 +330,21 @@ onBeforeUnmount(clearDeskHandlers)
           </div>
         </div>
 
+        <BatchActionBar
+          v-if="!knowledgeTab"
+          class="lib-batch"
+          :selected-count="selectedIds.length"
+          :visible-count="rows.length"
+          :all-selected="allSelected"
+          :actions="batchActions"
+          :disabled="!canWrite"
+          unit="项资产"
+          label="资产批量操作"
+          @action="onBatchAction"
+          @toggle-all="toggleBatchAll"
+          @clear="clearBatchSelection"
+        />
+
         <div v-if="!knowledgeTab" class="lib">
           <div class="lib__list">
             <div v-if="loading" class="sheet-block">
@@ -281,19 +368,31 @@ onBeforeUnmount(clearDeskHandlers)
               <div class="sheet-block">
                 <div class="ledger">
                   <div class="ledger-head lg-library">
-                    <span /><span>标题</span><span>标签</span><span>状态</span><span>更新时间</span><span />
+                    <BatchCheckBox
+                      :checked="allSelected"
+                      :indeterminate="someSelected"
+                      label="全选当前资产"
+                      @toggle="toggleBatchAll"
+                    />
+                    <span>标题</span><span>标签</span><span>状态</span><span>更新时间</span><span />
                   </div>
                   <div
                     v-for="a in rows"
                     :key="a.id"
                     class="ledger-row lg-library"
-                    :class="{ selected: detail?.id === a.id }"
+                    :class="{ selected: detail?.id === a.id, 'is-checked': isSelected(a.id) }"
                     :data-row-id="a.id"
                     tabindex="0"
                     @click="select(a.id)"
                     @keydown.enter="select(a.id)"
                   >
-                    <span class="row-chk"><span class="chk" /></span>
+                    <span class="row-chk" :class="{ 'is-on': isSelected(a.id) }">
+                      <BatchCheckBox
+                        :checked="isSelected(a.id)"
+                        :label="`选择 ${a.title}`"
+                        @toggle="toggleBatch(a.id)"
+                      />
+                    </span>
                     <div class="row-main">
                       <template v-if="renameId === a.id">
                         <input
@@ -529,6 +628,7 @@ onBeforeUnmount(clearDeskHandlers)
 </template>
 
 <style scoped>
+.lib-batch { margin-bottom: 14px; }
 .lib { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .lib:has(.lib-detail) { grid-template-columns: minmax(0, 1fr) 560px; gap: 24px; align-items: start; }
 .lib__list { min-width: 0; }

@@ -285,6 +285,9 @@ export async function listApprovals(workspaceId: string, contentId: string): Pro
 
 /* ── RSS ──────────────────────────────────────────────────────── */
 
+export type RssSourceState = 'ACTIVE' | 'PAUSED' | 'FAILING' | 'INVALID'
+export type RssBatchAction = 'PAUSE' | 'RESUME' | 'DELETE' | 'COLLECT'
+
 export interface RssSource {
   id: string
   share_group_id: string
@@ -294,6 +297,7 @@ export interface RssSource {
   feed_title: string | null
   category: string | null
   status: 'ACTIVE' | 'PAUSED'
+  state: RssSourceState
   fetch_interval_minutes: number
   include_keywords: string[]
   exclude_keywords: string[]
@@ -348,6 +352,7 @@ export interface RssStats {
   sources_paused: number
   sources_due: number
   sources_failing: number
+  sources_invalid?: number
   queued_runs?: number
   running_runs?: number
 }
@@ -448,6 +453,7 @@ const demoRss: RssSource = {
   feed_title: 'AI Product Watch',
   category: 'AI',
   status: 'ACTIVE',
+  state: 'ACTIVE',
   fetch_interval_minutes: 60,
   include_keywords: ['AI', '产品'],
   exclude_keywords: [],
@@ -463,9 +469,13 @@ const demoRss: RssSource = {
   updated_at: now(),
 }
 
-export async function listRssSources(workspaceId: string, params: { status?: string; q?: string; limit?: number } = {}): Promise<RssSource[]> {
+export async function listRssSources(
+  workspaceId: string,
+  params: { status?: string; state?: RssSourceState; q?: string; limit?: number } = {},
+): Promise<RssSource[]> {
   const qs = new URLSearchParams()
   if (params.status) qs.set('status', params.status)
+  if (params.state) qs.set('state', params.state)
   if (params.q) qs.set('q', params.q)
   qs.set('limit', String(params.limit ?? 500))
   return withDemo(
@@ -506,6 +516,24 @@ export async function collectRssSource(workspaceId: string, sourceId: string): P
   )
 }
 
+export interface RssBatchResult {
+  action: RssBatchAction
+  requested: number
+  affected: number
+  skipped: number
+  task_id?: string | null
+}
+
+export async function batchRssSources(
+  workspaceId: string,
+  payload: { action: RssBatchAction; source_ids: string[] },
+): Promise<RssBatchResult> {
+  return withDemo(
+    () => http.post<RssBatchResult>(`${ws(workspaceId)}/rss/sources/batch`, payload),
+    () => ({ action: payload.action, requested: payload.source_ids.length, affected: payload.source_ids.length, skipped: 0 }),
+  )
+}
+
 export async function collectDueRss(workspaceId: string): Promise<{ enqueued: number; due: number }> {
   return withDemo(
     () => http.post<{ enqueued: number; due: number }>(`${ws(workspaceId)}/rss/collect-due`, {}),
@@ -523,7 +551,7 @@ export async function listRssRuns(workspaceId: string, limit = 50): Promise<Page
 export async function getRssStats(workspaceId: string): Promise<RssStats> {
   return withDemo(
     () => http.get<RssStats>(`${ws(workspaceId)}/rss/stats`),
-    () => ({ sources_total: 1, sources_active: 1, sources_paused: 0, sources_due: 0, sources_failing: 0 }),
+    () => ({ sources_total: 1, sources_active: 1, sources_paused: 0, sources_due: 0, sources_failing: 0, sources_invalid: 0 }),
   )
 }
 

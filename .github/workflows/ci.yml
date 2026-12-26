@@ -149,7 +149,8 @@ jobs:
         run: make contract-check MIGRATION_BASE="${MIGRATION_BASE}"
 
       - name: Backend tests
-        run: uv run pytest -q
+        # 覆盖率只报告、不设卡（没有 --cov-fail-under）：先攒基线，再谈阈值。
+        run: uv run pytest -q --cov=src/xing --cov-report=term-missing:skip-covered
 
       - name: Database invariants
         run: |

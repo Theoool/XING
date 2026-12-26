@@ -25,7 +25,7 @@ from xing.creative.strategy_config import StrategyGates, strategy_gates
 from xing.db.worker import privileged_worker_session
 from xing.editorial import control
 from xing.editorial.registry import FIRST_STAGE, STAGES
-from xing.editorial.state import EditorialState, GateFinding, GateResult, TaskView
+from xing.editorial.state import EditorialState, GateFinding, GateResult
 from xing.models.content import Approval, ApprovalStage, ApprovalStatus, Content, ContentVersion
 from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent
@@ -35,6 +35,10 @@ from xing.models.task import Task
 from xing.models.topic import Topic
 from xing.schemas.task import TaskCreate
 from xing.services import activity_service, task_service
+from xing.services.editorial_projection import latest_task as _latest_task
+from xing.services.editorial_projection import remember as _remember
+from xing.services.editorial_projection import task_ids as _task_ids
+from xing.services.editorial_projection import to_view as _to_view
 
 log = structlog.get_logger(__name__)
 
@@ -392,48 +396,6 @@ async def _state(session: AsyncSession, run: EditorialRun) -> EditorialState:
         consult_count=int((run.state or {}).get("consult_count") or 0),
         editor_enabled=settings.managing_editor_enabled,
     )
-
-
-def _to_view(task: Task) -> TaskView:
-    return TaskView(
-        id=task.id,
-        task_type=task.task_type,
-        status=task.status,
-        error=dict(task.error or {}) if task.error else None,
-        output=dict(task.output or {}) if task.output else {},
-    )
-
-
-async def _latest_task(session: AsyncSession, run: EditorialRun, task_type: str) -> Task | None:
-    ids = _task_ids(run)
-    if not ids:
-        return None
-    return await session.scalar(
-        select(Task)
-        .where(Task.id.in_(ids), Task.task_type == task_type)
-        .order_by(Task.created_at.desc())
-        .limit(1)
-    )
-
-
-def _task_ids(run: EditorialRun) -> list[UUID]:
-    raw = (run.state or {}).get("task_ids") or []
-    result: list[UUID] = []
-    for item in raw:
-        try:
-            result.append(UUID(str(item)))
-        except (TypeError, ValueError):
-            continue
-    return result
-
-
-def _remember(run: EditorialRun, task_id: UUID) -> None:
-    state = dict(run.state or {})
-    ids = list(state.get("task_ids") or [])
-    ids.append(str(task_id))
-    state["task_ids"] = ids
-    state["last_task_id"] = str(task_id)
-    run.state = state
 
 
 # ------------------------------------------------------------------ 门禁

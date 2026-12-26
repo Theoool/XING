@@ -8,12 +8,9 @@ browser-worker 的 adapter 里（它回传归一化后的 ``AuthorWorkItem``）�
 from __future__ import annotations
 
 import hashlib
-import re
 from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
-import structlog
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,29 +30,28 @@ from xing.models.author import (
 from xing.models.browser import PlatformAccount, PlatformAccountStatus
 from xing.schemas.author import AuthorCreateIn, AuthorUpdateIn
 from xing.schemas.browser_author_sync import (
-    AuthorProfileSnapshot,
     AuthorSyncCompleteIn,
     AuthorSyncHeartbeatIn,
     ClaimedAuthorSyncJobOut,
 )
 from xing.schemas.browser_publishing import PlatformAccountOut
 from xing.services import activity_service, author_body_service, author_cover, comment_service
+from xing.services.author_identity import resolve_identity
+from xing.services.author_sync_work import apply_profile as _apply_profile
+from xing.services.author_sync_work import auto_chase_new_works as _auto_chase_new_works
+from xing.services.author_sync_work import upsert_works as _upsert_works
 from xing.services.browser_device_service import BrowserDeviceContext
 from xing.sources.registry import get_capability
 
 #: 一个同步任务最多被领取几次（租约过期 / 失败重试的上限）。
 MAX_SYNC_ATTEMPTS = 3
-#: auto_chase 开时，单次同步最多自动追几条新作品（防一次 20 条全新把队列打爆）。
-AUTO_CHASE_MAX_PER_SYNC = 3
 #: 连续失败退避的封顶（秒）：8 小时。
 BACKOFF_CAP_SECONDS = 8 * 3600
 #: tracked_authors.platform → platform_accounts.platform（大写枚举）
 _ACCOUNT_PLATFORM = {"douyin": "DOUYIN", "wechat_mp": "WECHAT"}
-_DOUYIN_AUTHOR_URL = re.compile(r"douyin\.com/user/([A-Za-z0-9_-]+)")
 _OPEN_JOB_STATES = (AuthorSyncJobState.SCHEDULED, AuthorSyncJobState.COLLECTING)
 
 
-log = structlog.get_logger(__name__)
 
 
 def _now() -> datetime:
@@ -86,91 +82,6 @@ def _backoff(interval_seconds: int, consecutive_failures: int) -> int:
     )
 
 
-def _extract_wechat_biz(url: str) -> str | None:
-    """从公众号文章链接里取 ``__biz`` —— 它与 mp 后台 appmsg 接口的 ``fakeid`` 同值。"""
-    try:
-        values = parse_qs(urlsplit(url).query).get("__biz") or []
-    except ValueError:
-        return None
-    if not values:
-        return None
-    biz = values[0].strip()
-    return biz or None
-
-
-#: 公众号作者尚未解析出 fakeid 时的占位前缀（browser-worker 据此触发 searchbiz / 文章页解析）。
-PENDING_AUTHOR_ID_PREFIX = "pending:"
-_WECHAT_NAME_PENDING_PREFIX = "pending:wechat:"
-_WECHAT_URL_PENDING_PREFIX = "pending:url:"
-
-
-def _hash_placeholder(prefix: str, seed: str) -> str:
-    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-    return f"{prefix}{digest}"
-
-
-def _wechat_author_id(platform_author_id: str, url: str, nickname: str) -> str:
-    """公众号 author id：显式 fakeid → 文章链接 __biz → 占位（待 worker 解析）。"""
-    if platform_author_id and not platform_author_id.startswith(PENDING_AUTHOR_ID_PREFIX):
-        return platform_author_id
-    if url and "mp.weixin.qq.com" in url:
-        biz = _extract_wechat_biz(url)
-        if biz is not None:
-            return biz
-        # 短文章链接 / 不带 __biz 的链接：先存占位，browser-worker 打开文章页解析。
-        return _hash_placeholder(_WECHAT_URL_PENDING_PREFIX, url)
-    if nickname:
-        # 只给名称：browser-worker 调 mp 后台 searchbiz 解析 fakeid + 资料快照。
-        return _hash_placeholder(_WECHAT_NAME_PENDING_PREFIX, nickname)
-    raise ApiError(
-        422,
-        "AUTHOR_URL_UNRECOGNIZED",
-        "公众号需要文章链接、fakeid 或名称（链接里没有 __biz 时请改用公众号名称添加）",
-    )
-
-
-def _resolve_identity(payload: AuthorCreateIn) -> tuple[str, str]:
-    """从 ``platform`` + 链接 / id / 名称解析出 (platform, platform_author_id)。
-
-    - 抖音：主页链接 ``douyin.com/user/<sec_uid>`` 或 ``platform_author_id``
-    - 公众号：文章链接里的 ``__biz`` → fakeid；无 ``__biz`` 的短链 → ``pending:url:`` 占位；
-      只有名称 → ``pending:wechat:`` 占位（worker 用 searchbiz 解析）
-    - 未显式给 ``platform``：保持旧行为——有 id 或抖音链接按抖音；mp 链接 / 仅名称按公众号
-    """
-    platform = payload.platform
-    explicit_id = (payload.platform_author_id or "").strip()
-    url = (payload.url or "").strip()
-    nickname = (payload.nickname or "").strip()
-
-    if platform == "wechat_mp":
-        return "wechat_mp", _wechat_author_id(explicit_id, url, nickname)
-
-    if platform == "douyin":
-        if explicit_id:
-            return "douyin", explicit_id
-        match = _DOUYIN_AUTHOR_URL.search(url)
-        if match is not None:
-            return "douyin", match.group(1)
-        raise ApiError(
-            422,
-            "AUTHOR_URL_UNRECOGNIZED",
-            "无法从链接里解析出抖音作者 id（暂不支持按名称添加抖音作者）",
-        )
-
-    if explicit_id:
-        return "douyin", explicit_id
-    if url and "mp.weixin.qq.com" in url:
-        return "wechat_mp", _wechat_author_id("", url, nickname)
-    if url and "douyin.com" in url:
-        match = _DOUYIN_AUTHOR_URL.search(url)
-        if match is not None:
-            return "douyin", match.group(1)
-        raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法从链接里解析出抖音作者 id")
-    if nickname and not url:
-        return "wechat_mp", _wechat_author_id("", url, nickname)
-    raise ApiError(422, "AUTHOR_URL_UNRECOGNIZED", "无法识别这个链接属于哪个平台")
-
-
 # ---------------------------------------------------------------------------
 # CRUD
 # ---------------------------------------------------------------------------
@@ -184,7 +95,7 @@ async def create_tracked_author(
     payload: AuthorCreateIn,
 ) -> TrackedAuthor:
     """添加追踪作者；成功后可立即排一次同步（没有绑定平台账号则先搁置）。"""
-    platform, platform_author_id = _resolve_identity(payload)
+    platform, platform_author_id = resolve_identity(payload)
     nickname = (payload.nickname or "").strip() or None
     cap = get_capability(platform)
     if cap is None:
@@ -545,144 +456,6 @@ async def heartbeat_author_sync(
     await session.flush()
     assert row.lease_expires_at is not None
     return row.lease_expires_at
-
-
-def _apply_profile(author: TrackedAuthor, profile: AuthorProfileSnapshot) -> None:
-    for field in (
-        "nickname",
-        "avatar_url",
-        "signature",
-        "follower_count",
-        "following_count",
-        "total_likes",
-        "work_count",
-    ):
-        value = getattr(profile, field)
-        if value is not None:
-            setattr(author, field, value)
-
-
-async def _record_snapshot(
-    session: AsyncSession, *, work: AuthorWork, stats: dict[str, int], now: datetime
-) -> None:
-    """同值去重：与最近一条快照完全相同就不落新行。"""
-    if not stats:
-        return
-    latest = await session.scalar(
-        select(AuthorWorkSnapshot)
-        .where(AuthorWorkSnapshot.work_id == work.id)
-        .order_by(AuthorWorkSnapshot.captured_at.desc(), AuthorWorkSnapshot.id.desc())
-        .limit(1)
-    )
-    if latest is not None and latest.stats == stats:
-        return
-    session.add(
-        AuthorWorkSnapshot(
-            workspace_id=work.workspace_id,
-            work_id=work.id,
-            captured_at=now,
-            stats=stats,
-            source="SYNC",
-        )
-    )
-
-
-async def _upsert_works(
-    session: AsyncSession,
-    *,
-    author: TrackedAuthor,
-    payload: AuthorSyncCompleteIn,
-    now: datetime,
-) -> tuple[list[AuthorWork], list[tuple[AuthorWork, str]]]:
-    """把一页作品写进 author_works（upsert）。
-
-    返回 ``(本次新出现的作品, 还要拷封面的 (work, cover_url) 列表)``：
-    平台封面 URL 是带签名的短时效链接，必须在本次请求里趁热下进 MinIO。
-    """
-    new_works: list[AuthorWork] = []
-    cover_tasks: list[tuple[AuthorWork, str]] = []
-    for item in payload.items:
-        stats = item.stats.model_dump(exclude_none=True) if item.stats is not None else {}
-        media = item.media.model_dump(exclude_none=True) if item.media is not None else {}
-        work = await session.scalar(
-            select(AuthorWork).where(
-                AuthorWork.author_id == author.id,
-                AuthorWork.platform_work_id == item.work_id,
-            )
-        )
-        if work is None:
-            work = AuthorWork(
-                workspace_id=author.workspace_id,
-                author_id=author.id,
-                platform=author.platform,
-                platform_work_id=item.work_id,
-                url=item.url,
-                title=item.title or "",
-                description=item.description or "",
-                duration_ms=item.duration_ms,
-                published_at=item.published_at,
-                media_kind=item.media_kind,
-                is_pinned=item.is_pinned,
-                tags=list(item.tags),
-                media_urls=media,
-                first_seen_at=now,
-                last_seen_at=now,
-            )
-            session.add(work)
-            await session.flush()
-            new_works.append(work)
-        else:
-            work.url = item.url
-            work.title = item.title or work.title
-            work.description = item.description or work.description
-            if item.duration_ms is not None:
-                work.duration_ms = item.duration_ms
-            work.published_at = item.published_at or work.published_at
-            work.media_kind = item.media_kind
-            work.is_pinned = item.is_pinned
-            work.tags = list(item.tags) or work.tags
-            if media:
-                work.media_urls = media
-            work.is_available = True
-            work.last_seen_at = now
-        author_body_service.fill_caption_body(work)
-        await _record_snapshot(session, work=work, stats=stats, now=now)
-        if item.cover_url and not work.cover_key:
-            cover_tasks.append((work, item.cover_url))
-    return new_works, cover_tasks
-
-
-async def _auto_chase_new_works(author: TrackedAuthor, new_works: list[AuthorWork]) -> int:
-    """auto_chase 开：给本次新作品各建一份追爆款报告。
-
-    用独立的 workspace-scoped 会话；失败只记日志，不影响同步提交。
-    """
-    if author.created_by is None or not new_works:
-        return 0
-    # 延迟 import：避免模块级循环（viral_service 也引用 author 模型）
-    from xing.db.worker import WorkerSession, bind_worker_tenant
-    from xing.services import viral_service
-
-    created = 0
-    with bind_worker_tenant(workspace_id=author.workspace_id, user_id=author.created_by):
-        async with WorkerSession() as wsession:
-            for work in new_works[:AUTO_CHASE_MAX_PER_SYNC]:
-                try:
-                    await viral_service.create_report_from_author_work(
-                        wsession,
-                        workspace_id=author.workspace_id,
-                        user_id=author.created_by,
-                        author=author,
-                        work=work,
-                    )
-                    created += 1
-                except Exception:  # noqa: BLE001 - 自动追爆款失败不能影响同步提交
-                    log.warning(
-                        "author.auto_chase_failed",
-                        author_id=str(author.id),
-                        work_id=str(work.id),
-                    )
-    return created
 
 
 async def complete_author_sync(

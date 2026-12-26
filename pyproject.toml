@@ -57,9 +57,10 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 
+# 腾讯云镜像只作补充索引（extra index），不再设成全局默认：海外/CI 机器默认仍走 PyPI。
 [[tool.uv.index]]
 url = "https://mirrors.cloud.tencent.com/pypi/simple/"
-default = true
+default = false
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

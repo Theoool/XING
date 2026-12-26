@@ -15,6 +15,7 @@ from xing.recipes.runtime import run_recipe
 from xing.schemas.brief import BriefDoc
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
+from xing.worker.recipe_handler_common import find_existing_task_content
 
 log = structlog.get_logger(__name__)
 
@@ -56,30 +57,16 @@ async def write_article_brief(task: TaskContext) -> dict[str, Any]:
     user_id = UUID(str(raw_user))
     source_ids = [str(UUID(str(item))) for item in raw_sources]
 
-    async with WorkerSession() as session:
-        existing = (
-            await session.execute(
-                select(Content, ContentVersion)
-                .join(
-                    ContentVersion,
-                    (ContentVersion.content_id == Content.id)
-                    & (ContentVersion.version_number == Content.current_version_number),
-                )
-                .where(
-                    Content.workspace_id == task.workspace_id,
-                    Content.source_task_id == task.id,
-                    Content.deleted_at.is_(None),
-                )
-                .limit(1)
-            )
-        ).first()
-        if existing is not None:
-            content, version = existing
-            return {
-                "content_id": str(content.id),
-                "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
-                "reused": True,
-            }
+    existing = await find_existing_task_content(
+        workspace_id=task.workspace_id, task_id=task.id
+    )
+    if existing is not None:
+        content, version = existing
+        return {
+            "content_id": str(content.id),
+            "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
+            "reused": True,
+        }
 
     result = await run_recipe(
         workspace_id=task.workspace_id,

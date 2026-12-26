@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +21,7 @@ from xing.style.reuse import reuse_report
 from xing.style.slop import scan as scan_slop
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
+from xing.worker.recipe_handler_common import find_existing_task_content, validate_fact_quotes
 
 log = structlog.get_logger(__name__)
 
@@ -149,26 +149,6 @@ def _content_type_for(asset_type: str) -> str:
     return {"SCRIPT": "VIDEO_SCRIPT", "AUDIO": "AUDIO", "POST": "POST"}.get(asset_type, "ARTICLE")
 
 
-def _collect_quotes(value: Any, path: str = "$") -> list[tuple[str, str]]:
-    """Return every value stored under a field literally named ``quote``."""
-    found: list[tuple[str, str]] = []
-    if isinstance(value, dict):
-        for key, item in value.items():
-            child_path = f"{path}.{key}"
-            if key == "quote":
-                found.append((child_path, str(item)))
-            else:
-                found.extend(_collect_quotes(item, child_path))
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            found.extend(_collect_quotes(item, f"{path}[{index}]"))
-    return found
-
-
-def _compact(text: str) -> str:
-    return re.sub(r"\s+", "", text or "")
-
-
 @handler("write_variant")
 async def write_variant(task: TaskContext) -> dict[str, Any]:
     raw_parent = task.input.get("source_asset_id")
@@ -180,36 +160,22 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
     recipe_key = str(task.input.get("recipe_key") or "variant.post")
     asset_type = str(task.input.get("asset_type") or "POST")
 
-    async with WorkerSession() as session:
-        existing = (
-            await session.execute(
-                select(Content, ContentVersion)
-                .join(
-                    ContentVersion,
-                    (ContentVersion.content_id == Content.id)
-                    & (ContentVersion.version_number == Content.current_version_number),
-                )
-                .where(
-                    Content.workspace_id == task.workspace_id,
-                    Content.source_task_id == task.id,
-                    Content.deleted_at.is_(None),
-                )
-                .limit(1)
-            )
-        ).first()
-        if existing is not None:
-            content, version = existing
-            return {
-                "content_id": str(content.id),
-                "parent_asset_id": (
-                    str(content.parent_asset_id) if content.parent_asset_id else ""
-                ),
-                "variant_group_id": (
-                    str(content.variant_group_id) if content.variant_group_id else ""
-                ),
-                "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
-                "reused": True,
-            }
+    existing = await find_existing_task_content(
+        workspace_id=task.workspace_id, task_id=task.id
+    )
+    if existing is not None:
+        content, version = existing
+        return {
+            "content_id": str(content.id),
+            "parent_asset_id": (
+                str(content.parent_asset_id) if content.parent_asset_id else ""
+            ),
+            "variant_group_id": (
+                str(content.variant_group_id) if content.variant_group_id else ""
+            ),
+            "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
+            "reused": True,
+        }
 
     raw_params = task.input.get("params")
     params = dict(raw_params) if isinstance(raw_params, dict) else {}
@@ -257,30 +223,13 @@ async def write_variant(task: TaskContext) -> dict[str, Any]:
         )
         if parent_version is None:
             raise ValueError("母资产没有正文版本")
-        source_text = _compact(parent_version.body)
-        bad_quotes = [
-            str(item.get("quote", ""))
-            for item in facts_used
-            if not isinstance(item, dict)
-            or not str(item.get("quote", "")).strip()
-            or _compact(str(item.get("quote", ""))) not in source_text
-        ]
-        if bad_quotes:
-            raise ValueError(f"变体引文不能回指母文: {bad_quotes[:3]}")
-
-        fact_quotes = {
-            _compact(str(item.get("quote", "")))
-            for item in facts_used
-            if isinstance(item, dict) and str(item.get("quote", "")).strip()
-        }
-        nested_quotes = _collect_quotes(output)
-        unknown_quotes = [
-            f"{path}={quote!r}"
-            for path, quote in nested_quotes
-            if not quote.strip() or _compact(quote) not in fact_quotes
-        ]
-        if unknown_quotes:
-            raise ValueError(f"变体引文不在 facts_used 中: {unknown_quotes[:3]}")
+        validate_fact_quotes(
+            facts_used,
+            output,
+            source_text=parent_version.body,
+            source_error="变体引文不能回指母文",
+            nested_error="变体引文不在 facts_used 中",
+        )
 
         # 引用能回指只证明「没编」，不证明「不是缩写」。整块照搬母文（连续
         # 24 字以上同文，引号里的直接引语除外）的变体直接拒收，让模型重来。

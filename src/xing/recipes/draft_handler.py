@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 from uuid import UUID
 
@@ -15,15 +14,11 @@ from xing.models.asset import AssetEvent
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.recipes.runtime import run_recipe
 from xing.recipes.tool_gateway import call_tool
-from xing.recipes.variant_handler import _collect_quotes
 from xing.worker.context import TaskContext
 from xing.worker.handlers import handler
+from xing.worker.recipe_handler_common import find_existing_task_content, validate_fact_quotes
 
 log = structlog.get_logger(__name__)
-
-
-def _compact(text: str) -> str:
-    return re.sub(r"\s+", "", text or "")
 
 
 @handler("write_article_draft")
@@ -35,30 +30,16 @@ async def write_article_draft(task: TaskContext) -> dict[str, Any]:
     user_id = UUID(str(raw_user))
     brief_id = UUID(str(raw_brief))
 
-    async with WorkerSession() as session:
-        existing = (
-            await session.execute(
-                select(Content, ContentVersion)
-                .join(
-                    ContentVersion,
-                    (ContentVersion.content_id == Content.id)
-                    & (ContentVersion.version_number == Content.current_version_number),
-                )
-                .where(
-                    Content.workspace_id == task.workspace_id,
-                    Content.source_task_id == task.id,
-                    Content.deleted_at.is_(None),
-                )
-                .limit(1)
-            )
-        ).first()
-        if existing is not None:
-            content, version = existing
-            return {
-                "content_id": str(content.id),
-                "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
-                "reused": True,
-            }
+    existing = await find_existing_task_content(
+        workspace_id=task.workspace_id, task_id=task.id
+    )
+    if existing is not None:
+        content, version = existing
+        return {
+            "content_id": str(content.id),
+            "recipe_run_id": str((version.extra_metadata or {}).get("recipe_run_id") or ""),
+            "reused": True,
+        }
 
     result = await run_recipe(
         workspace_id=task.workspace_id,
@@ -104,37 +85,21 @@ async def write_article_draft(task: TaskContext) -> dict[str, Any]:
         payload={"brief_asset_id": str(brief_id)},
         allowlist=("brief.evidence",),
     )
-    source_text = _compact(
-        "\n".join(
-            [
-                str(source.get("body", ""))
-                + "\n"
-                + "\n".join(str(atom.get("quote", "")) for atom in source.get("atoms", []))
-                for source in evidence.get("sources", [])
-            ]
-        )
+    source_text = "\n".join(
+        [
+            str(source.get("body", ""))
+            + "\n"
+            + "\n".join(str(atom.get("quote", "")) for atom in source.get("atoms", []))
+            for source in evidence.get("sources", [])
+        ]
     )
-    bad_quotes = [
-        str(item.get("quote", ""))
-        for item in facts_used
-        if not isinstance(item, dict)
-        or not str(item.get("quote", "")).strip()
-        or _compact(str(item.get("quote", ""))) not in source_text
-    ]
-    if bad_quotes:
-        raise ValueError(f"初稿引文不能回指来源: {bad_quotes[:3]}")
-    fact_quotes = {
-        _compact(str(item.get("quote", "")))
-        for item in facts_used
-        if isinstance(item, dict) and str(item.get("quote", "")).strip()
-    }
-    unknown_quotes = [
-        f"{path}={quote!r}"
-        for path, quote in _collect_quotes(output)
-        if not quote.strip() or _compact(quote) not in fact_quotes
-    ]
-    if unknown_quotes:
-        raise ValueError(f"初稿嵌套引文不在 facts_used 中: {unknown_quotes[:3]}")
+    validate_fact_quotes(
+        facts_used,
+        output,
+        source_text=source_text,
+        source_error="初稿引文不能回指来源",
+        nested_error="初稿嵌套引文不在 facts_used 中",
+    )
 
     async with WorkerSession() as session:
         parent_version = await session.scalar(

@@ -4,7 +4,8 @@
 > **日期**：2026-12-03
 > **状态**：需求基线 / 待评审（0022 状态收敛已落地）
 > **产品定位**：可托付的内容资产与创作平台
-> **当前开发边界**：只做后端（`src/xing/`、`alembic/`、`tests/`），不修改 `web/`
+> **时效说明**：本文为 v2.2（2026-12-03）规划稿，现状与规模以 `docs/architecture/as-built.md` 为准
+> **当前开发边界**：后端（`src/xing/`、`alembic/`、`tests/`）+ 桌面端（`desktop/`，Electron + Vue 3）；旧 `web/` 已不存在
 
 ---
 
@@ -1156,7 +1157,7 @@ AI 行为约束三层：
 - `ruff` / `mypy` 通过
 - 全量测试 ≥320 passed
 - `docs/API.md` 更新
-- `web/` 无改动
+- 现有前端（`desktop/`）无改动
 - 现有 API 向后兼容
 - 新增查询入口必须同时产生 `query_records`，且 `hits` 与当次引用集一致
 

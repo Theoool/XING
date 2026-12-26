@@ -145,48 +145,44 @@ async def exchange_pairing_code(payload: BrowserAgentPairIn) -> BrowserAgentPair
     token_prefix = token[:10]
 
     async with SessionLocal() as session:
-        try:
-            await session.execute(_PAIRING_CONFIG, {"hash": code_hash})
-            await session.execute(_DEVICE_AUTH_CONFIG, {"hash": token_hash})
-            device = await session.scalar(
-                select(BrowserDevice)
-                .where(BrowserDevice.pairing_code_hash == code_hash)
-                .with_for_update()
-            )
-            now = datetime.now(UTC)
-            if (
-                device is None
-                or device.status != BrowserDeviceStatus.PENDING
-                or device.pairing_expires_at is None
-                or device.pairing_expires_at <= now
-            ):
-                raise ApiError(401, "PAIRING_CODE_INVALID", "配对码无效或已过期")
+        await session.execute(_PAIRING_CONFIG, {"hash": code_hash})
+        await session.execute(_DEVICE_AUTH_CONFIG, {"hash": token_hash})
+        device = await session.scalar(
+            select(BrowserDevice)
+            .where(BrowserDevice.pairing_code_hash == code_hash)
+            .with_for_update()
+        )
+        now = datetime.now(UTC)
+        if (
+            device is None
+            or device.status != BrowserDeviceStatus.PENDING
+            or device.pairing_expires_at is None
+            or device.pairing_expires_at <= now
+        ):
+            raise ApiError(401, "PAIRING_CODE_INVALID", "配对码无效或已过期")
 
-            if payload.installation_id:
-                if device.installation_id and device.installation_id != payload.installation_id:
-                    raise ApiError(409, "PAIRING_DEVICE_MISMATCH", "配对码不属于当前本机安装")
-                device.installation_id = payload.installation_id
-            device.name = payload.device_name.strip() or device.name
-            device.status = BrowserDeviceStatus.ACTIVE
-            device.token_hash = token_hash
-            device.token_prefix = token_prefix
-            device.agent_version = payload.agent_version
-            device.os = payload.os
-            device.capabilities = payload.capabilities
-            device.paired_at = now
-            device.last_seen_at = now
-            device.pairing_code_hash = None
-            device.pairing_expires_at = None
-            await session.flush()
-            return BrowserAgentPairOut(
-                device_id=device.id,
-                workspace_id=device.workspace_id,
-                token=token,
-                token_prefix=token_prefix,
-            )
-        except Exception:
-            await session.rollback()
-            raise
+        if payload.installation_id:
+            if device.installation_id and device.installation_id != payload.installation_id:
+                raise ApiError(409, "PAIRING_DEVICE_MISMATCH", "配对码不属于当前本机安装")
+            device.installation_id = payload.installation_id
+        device.name = payload.device_name.strip() or device.name
+        device.status = BrowserDeviceStatus.ACTIVE
+        device.token_hash = token_hash
+        device.token_prefix = token_prefix
+        device.agent_version = payload.agent_version
+        device.os = payload.os
+        device.capabilities = payload.capabilities
+        device.paired_at = now
+        device.last_seen_at = now
+        device.pairing_code_hash = None
+        device.pairing_expires_at = None
+        await session.flush()
+        return BrowserAgentPairOut(
+            device_id=device.id,
+            workspace_id=device.workspace_id,
+            token=token,
+            token_prefix=token_prefix,
+        )
 
 
 async def authenticate_device_token(token: str) -> BrowserDeviceContext:

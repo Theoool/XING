@@ -157,11 +157,11 @@ async def register(
         password_hash=password_hash,
         last_login_at=_now(),
     )
-    db.add(user)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(user)
+            await db.flush()
     except IntegrityError as exc:
-        await db.rollback()
         # 两个请求同时注册同一邮箱：先查后插的窗口由唯一索引兜住。
         raise ApiError(409, "EMAIL_TAKEN", "这个邮箱已经注册过了") from exc
 
@@ -607,19 +607,19 @@ async def login_with_oauth(
         elif user.status != "ACTIVE":
             raise ApiError(403, "ACCOUNT_SUSPENDED", "账号已被停用")
 
-        db.add(
-            UserOAuthAccount(
-                user_id=user.id,
-                provider=provider,
-                provider_user_id=provider_user_id,
-                provider_login=login[:100],
-                email=email,
-            )
-        )
         try:
-            await db.flush()
+            async with db.begin_nested():
+                db.add(
+                    UserOAuthAccount(
+                        user_id=user.id,
+                        provider=provider,
+                        provider_user_id=provider_user_id,
+                        provider_login=login[:100],
+                        email=email,
+                    )
+                )
+                await db.flush()
         except IntegrityError as exc:
-            await db.rollback()
             # 同一个第三方账号被两个并发回调同时绑定。
             raise ApiError(409, "OAUTH_ALREADY_LINKED", "该第三方账号已绑定其他用户") from exc
 

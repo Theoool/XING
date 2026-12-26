@@ -272,32 +272,32 @@ async def create_source(
         else now + timedelta(minutes=payload.fetch_interval_minutes),
         created_by=user_id,
     )
-    session.add(source)
     try:
-        await session.flush()
-        target_ids = sorted(
-            await _editable_workspace_ids(session, user_id=user_id) - {workspace_id},
-            key=str,
-        )
-        if target_ids:
-            await session.execute(
-                pg_insert(RssSource)
-                .values(
-                    [
-                        _clone_values(
-                            source,
-                            workspace_id=target_id,
-                            user_id=user_id,
-                            now=now,
-                        )
-                        for target_id in target_ids
-                    ]
-                )
-                .on_conflict_do_nothing()
+        async with session.begin_nested():
+            session.add(source)
+            await session.flush()
+            target_ids = sorted(
+                await _editable_workspace_ids(session, user_id=user_id) - {workspace_id},
+                key=str,
             )
-        await session.flush()
+            if target_ids:
+                await session.execute(
+                    pg_insert(RssSource)
+                    .values(
+                        [
+                            _clone_values(
+                                source,
+                                workspace_id=target_id,
+                                user_id=user_id,
+                                now=now,
+                            )
+                            for target_id in target_ids
+                        ]
+                    )
+                    .on_conflict_do_nothing()
+                )
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
     await session.refresh(source)
     return RssSourceOut.model_validate(source, from_attributes=True)
@@ -490,9 +490,9 @@ async def update_source(
                     sibling.next_run_at = now + timedelta(minutes=sibling.fetch_interval_minutes)
 
     try:
-        await session.flush()
+        async with session.begin_nested():
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "RSS_SOURCE_EXISTS", "这个 RSS 地址已经添加过了") from exc
     await session.refresh(source)
     return RssSourceOut.model_validate(source, from_attributes=True)

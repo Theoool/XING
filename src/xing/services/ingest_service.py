@@ -139,7 +139,6 @@ async def import_text(
         )
         await session.flush()
     except BaseException as exc:
-        await session.rollback()
         await direct.close_run_safely(run_id, exc)
         raise
 

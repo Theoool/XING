@@ -44,12 +44,12 @@ async def open_pending(
         thread_id=thread_id,
         payload=payload,
     )
-    session.add(row)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
     except IntegrityError:
-        # 并发重放：另一条路径先建了。回滚后取那一张。
-        await session.rollback()
+        # 并发重放：另一条路径先建了。回滚到 savepoint 后取那一张。
         again = await session.scalar(
             select(AgentApproval.id).where(
                 AgentApproval.run_id == run_id, AgentApproval.status == "PENDING"

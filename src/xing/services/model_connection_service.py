@@ -282,11 +282,11 @@ async def create_connection(
         status="ACTIVE",
         created_by=user_id,
     )
-    session.add(row)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "MODEL_CONNECTION_NAME_TAKEN", "同名模型连接已存在") from exc
     await session.refresh(row)
     log.info(
@@ -374,9 +374,9 @@ async def update_connection(
 
     row.updated_at = datetime.now(UTC)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "MODEL_CONNECTION_NAME_TAKEN", "同名模型连接已存在") from exc
     await session.refresh(row)
     log.info("model_connection.updated", connection_id=str(row.id), owner_type=owner_type)

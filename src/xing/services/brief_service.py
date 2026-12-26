@@ -430,12 +430,12 @@ async def _compile(
     if not persist:
         return brief
     await _deactivate_all(session, workspace_id)
-    session.add(brief)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(brief)
+            await session.flush()
     except IntegrityError:
         # 并发编译：另一路已经写进同一版本，复用它。
-        await session.rollback()
         found = (
             await session.execute(
                 select(WorkspaceBrief).where(

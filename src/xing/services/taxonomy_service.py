@@ -57,11 +57,11 @@ async def create_tag(
         parent_id=payload.parent_id,
         status="ACTIVE",
     )
-    session.add(tag)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(tag)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "TAG_EXISTS", "同一维度下已存在同名标签") from exc
     await session.refresh(tag)
     return _tag_out(tag)
@@ -81,9 +81,9 @@ async def update_tag(
     for field, value in changed.items():
         setattr(tag, field, value.strip() if isinstance(value, str) else value)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "TAG_EXISTS", "同一维度下已存在同名标签") from exc
     await session.refresh(tag)
     return _tag_out(tag)

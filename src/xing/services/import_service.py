@@ -586,7 +586,6 @@ async def create_file_batch(
                 seen_hashes[digest] = item
             session.add(item)
     except BaseException:
-        await session.rollback()
         for key in uploaded_keys:
             try:
                 await store.delete(key)
@@ -1005,7 +1004,7 @@ async def cancel_job(
                 reason="import job cancelled",
             )
         except ApiError:
-            await session.rollback()
+            log.warning("import.cancel_task_failed", task_id=str(task_id))
 
     keys = [key for _, key in cancelled_items if key]
     deleted = await _discard_storage_keys(keys, storage)

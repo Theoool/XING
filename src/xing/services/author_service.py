@@ -210,11 +210,11 @@ async def create_tracked_author(
         collect_transcripts=payload.collect_transcripts,
         created_by=user_id,
     )
-    session.add(author)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(author)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "AUTHOR_ALREADY_TRACKED", "这个作者已经在追踪列表里了") from exc
     await session.flush()
     await session.refresh(author)
@@ -341,11 +341,11 @@ async def enqueue_author_sync(
         page_limit=max(1, min(page_limit, max_pages)),
         cursor=cursor,
     )
-    session.add(job)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(job)
+            await session.flush()
     except IntegrityError:
-        await session.rollback()
         return None
     await session.flush()
     await session.refresh(job)

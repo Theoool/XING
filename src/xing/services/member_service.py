@@ -193,11 +193,11 @@ async def create_invite(
         invited_by=inviter_id,
         expires_at=now + INVITE_TTL,
     )
-    db.add(invite)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(invite)
+            await db.flush()
     except IntegrityError as exc:
-        await db.rollback()
         # 部分唯一索引 workspace_invites_pending_unique 兜住「同一邮箱重复邀请」。
         raise ApiError(409, "INVITE_PENDING", "这个邮箱已经有一张待接受的邀请了") from exc
 

@@ -226,15 +226,15 @@ async def commit(
             asset=AssetOut.model_validate(refreshed or existing), duplicate=True
         )
 
-    asset.sha256 = digest
-    asset.size_bytes = info.size
     try:
-        await session.flush()
+        async with session.begin_nested():
+            asset.sha256 = digest
+            asset.size_bytes = info.size
+            await session.flush()
     except IntegrityError:
         # 两个请求同时提交同一份文件：上面那次 SELECT 都没看到对方，
         # 唯一索引在写入时才给出答案。这不算错误 —— 用户想要的结果
         # （文件在库里）已经达成了，只是达成它的是另一个请求。
-        await session.rollback()
         winner = (
             await session.execute(
                 select(KnowledgeAsset).where(
@@ -337,14 +337,13 @@ async def import_url(
         storage_key=key,
         status="PENDING",
     )
-    session.add(asset)
     try:
-        await session.flush()
-        # create_task 会提交整个事务（资产行 + 解析任务一起落库）。
-        await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
+        async with session.begin_nested():
+            session.add(asset)
+            await session.flush()
+            await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
     except IntegrityError:
         # 两个请求同时导入同一个 URL：唯一索引给出答案，返回先写入的那一份。
-        await session.rollback()
         await _discard_storage(store, key)
         winner = (
             await session.execute(
@@ -358,7 +357,6 @@ async def import_url(
             raise
         return AssetOut.model_validate(winner)
     except BaseException:
-        await session.rollback()
         await _discard_storage(store, key)
         raise
     await session.refresh(asset)
@@ -407,12 +405,12 @@ async def import_text(
         storage_key=key,
         status="PENDING",
     )
-    session.add(asset)
     try:
-        await session.flush()
-        await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
+        async with session.begin_nested():
+            session.add(asset)
+            await session.flush()
+            await _enqueue_parse_task(session, workspace_id=workspace_id, asset_id=asset_id)
     except IntegrityError:
-        await session.rollback()
         await _discard_storage(store, key)
         winner = (
             await session.execute(
@@ -426,7 +424,6 @@ async def import_text(
             raise
         return AssetOut.model_validate(winner)
     except BaseException:
-        await session.rollback()
         await _discard_storage(store, key)
         raise
     await session.refresh(asset)
@@ -893,11 +890,11 @@ async def create_template(
         example_content_id=payload.example_content_id,
         created_by=user_id,
     )
-    session.add(row)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "TEMPLATE_NAME_TAKEN", "同名模板已存在") from exc
     await session.refresh(row)
     return KnowledgeTemplateOut.model_validate(row)

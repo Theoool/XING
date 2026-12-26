@@ -50,12 +50,11 @@ async def create_collection(
         visibility=payload.visibility,
         created_by=user_id,
     )
-    session.add(row)
     try:
-        await session.flush()
-        await session.flush()
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "COLLECTION_EXISTS", "集合名称已存在") from exc
     await session.refresh(row)
     return _out(row)
@@ -88,12 +87,12 @@ async def update_collection(
             "USE_PERMISSIONS_ENDPOINT",
             "改为 SHARED 时请通过集合权限接口同时提交授权",
         )
-    for field, value in changed.items():
-        setattr(row, field, value.strip() if isinstance(value, str) else value)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            for field, value in changed.items():
+                setattr(row, field, value.strip() if isinstance(value, str) else value)
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(409, "COLLECTION_EXISTS", "集合名称已存在") from exc
     await session.refresh(row)
     return _out(row)

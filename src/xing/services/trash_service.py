@@ -170,15 +170,15 @@ async def purge_asset(
         )
 
     try:
-        await session.execute(
-            delete(Content).where(
-                Content.id == content_id,
-                Content.workspace_id == workspace_id,
+        async with session.begin_nested():
+            await session.execute(
+                delete(Content).where(
+                    Content.id == content_id,
+                    Content.workspace_id == workspace_id,
+                )
             )
-        )
-        await session.flush()
+            await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         raise ApiError(
             409, "ASSET_IN_USE", "这篇资产还有下游产物引用，先删除产物再彻底删除"
         ) from exc

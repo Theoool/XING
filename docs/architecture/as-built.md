@@ -1,24 +1,26 @@
 # XING 现状架构（as-built）
 
-> 基线：2026-12-05，`main@e8efb99`
-> 方法：表数、端点数、任务类型、Recipe/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准
+> 基线：2026-12-05，`main@e8efb99`；**§0 规模数字已于 2026-12-26 按实测重算**（`main@3cb1575`）
+> 方法：表数、端点数、任务类型、Recipe/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准；§0 的文件/用例数按仓库文件计数实测
 > 与旧文档的关系：`../archive/spec-1.0.md` 是 2026-11-28 的**建设计划**（基线 23 表），`../archive/gap-audit.md` 是当时的**差距审计**。本文只描述**已经跑在代码里的东西**。
-> **规模数字（2026-12-25 加注）**：§0 的实测值是 2026-12-05 的基线，**已过期**；当前实测为 **114 表 / 329 路径 / 408 操作 / 21 视图 / migration head `0117_topic_series`**（见 [`../reports/2026-12-25-engineering-quality-audit.md`](../reports/2026-12-25-engineering-quality-audit.md) §1）。其余结构性描述仍可参考。
+> 其余章节（§1–§13）是 2026-12-05 基线的结构描述（授权、RLS 策略条数等未逐项重测）；**规模数字以 §0 为准**，取证见 [`../reports/2026-12-25-engineering-quality-audit.md`](../reports/2026-12-25-engineering-quality-audit.md) §1。
 
 ---
 
 ## 0. 规模基线
 
-| 维度 | 实测值 | 说明 |
+| 维度 | 实测值（2026-12-26） | 说明 |
 |---|---|---|
-| 数据表 | **53**（52 业务 + `alembic_version`） | 全部带 `workspace_id`，全表 RLS（116 条策略） |
-| API | **126 路径 / 156 操作** | 105 个路径挂在 `/api/v1/workspaces/{workspace_id}` 下；租户在路径里 |
-| 任务类型 | **19** | 8 个选题/写作 Agent + 解析/向量/原子/信号/创意/变体 + `run_recipe` |
-| Recipe | **6** 个 key | `variant.post` 已到 v3；旧版本行不可变，历史 `recipe_runs` 仍指旧版 |
-| Tool | **5** 个 key | `content.read`、`content.evidence`、`retrieval.search`、`style.measure`、`format.markdown` |
-| 迁移 | **38 个**，head `0036b_variant_evidence` | 每个都验证过 upgrade/downgrade 双向 |
-| 测试 | **399** 个用例收集 | 覆盖 API 全链路、任务租约、RLS、引文机检 |
-| 前端 | **16 个视图** | Vue 3 + TS + Vite，`web/src` |
+| 数据表 | **114**（含 `alembic_version`） | 运行库 `public` schema；2026-12-25 体检实测（见 [`../reports/2026-12-25-engineering-quality-audit.md`](../reports/2026-12-25-engineering-quality-audit.md) §1） |
+| API | **329 路径 / 408 操作 / 405 Schema** | `docs/API.md` 表头（生成于 2026-12-24 08:47）；17 个业务域、6 个废弃操作 |
+| 迁移 | **118 个版本文件**，head `0117_topic_series` | `alembic/versions/*.py` |
+| 后端模块 | `services/` **101** · `models/` **42** · `api/` **58** · `schemas/` **65** | 均不含 `__init__.py`（`api/` 在体检时为 59，`25fc6fd` 删除 `api/pagination.py` 后为 58） |
+| 后端测试 | **183 个** `test_*.py` | `tests/` 递归计数；2026-12-25 收集 1321 条（1316 passed / 3 failed / 2 skipped） |
+| 前端 | **21 个 `.vue` 视图**，导航 8 项 | `desktop/src/views/**/*.vue`；Electron + Vue 3 + TS + Vite |
+| 桌面端测试 | **22 个测试文件 / 68 条用例** | `desktop/src/**/*.spec.ts`（`npm run test:unit`） |
+
+> 2026-12-05 基线还登记过「任务类型 19 / Recipe 6 个 key / Tool 5 个 key」。三者此后继续变化（`@graph_handler` 现 21 个、`graphs/recipe.py` 15 个 recipe key、`graphs/tools/` 19 个 `@agent_tool`），以代码为准，此处不再登记精确值。
+> 取数：`alembic/versions/*.py`、`src/xing/{services,models,api,schemas}/**/*.py`（排除 `__init__.py`）、`tests/**/test_*.py`、`desktop/src/views/**/*.vue`、`desktop/src/**/*.spec.ts` 均为文件计数；API 行取自 `docs/API.md` 表头；数据表行取自体检报告 §1（运行库实测）。
 
 一句话：**两个入口（HTTP / worker）、一个服务层、五个纵切能力域，横切三件事（任务、LLM 记账、租户隔离）。**
 
@@ -161,7 +163,9 @@ POST /recipes/{key}/runs → run_recipe 任务
 
 ---
 
-## 4. 数据模型分域（52 张业务表）
+## 4. 数据模型分域（2026-12-05 基线：52 张业务表）
+
+> 本表是 2026-12-05 的分域快照，未含此后新增的表；当前总表数见 §0（114）。
 
 | 域 | 表 | 张数 |
 |---|---|---|
@@ -222,7 +226,7 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 
 ## 8. 前端
 
-`web/`：Vue 3 + TypeScript + Vite，16 个视图（选题台、写作台、内容库/详情、知识库、任务监控、取证过程、战略、成员、设置、登录/邀请/验证…）。状态在 `stores/{auth,workspace,chain,toast}`；接口类型在 `web/src/api/types.ts`，与后端 schema 手工对齐（无代码生成）。
+`desktop/`（2026-12-05 时写作 `web/`，现已改为 Electron 桌面端）：Electron + Vue 3 + TypeScript + Vite，**21 个 `.vue` 视图**（`desktop/src/views/`），导航 8 项（今天 / 发现 / 选题 / 创作 / 资产 / 发布 / 洞察 / 运营，见 `desktop/src/components/SideRail.vue`）。状态在 `desktop/src/stores/app.ts`；接口封装在 `desktop/src/api/`，前后端契约由 `scripts/dev/check_frontend_api.py` 校验（不再手工对齐 `types.ts`）。
 
 ---
 
@@ -239,7 +243,7 @@ worker 进程结构：**N 个消费协程 + 1 个运维协程 + 1 个心跳协�
 | 1 | `fact.check`（S3.4）未做 | 变体没有事实核查，只有引文回指；伪造的事实若无原文依据仍可能通过 |
 | 2 | F7 短路（L1/L2 结果复用）未做 | 每次提问都全量检索；`query_records` 只写不读，还没有数据支撑要不要做 |
 | 3 | `content_collections` 没有成员表（TODO 4.14） | 集合目前靠 `contents.collection_id` 单属，不支持多集合 |
-| 4 | `docs/API.md` 停在 39 端点（TODO 4.15） | 对外文档严重滞后，真实是 126 路径 |
+| 4 | ~~`docs/API.md` 停在 39 端点~~（2026-12-25 已由 `scripts/dev/generate_api_doc.py` 重新生成，表头 329 路径 / 408 操作） | 已解决；之后改接口要重跑 `make apidoc`，`make apidoc-check` 会拦过期 |
 | 5 | 手写内容没有「提交待审」入口（TODO 1.6） | 待审只属于机器产出，手写内容只能直接 approve/reject |
 | 6 | `productions` / `publications` / `performance_snapshots` 只有 ORM | 发布与效果回流未实现，闭环止于初稿 |
 | 7 | `../archive/TODO-2026-12-03.md` §0 的规模数字是各阶段快照 | 「46 表 / 148 端点 / 382 passed」不代表当前，以本文 §0 为准 |

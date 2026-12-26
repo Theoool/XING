@@ -60,7 +60,6 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 │   ├── main.py                   # 应用工厂与 lifespan
 │   ├── api/
 │   │   ├── deps.py               # 当前用户 + 带 RLS 上下文的会话
-│   │   ├── pagination.py         # 键集分页
 │   │   ├── routes/health.py      # 探针
 │   │   └── v1/                   # 业务路由，按 6 个业务域分包，域内 router.py 聚合
 │   ├── models/                   # ORM 映射（schema 唯一真相）
@@ -70,7 +69,8 @@ cd desktop && npm install && npm run dev   # 前端：http://localhost:5174
 │   ├── db/                       # 引擎、会话（含 RLS 上下文注入）
 │   ├── cache/                    # Redis 连接池与心跳
 │   ├── worker/                   # 队列：领取 / 续租 / 回收 / fencing
-│   ├── agents/                   # Agent 运行时：provider / runtime / writer / tools
+│   ├── graphs/                   # LangGraph 图：一图一模块（<agent>.py）
+│   ├── llm/                      # 模型网关：factory / structured / ledger
 │   ├── recipes/                   # 技能运行时与工具网关
 │   ├── content/                  # 领域逻辑：证据 / 意图 / 篇幅 / 分段
 │   ├── editorial/                # 领域逻辑：编辑流水线 / 闸门 / 状态机

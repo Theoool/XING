@@ -842,14 +842,3 @@ async def _resume_generating(session_id: UUID) -> None:
             .values(status=SessionStatus.GENERATING, updated_at=func.now())
         )
         await session.flush()
-
-
-
-
-
-def _count_by(ideas: list[VerifiedIdea], key: Any) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for idea in ideas:
-        value = key(idea)
-        counts[value] = counts.get(value, 0) + 1
-    return counts

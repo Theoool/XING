@@ -37,7 +37,6 @@ from xing.creative import diversity
 from xing.creative.strategy_config import StrategyContract, strategy_contract
 from xing.llm import direct
 from xing.models.content import Content
-from xing.models.core import Workspace
 from xing.models.lead import WorkspaceBrief
 from xing.models.profile import IpProfile
 from xing.models.runtime import LlmPurpose
@@ -506,9 +505,3 @@ async def _ask_model(
         log.warning("lead.brief_compile_failed", error=str(exc)[:200])
         await direct.close_run_safely(run_id, exc)
         return None
-
-
-async def workspace_exists(session: AsyncSession, workspace_id: UUID) -> bool:
-    return (
-        await session.execute(select(Workspace.id).where(Workspace.id == workspace_id))
-    ).scalar_one_or_none() is not None

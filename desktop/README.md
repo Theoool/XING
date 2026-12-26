@@ -3,7 +3,7 @@
 内容资产与创作工作台的桌面客户端。Electron + Vue 3 + Vite。
 
 > 视觉与交互规范：根目录 [`../design.md`](../design.md)（v5 Signal Print）与原型 [`../design-preview.html`](../design-preview.html)，本轮落地记录见 [`docs/V3_1_SIGNAL_PRINT.md`](docs/V3_1_SIGNAL_PRINT.md)。
-> 第一版架构与取舍见 [`docs/archive/FRONTEND_PLAN.md`](docs/archive/FRONTEND_PLAN.md)；v2 设计规范（已废止）见 [`docs/archive/DESIGN_SYSTEM.md`](docs/archive/DESIGN_SYSTEM.md)；过期计划见 [`docs/archive/`](docs/archive/README.md)。
+> 第一版架构与取舍见 [`docs/archive/FRONTEND_PLAN.md`](docs/archive/FRONTEND_PLAN.md)；v2 设计规范（已废止）见 [`docs/archive/DESIGN_SYSTEM.md`](docs/archive/DESIGN_SYSTEM.md)；初版整体设计（已过时）见 [`docs/archive/DESIGN.md`](docs/archive/DESIGN.md)；其余过期计划见 [`docs/archive/`](docs/archive/README.md)。
 
 ## 运行
 
@@ -50,17 +50,45 @@ electron/
 src/
   api/            HTTP 客户端、端点封装、演示数据与降级
   components/     设计系统组件（按钮/标签/模态/命令面板…）
-  views/          今天 / 资产库 / 创作台 / 洞察 / 设置 / 登录
-  stores/         应用级状态（主题、工作区、登录态、toast）
+  views/          21 个 .vue 视图（15 个页面 + library/ 弹层 + operations/ 5 个面板，见下）
+  stores/         应用级状态（app.ts：主题、工作区、登录态、抽屉、toast）
   styles/         设计令牌 + 组件样式
 docs/
   现行设计 / 调研（RESPONSIVE_UI.md 等）
   archive/        过期计划与旧设计（DESIGN*.md、FRONTEND_PLAN.md）
 ```
 
+### 视图清单（21 个 `.vue`，`desktop/src/views/`）
+
+| 视图 | 路由 / 用途 |
+|---|---|
+| `HomeView.vue` | `/` 今天（`/ask`、`/agent` 深链也渲染它，底下是全局抽屉） |
+| `DiscoverView.vue` | `/discover` 发现：推荐 / 热榜 / 追爆款 / 作者 |
+| `AuthorDetailView.vue` | `/authors/:id` 作者详情 |
+| `ReaderView.vue` | `/discover/all` 阅览全部 |
+| `TopicBoardView.vue` | `/topics`、`/topics/:id` 选题 |
+| `TopicLedgerView.vue` | `/topics/ledger` 选题账本 |
+| `WorkbenchView.vue` | `/work` 创作台 |
+| `WorkflowView.vue` | `/workflows/:workflowRef` 工作流执行 |
+| `LibraryView.vue` | `/library`、`/library/:id` 资产库（含知识条目标签） |
+| `ReviseView.vue` | `/revise/:assetId` 对话修订 |
+| `PublishingView.vue` | `/publishing` 发布 |
+| `InsightView.vue` | `/insight` 洞察 |
+| `OperationsView.vue` | `/operations` 运营（下挂 5 个面板） |
+| `SettingsView.vue` | `/settings` 设置 |
+| `LoginView.vue` | 登录 / 注册 / 验证邮箱 / 忘记密码 / 重置密码 |
+| `library/LibraryModals.vue` | 资产库弹层（导入 / 回收站 / 集合等） |
+| `operations/StrategyPanel.vue` | 运营 · 战略 |
+| `operations/ReviewPanel.vue` | 运营 · 审核 |
+| `operations/RssPanel.vue` | 运营 · RSS 源与采集 |
+| `operations/DecisionPanel.vue` | 运营 · 决策记录 |
+| `operations/DashboardPanel.vue` | 运营 · 质量与成本看板 |
+
+导航 8 项（`src/components/SideRail.vue`）：今天 `/` · 发现 `/discover` · 选题 `/topics` · 创作 `/work` · 资产 `/library` · 发布 `/publishing` · 洞察 `/insight` · 运营 `/operations`（治理组仅 ADMIN/EDITOR 可见）；问资产 / 助手是全局抽屉（`⌘/`、`⌘J`），设置在工作区 / 用户菜单里。
+
 ## 已接能力
 
-- **导航**：今天 / 资产库 / 选题 / 创作台 / 问答 / 洞察 / 运营 / 设置。
+- **导航**：今天 / 发现 / 选题 / 创作 / 资产 / 发布 / 洞察 / 运营（8 项，`src/components/SideRail.vue`）；问资产 / 助手为全局抽屉，设置在工作区 / 用户菜单。
 - **选题**：推荐、方向/热点调研、七环链路、重试、选定、拒绝、取证轨迹；可从选题直接开创作。
 - **问答**：工作区/单篇范围、带引用回答、回答存为资产。
 - **运营**：战略版本、内容审核、RSS 源与采集、决策记录、质量与成本看板。

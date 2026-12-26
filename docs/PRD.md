@@ -691,7 +691,7 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 它是旁注不是状态值，状态机不动。**PENDING 的写入方是 `reviewer._request_approval`**：
 流水线产出的内容在审核那一步会建一条待审记录。**手写内容没有这个环节** ——
 直接 approve / reject，所以它的 `pending_approval` 恒为 false。这是缺口不是 bug：
-要么补「提交待审」，要么明确「待审只属于机器产出」（见 `docs/TODO.md` 1.6 与 4.12）。
+要么补「提交待审」，要么明确「待审只属于机器产出」（见 `docs/archive/TODO-2026-12-03.md` 1.6 与 4.12）。
 
 > 更正：§9.4 初版写的是「库里不存在 PENDING 审批，提示恒为 false」。这句只对
 > 手写内容成立，对流水线产出是错的 —— `review_content` 一直在建 PENDING，
@@ -775,7 +775,7 @@ review 阶段，删表会让 worker 抛 `NonRetryableError`。
 
 **出题权重**（H1 结论，W4 必须遵守）：`TENSION > GAP > THEME`。THEME 只有在
 落到「哪两篇在同一主题上说了不同的话」时才允许成题，否则一律退化成标题复述。
-这一条已写进 `docs/TODO.md` 2.6a 当验收标准。
+这一条已写进 `docs/archive/TODO-2026-12-03.md` 2.6a 当验收标准。
 
 **已落地（W4/W5）**：`creative_ideas`（`0026`）、`creative_briefs` /
 `creative_feedback`（`0027`）；`0028` 把简报接到现有 `conversations.kind=DRAFT`，

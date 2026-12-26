@@ -10,7 +10,7 @@
 |---|---|---|
 | `docs/PRD.md` | 为谁做、做什么、验收什么 | 本文继承其产品定位与六条硬标准，不改需求 |
 | `docs/architecture/as-built.md` | 现在跑着什么 | 本文在其基础上补测到 12-09，并给出**目标态** |
-| `docs/architecture/gap-audit.md` | 离目标差什么 | 本文把它升级为**可执行的技术方案** |
+| `docs/archive/gap-audit.md` | 离目标差什么 | 本文把它升级为**可执行的技术方案** |
 | `docs/architecture/semantic-fidelity.md` | 偏离发生在哪一跳 | 本文的 P0 全部来自它的实测结论 |
 | `docs/architecture/agent-refactor-plan.md` | 对话侧主 Agent 怎么接 | **已落地**（迁移 0051–0055）。本文不复述，只在其上补"创作侧主控" |
 | `docs/GITHUB_RECIPE_RESEARCH.md`（已归档，见 git 历史） | 外部 Recipe 生态有什么 | 本文 §10、§19 引用其结论，不重复调研 |

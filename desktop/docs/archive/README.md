@@ -11,3 +11,6 @@
 | [UNIMPLEMENTED.md](UNIMPLEMENTED.md) | 12-10 | 未完成功能清单 | 阶段性盘点 |
 | [BACKEND_GAP.md](BACKEND_GAP.md) | 12-06 | 桌面端 × 后端联通状态（178 操作） | 已被后续多轮实现超越 |
 | [FRONTEND_REDESIGN_V4.md](FRONTEND_REDESIGN_V4.md) | 12-12 | v4 改造方案（收拢主流程） | 已被 v3.1/v5 设计取代 |
+| [DESIGN.md](DESIGN.md) | 12-06 | 桌面端整体设计（六入口 IA） | 视觉/交互被 v5 Signal Print 取代（文件头已标「已过时」） |
+| [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | 12-15 | v2「墨与纸」设计规范 | 已被 v5 取代（文件头已标「已废止」） |
+| [FRONTEND_PLAN.md](FRONTEND_PLAN.md) | 12-05 | 第一版前端重构方案（v0.1） | 已被 V3_1_SIGNAL_PRINT / v5 设计取代 |

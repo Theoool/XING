@@ -10,7 +10,7 @@
 
 ## 约定
 
-- 视觉/交互以根目录 `design.md`（v5 Signal Print）为唯一基线，原型 `design-preview.html` 为视觉参考（冲突时以 `design.md` 为准）；`docs/DESIGN_SYSTEM.md` 是已废止的 v2 存档。改样式走 `src/styles/signal.css` / `tokens.css` 的令牌与既有类名，不写行内魔法值。
+- 视觉/交互以根目录 `design.md`（v5 Signal Print）为唯一基线，原型 `design-preview.html` 为视觉参考（冲突时以 `design.md` 为准）；`docs/archive/DESIGN_SYSTEM.md` 是已废止的 v2 存档。改样式走 `src/styles/signal.css` / `tokens.css` 的令牌与既有类名，不写行内魔法值。
 - 现有目录：`src/views` 页面、`src/components` 组件（`article/`、`publication/`、`viral/` 子目录）、`src/composables`、`src/stores`、`src/api`、`src/lib`、`src/router.ts`、`src/styles`。
 - 调用后端前先看 `docs/API.md` 与 `src/api` 现有封装，不绕过封装直接 fetch；改调用后跑 `make frontend-api-check`（仓库根目录）。
 - 演示模式（后端不可达或点「用演示数据看看」）下写操作不落库；修 bug 不要用演示数据掩盖后端问题。

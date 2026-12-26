@@ -2,7 +2,7 @@
 
 只读：抓取网页、调用判定模型，但**不写数据库**。
 用法：
-    python scripts/lazy_fetch_spike.py --workspace <uuid> --sample 200 --fallback 20
+    python scripts/dev/lazy_fetch_spike.py --workspace <uuid> --sample 200 --fallback 20
 """
 
 from __future__ import annotations
@@ -196,7 +196,7 @@ async def main() -> None:
     parser.add_argument("--hours", type=int, default=48)
     parser.add_argument("--sample", type=int, default=200)
     parser.add_argument("--fallback", type=int, default=20)
-    parser.add_argument("--out", default="docs/analysis/lazy_fetch_spike.md")
+    parser.add_argument("--out", default="docs/archive/analysis/lazy_fetch_spike.md")
     args = parser.parse_args()
 
     workspace_id = UUID(args.workspace)

@@ -27,7 +27,6 @@ from xing.knowledge import parser, usage
 from xing.models.knowledge import (
     KnowledgeAsset,
     KnowledgeItem,
-    KnowledgeTemplate,
     KnowledgeUsageDaily,
 )
 from xing.models.profile import IpContentPillar, IpProfile, PillarStatus
@@ -42,9 +41,6 @@ from xing.schemas.knowledge import (
     ItemKind,
     ItemOut,
     ItemUpdate,
-    KnowledgeTemplateCreate,
-    KnowledgeTemplateOut,
-    KnowledgeTemplateUpdate,
     LibraryUsage,
     PillarOption,
     PillarUsage,
@@ -53,6 +49,13 @@ from xing.schemas.knowledge import (
 )
 from xing.schemas.task import TaskCreate
 from xing.services import task_service
+from xing.services.knowledge_templates import (
+    create_template,
+    delete_template,
+    list_templates,
+    update_template,
+    use_template,
+)
 from xing.storage import ObjectNotFound, Storage, get_storage, sha256_hex
 
 log = structlog.get_logger(__name__)
@@ -849,99 +852,6 @@ async def bulk_archive(
         updated=updated,
     )
     return BulkArchiveOut(updated=updated, missing=len(ids) - updated)
-
-
-async def list_templates(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    kind: str | None = None,
-    status: str | None = None,
-    limit: int = 50,
-) -> list[KnowledgeTemplateOut]:
-    stmt = select(KnowledgeTemplate).where(KnowledgeTemplate.workspace_id == workspace_id)
-    if kind is not None:
-        stmt = stmt.where(KnowledgeTemplate.template_kind == kind)
-    if status is not None:
-        stmt = stmt.where(KnowledgeTemplate.status == status)
-    rows = (
-        await session.execute(
-            stmt.order_by(
-                KnowledgeTemplate.use_count.desc(), KnowledgeTemplate.created_at.desc()
-            ).limit(limit)
-        )
-    ).scalars()
-    return [KnowledgeTemplateOut.model_validate(row) for row in rows]
-
-
-async def create_template(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    payload: KnowledgeTemplateCreate,
-    user_id: UUID,
-) -> KnowledgeTemplateOut:
-    row = KnowledgeTemplate(
-        workspace_id=workspace_id,
-        name=payload.name.strip(),
-        template_kind=payload.template_kind,
-        skeleton=payload.skeleton,
-        variables=payload.variables,
-        example_content_id=payload.example_content_id,
-        created_by=user_id,
-    )
-    try:
-        async with session.begin_nested():
-            session.add(row)
-            await session.flush()
-    except IntegrityError as exc:
-        raise ApiError(409, "TEMPLATE_NAME_TAKEN", "同名模板已存在") from exc
-    await session.refresh(row)
-    return KnowledgeTemplateOut.model_validate(row)
-
-
-async def update_template(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    template_id: UUID,
-    payload: KnowledgeTemplateUpdate,
-) -> KnowledgeTemplateOut:
-    row = await session.get(KnowledgeTemplate, template_id)
-    if row is None or row.workspace_id != workspace_id:
-        raise ApiError(404, "TEMPLATE_NOT_FOUND", "没有这个模板")
-
-    changes = payload.model_dump(exclude_unset=True)
-    for field, value in changes.items():
-        # example_content_id 允许显式传 null（取消关联）；其他字段为 null 时跳过。
-        if value is None and field != "example_content_id":
-            continue
-        setattr(row, field, value)
-    await session.flush()
-    await session.refresh(row)
-    return KnowledgeTemplateOut.model_validate(row)
-
-
-async def delete_template(
-    session: AsyncSession, *, workspace_id: UUID, template_id: UUID
-) -> None:
-    row = await session.get(KnowledgeTemplate, template_id)
-    if row is None or row.workspace_id != workspace_id:
-        raise ApiError(404, "TEMPLATE_NOT_FOUND", "没有这个模板")
-    await session.delete(row)
-    await session.flush()
-
-
-async def use_template(
-    session: AsyncSession, *, workspace_id: UUID, template_id: UUID
-) -> KnowledgeTemplateOut:
-    row = await session.get(KnowledgeTemplate, template_id)
-    if row is None or row.workspace_id != workspace_id:
-        raise ApiError(404, "TEMPLATE_NOT_FOUND", "没有这个模板")
-    row.use_count += 1
-    await session.flush()
-    await session.refresh(row)
-    return KnowledgeTemplateOut.model_validate(row)
 
 
 __all__ = [

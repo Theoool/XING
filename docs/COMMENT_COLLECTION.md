@@ -4,7 +4,7 @@
 > `tracked_authors` 已能采账号的作品与指标（comments 只是计数），这一层补上
 > **评论正文**，再由 `work_comments → audience_questions` 抽成「受众问题」。
 >
-> 配套：`TOPIC_DECISION_SYSTEM.md`（选题账本）、`architecture/AUTHOR_TRACKING_PLAN.md`
+> 配套：`TOPIC_DECISION_SYSTEM.md`（选题账本）、`archive/AUTHOR_TRACKING_PLAN.md`
 > （作者追踪）、迁移 `0112_work_comments`。
 
 ---

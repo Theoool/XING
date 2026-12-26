@@ -1,6 +1,6 @@
 """作者追踪（author tracking）的 API 契约：作者 / 作品 / 快照。
 
-结构契约见 ``docs/architecture/AUTHOR_TRACKING_PLAN.md`` §3。
+结构契约见 ``docs/archive/AUTHOR_TRACKING_PLAN.md`` §3。
 """
 
 from __future__ import annotations

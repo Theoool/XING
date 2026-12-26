@@ -1,7 +1,7 @@
 # 爆款源适配（source adapter）ADR
 
 > 状态：已落地（T0.1–T1.9）
-> 关联：`docs/architecture/AUTHOR_TRACKING_PLAN.md`（开发计划 / 任务拆分）、`CHASE_VIRAL.md`（一键追爆款）、`BROWSER_PUBLISHING_P1.md`（browser-worker）
+> 关联：`docs/archive/AUTHOR_TRACKING_PLAN.md`（开发计划 / 任务拆分）、`docs/archive/CHASE_VIRAL.md`（一键追爆款）、`BROWSER_PUBLISHING_P1.md`（browser-worker）
 
 ## 1. 背景与结论
 

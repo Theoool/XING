@@ -3,7 +3,7 @@
 > 状态：v1.0（重构期生效）
 > 适用：`src/xing/graphs/`、`src/xing/llm/`、`src/xing/prompts/`、`src/xing/worker/` 中与 Agent 相关的部分
 > 取代：`docs/archive/AGENT_DESIGN.md` §4（运行时）、§9（代码结构）、§13（任务图）中与「自研 runtime」相关的约定
-> 配套：`docs/PROJECT_LAYOUT.md`（目录与分层总规，本规范是它在 Agent 层的细化）、`docs/architecture/LANGGRAPH_REFACTOR_PLAN.md`（实施计划）
+> 配套：`docs/PROJECT_LAYOUT.md`（目录与分层总规，本规范是它在 Agent 层的细化）、`docs/archive/LANGGRAPH_REFACTOR_PLAN.md`（实施计划）
 
 ## 0. 一页速读
 

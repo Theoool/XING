@@ -269,7 +269,7 @@ P0–P7 的落地说明见 [`docs/MEMORY_AGENT_ARCHITECTURE.md`](../MEMORY_AGENT
 
 ## 13. LangGraph 平台层（A 泳道落地，G1 已收口）
 
-规范：[`LANGGRAPH_AGENT_SPEC.md`](LANGGRAPH_AGENT_SPEC.md)；计划：[`LANGGRAPH_REFACTOR_PLAN.md`](LANGGRAPH_REFACTOR_PLAN.md)。
+规范：[`LANGGRAPH_AGENT_SPEC.md`](LANGGRAPH_AGENT_SPEC.md)；计划：[`LANGGRAPH_REFACTOR_PLAN.md`](../archive/LANGGRAPH_REFACTOR_PLAN.md)（已归档，G1 已收口）。
 旧 `xing/agents/`（自研 runtime / provider / tools registry）已清空删除；`recipes/runtime.py` 只服务无 `task_type` 的直接调用。
 
 ### 13.1 目录

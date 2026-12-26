@@ -5,7 +5,7 @@
 likes/comments/shares/saves/views）；``author_sync_jobs`` 是 browser-worker 领取
 的同步任务（lease + fencing，同一作者同一时刻只允许一个未完成任务）。
 
-结构契约见 ``docs/architecture/AUTHOR_TRACKING_PLAN.md`` 与迁移 0106。
+结构契约见 ``docs/archive/AUTHOR_TRACKING_PLAN.md`` 与迁移 0106。
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ class TrackedAuthor(Base):
         ),
         nullable=False,
     )
-    #: douyin / wechat_mp（能力表见 docs/architecture/AUTHOR_TRACKING_PLAN.md）
+    #: douyin / wechat_mp（能力表见 docs/archive/AUTHOR_TRACKING_PLAN.md）
     platform: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'douyin'"))
     platform_author_id: Mapped[str] = mapped_column(Text, nullable=False)
     url: Mapped[str | None] = mapped_column(Text)

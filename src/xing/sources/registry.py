@@ -5,7 +5,7 @@
 版本控制（adapter 实现了才有这一行），不是 workspace 级配置。
 
 新增平台 = 写一个 adapter + 在这里加一行；领域层 / UI / 调度不改。
-契约见 ``docs/architecture/AUTHOR_TRACKING_PLAN.md`` §2–§3。
+契约见 ``docs/archive/AUTHOR_TRACKING_PLAN.md`` §2–§3。
 """
 
 from __future__ import annotations

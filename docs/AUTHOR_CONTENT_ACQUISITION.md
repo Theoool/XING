@@ -4,8 +4,8 @@
 > 「作品线索表」升级成「可读的素材库」：不只知道作者发了什么（标题/链接/指标），
 > 还拿得到**发布文案**和**正文**。
 >
-> 相关：`architecture/AUTHOR_TRACKING_PLAN.md`（作者追踪）、`COMMENT_COLLECTION.md`
-> （评论）、`architecture/CHASE_VIRAL.md`（视频转写）、迁移 `0106_author_tracking`。
+> 相关：`archive/AUTHOR_TRACKING_PLAN.md`（作者追踪）、`COMMENT_COLLECTION.md`
+> （评论）、`archive/CHASE_VIRAL.md`（视频转写）、迁移 `0106_author_tracking`。
 
 ---
 

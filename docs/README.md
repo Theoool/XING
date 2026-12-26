@@ -35,7 +35,6 @@
 | [architecture/TDD-v2.0.md](architecture/TDD-v2.0.md) | 技术设计 v2.0（2026-12-09 评审稿；现状以 as-built 为准） |
 | [architecture/layers-v3.md](architecture/layers-v3.md) | 分层架构 v3（结构主文档） |
 | [architecture/LANGGRAPH_AGENT_SPEC.md](architecture/LANGGRAPH_AGENT_SPEC.md) | 现行 Agent 层规范（LangGraph + LangSmith，G1 收口后） |
-| [architecture/LANGGRAPH_REFACTOR_PLAN.md](architecture/LANGGRAPH_REFACTOR_PLAN.md) | LangGraph + LangSmith 重构计划与工作分发 |
 | [RECIPES.md](RECIPES.md) | 配方（Recipe）层：表、运行时、API、新增一版 |
 | [TOPIC_PIPELINE.md](TOPIC_PIPELINE.md) | 选题管线 |
 | [TOPIC_DECISION_SYSTEM.md](TOPIC_DECISION_SYSTEM.md) | 选题决策系统（受众问题 + 选题卡账本） |
@@ -52,9 +51,7 @@
 | [architecture/model-connections.md](architecture/model-connections.md) | BYOK 模型连接 |
 | [architecture/illustration-pipeline.md](architecture/illustration-pipeline.md) | 配图链路 |
 | [architecture/resource-library.md](architecture/resource-library.md) | 资源库与选题线索 |
-| [architecture/CHASE_VIRAL.md](architecture/CHASE_VIRAL.md) | 一键追爆款（chase_viral）实验设计 |
 | [architecture/SOURCE_ADAPTER.md](architecture/SOURCE_ADAPTER.md) | 爆款源适配（source adapter）ADR |
-| [architecture/AUTHOR_TRACKING_PLAN.md](architecture/AUTHOR_TRACKING_PLAN.md) | 作者追踪 / 爆款源适配开发计划（T0.1–T1.9 已落地） |
 | [AUTHOR_CONTENT_ACQUISITION.md](AUTHOR_CONTENT_ACQUISITION.md) | 作者同步：文案获取与正文获取（重点需求） |
 | [architecture/BROWSER_PUBLISHING_P1.md](architecture/BROWSER_PUBLISHING_P1.md) | 浏览器发布 P1：设备配对与租约 |
 | [architecture/BROWSER_PUBLISHING_P2.md](architecture/BROWSER_PUBLISHING_P2.md) | 浏览器发布 P2：审批、安全重试与失败分类 |
@@ -74,11 +71,12 @@
 
 已过期或已被取代的文档统一移入 [`archive/`](archive/README.md)（桌面端阶段性计划在 [`../desktop/docs/archive/`](../desktop/docs/archive/README.md)），不再维护。
 2026-12-25 新增归档：`spec-1.0.md`、`gap-audit.md`、`TODO-2026-12-03.md`、`analysis/`。
+2026-12-26 新增归档：`LANGGRAPH_REFACTOR_PLAN.md`、`AUTHOR_TRACKING_PLAN.md`、`CHASE_VIRAL.md`（三篇均已落地/收口，见 [`archive/README.md`](archive/README.md)）与 `reports/`（2026-12-12 两份 lead 一次性分析页 HTML）。
 
 ## 生成物
 
 | 文件 | 来源 |
 |---|---|
 | [API.md](API.md) | `scripts/dev/generate_api_doc.py`（宿主机运行；`make apidoc-check` 校验不过期） |
-| [reports/](reports/) | 一次性分析页（HTML） |
+| [reports/](reports/) | 工程体检报告（2026-12-25）；12-12 的两份 lead 一次性分析页（HTML）已移入 [archive/reports/](archive/reports/) |
 | [strategy/caobianwangshi.json](strategy/caobianwangshi.json) | 策略样例数据 |

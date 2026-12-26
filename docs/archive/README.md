@@ -13,5 +13,9 @@
 | [gap-audit.md](gap-audit.md) | 原 `docs/architecture/gap-audit.md` | 2026-11-28 架构差距审计（引用已不存在的 `web/src`）；结论已并入 `TDD-v2.0.md` / `layers-v3.md` |
 | [TODO-2026-12-03.md](TODO-2026-12-03.md) | 原 `docs/TODO.md` | 2026-12-03 的开发待办快照（46 表 / 148 端点 / 382 passed）；未作事项以 `../BACKLOG.md` 为准 |
 | [analysis/](analysis/) | 原 `docs/analysis/` | 2026-12-12 lazy fetch benchmark 输出 3 篇 + 2026-12-16 公众号排版调研 1 篇，一次性分析 |
+| [LANGGRAPH_REFACTOR_PLAN.md](LANGGRAPH_REFACTOR_PLAN.md) | 原 `docs/architecture/LANGGRAPH_REFACTOR_PLAN.md` | 2026-12 LangGraph + LangSmith 重构计划（G1 已收口）；现行规范见 `../architecture/LANGGRAPH_AGENT_SPEC.md` |
+| [AUTHOR_TRACKING_PLAN.md](AUTHOR_TRACKING_PLAN.md) | 原 `docs/architecture/AUTHOR_TRACKING_PLAN.md` | 作者追踪 / 爆款源适配开发计划（T0.1–T1.9 已落地，文件自述保留为任务拆分原始记录）；现行契约见 `../architecture/SOURCE_ADAPTER.md` |
+| [CHASE_VIRAL.md](CHASE_VIRAL.md) | 原 `docs/architecture/CHASE_VIRAL.md` | 一键追爆款（chase_viral）实验设计；代码已合入 main |
+| [reports/](reports/) | 原 `docs/reports/` 的两份 12-12 HTML | 2026-12-12 两份 lead 一次性分析页（线索匹配算法取证实录、系统重设计） |
 
 桌面端阶段性计划（v3 重构方案、v4 改造、API 盘点、未实现清单、后端缺口）在 [`../../desktop/docs/archive/`](../../desktop/docs/archive/)。

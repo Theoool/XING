@@ -4,7 +4,7 @@
   在宿主机跑后端 pytest（独立测试库，等价于 ./dev.sh test-local，但不需要 bash / WSL）。
 
 .DESCRIPTION
-  1. 重建本 worktree 专属测试库（默认 xing_dedup_test），绝不碰开发库 xing。
+  1. 重建本 worktree 专属测试库（默认 xing_gates_test），绝不碰开发库 xing。
   2. 用本 worktree 的 .venv 跑 alembic upgrade head（不是容器里 main checkout 的代码）。
   3. 给测试库授予 xing_app / xing_worker 角色权限，并清空专属 redis 逻辑库。
   4. 覆盖 DATABASE_URL / DATABASE_ADMIN_URL / WORKER_DATABASE_URL / REDIS_URL 后运行 pytest。
@@ -13,10 +13,10 @@
   且本 worktree 已执行过 `uv sync --frozen`（有自己的 .venv）。
 
 .PARAMETER DbName
-  测试库名，必须以 _test 结尾。默认 xing_dedup_test（本 worktree 专属）。
+  测试库名，必须以 _test 结尾。默认 xing_gates_test（本 worktree 专属）。
 
 .PARAMETER RedisDb
-  redis 逻辑库编号（0-15），与其它 worktree 错开。默认 4。
+  redis 逻辑库编号（0-15），与其它 worktree 错开。默认 2。
 
 .PARAMETER SkipReset
   跳过重建库与迁移，只重设连接串后跑 pytest（库已存在时用）。
@@ -31,8 +31,8 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/run-tests-local.ps1 -PytestArgs "tests/test_api_flow.py"
 #>
 param(
-    [string]$DbName = 'xing_dedup_test',
-    [int]$RedisDb = 4,
+    [string]$DbName = 'xing_gates_test',
+    [int]$RedisDb = 2,
     [switch]$SkipReset,
     [string]$PytestArgs = ''
 )

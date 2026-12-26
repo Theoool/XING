@@ -14,5 +14,5 @@
 - 现有目录：`src/views` 页面、`src/components` 组件（`article/`、`publication/`、`viral/` 子目录）、`src/composables`、`src/stores`、`src/api`、`src/lib`、`src/router.ts`、`src/styles`。
 - 调用后端前先看 `docs/API.md` 与 `src/api` 现有封装，不绕过封装直接 fetch；改调用后跑 `make frontend-api-check`（仓库根目录）。
 - 演示模式（后端不可达或点「用演示数据看看」）下写操作不落库；修 bug 不要用演示数据掩盖后端问题。
-- `scripts/*.cjs` 多为一次性 QA/截图脚本，依赖正在运行的服务；截图产物写入 `.shots/`（已 gitignore），不要提交。
+- `scripts/*.cjs` 多为一次性 QA/截图脚本，依赖正在运行的服务（未挂 `package.json` 入口的已移入 `scripts/archive/`）；截图产物写入 `.shots/`（已 gitignore），不要提交。
 - 过期文档已移入 `docs/archive/`（见其 `README.md`）；新文档写到本目录 `docs/`，不要写进归档。

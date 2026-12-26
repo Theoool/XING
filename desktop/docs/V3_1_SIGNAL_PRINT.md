@@ -41,7 +41,7 @@
 
 ## 验证
 - `npm run lint`、`npm run typecheck`、`npm run test:unit`（31 passed）、`npm run build` 通过。
-- `scripts/shot-v3.cjs` / `scripts/shot-v3-states.cjs`：1440 宽演示模式截图（`.shots/v3/`），含命令面板 / 抽屉 / 检查器 / 排字 / 速查 / 墨夜主题。
+- `scripts/archive/shot-v3.cjs` / `scripts/archive/shot-v3-states.cjs`：1440 宽演示模式截图（`.shots/v3/`），含命令面板 / 抽屉 / 检查器 / 排字 / 速查 / 墨夜主题。
 
 ## 第二轮补齐
 - **检查器深链**：`/topics?item=<id>` 可刷新 / 可分享；`Esc` 关闭时清掉 query；`/topics/:id` 仍可直达。

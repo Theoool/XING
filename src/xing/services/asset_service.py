@@ -33,7 +33,7 @@ from xing.schemas.asset import (
     FactCheckOut,
 )
 from xing.schemas.content import ContentVersionOut
-from xing.services import acl_service, voice_service
+from xing.services import acl_service, voice_rebuild, voice_service
 
 log = structlog.get_logger(__name__)
 
@@ -663,7 +663,7 @@ async def mark_ready(
     )
     await session.flush()
     # 定稿的正文才算「他的作品」，这一刻档案里应当多一篇样本。
-    await voice_service.enqueue_rebuild_best_effort(
+    await voice_rebuild.enqueue_rebuild_best_effort(
         session,
         workspace_id=workspace_id,
         created_by=user_id,

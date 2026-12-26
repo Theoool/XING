@@ -46,7 +46,7 @@ from xing.schemas.content import (
 )
 from xing.schemas.conversation import TaskRef
 from xing.schemas.task import TaskCreate
-from xing.services import activity_service, task_service, voice_service
+from xing.services import activity_service, task_service, voice_rebuild, voice_service
 
 log = structlog.get_logger(__name__)
 
@@ -870,7 +870,7 @@ async def approve_content(
     await session.flush()
     # 审批通过后触发器把正文推到 READY，这篇就从「模型稿」变成「他签过字的稿」，
     # 可以进风格样本了。失败不阻断审批结果。
-    await voice_service.enqueue_rebuild_best_effort(
+    await voice_rebuild.enqueue_rebuild_best_effort(
         session,
         workspace_id=workspace_id,
         created_by=user_id,

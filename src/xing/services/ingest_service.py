@@ -24,7 +24,7 @@ from xing.models.asset import AssetEvent, ContentChunk
 from xing.models.content import Content, ContentStatus, ContentVersion
 from xing.models.taxonomy import ContentCollection
 from xing.schemas.asset import AssetImport, AssetImportOut, AssetUrlImport, AssetVisibility
-from xing.services import asset_service, voice_service
+from xing.services import asset_service, voice_rebuild
 
 log = structlog.get_logger(__name__)
 
@@ -148,7 +148,7 @@ async def import_text(
     )
     # 导入完成就重算一次档案：存量文章是风格学习最主要的信源，等用户
     # 手动点「重新学习」会把这段空窗期拖得很长。失败不阻断导入。
-    await voice_service.enqueue_rebuild_best_effort(
+    await voice_rebuild.enqueue_rebuild_best_effort(
         session,
         workspace_id=workspace_id,
         created_by=user_id,

@@ -48,7 +48,7 @@ worker ──▶ graphs ───┘
 | `xing.graphs.*` | `xing.llm` `xing.prompts` `xing.schemas` `xing.services` `xing.models` `xing.core` | `xing.api`、`xing.worker` |
 | `xing.llm` | `xing.models.runtime` `xing.core.config` | `xing.services` `xing.graphs` |
 | `xing.prompts` | `langchain_core.prompts`、标准库 | 任何 DB / service / network |
-| `xing.services` | `xing.models`、`xing.<domain>` | `xing.graphs`、`xing.llm`、`langchain*` |
+| `xing.services` | `xing.models`、`xing.<domain>`、`xing.graphs` | `xing.llm`、`langchain*` |
 | `xing.worker` | `xing.graphs` `xing.services` | `xing.api` |
 
 **langchain / langgraph 的 import 只允许出现在 `xing/llm/` 与 `xing/graphs/`**（lint 规则）。

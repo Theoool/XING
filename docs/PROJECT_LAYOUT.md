@@ -21,6 +21,8 @@ api  ──▶  schemas
 - `models/` 不 import `services/`、`api/`；
 - `<domain>/` 不 import `services/`、`api/`，也不直接开数据库会话；
 - `services/` 是唯一可以「事务 + ORM + 领域包」一起用的层；
+- `services/` ↔ `graphs/` 是允许的**双向编排关系**：`services/` 负责「事务 + ORM + 事务性编排」，并作为入口驱动 LangGraph 图（`agent_service` / `ask_service` / `conversation_service` / `lead_service`）；
+  `graphs/` 是纯 LangGraph 编排层，不开数据库会话，节点需要读写数据时回调 `services/`。两者都不得 import `api/`、`worker/`；`services/` 仍不得直接 import `xing.llm` 与 `langchain*`。
 - `api/` 只做参数校验、鉴权、调 service、序列化，不写业务分支；
 - `api/v1/` 按业务域分包（identity / discovery / creation / production / knowledge / platform），
   每个子包只有一个 `router.py` 做聚合，域内模块平铺、不嵌套第三层。

@@ -4,7 +4,7 @@ The repository already has a documented dependency direction, but for a long
 time it was only prose.  This checker turns the important parts into a CI gate:
 
 * API does not reach into models/db or pure domain packages;
-* services do not import API, worker, or graph orchestration;
+* services do not import API or worker (services may drive xing.graphs);
 * pure domain packages do not import services/db/SQLAlchemy/FastAPI;
 * graphs do not import worker/API;
 * models and core do not depend upward on services/API/worker;
@@ -85,7 +85,10 @@ FORBIDDEN_IMPORTS: dict[str, tuple[str, ...]] = {
         "xing.style",
         "xing.llm",
     ),
-    "services": ("xing.api", "xing.worker", "xing.graphs"),
+    # services 与 graphs 是同一编排层的双向关系：services 负责「事务 + ORM + 事务性编排」
+    # 并驱动 LangGraph 图运行（agent/ask/conversation/lead）；graphs 是纯编排层，
+    # 不开 DB 会话，节点通过 services 读写数据。两者都不得 import api / worker。
+    "services": ("xing.api", "xing.worker"),
     "domain": ("sqlalchemy", "fastapi", "xing.db", "xing.services", "xing.api"),
     "graphs": ("xing.api", "xing.worker"),
     "models": ("xing.services", "xing.api", "xing.worker"),

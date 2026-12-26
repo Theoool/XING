@@ -38,6 +38,18 @@ def _clean_keywords(values: list[str]) -> list[str]:
     return cleaned
 
 
+def _validate_feed_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("只支持带主机名的 http / https 地址")
+    if parsed.username or parsed.password:
+        raise ValueError("不支持 URL 内嵌账号密码，请使用无需登录的 feed")
+    return cleaned
+
+
 class RssSourceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     url: str = Field(min_length=1, max_length=2000)
@@ -53,15 +65,7 @@ class RssSourceCreate(BaseModel):
     @field_validator("url", "site_url")
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        parsed = urlparse(cleaned)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("只支持带主机名的 http / https 地址")
-        if parsed.username or parsed.password:
-            raise ValueError("不支持 URL 内嵌账号密码，请使用无需登录的 feed")
-        return cleaned
+        return _validate_feed_url(value)
 
     @model_validator(mode="after")
     def _validate_interval(self) -> RssSourceCreate:
@@ -91,15 +95,7 @@ class RssSourceUpdate(BaseModel):
     @field_validator("url", "site_url")
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        parsed = urlparse(cleaned)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("只支持带主机名的 http / https 地址")
-        if parsed.username or parsed.password:
-            raise ValueError("不支持 URL 内嵌账号密码，请使用无需登录的 feed")
-        return cleaned
+        return _validate_feed_url(value)
 
     @field_validator("include_keywords", "exclude_keywords")
     @classmethod

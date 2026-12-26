@@ -74,7 +74,7 @@ api  ──▶  schemas
 3. 成为固定流程：接进 `Makefile` / `dev.sh`，再从脚本目录删除入口重复项；
 4. 一次性脚本跑完即删，历史留在 git，不留尸体。
 
-`scripts/` 根目录只放 `*.sql` 角色脚本与 `README.md`，不再平铺 `.py`。
+`scripts/` 根目录只放 `*.sql` 角色脚本、`backup.sh`（全量备份入口，用法见 `scripts/README.md`）与 `README.md`，不再平铺 `.py`。
 
 ## 5. 测试目录
 

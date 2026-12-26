@@ -2,8 +2,9 @@
 
 设计取舍：
 
-- **抓取**：用户给的 URL 是外部输入，服务端不能当开放代理。这里复用 RSS 抓取器
-  的「解析 → 校验公网 IP → 固定 IP 发请求 + 保留 Host/SNI」策略，逐跳校验重定向，
+- **抓取**：用户给的 URL 是外部输入，服务端不能当开放代理。与 RSS 抓取器共用
+  ``xing.core.url_guard`` 的「解析 → 校验公网 IP → 固定 IP 发请求 + 保留 Host/SNI」策略，
+  逐跳校验重定向，
   流式读响应并限制 10MB；
 - **解析**：先走平台适配（小红书 __INITIAL_STATE__、B 站 __INITIAL_STATE__、
   公众号 #js_content），没命中再退回通用网页抽取（trafilatura + og/meta）；
@@ -14,18 +15,17 @@
 
 from __future__ import annotations
 
-import asyncio
-import ipaddress
 import json
 import re
 import socket
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from xing.core import url_guard
 from xing.core.config import settings
 
 MAX_VIRAL_HTML_BYTES = 10 * 1024 * 1024
@@ -212,83 +212,45 @@ def _compact_metrics(**raw: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# SSRF 安全抓取（与 rss/fetcher.py 同一套 pinned-IP 策略）
+# SSRF 安全抓取（与 rss/fetcher.py 共用 xing.core.url_guard 的 pinned-IP 策略）
 # ---------------------------------------------------------------------------
 
 
-def _is_public_ip(value: str) -> bool:
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return bool(
-        address.is_global
-        and not address.is_private
-        and not address.is_loopback
-        and not address.is_link_local
-        and not address.is_reserved
-        and not address.is_multicast
-        and not address.is_unspecified
-    )
+_URL_GUARD_ERRORS = url_guard.UrlGuardErrors(
+    lookup_failed=lambda host: ViralLinkError(
+        f"无法解析域名：{host}", code="VIRAL_URL_INVALID"
+    ),
+    unsafe_address=lambda host: ViralLinkError(
+        f"不允许抓取内网地址：{host}", code="VIRAL_URL_UNSAFE"
+    ),
+    no_address=lambda host: ViralLinkError(
+        f"域名没有可用地址：{host}", code="VIRAL_URL_INVALID"
+    ),
+    invalid_scheme=lambda: ViralLinkError("只支持 http / https 链接", code="VIRAL_URL_INVALID"),
+    missing_host=lambda: ViralLinkError("链接缺少主机名", code="VIRAL_URL_INVALID"),
+    credentials=lambda: ViralLinkError("链接不能包含用户名或密码", code="VIRAL_URL_INVALID"),
+)
 
 
 def _resolve_public_address_sync(host: str) -> str:
-    literal = host.strip("[]")
-    try:
-        ipaddress.ip_address(literal)
-    except ValueError:
-        try:
-            infos = socket.getaddrinfo(literal, None, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise ViralLinkError(f"无法解析域名：{host}", code="VIRAL_URL_INVALID") from exc
-        resolved = [str(info[4][0]) for info in infos]
-    else:
-        resolved = [literal]
-
-    addresses: list[str] = []
-    for raw in resolved:
-        if not _is_public_ip(raw):
-            raise ViralLinkError(f"不允许抓取内网地址：{host}", code="VIRAL_URL_UNSAFE")
-        addresses.append(raw)
-    if not addresses:
-        raise ViralLinkError(f"域名没有可用地址：{host}", code="VIRAL_URL_INVALID")
-    return addresses[0]
+    return url_guard.resolve_public_address_sync(host, _URL_GUARD_ERRORS, lookup=socket.getaddrinfo)
 
 
 async def _resolve_public_address(host: str) -> str:
-    return await asyncio.to_thread(_resolve_public_address_sync, host)
+    return await url_guard.resolve_public_address(host, _URL_GUARD_ERRORS)
 
 
 def _validate_target(url: str) -> tuple[str, str, str]:
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"}:
-        raise ViralLinkError("只支持 http / https 链接", code="VIRAL_URL_INVALID")
-    if not parsed.hostname:
-        raise ViralLinkError("链接缺少主机名", code="VIRAL_URL_INVALID")
-    if parsed.username is not None or parsed.password is not None:
-        raise ViralLinkError("链接不能包含用户名或密码", code="VIRAL_URL_INVALID")
-    hostname = parsed.hostname.lower()
-    host_header = f"[{hostname}]" if ":" in hostname else hostname
-    if parsed.port is not None and not (
-        (parsed.scheme == "http" and parsed.port == 80)
-        or (parsed.scheme == "https" and parsed.port == 443)
-    ):
-        host_header = f"{host_header}:{parsed.port}"
-    return hostname, host_header, parsed.scheme
+    return url_guard.validate_target(url, _URL_GUARD_ERRORS)
 
 
 async def _pinned_target(url: str) -> tuple[str, str, str]:
-    hostname, host_header, scheme = _validate_target(url)
-    if settings.rss_allow_private_hosts:
-        return hostname, url, host_header
-    address = await _resolve_public_address(hostname)
-    parsed = urlsplit(url)
-    pinned_host = f"[{address}]" if ":" in address else address
-    port = f":{parsed.port}" if parsed.port is not None else ""
-    pinned = urlunsplit((scheme, f"{pinned_host}{port}", parsed.path, parsed.query, ""))
-    return hostname, pinned, host_header
+    return await url_guard.pinned_target(
+        url,
+        _URL_GUARD_ERRORS,
+        allow_private_hosts=settings.rss_allow_private_hosts,
+        resolve=_resolve_public_address,
+    )
 
 
 def _decode_html(data: bytes) -> str:

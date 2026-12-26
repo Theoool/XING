@@ -7,14 +7,13 @@ RSS 源是用户填的 URL，所以抓取器和 ``/knowledge/url`` 面对同一�
 
 from __future__ import annotations
 
-import asyncio
-import ipaddress
 import socket
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin
 
 import httpx
 
+from xing.core import url_guard
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 
@@ -39,92 +38,40 @@ class FetchedFeed:
     not_modified: bool = False
 
 
-def _is_public_ip(value: str) -> bool:
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return bool(
-        address.is_global
-        and not address.is_private
-        and not address.is_loopback
-        and not address.is_link_local
-        and not address.is_reserved
-        and not address.is_multicast
-        and not address.is_unspecified
-    )
+_URL_GUARD_ERRORS = url_guard.UrlGuardErrors(
+    lookup_failed=lambda host: FeedFetchError(f"无法解析域名：{host}"),
+    unsafe_address=lambda host: NonRetryableError(
+        f"不允许抓取内网地址：{host}", code="RSS_UNSAFE_URL"
+    ),
+    no_address=lambda host: FeedFetchError(f"域名没有可用地址：{host}"),
+    invalid_scheme=lambda: NonRetryableError(
+        "RSS 地址只支持 http / https", code="RSS_UNSAFE_URL"
+    ),
+    missing_host=lambda: NonRetryableError("RSS 地址缺少主机名", code="RSS_UNSAFE_URL"),
+    credentials=lambda: NonRetryableError("RSS 地址不能包含用户名或密码", code="RSS_UNSAFE_URL"),
+)
 
 
 def _resolve_public_address_sync(host: str) -> str:
-    """解析主机并返回一个可直接连接的已校验 IP。
-
-    真正发请求时不再把域名交给 HTTP 客户端重新解析，否则会出现
-    「预检解析到公网、连接时解析到内网」的 DNS rebinding 窗口。
-    只要任一 A/AAAA 结果不公网，就整体拒绝，避免客户端自行挑到内网地址。
-    """
-    literal = host.strip("[]")
-    try:
-        ipaddress.ip_address(literal)
-    except ValueError:
-        try:
-            infos = socket.getaddrinfo(literal, None, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise FeedFetchError(f"无法解析域名：{host}") from exc
-        resolved = [str(info[4][0]) for info in infos]
-    else:
-        resolved = [literal]
-
-    addresses: list[str] = []
-    for raw in resolved:
-        if not _is_public_ip(raw):
-            raise NonRetryableError(
-                f"不允许抓取内网地址：{host}",
-                code="RSS_UNSAFE_URL",
-            )
-        addresses.append(raw)
-    if not addresses:
-        raise FeedFetchError(f"域名没有可用地址：{host}")
-    return addresses[0]
+    return url_guard.resolve_public_address_sync(host, _URL_GUARD_ERRORS, lookup=socket.getaddrinfo)
 
 
 async def _resolve_public_address(host: str) -> str:
-    """在线程中执行阻塞 DNS 解析，并返回已校验的公网地址。"""
-    return await asyncio.to_thread(_resolve_public_address_sync, host)
+    return await url_guard.resolve_public_address(host, _URL_GUARD_ERRORS)
 
 
 def _validate_target(url: str) -> tuple[str, str, str]:
     """返回 (hostname, pinned_url, Host header)。"""
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"}:
-        raise NonRetryableError("RSS 地址只支持 http / https", code="RSS_UNSAFE_URL")
-    if not parsed.hostname:
-        raise NonRetryableError("RSS 地址缺少主机名", code="RSS_UNSAFE_URL")
-    if parsed.username is not None or parsed.password is not None:
-        raise NonRetryableError("RSS 地址不能包含用户名或密码", code="RSS_UNSAFE_URL")
-
-    hostname = parsed.hostname.lower()
-    host_header = f"[{hostname}]" if ":" in hostname else hostname
-    if parsed.port is not None and not (
-        (parsed.scheme == "http" and parsed.port == 80)
-        or (parsed.scheme == "https" and parsed.port == 443)
-    ):
-        host_header = f"{host_header}:{parsed.port}"
-    return hostname, host_header, parsed.scheme
+    return url_guard.validate_target(url, _URL_GUARD_ERRORS)
 
 
 async def _pinned_target(url: str) -> tuple[str, str, str]:
-    hostname, host_header, scheme = _validate_target(url)
-    if settings.rss_allow_private_hosts:
-        # 仅测试/内网部署显式开启；仍然返回原地址，让本地开发可以连接内网 feed。
-        return hostname, url, host_header
-    address = await _resolve_public_address(hostname)
-    parsed = urlsplit(url)
-    pinned_host = f"[{address}]" if ":" in address else address
-    port = f":{parsed.port}" if parsed.port is not None else ""
-    pinned = urlunsplit((scheme, f"{pinned_host}{port}", parsed.path, parsed.query, ""))
-    return hostname, pinned, host_header
+    return await url_guard.pinned_target(
+        url,
+        _URL_GUARD_ERRORS,
+        allow_private_hosts=settings.rss_allow_private_hosts,
+        resolve=_resolve_public_address,
+    )
 
 
 async def ensure_public_url(url: str) -> None:

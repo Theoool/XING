@@ -18,8 +18,8 @@ from sqlalchemy.orm import lazyload
 from xing.core.errors import ApiError
 from xing.models.asset import AssetEvent
 from xing.models.content import Content
-from xing.schemas.asset import AssetOut, TrashedAssetOut, TrashEmptyOut
-from xing.services import acl_service
+from xing.schemas.asset import TrashedAssetOut, TrashEmptyOut
+from xing.services import acl_service, asset_service
 
 log = structlog.get_logger(__name__)
 
@@ -36,32 +36,7 @@ def to_trashed_out(content: Content, *, now: datetime | None = None) -> TrashedA
     expires_at = _expires_at(content.deleted_at)
     seconds = (expires_at - now).total_seconds()
     days_left = max(0, int((seconds + 86399) // 86400))
-    summary = AssetOut(
-        id=content.id,
-        topic_id=content.topic_id,
-        decision_id=content.decision_id,
-        title=content.title,
-        asset_type=content.asset_type,
-        asset_kind=content.asset_kind,
-        summary=content.summary,
-        content_type=content.content_type,
-        status=content.status,
-        visibility=content.visibility,
-        language=content.language,
-        source_type=content.source_type,
-        source_ref=content.source_ref,
-        parent_asset_id=content.parent_asset_id,
-        variant_group_id=content.variant_group_id,
-        detached_at=content.detached_at,
-        collection_id=content.collection_id,
-        ready_at=content.ready_at,
-        ready_by=content.ready_by,
-        current_version_number=content.current_version_number,
-        lock_version=content.lock_version,
-        created_at=content.created_at,
-        updated_at=content.updated_at,
-        current_version=None,
-    )
+    summary = asset_service._to_summary(content)
     return TrashedAssetOut(
         **summary.model_dump(),
         deleted_at=content.deleted_at,

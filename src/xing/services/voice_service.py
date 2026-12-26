@@ -805,6 +805,35 @@ async def enqueue_rebuild(
     )
 
 
+async def enqueue_rebuild_best_effort(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    created_by: UUID,
+    content_id: UUID,
+    log_event: str,
+) -> None:
+    """自动重算作者档案：失败只记 warning，不挡导入 / 定稿 / 审批这些主流程。
+
+    ``log_event`` 由调用方给（资产侧与正文侧的告警事件名不同），
+    其余与 ``enqueue_rebuild(source="auto")`` 完全一致。
+    """
+    try:
+        await enqueue_rebuild(
+            session,
+            workspace_id=workspace_id,
+            created_by=created_by,
+            source="auto",
+        )
+    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
+        log.warning(
+            log_event,
+            workspace_id=str(workspace_id),
+            content_id=str(content_id),
+            error=str(exc)[:200],
+        )
+
+
 async def evaluate_text(
     session: AsyncSession,
     *,
@@ -971,6 +1000,7 @@ __all__ = [
     "ensure_voice",
     "enqueue_capture",
     "enqueue_rebuild",
+    "enqueue_rebuild_best_effort",
     "evaluate_text",
     "update_rules",
     "evaluation_body",

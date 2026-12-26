@@ -663,20 +663,13 @@ async def mark_ready(
     )
     await session.flush()
     # 定稿的正文才算「他的作品」，这一刻档案里应当多一篇样本。
-    try:
-        await voice_service.enqueue_rebuild(
-            session,
-            workspace_id=workspace_id,
-            created_by=user_id,
-            source="auto",
-        )
-    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
-        log.warning(
-            "asset.voice_rebuild_skipped",
-            workspace_id=str(workspace_id),
-            content_id=str(content_id),
-            error=str(exc)[:200],
-        )
+    await voice_service.enqueue_rebuild_best_effort(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        content_id=content_id,
+        log_event="asset.voice_rebuild_skipped",
+    )
     return await get_asset(session, workspace_id=workspace_id, content_id=content_id)
 
 

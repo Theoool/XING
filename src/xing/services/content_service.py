@@ -870,20 +870,13 @@ async def approve_content(
     await session.flush()
     # 审批通过后触发器把正文推到 READY，这篇就从「模型稿」变成「他签过字的稿」，
     # 可以进风格样本了。失败不阻断审批结果。
-    try:
-        await voice_service.enqueue_rebuild(
-            session,
-            workspace_id=workspace_id,
-            created_by=user_id,
-            source="auto",
-        )
-    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
-        log.warning(
-            "content.voice_rebuild_skipped",
-            workspace_id=str(workspace_id),
-            content_id=str(content_id),
-            error=str(exc)[:200],
-        )
+    await voice_service.enqueue_rebuild_best_effort(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        content_id=content_id,
+        log_event="content.voice_rebuild_skipped",
+    )
     # 提交后 contents.status 已由触发器改成 APPROVED，必须强制重查才能读到
     return await get_content(session, workspace_id=workspace_id, content_id=content_id)
 

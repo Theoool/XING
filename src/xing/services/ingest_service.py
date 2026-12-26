@@ -31,28 +31,6 @@ log = structlog.get_logger(__name__)
 _INDEX_MAX_COST = Decimal("1.0")
 
 
-def _content_type_for(asset_type: str) -> str:
-    return {
-        "SCRIPT": "VIDEO_SCRIPT",
-        "AUDIO": "AUDIO",
-        "POST": "POST",
-    }.get(asset_type, "ARTICLE")
-
-
-async def _assert_parent(session: AsyncSession, workspace_id: UUID, parent_id: UUID) -> None:
-    exists = (
-        await session.execute(
-            select(Content.id).where(
-                Content.id == parent_id,
-                Content.workspace_id == workspace_id,
-                Content.deleted_at.is_(None),
-            )
-        )
-    ).scalar_one_or_none()
-    if exists is None:
-        raise ApiError(404, "PARENT_ASSET_NOT_FOUND", "父资产不存在")
-
-
 async def import_text(
     session: AsyncSession,
     *,
@@ -68,7 +46,7 @@ async def import_text(
         raise ApiError(422, "EMPTY_TEXT", "文本为空，无法建立索引")
 
     if payload.parent_asset_id is not None:
-        await _assert_parent(session, workspace_id, payload.parent_asset_id)
+        await asset_service._assert_parent(session, workspace_id, payload.parent_asset_id)
     if payload.collection_id is not None:
         collection_exists = await session.scalar(
             select(ContentCollection.id).where(
@@ -86,7 +64,7 @@ async def import_text(
         asset_type=payload.asset_type,
         asset_kind=payload.asset_kind,
         summary=payload.summary,
-        content_type=_content_type_for(payload.asset_type),
+        content_type=asset_service._content_type_for(payload.asset_type),
         status=ContentStatus.DRAFT,
         visibility=payload.visibility,
         language=payload.language,
@@ -170,20 +148,13 @@ async def import_text(
     )
     # 导入完成就重算一次档案：存量文章是风格学习最主要的信源，等用户
     # 手动点「重新学习」会把这段空窗期拖得很长。失败不阻断导入。
-    try:
-        await voice_service.enqueue_rebuild(
-            session,
-            workspace_id=workspace_id,
-            created_by=user_id,
-            source="auto",
-        )
-    except Exception as exc:  # noqa: BLE001 —— 学习是附带的
-        log.warning(
-            "asset.voice_rebuild_skipped",
-            workspace_id=str(workspace_id),
-            content_id=str(content.id),
-            error=str(exc)[:200],
-        )
+    await voice_service.enqueue_rebuild_best_effort(
+        session,
+        workspace_id=workspace_id,
+        created_by=user_id,
+        content_id=content.id,
+        log_event="asset.voice_rebuild_skipped",
+    )
     asset = await asset_service.get_asset(
         session, workspace_id=workspace_id, content_id=content.id
     )

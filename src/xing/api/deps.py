@@ -287,6 +287,19 @@ async def public_db() -> AsyncIterator[AsyncSession]:
 PublicDb = Annotated[AsyncSession, Depends(public_db)]
 UserDb = Annotated[AsyncSession, Depends(user_db)]
 
+
+async def anon_db() -> AsyncIterator[AsyncSession]:
+    """不绑定租户上下文的会话：给还没有工作区上下文的入口（接受邀请 / 离开工作区）。"""
+    async with SessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+AnonDb = Annotated[AsyncSession, Depends(anon_db)]
+
 # ---------------------------------------------------------------- 权限别名
 #
 # 路由里写 ``_: ContentWrite`` 比 ``_: Annotated[WorkspaceContext,

@@ -27,6 +27,8 @@ from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.models.auth import WorkspaceInvite
 from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceRole
+from xing.schemas.member import InviteCreatedOut, InviteOut
+from xing.services import mail
 
 log = structlog.get_logger(__name__)
 
@@ -366,3 +368,29 @@ async def workspace_display_name(db: AsyncSession, workspace_id: UUID) -> str:
         await db.execute(select(Workspace.name).where(Workspace.id == workspace_id))
     ).scalar_one_or_none()
     return name or "工作区"
+
+async def deliver_invite(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    actor_id: UUID,
+    invite: WorkspaceInvite,
+    raw_token: str,
+) -> InviteCreatedOut:
+    """返回明文链接并尽力发邮件；邮件失败不影响邀请本身。"""
+    link = invite_link(raw_token)
+    try:
+        workspace_name = await workspace_display_name(db, workspace_id)
+        inviter = (
+            await db.execute(select(User.display_name).where(User.id == actor_id))
+        ).scalar_one_or_none() or "有人"
+        await mail.send_workspace_invite(
+            to=invite.email,
+            workspace_name=workspace_name,
+            inviter=inviter,
+            link=link,
+        )
+    except ApiError:
+        pass
+
+    return InviteCreatedOut(invite=InviteOut.model_validate(invite), link=link)

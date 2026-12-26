@@ -10,14 +10,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter
 
 from xing.api.deps import (
+    AnonDb,
     CurrentUser,
     CurrentUserId,
     MemberInvite,
@@ -25,10 +23,6 @@ from xing.api.deps import (
     WorkspaceCtx,
     WorkspaceDb,
 )
-from xing.core.errors import ApiError
-from xing.db.session import get_session
-from xing.models.auth import WorkspaceInvite
-from xing.models.core import User
 from xing.schemas.member import (
     InviteAcceptedOut,
     InviteCreate,
@@ -37,11 +31,9 @@ from xing.schemas.member import (
     MemberOut,
     MemberRoleUpdate,
 )
-from xing.services import mail, member_service
+from xing.services import member_service
 
 router = APIRouter(tags=["members"])
-
-DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.get(
@@ -131,34 +123,6 @@ async def transfer_ownership(
     )
 
 
-async def _deliver_invite(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    actor_id: UUID,
-    invite: WorkspaceInvite,
-    raw_token: str,
-) -> InviteCreatedOut:
-    """返回明文链接并尽力发邮件；邮件失败不影响邀请本身。"""
-    link = member_service.invite_link(raw_token)
-    # 邮件失败不影响邀请本身：链接已经返回给前端，可以复制发送。
-    try:
-        workspace_name = await member_service.workspace_display_name(session, workspace_id)
-        inviter = (
-            await session.execute(select(User.display_name).where(User.id == actor_id))
-        ).scalar_one_or_none() or "有人"
-        await mail.send_workspace_invite(
-            to=invite.email,
-            workspace_name=workspace_name,
-            inviter=inviter,
-            link=link,
-        )
-    except ApiError:
-        pass
-
-    return InviteCreatedOut(invite=InviteOut.model_validate(invite), link=link)
-
-
 @router.get(
     "/workspaces/{workspace_id}/invites",
     response_model=list[InviteOut],
@@ -191,7 +155,7 @@ async def create_invite(
         email=str(payload.email),
         role=payload.role,
     )
-    return await _deliver_invite(
+    return await member_service.deliver_invite(
         session,
         workspace_id=workspace_id,
         actor_id=actor_id,
@@ -218,7 +182,7 @@ async def resend_invite(
         invite_id=invite_id,
         inviter_id=actor_id,
     )
-    return await _deliver_invite(
+    return await member_service.deliver_invite(
         session,
         workspace_id=workspace_id,
         actor_id=actor_id,
@@ -245,7 +209,7 @@ async def revoke_invite(
 )
 async def leave_workspace(
     workspace_id: UUID,
-    session: DbSession,
+    session: AnonDb,
     actor_id: CurrentUserId,
 ) -> None:
     # 自己离开不需要 MEMBER_REMOVE 权限；最后一个 OWNER 由服务层挡住。
@@ -257,7 +221,7 @@ async def leave_workspace(
     response_model=InviteAcceptedOut,
     summary="接受邀请",
 )
-async def accept_invite(token: str, user: CurrentUser, session: DbSession) -> InviteAcceptedOut:
+async def accept_invite(token: str, user: CurrentUser, session: AnonDb) -> InviteAcceptedOut:
     workspace_id, role, outcome = await member_service.accept_invite(
         session, raw_token=token, user_id=user.id, user_email=user.email
     )

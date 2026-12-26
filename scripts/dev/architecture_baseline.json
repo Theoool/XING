@@ -1,11 +1,6 @@
 {
   "version": 1,
   "violations": [
-    "api/deps.py::api::sqlalchemy",
-    "api/deps.py::api::sqlalchemy.ext.asyncio",
-    "api/deps.py::api::xing.db.session",
-    "api/deps.py::api::xing.db.worker",
-    "api/deps.py::api::xing.models.core",
     "api/v1/creation/authors.py::api::sqlalchemy",
     "api/v1/creation/authors.py::api::sqlalchemy.ext.asyncio",
     "api/v1/creation/authors.py::api::xing.models.author",

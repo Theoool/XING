@@ -1,6 +1,6 @@
 # XING 1.0 工程规格（8 周）
 
-> 依据：`docs/architecture/gap-audit.md`
+> 依据：`docs/archive/gap-audit.md`
 > 基线：23 表 / 32 业务端点 / 9 个 handler / 4044 行测试
 > 原则：**复用已验证的实现，不新建第二套；每个新依赖都要能说清「为什么不是它替代品」**
 

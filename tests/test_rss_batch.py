@@ -5,13 +5,15 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
-from xing.core.dev_identity import ensure_dev_identity
 from xing.db.worker import privileged_worker_session
+from xing.main import app
 from xing.models.rss import RssSource
 from xing.models.task import Task
 
@@ -25,13 +27,35 @@ async def _admin(sql: str, params: dict[str, Any] | None = None) -> None:
         await engine.dispose()
 
 
-async def _cleanup(ids: list[str]) -> None:
+@pytest.fixture
+async def rss_workspace():
+    """注册一个全新用户（自带一个空工作区）来跑这组断言。
+
+    RSS 源按用户跨工作区同步（见 ``rss_service.sync_user_sources_to_workspace``）：
+    共用 dev 用户时会看到别的用例留在 XING Dev 的源，状态筛选就不可能是「恰好这四个」。
+    新用户没有任何历史订阅，状态集合才是确定的。
+    """
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        registered = await other.post(
+            "/api/v1/auth/register",
+            json={
+                "email": f"rss-batch-{uuid4().hex[:12]}@wsflow.io",
+                "password": "strong-password-2026",
+                "display_name": "RSS 批量测试",
+            },
+        )
+        assert registered.status_code == 201, registered.text
+        body = registered.json()
+        user_id = body["user"]["id"]
+        workspace_id = body["workspaces"][0]["id"]
+        yield other, workspace_id
+
     engine = create_async_engine(settings.migration_database_url, poolclass=NullPool)
     try:
         async with engine.begin() as conn:
             await conn.execute(
-                text("delete from rss_sources where id = any(cast(:ids as uuid[]))"),
-                {"ids": ids},
+                text("delete from rss_sources where workspace_id = :ws"),
+                {"ws": workspace_id},
             )
             await conn.execute(
                 text(
@@ -39,6 +63,10 @@ async def _cleanup(ids: list[str]) -> None:
                     "(select 1 from rss_sources s where s.feed_id = f.id)"
                 )
             )
+            await conn.execute(
+                text("delete from workspaces where id = :ws"), {"ws": workspace_id}
+            )
+            await conn.execute(text("delete from users where id = :uid"), {"uid": user_id})
     finally:
         await engine.dispose()
 
@@ -57,10 +85,9 @@ async def _create(client: Any, base: str, name: str) -> dict[str, Any]:
     return response.json()
 
 
-async def test_rss_state_filter_and_batch_actions(client):
-    identity = await ensure_dev_identity()
-    assert identity is not None
-    base = f"/api/v1/workspaces/{identity.workspace_id}"
+async def test_rss_state_filter_and_batch_actions(rss_workspace: tuple[AsyncClient, str]):
+    client, workspace_id = rss_workspace
+    base = f"/api/v1/workspaces/{workspace_id}"
 
     active = await _create(client, base, "正常源")
     failing = await _create(client, base, "异常源")
@@ -153,4 +180,3 @@ async def test_rss_state_filter_and_batch_actions(client):
     remaining_ids = {row["id"] for row in remaining.json()}
     assert remaining_ids.isdisjoint(set(ids[:3]))
 
-    await _cleanup(ids)

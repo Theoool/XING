@@ -24,16 +24,11 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from xing.api.deps import CurrentSessionId, CurrentUser, token_from_request
+from xing.api.deps import CurrentSessionId, CurrentUser, anon_session, token_from_request
 from xing.cache.redis import get_redis
-from xing.core.authz import permission_names
 from xing.core.config import settings
 from xing.core.errors import ApiError
-from xing.db.session import SessionLocal
-from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceStatus
 from xing.schemas.auth import (
     AuthProvidersOut,
     ChangePasswordRequest,
@@ -49,7 +44,6 @@ from xing.schemas.auth import (
     UpdateProfileRequest,
     UserOut,
     VerifyEmailRequest,
-    WorkspaceMembership,
 )
 from xing.services import auth_service, oauth
 
@@ -202,35 +196,6 @@ def _oauth_binding_matches(request: Request, expected_hash: str | None) -> bool:
     return secrets.compare_digest(_oauth_binding_hash(binding), expected_hash)
 
 
-async def _build_me(db: AsyncSession, user: User) -> MeOut:
-    rows = (
-        await db.execute(
-            select(Workspace, WorkspaceMember.role)
-            .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
-            .where(
-                WorkspaceMember.user_id == user.id,
-                Workspace.status != WorkspaceStatus.ARCHIVED,
-            )
-            .order_by(Workspace.created_at)
-        )
-    ).all()
-
-    workspaces = [
-        WorkspaceMembership(
-            id=workspace.id,
-            name=workspace.name,
-            status=workspace.status,
-            created_by=workspace.created_by,
-            created_at=workspace.created_at,
-            updated_at=workspace.updated_at,
-            role=role,
-            permissions=permission_names(role),
-        )
-        for workspace, role in rows
-    ]
-    return MeOut(user=UserOut.model_validate(user), workspaces=workspaces)
-
-
 # ---------------------------------------------------------------- 注册 / 登录
 
 
@@ -241,7 +206,7 @@ async def _build_me(db: AsyncSession, user: User) -> MeOut:
     summary="注册（自动建首个工作区并登录）",
 )
 async def register(payload: RegisterRequest, request: Request, response: Response) -> MeOut:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         user, issued, verification_sent = await auth_service.register(
             db,
             email=str(payload.email),
@@ -251,7 +216,7 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
             ip=client_ip(request),
             user_agent=request.headers.get("user-agent"),
         )
-        me = await _build_me(db, user)
+        me = await auth_service.build_me(db, user)
 
     _set_session_cookie(response, issued)
     if not verification_sent:
@@ -263,7 +228,7 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
 
 @router.post("/login", response_model=MeOut, summary="登录")
 async def login(payload: LoginRequest, request: Request, response: Response) -> MeOut:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         user, issued = await auth_service.authenticate(
             db,
             email=str(payload.email),
@@ -272,7 +237,7 @@ async def login(payload: LoginRequest, request: Request, response: Response) -> 
             user_agent=request.headers.get("user-agent"),
             remember=payload.remember,
         )
-        me = await _build_me(db, user)
+        me = await auth_service.build_me(db, user)
 
     _set_session_cookie(response, issued)
     return me
@@ -282,7 +247,7 @@ async def login(payload: LoginRequest, request: Request, response: Response) -> 
 async def logout(request: Request) -> Response:
     token = token_from_request(request)
     if token:
-        async with SessionLocal() as db:
+        async with anon_session() as db:
             await auth_service.revoke_by_token(db, token)
     response = Response(status_code=204)
     _clear_session_cookie(response)
@@ -294,25 +259,14 @@ async def logout(request: Request) -> Response:
 
 @router.get("/me", response_model=MeOut, summary="当前用户与工作区")
 async def me(user: CurrentUser) -> MeOut:
-    async with SessionLocal() as db:
-        return await _build_me(db, user)
+    async with anon_session() as db:
+        return await auth_service.build_me(db, user)
 
 
 @router.patch("/me", response_model=MeOut, summary="修改个人资料")
 async def update_me(payload: UpdateProfileRequest, user: CurrentUser) -> MeOut:
-    async with SessionLocal() as db:
-        target = await db.get(User, user.id)
-        if target is None:
-            raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
-        if payload.display_name is not None:
-            name = payload.display_name.strip()
-            if not name:
-                raise ApiError(422, "INVALID_DISPLAY_NAME", "显示名不能为空")
-            target.display_name = name
-        if payload.avatar_url is not None:
-            target.avatar_url = payload.avatar_url or None
-        await db.flush()
-        return await _build_me(db, target)
+    async with anon_session() as db:
+        return await auth_service.update_profile(db, user_id=user.id, payload=payload)
 
 
 @router.post("/password", status_code=204, summary="修改密码（踢掉其他设备）")
@@ -321,7 +275,7 @@ async def change_password(
     user: CurrentUser,
     session_id: CurrentSessionId,
 ) -> Response:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.change_password(
             db,
             user_id=user.id,
@@ -337,7 +291,7 @@ async def change_password(
 
 @router.get("/sessions", response_model=list[SessionOut], summary="我的登录设备")
 async def list_sessions(user: CurrentUser, session_id: CurrentSessionId) -> list[SessionOut]:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         rows = await auth_service.list_sessions(db, user_id=user.id)
     return [
         SessionOut(
@@ -356,7 +310,7 @@ async def list_sessions(user: CurrentUser, session_id: CurrentSessionId) -> list
 
 @router.delete("/sessions/{session_id}", status_code=204, summary="踢掉某个设备")
 async def revoke_session(session_id: UUID, user: CurrentUser) -> Response:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.revoke_session(db, user_id=user.id, session_id=session_id)
     return Response(status_code=204)
 
@@ -364,7 +318,7 @@ async def revoke_session(session_id: UUID, user: CurrentUser) -> Response:
 @router.post("/sessions/revoke-all", status_code=204, summary="退出其他所有设备")
 async def revoke_all_sessions(user: CurrentUser, session_id: CurrentSessionId) -> Response:
     """撤销除当前设备外的全部会话，当前窗口保持登录。"""
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.revoke_all(db, user_id=user.id, keep_session_id=session_id)
     return Response(status_code=204)
 
@@ -374,28 +328,28 @@ async def revoke_all_sessions(user: CurrentUser, session_id: CurrentSessionId) -
 
 @router.post("/verify-email", response_model=UserOut, summary="验证邮箱")
 async def verify_email(payload: VerifyEmailRequest) -> UserOut:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         user = await auth_service.verify_email(db, raw_token=payload.token)
         return UserOut.model_validate(user)
 
 
 @router.post("/resend-verification", status_code=202, summary="重发验证邮件")
 async def resend_verification(user: CurrentUser) -> Response:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.send_verification_email(db, user=user)
     return Response(status_code=202)
 
 
 @router.post("/forgot-password", status_code=202, summary="发送重置邮件（永远成功）")
 async def forgot_password(payload: ForgotPasswordRequest) -> Response:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.request_password_reset(db, email=str(payload.email))
     return Response(status_code=202)
 
 
 @router.post("/reset-password", status_code=204, summary="用邮件令牌设置新密码")
 async def reset_password(payload: ResetPasswordRequest) -> Response:
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         await auth_service.set_password_from_token(
             db, raw_token=payload.token, new_password=payload.new_password
         )
@@ -555,7 +509,7 @@ async def oauth_callback(
         log.error("oauth.callback_error", provider=provider, error=str(exc))
         return _oauth_callback_redirect(f"{base}/login?error=oauth_failed")
 
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         user, issued = await auth_service.login_with_oauth(
             db,
             provider=profile.provider,
@@ -616,7 +570,7 @@ async def oauth_desktop_exchange(
         raise ApiError(400, "OAUTH_STATE", "登录票据无效，请重新登录")
 
     profile = await oauth.fetch_profile(config, code=code, code_verifier=verifier)
-    async with SessionLocal() as db:
+    async with anon_session() as db:
         user, issued = await auth_service.login_with_oauth(
             db,
             provider=profile.provider,
@@ -627,7 +581,7 @@ async def oauth_desktop_exchange(
             ip=client_ip(request),
             user_agent=request.headers.get("user-agent"),
         )
-        me = await _build_me(db, user)
+        me = await auth_service.build_me(db, user)
 
     _set_session_cookie(response, issued)
     log.info("oauth.desktop_login_ok", provider=provider, user_id=str(user.id))

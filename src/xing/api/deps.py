@@ -300,6 +300,14 @@ async def anon_db() -> AsyncIterator[AsyncSession]:
 
 AnonDb = Annotated[AsyncSession, Depends(anon_db)]
 
+
+def anon_session() -> AsyncSession:
+    """一次性的无租户会话（等价于 ``async with SessionLocal() as db``）。
+
+    给 auth 这类「登录前还没有租户」的接口用，api 层不直接 import SessionLocal。
+    """
+    return SessionLocal()
+
 # ---------------------------------------------------------------- 权限别名
 #
 # 路由里写 ``_: ContentWrite`` 比 ``_: Annotated[WorkspaceContext,

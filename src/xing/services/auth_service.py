@@ -27,11 +27,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core import ratelimit, security
+from xing.core.authz import permission_names
 from xing.core.config import settings
 from xing.core.errors import ApiError
 from xing.db.transaction import commit_phase
 from xing.models.auth import AuthMethod, AuthToken, AuthTokenPurpose, UserSession
 from xing.models.core import User, Workspace, WorkspaceMember, WorkspaceRole, WorkspaceStatus
+from xing.schemas.auth import MeOut, UpdateProfileRequest, UserOut, WorkspaceMembership
 from xing.services import mail
 
 log = structlog.get_logger(__name__)
@@ -635,3 +637,51 @@ async def login_with_oauth(
     await db.flush()
     log.info("auth.oauth_login", provider=provider, user_id=str(user.id), login=login)
     return user, issued
+
+
+async def build_me(db: AsyncSession, user: User) -> MeOut:
+    """组装 ``MeOut``：当前用户 + 未归档的工作区及角色/权限。"""
+    rows = (
+        await db.execute(
+            select(Workspace, WorkspaceMember.role)
+            .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+            .where(
+                WorkspaceMember.user_id == user.id,
+                Workspace.status != WorkspaceStatus.ARCHIVED,
+            )
+            .order_by(Workspace.created_at)
+        )
+    ).all()
+
+    workspaces = [
+        WorkspaceMembership(
+            id=workspace.id,
+            name=workspace.name,
+            status=workspace.status,
+            created_by=workspace.created_by,
+            created_at=workspace.created_at,
+            updated_at=workspace.updated_at,
+            role=role,
+            permissions=permission_names(role),
+        )
+        for workspace, role in rows
+    ]
+    return MeOut(user=UserOut.model_validate(user), workspaces=workspaces)
+
+
+async def update_profile(
+    db: AsyncSession, *, user_id: UUID, payload: UpdateProfileRequest
+) -> MeOut:
+    """修改个人资料（显示名 / 头像），返回最新 ``MeOut``。"""
+    target = await db.get(User, user_id)
+    if target is None:
+        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+    if payload.display_name is not None:
+        name = payload.display_name.strip()
+        if not name:
+            raise ApiError(422, "INVALID_DISPLAY_NAME", "显示名不能为空")
+        target.display_name = name
+    if payload.avatar_url is not None:
+        target.avatar_url = payload.avatar_url or None
+    await db.flush()
+    return await build_me(db, target)

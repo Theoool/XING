@@ -287,7 +287,7 @@ async def test_desktop_ticket_is_relayed_and_exchanged_once(
         lambda *args, **kwargs: _profile(),
     )
     monkeypatch.setattr(auth_service, "login_with_oauth", _fake_login)
-    monkeypatch.setattr(auth_module, "_build_me", _fake_me)
+    monkeypatch.setattr(auth_service, "build_me", _fake_me)
 
     exchanged = await anon.post(
         f"{API}/auth/oauth/github/desktop/exchange", json={"ticket": ticket}

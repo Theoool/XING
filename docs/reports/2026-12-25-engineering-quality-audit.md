@@ -155,6 +155,8 @@
 
 ## 6. 文档与实现不一致
 
+> 下表记录的是体检时（整理前）的原始路径；其中已归档的文档现位于 `docs/archive/` 或 `desktop/docs/archive/`（见 §9）。
+
 | 文档 | 文档里写的 | 实际（2026-12-25 实测） | 证据 |
 |---|---|---|---|
 | `docs/architecture/as-built.md`（基线 12-05，`main@e8efb99`） | 53 表 / 126 路径 / 156 操作 / 19 任务类型 / 16 视图 / 28 service 模块 / 21 model 模块 / 38 迁移（head `0036b_variant_evidence`）；前端写 `web/src` | 114 表 / 329 路径 / 408 操作 / 101 service 文件 / 42 model 文件 / 118 迁移（head `0117_topic_series`）/ 21 视图（`desktop/src`） | 该文件 §0 表（第 12–20 行）、第 224 行 |
@@ -175,6 +177,8 @@
 ## 7. 测试盲区与门禁基线
 
 ### 7.1 门禁实跑结果（2026-12-25/26）
+
+> **整理后复跑（4 个整理 commit 之后，2026-12-26）**：ruff 仍 15 错（同上，均为 WIP + 既有）；mypy 绿（558 files，少 1 个是因为删了 `api/pagination.py`）；architecture-check `165 known / 0 new`；eval gate 通过；alembic check 无 diff；frontend-api-check / migration-check 通过；desktop `check` + `build` 通过；pytest **3 failed / 1316 passed / 2 skipped**（与基线逐条一致，无新增失败）。
 
 | 门禁 | 工作区（含他人 WIP） | HEAD（干净 `git archive` 副本） | 归因 |
 |---|---|---|---|

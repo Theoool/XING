@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
@@ -22,13 +21,13 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.config import settings
 from xing.core.errors import NonRetryableError
 from xing.core.model_secrets import decrypt_secret
 from xing.llm.capabilities import TEXT
+from xing.llm.model_resolver import _connection_aad, _default_connection, _price_of
 from xing.llm.pricing import ModelPrice, UnknownModel, price_of
 from xing.llm.stub import StubChatModel
 from xing.models.model_connection import ModelConnection
@@ -185,27 +184,6 @@ def _usable_for(connection: ModelConnection, workspace_id: UUID, user_id: UUID |
     return connection.workspace_id == workspace_id
 
 
-async def _default_connection(
-    session: AsyncSession, *, owner_type: str, owner_id: UUID, capability: str
-) -> ModelConnection | None:
-    if owner_type == "USER":
-        stmt = select(ModelConnection).where(
-            ModelConnection.owner_type == "USER",
-            ModelConnection.owner_user_id == owner_id,
-            ModelConnection.is_default.is_(True),
-            ModelConnection.status == "ACTIVE",
-        )
-    else:
-        stmt = select(ModelConnection).where(
-            ModelConnection.owner_type == "WORKSPACE",
-            ModelConnection.workspace_id == owner_id,
-            ModelConnection.is_default.is_(True),
-            ModelConnection.status == "ACTIVE",
-        )
-    rows = (await session.execute(stmt)).scalars().all()
-    return next((row for row in rows if capability in (row.capabilities or [])), None)
-
-
 def _spec_from_connection(connection: ModelConnection) -> ModelSpec:
     if connection.status != "ACTIVE" or "CHAT" not in (connection.capabilities or []):
         raise ModelResolutionError(
@@ -216,10 +194,8 @@ def _spec_from_connection(connection: ModelConnection) -> ModelSpec:
         raise ModelResolutionError(
             f"模型连接 {connection.name} 没有配置 Chat 模型", code="CHAT_MODEL_MISSING"
         )
-    owner_id = connection.owner_user_id or connection.workspace_id
-    aad = f"model_connection:{connection.owner_type}:{owner_id}:{connection.id}"
     try:
-        key = decrypt_secret(connection.api_key_ciphertext, aad=aad)
+        key = decrypt_secret(connection.api_key_ciphertext, aad=_connection_aad(connection))
     except RuntimeError as exc:
         raise ModelResolutionError(
             f"模型连接 {connection.name} 的 API Key 无法解密，请重新填写",
@@ -233,11 +209,7 @@ def _spec_from_connection(connection: ModelConnection) -> ModelSpec:
         api_key=key,
         fast_model=connection.fast_model or connection.chat_model,
         smart_model=connection.smart_model or connection.chat_model,
-        price=ModelPrice(
-            input_per_1k=Decimal(connection.input_price_per_1k or 0),
-            output_per_1k=Decimal(connection.output_price_per_1k or 0),
-            max_output_tokens=int(connection.max_output_tokens or 8192),
-        ),
+        price=_price_of(connection),
         billing_mode="BYOK",
         connection_id=connection.id,
         enable_thinking=thinking,

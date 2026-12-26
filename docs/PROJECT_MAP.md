@@ -36,7 +36,8 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 | `core/` | 配置、日志、错误、鉴权、限流 | 改全局行为 |
 | `db/` | 引擎、会话、RLS 上下文 | 改连接、事务、行级权限 |
 | `worker/` | 队列、领取、续租、回收、分发 | 改任务调度与重试 |
-| `agents/` | LLM 运行时：provider、routing、writer、tools | 改 Agent 行为 |
+| `graphs/` | LangGraph 图：一图一模块（`<agent>.py`）+ `tools/` | 改 Agent 行为 |
+| `llm/` | 模型网关：factory、structured、embedding、ledger | 改模型调用与记账 |
 | `recipes/` | 配方运行时与工具网关 | 加配方、改工具调用 |
 | `content/` | 正文纯逻辑：证据、意图、篇幅、分段 | 改文本算法 |
 | `editorial/` | 编辑流水线：编译、闸门、状态机 | 改流程推进规则 |
@@ -49,8 +50,9 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 | `style/` | 文风度量、GEPA、标题 | 改文风评估 |
 | `storage/` | 对象存储（MinIO） | 改文件上传下载 |
 | `prompts/` | 提示词片段与拼装 | 改 prompt |
+| 其他领域包 | `cache/` `context/` `digest/` `evals/` `factcheck/` `hotlist/` `imports/` `insights/` `memory/` `sources/` `topics/` `viral/` | 按目录名即职责 |
 
-## 3. services 索引（63 个，按业务域）
+## 3. services 索引（101 个文件，按业务域）
 
 **身份与权限**：`auth_service` `member_service` `workspace_service` `acl_service` `model_connection_service` `oauth` `mail`
 
@@ -65,6 +67,8 @@ worker/runner.py               # N 个消费协程 + 心跳 + 回收
 **Agent 与风格**：`agent_service` `ask_service` `memory_service` `memory_graph_service` `voice_service` `recipe_service` `ip_profile_service` `ip_insight_service`
 
 **平台与观测**：`task_service` `activity_service` `analytics_service` `retro_service` `trace_service` `strategy_service` `variant_service` `wechat_templates`
+
+**补录（2026-12-25 对齐源码，原索引漏列 38 个）**：`author_service` `author_body_service` `author_cover` `viral_service` `comment_service` `comment_question_service` `narrative_service` `ip_narrative_service` `today_service` `topic_ledger_service` `topic_series_service` `topic_feedback_service` `topic_gap_service` `publish_job_service` `publish_collection_service` `browser_device_service` `agent_approval_service` `agent_notes_service` `agent_router` `editorial_recovery` `lead_listing` `lead_cache` `lead_fields` `lead_output` `hotlist_candidates` `import_service` `voice_samples` `workflow_service`；子包成员 `creative/{assets,briefs,ideas,scope,sessions,shared}`、`workflow/{actions,common,discovery,works}`。
 
 ## 4. 常见任务 → 改哪里
 

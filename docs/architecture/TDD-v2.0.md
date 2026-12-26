@@ -3,6 +3,8 @@
 > 状态：**待评审**　｜　基线：`main@c6248a2`，迁移 head `0059_style_exemplar_embedding`　｜　成文：2026-12-09
 > 范围：产品线定义、现状审计、目标架构、上下文工程、RAG/证据、Agent 编排、数据模型、代码清理、仓库与 Git 治理、开源选型、分期落地
 > 方法：**一切以代码与实测数据为准**。凡本文与旧文档冲突，以本文标注的实测值为准，并在 §3 给出取证方式。
+>
+> **本文定位（2026-12-25 加注）**：这是 2026-12-09 的技术评审稿（基线 `main@c6248a2`），**不是现状**：现状以 [`as-built.md`](as-built.md) 为准，分层结构以 [`layers-v3.md`](layers-v3.md) 为准；文中规模数字已过期（当前实测见 [`../reports/2026-12-25-engineering-quality-audit.md`](../reports/2026-12-25-engineering-quality-audit.md) §1）。
 
 ## 文档定位
 

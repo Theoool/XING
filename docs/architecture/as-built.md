@@ -3,6 +3,7 @@
 > 基线：2026-12-05，`main@e8efb99`
 > 方法：表数、端点数、任务类型、Recipe/Tool 均从运行中的库与 `app.openapi()` 实测，不以文档描述为准
 > 与旧文档的关系：`../archive/spec-1.0.md` 是 2026-11-28 的**建设计划**（基线 23 表），`../archive/gap-audit.md` 是当时的**差距审计**。本文只描述**已经跑在代码里的东西**。
+> **规模数字（2026-12-25 加注）**：§0 的实测值是 2026-12-05 的基线，**已过期**；当前实测为 **114 表 / 329 路径 / 408 操作 / 21 视图 / migration head `0117_topic_series`**（见 [`../reports/2026-12-25-engineering-quality-audit.md`](../reports/2026-12-25-engineering-quality-audit.md) §1）。其余结构性描述仍可参考。
 
 ---
 

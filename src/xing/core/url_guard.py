@@ -53,7 +53,7 @@ def resolve_public_address_sync(
     host: str,
     errors: UrlGuardErrors,
     *,
-    lookup: Callable[..., Any] = socket.getaddrinfo,
+    lookup: Callable[..., Any] | None = None,
 ) -> str:
     """解析主机并返回一个可直接连接的已校验 IP。
 
@@ -65,8 +65,10 @@ def resolve_public_address_sync(
     try:
         ipaddress.ip_address(literal)
     except ValueError:
+        # 调用时才取 ``socket.getaddrinfo``：测试用 monkeypatch 替换它仍然生效。
+        resolver = lookup or socket.getaddrinfo
         try:
-            infos = lookup(literal, None, type=socket.SOCK_STREAM)
+            infos = resolver(literal, None, type=socket.SOCK_STREAM)
         except OSError as exc:
             raise errors.lookup_failed(host) from exc
         resolved = [str(info[4][0]) for info in infos]

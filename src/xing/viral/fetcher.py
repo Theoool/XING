@@ -232,6 +232,10 @@ _URL_GUARD_ERRORS = url_guard.UrlGuardErrors(
 )
 
 
+#: 兼容旧调用方：原先本模块的私有名字，现在是 ``xing.core.url_guard`` 的别名。
+_is_public_ip = url_guard.is_public_ip
+
+
 def _resolve_public_address_sync(host: str) -> str:
     return url_guard.resolve_public_address_sync(host, _URL_GUARD_ERRORS, lookup=socket.getaddrinfo)
 

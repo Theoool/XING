@@ -1,7 +1,7 @@
 # 桌面端归档文档
 
 > 2026-12 期间的阶段性计划与盘点，均已过期、不再维护，仅作历史记录。
-> 现行视觉 / 交互规范见根目录 [`design.md`](../../../design.md)（v5 Signal Print）与 [`design-preview.html`](../../../design-preview.html)；本轮重构的落地记录见 [`../V3_1_SIGNAL_PRINT.md`](../V3_1_SIGNAL_PRINT.md)；后端现状见 [`../../../docs/architecture/as-built.md`](../../../docs/architecture/as-built.md)。
+> 现行视觉 / 交互规范见根目录 [`design.md`](../../../design.md)（v5 Signal Print）与 [`design-preview.html`](../design-preview.html)；本轮重构的落地记录见 [`../V3_1_SIGNAL_PRINT.md`](../V3_1_SIGNAL_PRINT.md)；后端现状见 [`../../../docs/architecture/as-built.md`](../../../docs/architecture/as-built.md)。
 
 | 文档 | 日期 | 当时内容 | 为何归档 |
 |---|---|---|---|

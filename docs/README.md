@@ -22,7 +22,7 @@
 | [PROJECT_MAP.md](PROJECT_MAP.md) | 代码地图：请求链路、目录职责、常见任务改哪里 |
 | [PROJECT_LAYOUT.md](PROJECT_LAYOUT.md) | 目录与分层规则、新文件放哪、禁止事项 |
 | [PRD.md](PRD.md) | 产品需求：为谁解决什么问题 |
-| [design.md](../design.md) | 桌面端现行设计规范 v5「信号印刷 / Signal Print」（根目录；交互原型 [design-preview.html](../design-preview.html)） |
+| [design.md](../design.md) | 桌面端现行设计规范 v5「信号印刷 / Signal Print」（根目录；交互原型 [desktop/docs/design-preview.html](../desktop/docs/design-preview.html)） |
 | [website/README.md](../website/README.md) | 官方网站：本地预览、目录结构、设计基线与维护提示 |
 
 ## 架构与设计

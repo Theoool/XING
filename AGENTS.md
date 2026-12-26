@@ -4,7 +4,7 @@ AIXING（XING 星）内容 intelligence 平台。后端 FastAPI + SQLAlchemy(asy
 桌面端 Electron + Vue 3 + Vite + Naive UI（`desktop/`）；浏览器采集 / 发布 worker 在 `browser-worker/`。
 
 动手前先读：[docs/README.md](docs/README.md)（文档索引）、[docs/PROJECT_LAYOUT.md](docs/PROJECT_LAYOUT.md)（目录与分层红线）、
-[docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)（代码地图）、[docs/architecture/as-built.md](docs/architecture/as-built.md)（现状）。桌面端视觉规范见根目录 `design.md`（v5 Signal Print）与 `design-preview.html`。
+[docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)（代码地图）、[docs/architecture/as-built.md](docs/architecture/as-built.md)（现状）。桌面端视觉规范见根目录 `design.md`（v5 Signal Print）与 `desktop/docs/design-preview.html`。
 
 ## 硬门禁（未通过不算完成）
 
@@ -36,7 +36,7 @@ AIXING（XING 星）内容 intelligence 平台。后端 FastAPI + SQLAlchemy(asy
 - 改数据模型：`src/xing/models/` → `make revision m="..."` → 人工检查 diff 只含本次改动 → 升级 → `uv run alembic check`。
 - 加/改 HTTP 接口：`schemas/` → `services/` → `api/v1/<context>/<resource>.py` → `make apidoc` 重新生成 `docs/API.md`（不要手改）→ `make frontend-api-check`。
 - 改前端调用：先对 `docs/API.md` / 后端 OpenAPI，跑 `make frontend-api-check`。
-- 改桌面端界面：遵守 `design.md`（v5 Signal Print）与 `design-preview.html`；落地记录见 `desktop/docs/V3_1_SIGNAL_PRINT.md`；视觉/交互改动按 `desktop/.shots/v3/` 的截图口径验证。
+- 改桌面端界面：遵守 `design.md`（v5 Signal Print）与 `desktop/docs/design-preview.html`；落地记录见 `desktop/docs/V3_1_SIGNAL_PRINT.md`；视觉/交互改动按 `desktop/.shots/v3/` 的截图口径验证。
 - 写迁移：必须兼容滚动升级（`make migration-check` 会查）；不允许无过渡的破坏性 DDL。
 - 跑真实模型评测会花钱（`make eval-live` 需 `XING_ALLOW_PAID_EVALS=1`），不要擅自执行。
 - 前端自动化脚本：`desktop/scripts/` 下大量 `*.cjs` 是一次性 QA/截图脚本（依赖正在运行的 `npm run dev` 或后端），不是产品代码。
@@ -54,7 +54,7 @@ AIXING（XING 星）内容 intelligence 平台。后端 FastAPI + SQLAlchemy(asy
 - 架构 / Agent：`docs/architecture/as-built.md`、`docs/archive/AGENT_DESIGN.md`、`docs/MEMORY_AGENT_ARCHITECTURE.md`、`docs/QUERY_LAYER_DESIGN.md`、`docs/architecture/SOURCE_ADAPTER.md`、`docs/architecture/LANGGRAPH_AGENT_SPEC.md`、`docs/archive/LANGGRAPH_REFACTOR_PLAN.md`
 - 安全 / 权限：`docs/SECURITY_MODEL.md`、`docs/AUTH_DESIGN.md`、`docs/INSIGHTS_ACL_ANALYTICS.md`
 - 产品 / 待办：`docs/PRD.md`、`docs/BACKLOG.md`（旧待办快照见 `docs/archive/TODO-2026-12-03.md`）
-- 桌面端：`design.md`（现行规范）、`design-preview.html`（原型）、`desktop/docs/V3_1_SIGNAL_PRINT.md`（本轮落地）、`desktop/AGENTS.md`
+- 桌面端：`design.md`（现行规范）、`desktop/docs/design-preview.html`（原型）、`desktop/docs/V3_1_SIGNAL_PRINT.md`（本轮落地）、`desktop/AGENTS.md`
 - 归档（不再维护）：`docs/archive/`、`desktop/docs/archive/`
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:6ffdf896 -->

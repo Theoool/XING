@@ -1,7 +1,7 @@
 # XING 桌面端设计规范 v5.0 · 信号印刷（Signal Print）
 
 > 生效：2026-12-20 · 状态：重构基线 · 适用：`desktop/` 全部页面、浮层与交互
-> 视觉真源：`design-preview.html`（单文件交互原型：11 个视图 + 全部浮层）
+> 视觉真源：`desktop/docs/design-preview.html`（单文件交互原型：11 个视图 + 全部浮层）
 > 实现入口：`desktop/src/styles/tokens.css`（令牌）、`desktop/src/styles/app.css`（基础组件）、`desktop/src/App.vue`（外壳）
 
 ---
@@ -755,7 +755,7 @@ XING
 | 设置 | 导航 196｜内容 ≤ 680；样张 200×124；`set-section` 下距 46 |
 | 运营 | 导航 196｜内容 ≤ 960 |
 
-## 附录 B · 原型对应索引（`design-preview.html`）
+## 附录 B · 原型对应索引（`desktop/docs/design-preview.html`）
 
 | 规范章节 | 原型位置 |
 |---|---|
@@ -770,7 +770,7 @@ XING
 | 文档 | 关系 |
 |---|---|
 | `docs/archive/design-v3.1-paper-edition.md`（原 `design.md`） | v3.1「纸本编辑部」全文留档，**废止**；其信息架构、逐页方案、交互语法中仍有效的部分已吸收进本文件 |
-| `desktop/docs/DESIGN_SYSTEM.md`（v2 墨与纸） | **废止**；令牌与组件用法按本文件重写 |
-| `desktop/docs/DESIGN.md`、`desktop/docs/archive/FRONTEND_REDESIGN_V4.md` | 功能与流程背景仍可参考；视觉、组件、交互以本文件为准 |
+| `desktop/docs/archive/DESIGN_SYSTEM.md`（v2 墨与纸） | **废止**；令牌与组件用法按本文件重写 |
+| `desktop/docs/archive/DESIGN.md`、`desktop/docs/archive/FRONTEND_REDESIGN_V4.md` | 功能与流程背景仍可参考；视觉、组件、交互以本文件为准 |
 | `docs/archive/DESIGN-web-v2.md`（原 `docs/DESIGN.md`，web 端 v2） | 适用 `web/`，已归档，不在本规范范围 |
-| `design-preview.html` | 视觉交互真源（预览用），与本规范冲突时以本规范为准（见附录 B 差异） |
+| `desktop/docs/design-preview.html` | 视觉交互真源（预览用），与本规范冲突时以本规范为准（见附录 B 差异） |

@@ -29,7 +29,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import hashlib
 from collections.abc import AsyncIterator
@@ -45,6 +44,7 @@ from xing.content import intent
 from xing.content import segments as segment_tools
 from xing.content.length import VALID_CONTENT_TYPES
 from xing.core.errors import ApiError
+from xing.core.streaming import Emit, stream_worker_events
 from xing.db.session import SessionLocal, bind_rls, commit_phase
 from xing.graphs.chat import GRAPH as CHAT_GRAPH
 from xing.graphs.runtime import invoke_graph, stream_graph
@@ -295,74 +295,52 @@ async def stream_add_message(
     收尾 —— 前端只有一条渲染路径，不需要区分两条事件协议。助手失败依旧是
     NOTICE 消息（用户那条已经落库，不丢）。
     """
-    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    async def work(emit: Emit) -> None:
+        async with SessionLocal() as session:
+            await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
+            conversation = await _require(
+                session, workspace_id=workspace_id, conversation_id=conversation_id
+            )
+            user_message = ConversationMessage(
+                workspace_id=workspace_id,
+                conversation_id=conversation_id,
+                role=USER,
+                kind=TEXT,
+                content=payload.content.strip(),
+                extra_metadata={},
+                created_by=user_id,
+            )
+            session.add(user_message)
+            if conversation.title is None:
+                conversation.title = payload.content.strip()[:TITLE_CHARS]
+            await commit_phase(session)
+            await session.refresh(user_message)
+            user_out = _message_out(user_message).model_dump(mode="json")
 
-    async def emit(event: dict[str, Any]) -> None:
-        await queue.put(event)
+            async def on_delta(text: str) -> None:
+                await emit({"type": "delta", "text": text})
 
-    async def work() -> None:
-        try:
-            async with SessionLocal() as session:
-                await bind_rls(session, user_id=user_id, workspace_id=workspace_id)
-                conversation = await _require(
-                    session, workspace_id=workspace_id, conversation_id=conversation_id
-                )
-                user_message = ConversationMessage(
-                    workspace_id=workspace_id,
-                    conversation_id=conversation_id,
-                    role=USER,
-                    kind=TEXT,
-                    content=payload.content.strip(),
-                    extra_metadata={},
-                    created_by=user_id,
-                )
-                session.add(user_message)
-                if conversation.title is None:
-                    conversation.title = payload.content.strip()[:TITLE_CHARS]
-                await commit_phase(session)
-                await session.refresh(user_message)
-                user_out = _message_out(user_message).model_dump(mode="json")
+            reply = await _act_or_chat(
+                session,
+                conversation=conversation,
+                user_id=user_id,
+                payload=payload,
+                on_delta=on_delta,
+            )
+            session.add(reply)
+            await session.flush()
+            await session.refresh(reply)
+            await emit(
+                {
+                    "type": "done",
+                    "user_message": user_out,
+                    "assistant_message": _message_out(reply).model_dump(mode="json"),
+                }
+            )
 
-                async def on_delta(text: str) -> None:
-                    await emit({"type": "delta", "text": text})
-
-                reply = await _act_or_chat(
-                    session,
-                    conversation=conversation,
-                    user_id=user_id,
-                    payload=payload,
-                    on_delta=on_delta,
-                )
-                session.add(reply)
-                await session.flush()
-                await session.refresh(reply)
-                await emit(
-                    {
-                        "type": "done",
-                        "user_message": user_out,
-                        "assistant_message": _message_out(reply).model_dump(mode="json"),
-                    }
-                )
-        except BaseException as exc:
-            if isinstance(exc, Exception):
-                await emit({"type": "error", "message": str(exc)[:500]})
-            else:
-                raise
-        finally:
-            await queue.put(None)
-
-    worker = asyncio.create_task(work())
-    try:
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
+    async with contextlib.aclosing(stream_worker_events(work)) as events:
+        async for event in events:
             yield event
-    finally:
-        if not worker.done():
-            worker.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await worker
 
 
 async def _act_or_chat(

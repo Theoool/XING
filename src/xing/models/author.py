@@ -116,6 +116,7 @@ class TrackedAuthor(Base):
         Integer, nullable=False, server_default=text("0")
     )
     last_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: 历史列：自动追爆款支线已下线，代码不再读写；列保留（只删代码，不动表）。
     auto_chase: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )

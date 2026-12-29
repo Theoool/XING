@@ -65,7 +65,6 @@
     "llm/direct.py::domain::xing.db.worker",
     "llm/embedding.py::domain::sqlalchemy",
     "llm/embedding.py::domain::xing.db.worker",
-    "llm/factory.py::domain::sqlalchemy",
     "llm/factory.py::domain::sqlalchemy.ext.asyncio",
     "llm/ledger.py::domain::sqlalchemy",
     "llm/ledger.py::domain::sqlalchemy.exc",
@@ -78,9 +77,6 @@
     "recipes/brief_handler.py::domain::xing.db.worker",
     "recipes/draft_handler.py::domain::sqlalchemy",
     "recipes/draft_handler.py::domain::xing.db.worker",
-    "recipes/humanize_handler.py::domain::sqlalchemy",
-    "recipes/humanize_handler.py::domain::xing.db.worker",
-    "recipes/humanize_handler.py::domain::xing.services",
     "recipes/runtime.py::domain::sqlalchemy",
     "recipes/runtime.py::domain::xing.db.worker",
     "recipes/tool_gateway.py::domain::sqlalchemy",
@@ -88,9 +84,6 @@
     "recipes/tool_handlers.py::domain::sqlalchemy",
     "recipes/tool_handlers.py::domain::sqlalchemy.ext.asyncio",
     "recipes/tool_handlers.py::domain::xing.db.worker",
-    "recipes/variant_handler.py::domain::sqlalchemy",
-    "recipes/variant_handler.py::domain::xing.db.worker",
-    "recipes/variant_handler.py::domain::xing.services",
     "retrieval/content.py::domain::sqlalchemy",
     "retrieval/content.py::domain::sqlalchemy.ext.asyncio",
     "retrieval/service.py::domain::sqlalchemy",
@@ -110,9 +103,6 @@
     "rss/maintenance.py::domain::sqlalchemy.ext.asyncio",
     "style/handler.py::domain::sqlalchemy",
     "style/handler.py::domain::xing.db.worker",
-    "style/handler.py::domain::xing.services",
-    "viral/handler.py::domain::sqlalchemy",
-    "viral/handler.py::domain::xing.db.worker",
-    "viral/handler.py::domain::xing.services"
+    "style/handler.py::domain::xing.services"
   ]
 }

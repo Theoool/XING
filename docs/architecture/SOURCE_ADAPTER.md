@@ -162,7 +162,10 @@ export interface AuthorSyncAdapter {
      `next_sync_at = now + backoff`（连续 ≥2 次失败起 ×2 指数退避，封顶 8 小时）。
 5. **退避**：`_backoff(interval, failures)`：`failures < 2` 用原间隔；否则 `min(8h, interval * 2^(failures-1))`。
 
-## 6. 作者作品 → 追爆款
+## 6. 作者作品 → 追爆款（2026-12 下线）
+
+> 追爆款（`viral.*` / `viral_service` / chase 路由 / `auto_chase`）已按产品方向停掉并删代码，
+> 本节仅记录下线前的链路；作者追踪本体（同步、作品、快照、正文/口播稿）不受影响。
 
 ```text
 POST /workspaces/{ws}/authors/{author_id}/works/{work_id}/chase  → 202 {report_id, task_id}

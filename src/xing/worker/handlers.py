@@ -145,16 +145,11 @@ from xing.knowledge import reindex as _knowledge_reindex  # noqa: E402,F401
 from xing.memory import handler as _memory_handler  # noqa: E402,F401
 from xing.recipes import brief_handler as _brief_handler  # noqa: E402,F401
 from xing.recipes import draft_handler as _draft_handler  # noqa: E402,F401
-from xing.recipes import humanize_handler as _humanize_handler  # noqa: E402,F401
 
 # S3 capability runtime: one task type runs a versioned Recipe. The task input
 # names the Recipe; the registry supplies steps, schemas, allowlist and budget.
 from xing.recipes import task_handler as _recipe_task_handler  # noqa: E402,F401
-from xing.recipes import variant_handler as _variant_handler  # noqa: E402,F401
 from xing.rss import handler as _rss_handler  # noqa: E402,F401
-
-# 一键追爆款：analyze_viral（拆解+角度）→ generate_viral_draft（成稿）。
-from xing.viral import handler as _viral_handler  # noqa: E402,F401
 from xing.worker import author_body as _author_body  # noqa: E402,F401
 from xing.worker import fetcher as _fetcher  # noqa: E402,F401
 

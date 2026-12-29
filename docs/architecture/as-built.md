@@ -329,7 +329,7 @@ G1/G2 收口后已无 `agent_backend` 双轨开关：`worker.handlers.get_handle
 handler。`get_graph_handler()` 仍保留给契约测试显式取图实现。
 
 `recipes.runtime.run_recipe()` 现在也经 `run_recipe_via_graph()` 走 `graphs/recipe.py`，
-因此 8 个 recipe 入口 task_type（包括 `analyze_viral` / `humanize_content` / `write_variant`）
+因此 recipe 入口 task_type（`write_article_brief` / `write_article_draft` / `run_recipe` / `ip.profile` / `ip.opinion_map`）
 不再有独立的旧执行循环。
 
 ### 13.4 还没做的（不在这轮）

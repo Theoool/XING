@@ -113,7 +113,6 @@ export async function listRecipes(workspaceId: string): Promise<Recipe[]> {
   return withDemo(
     () => http.get<Recipe[]>(`${ws(workspaceId)}/recipes`),
     () => [
-      { key: 'variant.post', name: '帖子变体', description: '把长文压成可直接发布的帖子', status: 'ACTIVE', current_version: 3, workspace_id: null, version: { version: 3, definition: {}, input_schema: {}, output_schema: {}, prompt_fragments: {}, tool_allowlist: [], model_policy: {}, budget: {}, created_at: new Date().toISOString() } },
       { key: 'article_brief', name: '文章简报', description: '从资产生成可编辑简报', status: 'ACTIVE', current_version: 1, workspace_id: null, version: { version: 1, definition: {}, input_schema: {}, output_schema: {}, prompt_fragments: {}, tool_allowlist: [], model_policy: {}, budget: {}, created_at: new Date().toISOString() } },
     ],
   )

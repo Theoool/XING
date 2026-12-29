@@ -40,7 +40,6 @@ class AuthorCreateIn(BaseModel):
     sync_interval_seconds: int | None = Field(
         default=None, ge=MIN_SYNC_INTERVAL_SECONDS, le=MAX_SYNC_INTERVAL_SECONDS
     )
-    auto_chase: bool = False
     #: 是不是创作者自己的账号（决定评论抽出的受众问题 owner=self / competitor）。
     is_own_account: bool = False
     #: 是否转写该账号视频的口播稿（P1：抖音视频正文）。
@@ -56,12 +55,11 @@ class AuthorCreateIn(BaseModel):
 
 
 class AuthorUpdateIn(BaseModel):
-    """部分更新：间隔 / 自动追爆款 / 自己的号 / 暂停或恢复。"""
+    """部分更新：间隔 / 自己的号 / 暂停或恢复。"""
 
     sync_interval_seconds: int | None = Field(
         default=None, ge=MIN_SYNC_INTERVAL_SECONDS, le=MAX_SYNC_INTERVAL_SECONDS
     )
-    auto_chase: bool | None = None
     is_own_account: bool | None = None
     collect_transcripts: bool | None = None
     status: Literal["ACTIVE", "PAUSED"] | None = None
@@ -89,7 +87,6 @@ class AuthorOut(BaseModel):
     last_success_at: datetime | None = None
     consecutive_failures: int = 0
     last_error: dict[str, Any] | None = None
-    auto_chase: bool = False
     #: 是否开启了该账号的评论采集（POST .../comments/sync 打开）。
     collect_comments: bool = False
     #: 是不是创作者自己的账号。
@@ -178,8 +175,3 @@ class AuthorWorksPageOut(BaseModel):
 
 class AuthorSyncQueuedOut(BaseModel):
     job_id: UUID
-
-
-class AuthorChaseOut(BaseModel):
-    report_id: UUID
-    task_id: UUID | None = None

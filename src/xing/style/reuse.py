@@ -9,7 +9,7 @@
 - 小标题是否照搬（``## 小标题``）；
 - 12 字滑窗命中率：复用「面积」。
 
-阈值只决定 ``level``，拦不拦由调用方（``variant_handler``）决定。
+阈值只决定 ``level``，拦不拦由调用方决定。
 """
 
 from __future__ import annotations

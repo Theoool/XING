@@ -355,13 +355,6 @@ export async function createVariant(
   )
 }
 
-export async function detachVariant(workspaceId: string, assetId: string): Promise<Asset> {
-  return withDemo(
-    () => http.post<Asset>(`${ws(workspaceId)}/assets/${assetId}/detach`, {}),
-    () => ({ ...demo.demoAssets[0], id: assetId, parent_asset_id: null }),
-  )
-}
-
 /** 初稿是一个资产；事实检查挂在资产上。 */
 export async function fetchDraftByAsset(
   workspaceId: string,

@@ -14,8 +14,8 @@ START → resolve → step ─(还有下一步)──→ step   （自环，curs
   ``recipes.tool_gateway.call_tool``（白名单 + 审计）。
 - ``validate`` 步骤按 ``output_schema`` 校验最终输出，并把 ``recipe_runs`` 收尾。
 
-15 个 key（article.brief/draft、style.humanize、variant.*、ip.*、viral.*、
-voice.profile、recipe.echo）走同一张图，**不用为每个 key 写一份代码** ——
+6 个 key（article.brief/draft、ip.*、voice.profile、recipe.echo）走同一张图，
+**不用为每个 key 写一份代码** ——
 「一个模板 + 版本化定义」就是 Recipe 层存在的意义。
 """
 

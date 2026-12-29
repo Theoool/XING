@@ -147,10 +147,9 @@ async def test_authors_api_full_flow(client: AsyncClient, workspace: dict) -> No
 
     patched = await client.patch(
         f"{API}/workspaces/{ws}/authors/{author_id}",
-        json={"auto_chase": True, "sync_interval_seconds": 3600},
+        json={"sync_interval_seconds": 3600},
     )
     assert patched.status_code == 200, patched.text
-    assert patched.json()["auto_chase"] is True
     assert patched.json()["sync_interval_seconds"] == 3600
 
     await _complete_one_sync(ws, device_id)

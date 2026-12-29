@@ -20,7 +20,6 @@ const routes: RouteRecordRaw[] = [
   },
   // 旧入口 → 发现标签
   { path: '/hotlist', redirect: (to) => ({ path: '/discover', query: { ...to.query, tab: 'rank' } }) },
-  { path: '/viral', redirect: (to) => ({ path: '/discover', query: { ...to.query, tab: 'viral' } }) },
   { path: '/authors', redirect: (to) => ({ path: '/discover', query: { ...to.query, tab: 'authors' } }) },
   {
     path: '/authors/:id',

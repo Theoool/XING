@@ -299,7 +299,7 @@ async def auto_enqueue_for_author_sync(*, author: TrackedAuthor, works: list[Aut
     """作者同步后自动排正文/转写任务（公众号文章 → 抓正文；抖音视频 → 口播稿）。
 
     用独立的 workspace-scoped 会话：browser-agent 会话不是 workspace 成员，
-    直接写 ``tasks`` 会被 RLS 挡（与 ``_auto_chase_new_works`` 同一理由）。
+    直接写 ``tasks`` 会被 RLS 挡。
     """
     if not works or author.created_by is None:
         return 0

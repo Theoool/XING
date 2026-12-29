@@ -76,11 +76,6 @@ class ContentRevise(BaseModel):
     base_version: int | None = None
 
 
-class ContentHumanize(BaseModel):
-
-    instruction: str | None = Field(default=None, max_length=1000)
-
-
 class ApprovalOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

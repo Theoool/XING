@@ -2,10 +2,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton } from '@/components/ui/naive-shim'
-import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { ArrowLeft, RefreshCw } from 'lucide-vue-next'
 
 import {
-  chaseAuthorWork,
   getAuthor,
   listAuthorWorks,
   listAuthorWorkSnapshots,
@@ -37,7 +36,6 @@ const syncing = ref(false)
 const toggling = ref(false)
 const togglingOwn = ref(false)
 const togglingTranscripts = ref(false)
-const chasingId = ref('')
 const errorText = ref('')
 
 const snapshotWorkId = ref('')
@@ -177,20 +175,6 @@ async function togglePause() {
   }
 }
 
-async function toggleAutoChase() {
-  if (!wsId.value || !author.value || toggling.value) return
-  toggling.value = true
-  try {
-    author.value = await updateAuthor(wsId.value, author.value.id, {
-      auto_chase: !author.value.auto_chase,
-    })
-  } catch (error) {
-    errorText.value = describeError(error)
-  } finally {
-    toggling.value = false
-  }
-}
-
 async function toggleOwnAccount() {
   if (!wsId.value || !author.value || togglingOwn.value) return
   togglingOwn.value = true
@@ -216,21 +200,6 @@ async function toggleTranscripts() {
     errorText.value = describeError(error)
   } finally {
     togglingTranscripts.value = false
-  }
-}
-
-async function chase(work: AuthorWork) {
-  if (!wsId.value || chasingId.value) return
-  chasingId.value = work.id
-  errorText.value = ''
-  try {
-    const result = await chaseAuthorWork(wsId.value, authorId.value, work.id)
-    app.toast('已提交追爆款，正在分析…', 'ok')
-    void router.push({ path: '/viral', query: { report: result.report_id } })
-  } catch (error) {
-    errorText.value = describeError(error)
-  } finally {
-    chasingId.value = ''
   }
 }
 
@@ -285,9 +254,6 @@ watch(authorId, () => void loadAuthor())
             <NButton size="small" :loading="toggling" @click="togglePause">
               {{ author.status === 'PAUSED' ? '恢复追踪' : '暂停追踪' }}
             </NButton>
-            <NButton size="small" :loading="toggling" @click="toggleAutoChase">
-              自动追爆款：{{ author.auto_chase ? '开' : '关' }}
-            </NButton>
             <NButton size="small" :loading="togglingOwn" @click="toggleOwnAccount">
               我的号：{{ author.is_own_account ? '开' : '关' }}
             </NButton>
@@ -338,15 +304,6 @@ watch(authorId, () => void loadAuthor())
                 · {{ KIND_TEXT[work.media_kind] ?? work.media_kind }}
               </p>
               <div class="work-actions">
-                <NButton
-                  size="tiny"
-                  type="primary"
-                  :loading="chasingId === work.id"
-                  @click="chase(work)"
-                >
-                  <template #icon><Sparkles :size="12" /></template>
-                  追爆款
-                </NButton>
                 <NButton size="tiny" @click="toggleSnapshots(work)">
                   {{ snapshotWorkId === work.id ? '收起快照' : '快照' }}
                 </NButton>

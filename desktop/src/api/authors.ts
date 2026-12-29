@@ -27,7 +27,6 @@ export interface Author {
   last_success_at: string | null
   consecutive_failures: number
   last_error: Record<string, unknown> | null
-  auto_chase: boolean
   /** 是否已打开该账号的评论采集（POST .../comments/sync 打开）。 */
   collect_comments: boolean
   /** 是不是创作者自己的账号（评论抽题的 owner=self / competitor）。 */
@@ -101,14 +100,12 @@ export interface AuthorCreateInput {
   nickname?: string
   platform_author_id?: string
   sync_interval_seconds?: number
-  auto_chase?: boolean
   is_own_account?: boolean
   collect_transcripts?: boolean
 }
 
 export interface AuthorUpdateInput {
   sync_interval_seconds?: number
-  auto_chase?: boolean
   is_own_account?: boolean
   collect_transcripts?: boolean
   status?: 'ACTIVE' | 'PAUSED'
@@ -116,11 +113,6 @@ export interface AuthorUpdateInput {
 
 export interface AuthorSyncQueued {
   job_id: string
-}
-
-export interface AuthorChaseResult {
-  report_id: string
-  task_id: string | null
 }
 
 export function listAuthors(workspaceId: string): Promise<Author[]> {
@@ -202,17 +194,6 @@ export function saveWorkBodyToKnowledge(
 ): Promise<KnowledgeAsset> {
   return http.post<KnowledgeAsset>(
     `${ws(workspaceId)}/authors/${authorId}/works/${workId}/body/to-knowledge`,
-    {},
-  )
-}
-
-export function chaseAuthorWork(
-  workspaceId: string,
-  authorId: string,
-  workId: string,
-): Promise<AuthorChaseResult> {
-  return http.post<AuthorChaseResult>(
-    `${ws(workspaceId)}/authors/${authorId}/works/${workId}/chase`,
     {},
   )
 }

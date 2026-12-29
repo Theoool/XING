@@ -38,7 +38,6 @@ from xing.schemas.browser_publishing import PlatformAccountOut
 from xing.services import activity_service, author_body_service, author_cover, comment_service
 from xing.services.author_identity import resolve_identity
 from xing.services.author_sync_work import apply_profile as _apply_profile
-from xing.services.author_sync_work import auto_chase_new_works as _auto_chase_new_works
 from xing.services.author_sync_work import upsert_works as _upsert_works
 from xing.services.browser_device_service import BrowserDeviceContext
 from xing.sources.registry import get_capability
@@ -116,7 +115,6 @@ async def create_tracked_author(
         status=TrackedAuthorStatus.ACTIVE,
         sync_interval_seconds=interval,
         next_sync_at=now,
-        auto_chase=payload.auto_chase,
         is_own_account=payload.is_own_account,
         collect_transcripts=payload.collect_transcripts,
         created_by=user_id,
@@ -167,8 +165,6 @@ async def update_tracked_author(
         if payload.sync_interval_seconds < floor:
             raise ApiError(422, "AUTHOR_SYNC_INTERVAL_TOO_SHORT", f"同步间隔不能短于 {floor} 秒")
         author.sync_interval_seconds = payload.sync_interval_seconds
-    if payload.auto_chase is not None:
-        author.auto_chase = payload.auto_chase
     if payload.is_own_account is not None:
         author.is_own_account = payload.is_own_account
     if payload.collect_transcripts is not None:
@@ -614,10 +610,6 @@ async def complete_author_sync(
     # 封面：平台外链短时效 → 趁热拷进 MinIO（失败不阻断，cover_key 留空下次再试）。
     if cover_tasks:
         await author_cover.cache_covers(session, cover_tasks)
-
-    # auto_chase：本次新出现的作品 → 自动各建一份「追爆款」报告。
-    if author.auto_chase and new_works:
-        await _auto_chase_new_works(author, new_works)
 
     # collect_comments 开：本次新出现的作品 → 自动排评论采集（传本次任务的 account）。
     if author.collect_comments and new_works:

@@ -16,7 +16,6 @@ from xing.core.errors import ApiError
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
-    ContentHumanize,
     ContentOut,
     ContentReview,
     ContentRevise,
@@ -178,33 +177,6 @@ async def revise_content(
     _: ContentWrite,
 ) -> TaskRef:
     return await content_service.revise_content(
-        session,
-        workspace_id=workspace_id,
-        user_id=user_id,
-        content_id=content_id,
-        payload=payload,
-    )
-
-
-@router.post(
-    "/{content_id}/humanize",
-    response_model=TaskRef,
-    status_code=202,
-    summary="去 AI 味改写",
-    description=(
-        "排一个 ``humanize_content`` 任务：通过 style.humanize 配方扫描 AI 腔并生成新版正文。"
-        "旧版本保留，结果以 DRAFT 版本落库，不会自动发布。"
-    ),
-)
-async def humanize_content(
-    workspace_id: UUID,
-    content_id: UUID,
-    payload: ContentHumanize,
-    session: WorkspaceDb,
-    user_id: CurrentUserId,
-    _: ContentWrite,
-) -> TaskRef:
-    return await content_service.humanize_content(
         session,
         workspace_id=workspace_id,
         user_id=user_id,

@@ -108,9 +108,9 @@ class _FakeRecipe:
 
     async def resolve(self, payload: Any) -> dict[str, Any]:
         self.calls.append("resolve")
-        assert payload.get("recipe_key") == "variant.post"
+        assert payload.get("recipe_key") == "article.draft"
         return {
-            "recipe_key": "variant.post",
+            "recipe_key": "article.draft",
             "version": 4,
             "output_schema": OUTPUT_SCHEMA,
             "steps": [{"type": "tool", "tool": "content.evidence"}, {"type": "model"}],
@@ -121,7 +121,7 @@ class _FakeRecipe:
         self.prompt_previous.append(dict(previous) if previous else None)
         return {
             "system": "你是 XING 的配方执行器。",
-            "prompt": "RECIPE: variant.post\n请输出 JSON。",
+            "prompt": "RECIPE: article.draft\n请输出 JSON。",
             "purpose": "generate",
             "temperature": None,
             "max_output_tokens": 800,
@@ -154,7 +154,7 @@ async def test_recipe_graph_runs_tool_then_model_then_validate(tenant) -> None:
         agent_name=recipe_graph.AGENT_NAME,
         workspace_id=ws,
         user_id=user,
-        input={"recipe_key": "variant.post", "input": {"source_asset_id": "a1"}},
+        input={"recipe_key": "article.draft", "input": {"source_asset_id": "a1"}},
         goal="跑一个配方",
         max_steps=6,
         max_cost=Decimal("0.5"),

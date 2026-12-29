@@ -14,10 +14,6 @@ from xing.services import author_body_service
 
 log = structlog.get_logger(__name__)
 
-#: auto_chase 开时，单次同步最多自动追几条新作品（防一次 20 条全新把队列打爆）。
-AUTO_CHASE_MAX_PER_SYNC = 3
-
-
 def apply_profile(author: TrackedAuthor, profile: AuthorProfileSnapshot) -> None:
     for field in (
         "nickname",
@@ -121,36 +117,3 @@ async def upsert_works(
         if item.cover_url and not work.cover_key:
             cover_tasks.append((work, item.cover_url))
     return new_works, cover_tasks
-
-
-async def auto_chase_new_works(author: TrackedAuthor, new_works: list[AuthorWork]) -> int:
-    """auto_chase 开：给本次新作品各建一份追爆款报告。
-
-    用独立的 workspace-scoped 会话；失败只记日志，不影响同步提交。
-    """
-    if author.created_by is None or not new_works:
-        return 0
-    # 延迟 import：避免模块级循环（viral_service 也引用 author 模型）
-    from xing.db.worker import WorkerSession, bind_worker_tenant
-    from xing.services import viral_service
-
-    created = 0
-    with bind_worker_tenant(workspace_id=author.workspace_id, user_id=author.created_by):
-        async with WorkerSession() as wsession:
-            for work in new_works[:AUTO_CHASE_MAX_PER_SYNC]:
-                try:
-                    await viral_service.create_report_from_author_work(
-                        wsession,
-                        workspace_id=author.workspace_id,
-                        user_id=author.created_by,
-                        author=author,
-                        work=work,
-                    )
-                    created += 1
-                except Exception:  # noqa: BLE001 - 自动追爆款失败不能影响同步提交
-                    log.warning(
-                        "author.auto_chase_failed",
-                        author_id=str(author.id),
-                        work_id=str(work.id),
-                    )
-    return created

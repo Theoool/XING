@@ -39,7 +39,6 @@ from xing.models.task import Task, TaskStatus
 from xing.schemas.content import (
     ApprovalOut,
     ContentCreate,
-    ContentHumanize,
     ContentOut,
     ContentRevise,
     ContentVersionOut,
@@ -509,50 +508,6 @@ async def revise_content(
                 base=f"revise:{content_id}:{base_version}:{digest}",
             ),
             assigned_agent="rewriter",
-        ),
-    )
-    return TaskRef(task_id=task.id, dedup_key=task.dedup_key)
-
-
-async def humanize_content(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    user_id: UUID,
-    content_id: UUID,
-    payload: ContentHumanize,
-) -> TaskRef:
-    """Queue the registered style.humanize Recipe for the current version."""
-    content = (
-        await session.execute(
-            select(Content).where(
-                Content.id == content_id,
-                Content.workspace_id == workspace_id,
-                Content.deleted_at.is_(None),
-            )
-        )
-    ).scalar_one_or_none()
-    if content is None:
-        raise ApiError(404, "CONTENT_NOT_FOUND", "内容不存在")
-
-    instruction = (payload.instruction or "").strip()
-    digest = hashlib.sha256(instruction.encode()).hexdigest()[:12]
-    task_input: dict[str, Any] = {"content_id": str(content_id)}
-    if instruction:
-        task_input["instruction"] = instruction
-    task = await task_service.create_task(
-        session,
-        workspace_id=workspace_id,
-        created_by=user_id,
-        payload=TaskCreate(
-            task_type="humanize_content",
-            input=task_input,
-            dedup_key=await task_service.retry_aware_key(
-                session,
-                workspace_id=workspace_id,
-                base=f"humanize:{content_id}:{content.current_version_number}:{digest}",
-            ),
-            assigned_agent="humanizer",
         ),
     )
     return TaskRef(task_id=task.id, dedup_key=task.dedup_key)

@@ -1,7 +1,7 @@
 """recipes worker handler 的公共收尾：任务幂等查询 + 引文回指校验。
 
-``recipes/{draft,variant,brief}_handler.py`` 三处逐字相同的「本任务是否已产出
-内容」幂等查询，以及 draft/variant 两处只差错误文案的引文校验，都收在这里。
+``recipes/{draft,brief}_handler.py`` 两处逐字相同的「本任务是否已产出内容」幂等
+查询，以及引文校验，都收在这里。
 纯逻辑（``compact_text`` / ``collect_quotes`` / ``validate_fact_quotes``）不碰库；
 ``find_existing_task_content`` 自己开一次短读事务，不改变调用方的事务边界。
 """

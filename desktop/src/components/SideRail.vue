@@ -51,7 +51,7 @@ const groups = computed(() => [
 const activeKey = computed(() => {
   const p = route.path
   if (p === '/') return 'home'
-  if (p.startsWith('/discover') || p.startsWith('/hotlist') || p.startsWith('/viral') || p.startsWith('/authors'))
+  if (p.startsWith('/discover') || p.startsWith('/hotlist') || p.startsWith('/authors'))
     return 'discover'
   if (p.startsWith('/topics')) return 'topics'
   if (p.startsWith('/work') || p.startsWith('/revise')) return 'works'

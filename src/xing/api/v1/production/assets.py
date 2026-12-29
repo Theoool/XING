@@ -30,8 +30,6 @@ from xing.schemas.asset import (
     FactCheckOut,
     TrashedAssetOut,
     TrashEmptyOut,
-    VariantGenerate,
-    VariantGroupOut,
 )
 from xing.schemas.content import ContentVersionCreate, ContentVersionOut
 from xing.schemas.conversation import TaskRef
@@ -44,7 +42,6 @@ from xing.services import (
     reindex_service,
     taxonomy_service,
     trash_service,
-    variant_service,
 )
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/assets", tags=["assets"])
@@ -447,56 +444,6 @@ async def update_brief(
 ) -> AssetOut:
     return await asset_service.update_brief(
         session, workspace_id=workspace_id, content_id=asset_id, payload=payload
-    )
-
-
-@router.post(
-    "/{asset_id}/variants/generate",
-    response_model=TaskRef,
-    status_code=202,
-    summary="用配方生成变体",
-)
-async def generate_variant(
-    workspace_id: UUID,
-    asset_id: UUID,
-    payload: VariantGenerate,
-    session: WorkspaceDb,
-    user_id: CurrentUserId,
-    _: ContentWrite,
-) -> TaskRef:
-    return await variant_service.enqueue_variant(
-        session,
-        workspace_id=workspace_id,
-        content_id=asset_id,
-        user_id=user_id,
-        payload=payload,
-    )
-
-
-@router.post(
-    "/{asset_id}/detach", response_model=AssetOut, summary="变体脱钩"
-)
-async def detach_variant(
-    workspace_id: UUID,
-    asset_id: UUID,
-    session: WorkspaceDb,
-    _: ContentWrite,
-) -> AssetOut:
-    return await variant_service.detach_variant(
-        session, workspace_id=workspace_id, content_id=asset_id
-    )
-
-
-@router.get(
-    "/{asset_id}/variant-group",
-    response_model=VariantGroupOut,
-    summary="查看变体组",
-)
-async def get_variant_group(
-    workspace_id: UUID, asset_id: UUID, session: WorkspaceDb
-) -> VariantGroupOut:
-    return await variant_service.get_variant_group(
-        session, workspace_id=workspace_id, content_id=asset_id
     )
 
 

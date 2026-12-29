@@ -56,32 +56,27 @@
 |---|---:|---|
 | `article.brief` | 1 | 选题 → 创作简报 |
 | `article.draft` | 1 | 简报 → 初稿 |
-| `style.humanize` | 3 | 按作者声音重写（v3）：`INPUT.voice` 是主约束，`slop_scan` 只做质检 |
-| `variant.post` / `variant.note` / `variant.script` / `variant.summary` | 4 / 2 / 2 / 2 | 平台变体：差异契约 + 作者声音（v4/v2） |
 | `voice.profile` | 1 | 作者风格档案 |
 | `ip.profile` / `ip.opinion_map` | 1 | IP 画像 / 观点地图 |
 | `recipe.echo` | 1 | 测试用回显（原 `skill.echo`） |
 
-## 提示词写在代码里（0102 起）
+## 提示词存储
 
-`variant.*` 与 `style.humanize` 的提示词正文在 `src/xing/prompts/recipes/*.py`；
-`recipe_versions.prompt_fragments` 只存一个指针：`{"builder": "variant.post"}`。
-`resolve_recipe` 按版本号调 `xing.prompts.recipes.render_prompt(builder, version=...)`
-取正文 —— 提示词和 schema / 代码在同一个 PR 里评审，`git diff` 看得到改了什么。
+`recipe_versions.prompt_fragments` 直接存提示词正文（`{"generate": "..."}`）。
 
-数据库里仍抄着英文提示词的是更早的配方（`article.brief` / `article.draft` /
-`ip.*` / `voice.profile` 等），它们没动；新版本按上面的指针方式走。
+> 0102 曾给 `style.humanize` / `variant.*` / `viral.*` 引入 ``{"builder": "..."}`` 代码指针
+> （提示词正文在 `src/xing/prompts/recipes/*.py`）。这几条支线已于 2026-12 下线，
+> 指针与 `xing.prompts.recipes` 包已一并删除；现役配方（`article.*` / `ip.*` /
+> `voice.profile` / `recipe.echo`）一直只用版本行正文。
 
 ## 新增 / 修改一版配方
 
-1. **提示词**：在 `src/xing/prompts/recipes/<builder>.py` 里加一个版本
-   （`_PROMPTS[N] = "..."` 与 `build(version)`），共享块放 `_shared.py`。
-2. **版本行**：写 Alembic 迁移（参考 `0102_recipe_prompt_v2.py`）：
+1. **版本行**：写 Alembic 迁移：
    - 新配方：`INSERT INTO recipes` + `INSERT INTO recipe_versions`；
    - 改已有：`INSERT INTO recipe_versions(version = N+1)` + `UPDATE recipes SET current_version = N+1`；
-     `prompt_fragments` 写 `{"builder": "<key>"}`，`input_schema` / `output_schema`
+     `prompt_fragments` 直接写提示词正文 `{"generate": "..."}`，`input_schema` / `output_schema`
      两边的字段要一致（stub provider 直接按 `output_schema` 合成响应，不再另写 shape）。
-3. 历史版本不可变（历史 `recipe_runs` 仍引用旧版本）；旧版本的提示词也留在代码里。
+2. 历史版本不可变（历史 `recipe_runs` 仍引用旧版本）；旧版本行留在数据库里。
 4. 重启 `xing-api`（启动时 `RUN_MIGRATIONS=1` 自动 `alembic upgrade head`）与
    `xing-worker`（worker 不热重载）。
 5. 文档：`python scripts/dev/generate_api_doc.py` 重新生成 `docs/API.md`。

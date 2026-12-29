@@ -170,7 +170,6 @@ from xing.models.taxonomy import (
 from xing.models.topic import Topic, TopicEvent, TopicEventRole, TopicStatus
 from xing.models.topic_ledger import AudienceQuestion, TopicCard, TopicSeries
 from xing.models.trace import RetrievalTrace
-from xing.models.viral import ViralReport
 from xing.models.voice import (
     CreatorVoice,
     CreatorVoiceVersion,
@@ -332,7 +331,6 @@ __all__ = [
     "TopicEvent",
     "TopicEventRole",
     "TopicStatus",
-    "ViralReport",
     "TraceType",
     "CreatorVoice",
     "CreatorVoiceVersion",

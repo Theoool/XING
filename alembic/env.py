@@ -27,16 +27,23 @@ _EXTERNAL_TABLES = frozenset(
     {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"}
 )
 
+#: 已下线支线遗留的表：ORM 模型 / 服务 / 路由已删，但迁移与表（含数据）保留。
+#: 这些表不再归 ORM 管，``alembic check`` 与 autogenerate 必须跳过，
+#: 否则会提议删表。新增条目须确认对应迁移仍然在、表不能删。
+_RETIRED_TABLES = frozenset({"viral_reports"})
+
+_IGNORED_TABLES = _EXTERNAL_TABLES | _RETIRED_TABLES
+
 
 def _include_object(obj: object, name: str | None, type_: str, reflected: bool, compare_to: object) -> bool:
-    """让 autogenerate 跳过外部 schema（见 ``_EXTERNAL_TABLES``）。"""
+    """让 autogenerate 跳过外部 schema（见 ``_EXTERNAL_TABLES``）与已停支线遗留表。"""
     if type_ == "table":
-        return name not in _EXTERNAL_TABLES
+        return name not in _IGNORED_TABLES
     table = getattr(obj, "table", None)
-    if table is not None and getattr(table, "name", None) in _EXTERNAL_TABLES:
+    if table is not None and getattr(table, "name", None) in _IGNORED_TABLES:
         return False
     if type_ in {"index", "unique_constraint", "foreign_key_constraint"}:
-        return name not in _EXTERNAL_TABLES
+        return name not in _IGNORED_TABLES
     return True
 
 #: PostgreSQL advisory lock 的固定键：同库同时只允许一个迁移进程进入。

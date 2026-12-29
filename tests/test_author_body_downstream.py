@@ -1,8 +1,8 @@
-"""P2：正文进下游 —— 追爆款用全文、正文存进知识库。"""
+"""P2：正文进下游 —— 正文存进知识库。"""
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -12,11 +12,10 @@ from sqlalchemy.pool import NullPool
 
 from xing.core.config import settings
 from xing.db.session import SessionLocal, bind_rls
-from xing.models.author import AuthorWork, TrackedAuthor
-from xing.services import viral_service
+from xing.models.author import AuthorWork
 
 API = "/api/v1"
-BODY = "这是一段作者作品正文，要被追爆款和知识库用上。" * 12
+BODY = "这是一段作者作品正文，要被知识库用上。" * 12
 
 
 @pytest.fixture
@@ -65,46 +64,6 @@ async def _insert_work(
         await session.commit()
         await session.refresh(work)
         return str(work.id)
-
-
-async def test_viral_report_prefers_author_work_body_text(workspace: dict) -> None:
-    """追爆款：有 body_text 时用它（不退回摘要，也不再去抓链接）。"""
-    ws = UUID(workspace["id"])
-    user_id = UUID(workspace["created_by"])
-    async with SessionLocal() as session:
-        await bind_rls(session, user_id=workspace["created_by"], workspace_id=workspace["id"])
-        author = TrackedAuthor(
-            workspace_id=workspace["id"],
-            platform="wechat_mp",
-            platform_author_id="gh_test_p2_002",
-            nickname="测试号",
-        )
-        session.add(author)
-        await session.flush()
-        work = AuthorWork(
-            workspace_id=workspace["id"],
-            author_id=author.id,
-            platform="wechat_mp",
-            platform_work_id="w-p2-viral",
-            url="https://mp.weixin.qq.com/s/p2-viral",
-            title="带正文的文章",
-            description="只有摘要的旧数据",
-            media_kind="article",
-            body_text=BODY,
-            body_kind="ARTICLE",
-        )
-        session.add(work)
-        await session.flush()
-        report, _task_id = await viral_service.create_report_from_author_work(
-            session,
-            workspace_id=ws,
-            user_id=user_id,
-            author=author,
-            work=work,
-        )
-        assert report.body == BODY
-        assert report.media_kind == "TEXT"
-        await session.commit()
 
 
 async def test_work_body_can_be_saved_to_knowledge(client: AsyncClient, workspace: dict) -> None:

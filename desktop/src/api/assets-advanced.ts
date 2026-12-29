@@ -70,24 +70,6 @@ export async function reindexAsset(workspaceId: string, assetId: string): Promis
   )
 }
 
-export async function generateVariant(
-  workspaceId: string,
-  assetId: string,
-  payload: {
-    asset_type: string
-    recipe_key?: string
-    instruction?: string
-    audience?: string
-    params?: Record<string, unknown>
-    collection_id?: string | null
-  },
-): Promise<{ task_id: string }> {
-  return withDemo(
-    () => http.post<{ task_id: string }>(`${ws(workspaceId)}/assets/${assetId}/variants/generate`, payload),
-    () => ({ task_id: `demo-variant-${Date.now()}` }),
-  )
-}
-
 export async function listTags(workspaceId: string): Promise<Tag[]> {
   return withDemo(
     () => http.get<Tag[]>(`${ws(workspaceId)}/taxonomy/tags`),

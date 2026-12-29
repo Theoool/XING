@@ -1,4 +1,4 @@
-"""Integration coverage for profile evidence, ACL, retry, analytics, variants."""
+"""Integration coverage for profile evidence, ACL, retry, analytics."""
 
 from __future__ import annotations
 
@@ -295,7 +295,7 @@ async def test_task_retry_resets_and_audits(client, temp_workspace):
     assert not_retryable.status_code == 409, not_retryable.text
 
 
-async def test_analytics_and_variant_params(client, temp_workspace):
+async def test_analytics_quality_and_cost(client, temp_workspace):
     workspace_id = temp_workspace["id"]
     quality = await client.get(f"{API}/workspaces/{workspace_id}/analytics/quality")
     assert quality.status_code == 200, quality.text
@@ -307,18 +307,6 @@ async def test_analytics_and_variant_params(client, temp_workspace):
     cost = await client.get(f"{API}/workspaces/{workspace_id}/analytics/cost")
     assert cost.status_code == 200, cost.text
     assert cost.json()["currency"] == "USD"
-
-    content_id = await _content(client, workspace_id, "变体参数", "一段用于测试变体参数的正文。")
-    bad = await client.post(
-        f"{API}/workspaces/{workspace_id}/assets/{content_id}/variants/generate",
-        json={"recipe_key": "variant.post", "params": {"unknown": "x"}},
-    )
-    assert bad.status_code == 422, bad.text
-    good = await client.post(
-        f"{API}/workspaces/{workspace_id}/assets/{content_id}/variants/generate",
-        json={"recipe_key": "variant.post", "params": {"instruction": "改短一点"}},
-    )
-    assert good.status_code == 202, good.text
 
 async def test_insight_recipes_reference_registered_tools():
     """Recipe 的 allowlist 和 tool step 必须指向真实存在的 Tool。

@@ -1,7 +1,6 @@
 """recipe_runtime：通用 Recipe 图的执行提示词。
 
-配方自己的业务指令来自 ``recipe_versions.prompt_fragments``（版本行只存
-``{"builder": "variant.post"}`` 指针，正文在 :mod:`xing.prompts.recipes`）。
+配方自己的业务指令来自 ``recipe_versions.prompt_fragments``（正文直接存在版本行里）。
 这里只负责「把配方指令、输入、上一步输出拼成一次模型调用的材料」。
 
 输出形状不写进提示词：``step`` 节点用 ``structured()`` + 由 ``output_schema``

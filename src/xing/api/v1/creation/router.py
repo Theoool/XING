@@ -12,7 +12,6 @@ from xing.api.v1.creation import (
     recipes,
     topic_ledger,
     topics,
-    viral,
     voice,
 )
 
@@ -26,6 +25,5 @@ router.include_router(ask.router)
 router.include_router(conversations.router)
 router.include_router(creative.router)
 router.include_router(recipes.router)
-router.include_router(viral.router)
 router.include_router(authors.router)
 router.include_router(voice.router)

@@ -247,7 +247,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hotlist_items     TO xing_worker;
 GRANT SELECT, INSERT, DELETE         ON hotlist_snapshots TO xing_worker;
 REVOKE UPDATE, TRUNCATE ON hotlist_snapshots FROM xing_worker;
 
--- 一键追爆款（0103）：报告状态由 analyze_viral / viral_angles / generate_viral_draft 推进。
+-- 一键追爆款（0103，支线已下线）：viral_reports 表与授权保留（只删代码，不动表）。
 DO $$
 BEGIN
     IF EXISTS (

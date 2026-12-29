@@ -313,7 +313,7 @@ def _sample(agent: str, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
         )
     if agent == "recipe":
         return (
-            {"recipe_key": "variant.post", "input": {"source_asset_id": f"asset-{n}"}},
+            {"recipe_key": "recipe.echo", "input": {"text": f"配方输入{n}"}},
             {"status": "SUCCEEDED", "step_count": 2, "output": {"text": f"配方输出{n}"}},
         )
     if agent == "orchestrator":

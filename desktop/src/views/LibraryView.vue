@@ -10,6 +10,8 @@ import { useRoute } from 'vue-router'
 import BatchActionBar from '@/components/BatchActionBar.vue'
 import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
+import PageHead from '@/components/PageHead.vue'
 import LibraryDetailPanel from './library/LibraryDetailPanel.vue'
 import LibraryModals from './library/LibraryModals.vue'
 import { useBatchSelection } from '@/composables/useBatchSelection'
@@ -40,6 +42,22 @@ function setStatus(next: LibStatus) {
 function showKnowledge() {
   void router.replace({ path: '/library', query: { ...route.query, tab: 'knowledge' } })
 }
+/* 状态筛选 + 「知识条目」共用一个标签条：BaseTabs 吃字符串，切知识条目走路由。 */
+const libraryTabItems = computed(() => [
+  ...statusOptions.map((s) => ({ value: s.value as string, label: s.label })),
+  { value: 'knowledge', label: '知识条目' },
+])
+const libraryTab = computed({
+  get: () => (knowledgeTab.value ? 'knowledge' : status.value),
+  set: (value: string) => {
+    if (value === 'knowledge') {
+      showKnowledge()
+      return
+    }
+    const hit = statusOptions.find((s) => s.value === value)
+    if (hit) setStatus(hit.value)
+  },
+})
 const knowledgeQuery = useQuery({
   queryKey: computed(() => ['knowledge', 'list', app.currentWorkspaceId]),
   queryFn: () => listKnowledgeItems(app.currentWorkspaceId, { limit: 100 }).catch(() => []),
@@ -234,26 +252,14 @@ onBeforeUnmount(releaseDesk)
           </template>
         </PageHead>
 
-        <div class="tabs" role="tablist">
-          <button
-            v-for="s in statusOptions"
-            :key="s.value"
-            class="tab"
-            :class="{ active: !knowledgeTab && status === s.value }"
-            role="tab"
-            :aria-selected="!knowledgeTab && status === s.value"
-            @click="setStatus(s.value)"
-          >
-            {{ s.label }}
-          </button>
-          <button class="tab" :class="{ active: knowledgeTab }" role="tab" :aria-selected="knowledgeTab" @click="showKnowledge">
-            知识条目
-          </button>
-          <div v-if="!knowledgeTab" class="tabs-right">
-            <BaseSelect v-model="type" :options="typeOptions" width="118px" size="sm" />
-            <BaseSelect v-model="collectionFilter" :options="collectionFilterOptions" width="136px" size="sm" />
-          </div>
-        </div>
+        <BaseTabs v-model="libraryTab" :items="libraryTabItems" aria-label="资产状态">
+          <template #right>
+            <div v-if="!knowledgeTab" class="tabs-right">
+              <BaseSelect v-model="type" :options="typeOptions" width="118px" size="sm" />
+              <BaseSelect v-model="collectionFilter" :options="collectionFilterOptions" width="136px" size="sm" />
+            </div>
+          </template>
+        </BaseTabs>
 
         <template v-if="knowledgeTab">
           <div class="query">
@@ -279,7 +285,7 @@ onBeforeUnmount(releaseDesk)
             <div v-else-if="!knowledgeFiltered.length" class="empty-manuscript">
               <h3>{{ q ? '没有符合条件的知识条目' : '还没有知识条目' }}</h3>
               <p>{{ q ? '换个关键词，或清除筛选看全部。' : '在创作台确认事实后，要点会沉淀成可检索、可引用的知识条目。' }}</p>
-              <div v-if="q" style="margin-top: 14px"><button class="btn btn--text" @click="q = ''">清除筛选</button></div>
+              <div v-if="q" style="margin-top: var(--s3-5)"><button class="btn btn--text" @click="q = ''">清除筛选</button></div>
             </div>
             <div v-else class="ledger">
               <div class="ledger-head lg-library">
@@ -351,7 +357,7 @@ onBeforeUnmount(releaseDesk)
             <div v-else-if="!rows.length" class="empty-manuscript">
               <h3>这个范围里没有资产</h3>
               <p>换个筛选条件，或者先导入一篇。</p>
-              <div style="margin-top: 14px">
+              <div style="margin-top: var(--s3-5)">
                 <button class="btn btn--primary" @click="importOpen = true">导入第一篇</button>
               </div>
             </div>
@@ -390,14 +396,14 @@ onBeforeUnmount(releaseDesk)
                         <input
                           v-model="renameDraft"
                           class="input rename-input"
-                          style="height: 30px; padding: 0 8px; font-size: 16px; width: 100%"
+                          style="height: 30px; padding: 0 var(--s2); font-size: var(--text-prose); width: 100%"
                           @click.stop
                           @dblclick.stop
                           @keydown.enter.prevent="commitRename(a)"
                           @keydown.esc.stop.prevent="cancelRename"
                           @blur="commitRename(a)"
                         />
-                        <div v-if="renameError" class="field__error" style="margin-top: 4px">{{ renameError }}</div>
+                        <div v-if="renameError" class="field__error" style="margin-top: var(--s1)">{{ renameError }}</div>
                       </template>
                       <div v-else class="entry-title ellip" :title="a.title" @dblclick.stop="beginRename(a)">{{ a.title }}</div>
                       <div class="entry-meta">
@@ -434,25 +440,25 @@ onBeforeUnmount(releaseDesk)
 </template>
 
 <style scoped>
-.lib-batch { margin-bottom: 14px; }
+.lib-batch { margin-bottom: var(--s3-5); }
 .lib { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-.lib:has(.lib-detail) { grid-template-columns: minmax(0, 1fr) 560px; gap: 24px; align-items: start; }
+.lib:has(.lib-detail) { grid-template-columns: minmax(0, 1fr) 560px; gap: var(--s6); align-items: start; }
 .lib__list { min-width: 0; }
-.lib-tags { display: flex; gap: 4px; overflow: hidden; }
+.lib-tags { display: flex; gap: var(--s1); overflow: hidden; }
 /* 详情打开时列表变窄：联动 .lib:has(.lib-detail) 的父级样式 */
 @container viewport (width < 1040px) {
   .lib:has(.lib-detail) { grid-template-columns: minmax(0, 1fr); }
 }
 .state-stack { display: grid; gap: 0; }
-.state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.state-row { padding: var(--s3-5) 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s2); }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
 /* 详情打开时列表变窄：隐藏「标签」「更新时间」两列，避免标题被挤成竖排 */
-.lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px auto; column-gap: 12px; }
+.lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px auto; column-gap: var(--s3); }
 .lib:has(.lib-detail) .lg-library > :nth-child(3),
 .lib:has(.lib-detail) .lg-library > :nth-child(5) { display: none; }
 @container viewport (width < 1040px) {
-  .lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px 92px auto; column-gap: 12px; }
+  .lib:has(.lib-detail) .lg-library { grid-template-columns: 22px minmax(0, 1fr) 88px 92px auto; column-gap: var(--s3); }
   .lib:has(.lib-detail) .lg-library > :nth-child(3) { display: none; }
   .lib:has(.lib-detail) .lg-library > :nth-child(5) { display: inline; }
 }</style>

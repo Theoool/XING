@@ -252,3 +252,58 @@ async def test_writer_graph_stops_at_round_cap_even_if_still_similar(tenant) -> 
     )
     assert out["round"] <= writer_graph.MAX_ROUNDS
     assert len(service.persisted) == 1
+
+
+# ------------------------------------------------------------ 纯函数：形态机检
+
+
+def test_review_draft_flags_short_body_against_floor() -> None:
+    body = "\n\n".join(
+        ["这一节讲的是报价单里的三处错误，以及它们各自在流程里的后果。"] * 5
+    )
+
+    review = writer_graph.review_draft(body, [], floor=1400, ceiling=2600)
+
+    assert review["needs"] == "form"
+    assert review["part"] == "length"
+    assert review["direction"] == "expand"
+    assert "1400" in str(review["instruction"])
+
+
+def test_review_draft_flags_one_sentence_per_paragraph() -> None:
+    body = "\n\n".join(["这是一句很短的话。"] * 12)
+
+    review = writer_graph.review_draft(body, [], floor=10, ceiling=2600)
+
+    assert review["needs"] == "form"
+    assert review["part"] == "paragraphs"
+    assert review["direction"] == "merge"
+
+
+def test_route_after_review_routes_form_to_rewrite_form() -> None:
+    state = {"review": {"needs": "form"}, "round": 0}
+
+    assert writer_graph.route_after_review(state) == "rewrite_form"
+
+
+def test_review_draft_accepts_long_paragraphs() -> None:
+    """长段不再被机检打回：均段长不是硬指标（原文是「一句一行」量出来的假尺子）。"""
+    body = "\n\n".join(["一段写得很长、把一整屏的事都塞进来的正文。" * 12] * 8)
+
+    review = writer_graph.review_draft(body, [], floor=1400, ceiling=2600)
+
+    assert review["needs"] == "done"
+
+
+def test_reflow_paragraphs_merges_fragments_without_touching_text() -> None:
+    paragraphs = ["第一句说的是价格。", "第二句说的是时间。", "第三句给出了条件。"]
+    body = "\n\n".join(paragraphs)
+
+    merged = writer_graph.reflow_paragraphs(body, target=10)
+
+    assert merged.count("\n\n") == 1, "三句应并成两段：攒够目标字数就断"
+    assert "".join(merged.split()) == "".join(body.split())
+    assert "## 小标题" not in merged
+    headed = writer_graph.reflow_paragraphs("## 小标题\n\n短句一。\n\n短句二。", target=100)
+    assert headed.startswith("## 小标题\n\n")
+    assert "短句一。短句二。" in headed

@@ -1,6 +1,6 @@
 import { http } from './client'
 import { withDemo, ws } from './index'
-import { advanceRun, createRun, fetchRuns, type EditorialRun } from './editorial'
+import { advanceRun, createRun, fetchRuns, type EditorialContentType, type EditorialRun } from './editorial'
 import type { ContentItem } from './operations'
 import { listTopics, selectTopic, type Topic } from './topics'
 
@@ -292,14 +292,23 @@ export async function restartWork(workspaceId: string, runId: string): Promise<W
 export async function startWorkFromTopic(
   workspaceId: string,
   topicId: string,
-  payload: { selected_option?: string; rationale?: string; max_chars?: number | null } = {},
+  payload: {
+    selected_option?: string
+    rationale?: string
+    max_chars?: number | null
+    content_type?: EditorialContentType
+  } = {},
 ): Promise<WorkDetail> {
-  const { max_chars, ...selectPayload } = payload
+  const { max_chars, content_type, ...selectPayload } = payload
   const topic = await selectTopic(workspaceId, topicId, {
     ...selectPayload,
     enqueue_chain: false,
   })
-  const result = await createRun(workspaceId, { topic_id: topic.id, max_chars })
+  const result = await createRun(workspaceId, {
+    topic_id: topic.id,
+    max_chars,
+    content_type,
+  })
   return fetchWorkDetail(workspaceId, result.run.id)
 }
 
@@ -307,8 +316,13 @@ export async function createWorkFromSelectedTopic(
   workspaceId: string,
   topicId: string,
   maxChars?: number | null,
+  contentType?: EditorialContentType,
 ): Promise<WorkDetail> {
-  const result = await createRun(workspaceId, { topic_id: topicId, max_chars: maxChars })
+  const result = await createRun(workspaceId, {
+    topic_id: topicId,
+    max_chars: maxChars,
+    content_type: contentType,
+  })
   return fetchWorkDetail(workspaceId, result.run.id)
 }
 

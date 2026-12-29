@@ -455,3 +455,35 @@ async def test_cancel_and_restart_workflow(
     assert restarted.status_code == 200, restarted.text
     assert restarted.json()["redirect_workflow_id"].startswith("work_")
     assert restarted.json()["redirect_workflow_id"] != workflow_id
+
+
+async def test_select_topic_passes_content_type_to_run(
+    client: AsyncClient, workspace: dict
+) -> None:
+    """工作流动作里的 content_type 必须落到新建的 editorial run 上（否则永远按 ARTICLE 写）。"""
+    ws = UUID(workspace["id"])
+    await _activate_strategy(client, workspace["id"])
+
+    created = await client.post(
+        f"{API}/workspaces/{workspace['id']}/workflows",
+        json={"seed_type": "direction", "direction": "AI 审批该如何落地"},
+    )
+    assert created.status_code == 201, created.text
+    workflow_id = created.json()["workflow_id"]
+    seed_task_id = UUID(workflow_id.removeprefix("seed_"))
+    good_id, _bad = await _seed_discovery(ws, seed_task_id)
+
+    selected = await client.post(
+        f"{API}/workspaces/{workspace['id']}/workflows/{workflow_id}/actions",
+        json={
+            "action": "select_topic",
+            "topic_id": str(good_id),
+            "content_type": "VIDEO_SCRIPT",
+        },
+    )
+    assert selected.status_code == 200, selected.text
+    run_id = UUID(selected.json()["redirect_workflow_id"].removeprefix("work_"))
+    async with privileged_worker_session() as session:
+        run = await session.get(EditorialRun, run_id)
+        assert run is not None
+        assert (run.state or {}).get("content_type") == "VIDEO_SCRIPT"

@@ -5,11 +5,6 @@
 
 from __future__ import annotations
 
-from xing.prompts.hub import build_prompt
-
-PROMPT_ID = "xing/search-qwen"
-PROMPT_VERSION = "v1"
-
 SYSTEM_PROMPT = """你是 XING 的检索 Agent。你会拿到一个检索需求，必须联网检索后回答。
 
 硬性要求：
@@ -18,8 +13,4 @@ SYSTEM_PROMPT = """你是 XING 的检索 Agent。你会拿到一个检索需求�
 3. source 不要写「网络」「公开报道」这种没有指向的说法；不知道出处就不给这条。
 4. 输出形状由结构化 schema 约束。"""
 
-PROMPT = build_prompt(
-    PROMPT_ID, PROMPT_VERSION, [("system", SYSTEM_PROMPT), ("human", "{prompt}")]
-)
-
-__all__ = ["PROMPT", "PROMPT_ID", "PROMPT_VERSION", "SYSTEM_PROMPT"]
+__all__ = ["SYSTEM_PROMPT"]

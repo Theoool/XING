@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Ban, MoreHorizontal, Search, Trash2 } from 'lucide-vue-next'
+import { AnimatePresence, Motion } from 'motion-v'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import type { EditorialContentType } from '@/api/editorial'
 import { deleteTopic, getTopicDecision, getTopicReadiness, listTopics, recommendTopics, rejectTopic, type Topic, type TopicDecision, type TopicReadiness } from '@/api/topics'
 import { cancelWork, createWorkFromSelectedTopic, fetchWorkList, startWorkFromTopic } from '@/api/work'
 import { queryKeys } from '@/api/queryKeys'
@@ -11,6 +13,8 @@ import { createWorkflow } from '@/api/workflows'
 import BatchActionBar from '@/components/BatchActionBar.vue'
 import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import PageHead from '@/components/PageHead.vue'
 import { useBatchSelection } from '@/composables/useBatchSelection'
@@ -121,6 +125,15 @@ const researchBusy = ref(false)
 const selectOpen = ref(false)
 const selectForm = ref({ option: '', rationale: '' })
 const maxChars = ref<number | null>(null)
+const contentType = ref<EditorialContentType>('ARTICLE')
+const CONTENT_TYPES: { value: EditorialContentType; label: string }[] = [
+  { value: 'ARTICLE', label: '公众号文章（ARTICLE）' },
+  { value: 'VIDEO_SCRIPT', label: '口播稿（VIDEO_SCRIPT）' },
+  { value: 'POST', label: '短帖（POST）' },
+  { value: 'AUDIO', label: '音频稿（AUDIO）' },
+  { value: 'DIALOGUE', label: '对话稿（DIALOGUE）' },
+  { value: 'OTHER', label: '其他（OTHER）' },
+]
 const prepareOpen = ref(false)
 const prepareBusy = ref(false)
 const prepareStatus = ref('')
@@ -143,6 +156,7 @@ const selectMutation = useMutation({
       selected_option: selectForm.value.option || selected.value.title,
       rationale: selectForm.value.rationale || '人工判断后选定',
       max_chars: maxChars.value,
+      content_type: contentType.value,
     })
   },
   onSuccess: async (detail) => {
@@ -157,7 +171,7 @@ const selectMutation = useMutation({
 const startMutation = useMutation({
   mutationFn: async () => {
     if (!selected.value) throw new Error('没有选中的选题')
-    return createWorkFromSelectedTopic(wsId.value, selected.value.id, maxChars.value)
+    return createWorkFromSelectedTopic(wsId.value, selected.value.id, maxChars.value, contentType.value)
   },
   onSuccess: async (detail) => {
     invalidate()
@@ -221,6 +235,11 @@ function openSelect() {
     return
   }
   selectForm.value = { option: selected.value.title, rationale: '' }
+  const briefType = (selected.value.brief ?? {}).content_type
+  contentType.value =
+    typeof briefType === 'string' && CONTENT_TYPES.some((item) => item.value === briefType)
+      ? (briefType as EditorialContentType)
+      : 'ARTICLE'
   selectOpen.value = true
 }
 
@@ -369,6 +388,14 @@ function openFromUrl() {
   if (!id) return
   const t = topics.value.find((x) => x.id === id)
   if (t && inspector.value?.id !== t.id) pick(t, fromParam !== '')
+}
+
+/** 命令面板「新建选题」带来的 ?new=1：打开新建浮弹，清掉参数避免刷新重复弹。 */
+function openNewFromQuery() {
+  if (route.query.new !== '1') return
+  researchOpen.value = true
+  const { new: _n, ...rest } = route.query
+  void router.replace({ query: rest })
 }
 
 // 选中项的数据变化（例如刚做完判断）时，刷新型检查器内容。
@@ -522,8 +549,10 @@ function releaseDesk() {
 
 onMounted(() => {
   openFromUrl()
+  openNewFromQuery()
   registerDesk()
 })
+watch(() => route.query.new, openNewFromQuery)
 // 页面被缓存：离开时交还桌面处理器与勾选，回到本页时重新登记并刷新数据。
 onActivated(registerDesk)
 onDeactivated(releaseDesk)
@@ -542,6 +571,23 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'done', label: '已完稿' },
   { key: 'vetoed', label: '已否决' },
 ]
+/* BaseTabs 的 items 带计数；tab 仍是窄类型，这里做一次转换。 */
+const tabItems = computed(() =>
+  TABS.map((t) => ({ value: t.key, label: t.label, count: buckets.value[t.key].length })),
+)
+const tabValue = computed({
+  get: () => tab.value,
+  set: (value: string) => {
+    if (TABS.some((t) => t.key === value)) tab.value = value as Tab
+  },
+})
+const contentTypeValue = computed({
+  get: () => contentType.value,
+  set: (value: string) => {
+    const hit = CONTENT_TYPES.find((item) => item.value === value)
+    if (hit) contentType.value = hit.value
+  },
+})
 </script>
 
 <template>
@@ -560,22 +606,13 @@ const TABS: { key: Tab; label: string }[] = [
           </template>
         </PageHead>
 
-        <div class="tabs" role="tablist">
-          <button
-            v-for="t in TABS"
-            :key="t.key"
-            class="tab"
-            :class="{ active: tab === t.key }"
-            role="tab"
-            :aria-selected="tab === t.key"
-            @click="tab = t.key"
-          >
-            {{ t.label }} <span class="cnt">{{ buckets[t.key].length }}</span>
-          </button>
-          <div class="tabs-right">
-            <span class="keys-hint">J/K 选择 · Enter 打开 · 1 推进 · 2 否决</span>
-          </div>
-        </div>
+        <BaseTabs v-model="tabValue" :items="tabItems" aria-label="选题分组">
+          <template #right>
+            <div class="tabs-right">
+              <span class="keys-hint">J/K 选择 · Enter 打开 · 1 推进 · 2 否决</span>
+            </div>
+          </template>
+        </BaseTabs>
 
         <div class="query">
           <label class="search">
@@ -614,7 +651,7 @@ const TABS: { key: Tab; label: string }[] = [
             <p v-if="q">换个关键词，或清除筛选看全部。</p>
             <p v-else-if="tab === 'todo'">从发现页把值得写的线索存成选题，或直接输入一个方向开始调研。</p>
             <p v-else>判断过的选题会留在这里，方便回头复盘。</p>
-            <div style="margin-top: 14px">
+            <div style="margin-top: var(--s3-5)">
               <button v-if="q" class="btn btn--text" @click="q = ''">清除筛选</button>
               <button v-else class="btn btn--primary" @click="researchOpen = true">新建选题</button>
             </div>
@@ -634,39 +671,46 @@ const TABS: { key: Tab; label: string }[] = [
               <span>更新时间</span>
               <span />
             </div>
-            <div
-              v-for="topic in rows"
-              :key="topic.id"
-              class="ledger-row lg-topics"
-              :class="{ selected: selectedId === topic.id, 'is-checked': isSelected(topic.id) }"
-              :data-row-id="topic.id"
-              tabindex="0"
-              @click="pick(topic)"
-              @keydown.enter="pick(topic)"
-            >
-              <span class="row-chk" :class="{ 'is-on': isSelected(topic.id) }">
-                <BatchCheckBox
-                  :checked="isSelected(topic.id)"
-                  :label="`选择 ${topic.title}`"
-                  @toggle="toggleBatch(topic.id)"
-                />
-              </span>
-              <div class="row-main">
-                <div class="entry-title clamp-2">{{ topic.title }}</div>
-                <div class="entry-sub clamp-2">
-                  {{ topicFacts(topic).thesis || topic.description || '还没有形成一句判断' }}
+            <!-- 选题列表可能上百行：只给「退出」和补位加动效（不做逐行 initial 入场），
+                 筛选/删掉一条时被移除的行淡出、其余行顺滑上移。 -->
+            <AnimatePresence>
+              <Motion
+                v-for="topic in rows"
+                :key="topic.id"
+                as="div"
+                layout
+                class="ledger-row lg-topics"
+                :class="{ selected: selectedId === topic.id, 'is-checked': isSelected(topic.id) }"
+                :data-row-id="topic.id"
+                tabindex="0"
+                :exit="{ opacity: 0, transition: { duration: 0.16, ease: [0.4, 0, 1, 1] } }"
+                @click="pick(topic)"
+                @keydown.enter="pick(topic)"
+              >
+                <span class="row-chk" :class="{ 'is-on': isSelected(topic.id) }">
+                  <BatchCheckBox
+                    :checked="isSelected(topic.id)"
+                    :label="`选择 ${topic.title}`"
+                    @toggle="toggleBatch(topic.id)"
+                  />
+                </span>
+                <div class="row-main">
+                  <div class="entry-title clamp-2">{{ topic.title }}</div>
+                  <div class="entry-sub clamp-2">
+                    {{ topicFacts(topic).thesis || topic.description || '还没有形成一句判断' }}
+                  </div>
                 </div>
-              </div>
-              <span class="cell-13">{{ topicFacts(topic).evidenceCount }} 条</span>
-              <span class="sm" :class="`sm--${statusOf(topic).cls}`"><i />{{ statusOf(topic).word }}</span>
-              <span class="cell-time">{{ relativeTime(topic.discovered_at) }}</span>
-              <div class="row-action">
-                <button class="btn btn--inline" @click.stop="pick(topic)">{{ actionOf(topic) }}</button>
-                <button class="row-more" aria-label="更多" @click.stop="pick(topic)">
-                  <MoreHorizontal :size="16" :stroke-width="1.5" />
-                </button>
-              </div>
-            </div>
+                <span class="cell-13">{{ topicFacts(topic).evidenceCount }} 条</span>
+                <span class="sm" :class="`sm--${statusOf(topic).cls}`"><i />{{ statusOf(topic).word }}</span>
+                <span class="cell-time">{{ relativeTime(topic.discovered_at) }}</span>
+                <div class="row-action">
+                  <button class="btn btn--inline" @click.stop="pick(topic)">{{ actionOf(topic) }}</button>
+                  <button class="row-more" aria-label="更多" @click.stop="pick(topic)">
+                    <MoreHorizontal :size="16" :stroke-width="1.5" />
+                  </button>
+                </div>
+              </Motion>
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -700,13 +744,23 @@ const TABS: { key: Tab; label: string }[] = [
         <label class="field__label">选定角度</label>
         <input v-model="selectForm.option" class="input" />
       </div>
-      <div class="field" style="margin-top: 16px">
+      <div class="field" style="margin-top: var(--s4)">
         <label class="field__label">判断理由</label>
         <textarea v-model="selectForm.rationale" class="textarea" rows="3" placeholder="为什么写这条、给谁看、凭什么是你写" />
       </div>
-      <div class="field" style="margin-top: 16px">
+      <div class="field" style="margin-top: var(--s4)">
         <label class="field__label">目标字数</label>
         <input v-model.number="maxChars" type="number" class="input" style="max-width: 180px" placeholder="例如 3000" />
+      </div>
+      <div class="field" style="margin-top: var(--s4)">
+        <label class="field__label">体裁</label>
+        <BaseSelect
+          v-model="contentTypeValue"
+          :options="CONTENT_TYPES"
+          width="260px"
+          aria-label="体裁"
+        />
+        <div class="field__hint">决定写作的篇幅档位：文章 1400–2600 字，口播稿 500–1000 字，短帖 200–500 字。</div>
       </div>
       <template #footer>
         <button class="btn btn--text" @click="selectOpen = false">取消</button>
@@ -718,7 +772,7 @@ const TABS: { key: Tab; label: string }[] = [
 
     <!-- 先补调研 -->
     <BaseModal :open="prepareOpen" title="先补一次调研" subtitle="这条选题还缺证据，先跑调研工作流再判断。" :width="480" @close="prepareOpen = false">
-      <p style="font-size: 13.5px; line-height: 1.75; color: var(--ink-2)">
+      <p style="font-size: var(--text-body); line-height: 1.75; color: var(--ink-2)">
         {{ prepareStatus || '调研会重新检索线索与资产，完成后回到这里判断。' }}
       </p>
       <template #footer>
@@ -771,9 +825,9 @@ const TABS: { key: Tab; label: string }[] = [
 
 <style scoped>
 .state-stack { display: grid; gap: 0; }
-.state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.state-row { padding: var(--s3-5) 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s2); }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
 
-.topics-batch { margin-bottom: 14px; }
+.topics-batch { margin-bottom: var(--s3-5); }
 </style>

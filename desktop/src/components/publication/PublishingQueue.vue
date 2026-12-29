@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import type { PlatformAccount, PublishJob, PublishJobDetail } from '@/api/publishing'
+import BaseTabs from '@/components/BaseTabs.vue'
 
 type QueueFilter = 'all' | 'active' | 'awaiting' | 'published' | 'issues'
 
@@ -76,6 +77,12 @@ const counts = computed<Record<QueueFilter, number>>(() => ({
     ['FAILED', 'AUTH_REQUIRED', 'LAYOUT_CHANGED', 'NEEDS_REVIEW'].includes(job.state),
   ).length,
 }))
+/* BaseTabs 的 items：key 作 value，label 上带计数。 */
+const filterItems = computed(() => filters.map((item) => ({ value: item.key, label: item.label, count: counts.value[item.key] })))
+function setFilter(value: string) {
+  const hit = filters.find((item) => item.key === value)
+  if (hit) emit('update:filter', hit.key)
+}
 const filteredJobs = computed(() => {
   if (props.filter === 'active') return props.jobs.filter((job) => ['APPROVED', 'QUEUED', 'PREPARING'].includes(job.state))
   if (props.filter === 'awaiting') return props.jobs.filter((job) => job.state === 'AWAITING_FINAL_CLICK')
@@ -120,25 +127,21 @@ function smClass(state: string): 'todo' | 'wait' | 'ok' | 'bad' | 'neutral' {
 
 <template>
   <section class="queue">
-    <div class="tabs" role="tablist" aria-label="发布任务筛选">
-      <button
-        v-for="item in filters"
-        :key="item.key"
-        class="tab"
-        :class="{ active: filter === item.key }"
-        role="tab"
-        :aria-selected="filter === item.key"
-        @click="emit('update:filter', item.key)"
-      >
-        {{ item.label }} <span class="cnt">{{ counts[item.key] }}</span>
-      </button>
-      <div class="tabs-right">
-        <span class="keys-hint">关闭页面后任务仍在排字房运行</span>
-        <button class="btn btn--text btn--sm" :disabled="loading" @click="emit('refresh')">
-          {{ loading ? '刷新中…' : '刷新' }}
-        </button>
-      </div>
-    </div>
+    <BaseTabs
+      :model-value="filter"
+      :items="filterItems"
+      aria-label="发布任务筛选"
+      @update:model-value="setFilter"
+    >
+      <template #right>
+        <div class="tabs-right">
+          <span class="keys-hint">关闭页面后任务仍在排字房运行</span>
+          <button class="btn btn--text btn--sm" :disabled="loading" @click="emit('refresh')">
+            {{ loading ? '刷新中…' : '刷新' }}
+          </button>
+        </div>
+      </template>
+    </BaseTabs>
 
     <div v-if="filteredJobs.length" class="sheet-block">
       <div class="ledger">
@@ -218,5 +221,5 @@ function smClass(state: string): 'todo' | 'wait' | 'ok' | 'bad' | 'neutral' {
 
 <style scoped>
 .queue { min-width: 0; }
-.lg-pubx { grid-template-columns: minmax(0, 1fr) 132px 116px 92px auto; column-gap: 16px; }
+.lg-pubx { grid-template-columns: minmax(0, 1fr) 132px 116px 92px auto; column-gap: var(--s4); }
 </style>

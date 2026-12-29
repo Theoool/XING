@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import ArticleReader from '@/components/article/ArticleReader.vue'
 import type { PlatformAccount, PublishJob } from '@/api/publishing'
 import type { PublishJobUpdateInput } from '@/api/publishing'
@@ -25,6 +27,28 @@ const preview = ref(false)
 const platformLabel: Record<string, string> = { WECHAT: '公众号', XIAOHONGSHU: '小红书' }
 
 const selectedAccount = computed(() => props.accounts.find((row) => row.id === accountId.value) ?? null)
+/* 原来下拉里有一个「当前绑定账号」兜底选项：账号列表里没有这个 id 时也要能显示。 */
+const accountOptions = computed(() => {
+  const rows = props.accounts.map((account) => ({
+    value: account.id,
+    label: `${account.display_name} · ${platformLabel[account.platform]} · ${account.profile_key}`,
+  }))
+  const jobAccountId = props.job?.platform_account_id
+  if (jobAccountId && !props.accounts.some((account) => account.id === jobAccountId)) {
+    rows.push({ value: jobAccountId, label: `${jobAccountId} · 当前绑定账号` })
+  }
+  return rows
+})
+const BODY_VIEWS = [
+  { value: 'edit', label: '编辑' },
+  { value: 'preview', label: '排版预览' },
+]
+const bodyView = computed({
+  get: () => (preview.value ? 'preview' : 'edit'),
+  set: (value: string) => {
+    preview.value = value === 'preview'
+  },
+})
 const titleLimit = computed(() => (selectedAccount.value?.platform === 'XIAOHONGSHU' ? 20 : 64))
 const bodyLimit = computed(() => (selectedAccount.value?.platform === 'XIAOHONGSHU' ? 1000 : 200000))
 
@@ -68,14 +92,7 @@ function submit() {
     <div class="edit">
       <label class="field">
         <span class="field__label">平台账号</span>
-        <select v-model="accountId" class="input">
-          <option v-for="account in accounts" :key="account.id" :value="account.id">
-            {{ account.display_name }} · {{ platformLabel[account.platform] }} · {{ account.profile_key }}
-          </option>
-          <option v-if="job && !accounts.some((account) => account.id === job?.platform_account_id)" :value="job?.platform_account_id ?? ''">
-            {{ job?.platform_account_id }} · 当前绑定账号
-          </option>
-        </select>
+        <BaseSelect v-model="accountId" :options="accountOptions" aria-label="平台账号" />
       </label>
       <label class="field">
         <span class="field__label">标题 <em>{{ title.length }}/{{ titleLimit }}</em></span>
@@ -84,10 +101,14 @@ function submit() {
       <div class="field">
         <div class="edit__field-head">
           <span class="field__label">正文 <em>{{ body.length }}/{{ bodyLimit }}</em></span>
-          <div class="segmented" role="tablist" aria-label="正文编辑模式">
-            <button type="button" class="segmented__item" :class="{ 'is-active': !preview }" @click="preview = false">编辑</button>
-            <button type="button" class="segmented__item" :class="{ 'is-active': preview }" @click="preview = true">排版预览</button>
-          </div>
+          <BaseTabs
+            v-model="bodyView"
+            :items="BODY_VIEWS"
+            list-class="segmented"
+            item-class="segmented__item"
+            active-class="is-active"
+            aria-label="正文编辑模式"
+          />
         </div>
         <textarea v-if="!preview" v-model="body" class="input edit__body" :maxlength="bodyLimit" />
         <div v-else class="edit__preview">
@@ -120,15 +141,15 @@ function submit() {
 </template>
 
 <style scoped>
-.edit { display: grid; gap: 12px; }
-.field { display: grid; gap: 6px; }
-.field__label { display: flex; justify-content: space-between; color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
-.field__label em { color: var(--muted); font-style: normal; font-weight: 400; }
-.edit__field-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.edit { display: grid; gap: var(--s3); }
+.field { display: grid; gap: var(--s1-5); }
+.field__label { display: flex; justify-content: space-between; color: var(--ink-3); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
+.field__label em { color: var(--muted); font-style: normal; font-weight: var(--fw-regular); }
+.edit__field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2-5); }
 .edit__field-head .field__label { flex: 1; }
 .edit__body { min-height: 250px; resize: vertical; line-height: 1.7; user-select: text; }
-.edit__preview { min-height: 250px; height: 300px; overflow: auto; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.edit__preview-empty { padding: 40px 12px; color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.edit__preview { min-height: 250px; height: 300px; overflow: auto; padding: var(--s4) var(--s4-5); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.edit__preview-empty { padding: var(--s10) var(--s3); color: var(--muted); font-size: var(--text-caption); text-align: center; }
 .edit__attempts { max-width: 180px; }
-.edit__error { padding: 9px 11px; border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--text-xs); }
+.edit__error { padding: var(--s2-5) var(--s3); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--text-caption); }
 </style>

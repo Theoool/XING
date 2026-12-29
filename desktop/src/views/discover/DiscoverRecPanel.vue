@@ -3,6 +3,7 @@ import { computed, inject, ref } from 'vue'
 import { ArrowUpRight, ChevronDown } from 'lucide-vue-next'
 
 import CreativeSessionPanel from '@/components/CreativeSessionPanel.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import MeterBar from '@/components/MeterBar.vue'
 import { DISCOVER_CONTEXT } from './context'
 
@@ -18,6 +19,19 @@ const {
 } = controller
 
 const leadLoadingAny = computed(() => leadLoading.value)
+
+/* 线索类型分段：文字沿用原来的「名称 + 条数」，不改 .seg-item 里的排版。 */
+const tabItems = computed(() => [
+  { value: 'hot', label: `热点 ${tabCount('hot')}` },
+  { value: 'match', label: `匹配 ${tabCount('match')}` },
+  { value: 'asset', label: `资产派生 ${tabCount('asset')}` },
+])
+const tabValue = computed({
+  get: () => tab.value,
+  set: (value: string) => {
+    if (value === 'hot' || value === 'match' || value === 'asset') switchTab(value)
+  },
+})
 
 /* ── 筛选浮纸：状态 + 是否与我有关 ────────────────────────────── */
 const filterOpen = ref(false)
@@ -52,11 +66,7 @@ function clearFilters() {
 <template>
   <div>
     <div class="query">
-      <div class="seg" role="tablist" aria-label="线索类型">
-        <button class="seg-item" :class="{ active: tab === 'hot' }" @click="switchTab('hot')">热点 {{ tabCount('hot') }}</button>
-        <button class="seg-item" :class="{ active: tab === 'match' }" @click="switchTab('match')">匹配 {{ tabCount('match') }}</button>
-        <button class="seg-item" :class="{ active: tab === 'asset' }" @click="switchTab('asset')">资产派生 {{ tabCount('asset') }}</button>
-      </div>
+      <BaseTabs v-model="tabValue" :items="tabItems" variant="seg" aria-label="线索类型" />
       <div v-if="tab !== 'asset'" class="query-right">
         <button class="btn btn--text btn--sm" :aria-expanded="filterOpen" @click="filterOpen = !filterOpen">
           筛选{{ appliedCount ? ` (${appliedCount})` : '' }}
@@ -130,25 +140,25 @@ function clearFilters() {
     </div>
 
     <!-- 今日优先 -->
-    <div v-if="tab === 'hot' && topRecommendation" class="focus-wrap" style="margin-bottom: 20px">
-      <article class="focus-paper" style="padding: 20px 26px" @click="openRecommendation(topRecommendation)">
-        <div class="focus-top" style="margin-bottom: 10px">
+    <div v-if="tab === 'hot' && topRecommendation" class="focus-wrap" style="margin-bottom: var(--s5)">
+      <article class="focus-paper" style="padding: var(--s5) var(--s6)" @click="openRecommendation(topRecommendation)">
+        <div class="focus-top" style="margin-bottom: var(--s2-5)">
           <span class="sm sm--todo"><i />今日优先</span>
           <span class="mono">{{ recSourceLabel(topRecommendation) }}</span>
         </div>
-        <h2 class="focus-title" style="font-size: 22px">{{ topRecommendation.title }}</h2>
-        <p class="focus-reason" style="margin-top: 8px">{{ recReason(topRecommendation) }}</p>
+        <h2 class="focus-title" style="font-size: var(--text-title)">{{ topRecommendation.title }}</h2>
+        <p class="focus-reason" style="margin-top: var(--s2)">{{ recReason(topRecommendation) }}</p>
       </article>
     </div>
 
-    <div v-if="researchingKey" class="sheet-block" style="margin-bottom: 14px; padding: 12px 20px">
+    <div v-if="researchingKey" class="sheet-block" style="margin-bottom: var(--s3-5); padding: var(--s3) var(--s5)">
       <div class="row gap-2">
         <span class="sm sm--todo"><i />{{ researchStatus || '正在调研…' }}</span>
         <span class="mono">{{ researchingKey.startsWith('hot:') ? '热点线索' : '匹配线索' }} · 完成后自动进入选题池</span>
       </div>
-      <div style="margin-top: 8px"><MeterBar :value="60" tone="accent" :height="2" /></div>
+      <div style="margin-top: var(--s2)"><MeterBar :value="60" tone="accent" :height="2" /></div>
     </div>
-    <div v-if="researchError" class="state-fail" role="alert" style="margin-bottom: 14px">
+    <div v-if="researchError" class="state-fail" role="alert" style="margin-bottom: var(--s3-5)">
       <p>{{ researchError }}</p>
     </div>
 
@@ -157,7 +167,7 @@ function clearFilters() {
       <div v-if="tab === 'match' && matchError" class="empty-manuscript">
         <h3>还没有外部匹配</h3>
         <p>{{ matchError }}</p>
-        <div style="margin-top: 14px">
+        <div style="margin-top: var(--s3-5)">
           <button class="btn btn--primary" @click="router.push('/operations?tab=strategy')">先建战略</button>
         </div>
       </div>
@@ -172,7 +182,7 @@ function clearFilters() {
       <div v-else-if="!currentLeads.length" class="empty-manuscript">
         <h3>还没有符合条件的线索</h3>
         <p>{{ emptyLeadDescription }} 添加订阅源后，相关报道会汇总到这里。</p>
-        <div style="margin-top: 14px">
+        <div style="margin-top: var(--s3-5)">
           <button class="btn btn--primary" @click="router.push('/operations?tab=rss')">添加来源</button>
         </div>
       </div>
@@ -203,9 +213,9 @@ function clearFilters() {
               </div>
 
               <!-- 行内展开：依据与度量 -->
-              <div v-if="isLeadExpanded(item)" style="margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 12px" @click.stop>
-                <p v-if="headline(item) !== item.title" class="mono" style="margin-bottom: 8px">原文：{{ item.title }}</p>
-                <div v-if="hasRelevance(item)" class="entry-meta" style="margin-bottom: 10px">
+              <div v-if="isLeadExpanded(item)" style="margin-top: var(--s3-5); border-top: 1px solid var(--rule); padding-top: var(--s3)" @click.stop>
+                <p v-if="headline(item) !== item.title" class="mono" style="margin-bottom: var(--s2)">原文：{{ item.title }}</p>
+                <div v-if="hasRelevance(item)" class="entry-meta" style="margin-bottom: var(--s2-5)">
                   <span v-if="item.profile_match_score !== undefined">IP {{ Math.round(item.profile_match_score * 100) }}</span>
                   <span v-if="item.strategy_match_score !== undefined">战略 {{ Math.round(item.strategy_match_score * 100) }}</span>
                   <span v-if="item.asset_match_score !== undefined">资产 {{ Math.round(item.asset_match_score * 100) }}</span>
@@ -213,7 +223,7 @@ function clearFilters() {
                   <em v-if="item.match_reasons?.length">{{ item.match_reasons.join('；') }}</em>
                   <em v-else-if="item.context_missing">还没有画像/战略，当前只按热度排序</em>
                 </div>
-                <div style="display: grid; gap: 8px; max-width: 520px">
+                <div style="display: grid; gap: var(--s2); max-width: 520px">
                   <div v-for="metric in leadMetrics(item)" :key="metric.label" class="row gap-3">
                     <span class="mono" style="width: 64px">{{ metric.label }}</span>
                     <MeterBar :value="metric.value" :tone="metric.tone" :height="2" />
@@ -239,12 +249,12 @@ function clearFilters() {
 
     <!-- 资产派生 -->
     <template v-else>
-      <div v-if="pipeline" class="sheet-block" style="margin-bottom: 14px">
-        <div class="sec-head" style="padding-top: 10px">
+      <div v-if="pipeline" class="sheet-block" style="margin-bottom: var(--s3-5)">
+        <div class="sec-head" style="padding-top: var(--s2-5)">
           <h2 class="sec-title">从资产生成候选</h2>
           <span class="sec-meta">{{ pipeline.assets_total }} 篇资产 · {{ pipeline.assets_with_body }} 篇有正文</span>
         </div>
-        <div class="entry-meta" style="gap: 14px; margin-bottom: 12px">
+        <div class="entry-meta" style="gap: var(--s3-5); margin-bottom: var(--s3)">
           <span>资产 {{ pipeline.assets_total }}</span>
           <span>已整理 {{ pipeline.assets_with_atoms }}</span>
           <span>要点 {{ pipeline.atoms_total }}</span>
@@ -267,7 +277,7 @@ function clearFilters() {
           <span class="grow" />
           <CreativeSessionPanel :workspace-id="wsId" />
         </div>
-        <div v-if="pipelineBusy" style="margin-top: 12px"><MeterBar :value="pipelineProgress" tone="accent" :height="2" /></div>
+        <div v-if="pipelineBusy" style="margin-top: var(--s3)"><MeterBar :value="pipelineProgress" tone="accent" :height="2" /></div>
       </div>
 
       <div v-if="assetQuery.isLoading.value" class="sheet-block">
@@ -315,12 +325,12 @@ function clearFilters() {
 
 <style scoped>
 .filter-pop {
-  width: 360px; max-width: 100%; margin: -4px 0 14px; padding: 12px 0 0;
+  width: 360px; max-width: 100%; margin: calc(var(--s1) * -1) 0 var(--s3-5); padding: var(--s3) 0 0;
   border: 1px solid var(--ink); background: var(--paper);
 }
-.fp-group { padding: 0 14px 10px; }
-.fp-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); padding: 4px 0 6px; }
-.fp-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; font-size: 13.5px; color: var(--ink-2); text-align: left; }
+.fp-group { padding: 0 var(--s3-5) var(--s2-5); }
+.fp-label { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); padding: var(--s1) 0 var(--s1-5); }
+.fp-row { display: flex; align-items: center; gap: var(--s2-5); width: 100%; height: 32px; font-size: var(--text-body); color: var(--ink-2); text-align: left; }
 .fp-row:hover { color: var(--ink); background: var(--sheet-2); }
-.fp-foot { display: flex; justify-content: flex-end; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--rule); }
+.fp-foot { display: flex; justify-content: flex-end; gap: var(--s1); padding: var(--s2-5) var(--s3); border-top: 1px solid var(--rule); }
 </style>

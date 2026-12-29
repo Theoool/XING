@@ -107,8 +107,11 @@ async def test_voice_learning_loop(client: AsyncClient, workspace: dict) -> None
     preview = await client.get(f"{API}/workspaces/{workspace_id}/voice/preview")
     assert preview.status_code == 200, preview.text
     text_block = preview.json()["text"] or ""
-    assert "【你的表达习惯】" in text_block
-    assert "【语感参照】" in text_block
+    # 预览展示真正会进写作 prompt 的风格包：整篇原文范文（不是统计+切片）。
+    assert "【作者原文范文（学写法，不抄内容）】" in text_block
+    # 整篇入选，不截断：开头与收尾都在（最多 3 篇，任一索引都可）。
+    assert any(f"我第 {index} 次删掉了写好的稿子。" in text_block for index in range(5))
+    assert "这个账，读者算得比你清楚。" in text_block
 
     # 同一轮重算顺带产出标题档案：5 个历史标题足够。
     title_detail = await client.get(
@@ -446,7 +449,7 @@ async def test_manual_voice_rules_are_versioned_and_locked(
     preview = (await client.get(f"{API}/workspaces/{workspace_id}/voice/preview")).json()
     text_block = preview["text"] or ""
     assert "语气：克制、短句、只写亲身经历" in text_block
-    assert "禁用这些词：赋能、闭环" in text_block
+    assert "禁用词：赋能、闭环" in text_block
     assert "少用这些句式：不是 A 而是 B" in text_block
     assert "一段只讲一件事" in text_block
 

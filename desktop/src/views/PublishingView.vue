@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { listAssets } from '@/api'
 import { errorMessage } from '@/api/client'
@@ -44,6 +44,7 @@ type QueueFilter = 'all' | 'active' | 'awaiting' | 'published' | 'issues'
 
 const app = useAppStore()
 const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 const wsId = computed(() => app.currentWorkspaceId)
 const workspaceId = wsId
@@ -51,6 +52,7 @@ const actionError = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const queueFilter = ref<QueueFilter>('all')
 const createOpen = ref(false)
+const preselectAssetId = ref('')
 const approvalJob = ref<PublishJob | null>(null)
 const detailJob = ref<PublishJob | null>(null)
 const editJob = ref<PublishJob | null>(null)
@@ -313,8 +315,45 @@ function requestCreate() {
     actionError.value = '当前工作区还没有 READY 成稿'
     return
   }
+  preselectAssetId.value = ''
   createOpen.value = true
 }
+
+/** 关闭新建浮弹：清掉深链预选的资产，下次打开回到默认选中。 */
+function closeCreate() {
+  createOpen.value = false
+  preselectAssetId.value = ''
+}
+
+/** 从资产详情「去发布」带来的资产 id（?asset=），打开新建浮弹时优先选中它。 */
+function assetFromQuery(): string {
+  return typeof route.query.asset === 'string' ? route.query.asset : ''
+}
+
+/** 消费 ?new=1 / ?asset= 这类一次性深链参数：处理完就清掉，刷新不会重复弹。
+ *  数据还在加载时不清参数（否则 watch 会先把参数清掉、数据到了反而没得消费）。 */
+function consumeCreateQuery() {
+  const fromAsset = assetFromQuery()
+  const wantsNew = route.query.new === '1' || Boolean(fromAsset)
+  if (!wantsNew) return
+  if (loading.value) return
+  if (!activeAccounts.value.length) {
+    actionError.value = '请先在右侧完成设备配对，并为当前活动设备绑定平台账号'
+  } else if (!assets.value.length) {
+    actionError.value = '当前工作区还没有 READY 成稿'
+  } else {
+    preselectAssetId.value = fromAsset
+    createOpen.value = true
+  }
+  const { asset: _a, new: _n, ...rest } = route.query
+  void router.replace({ query: rest })
+}
+
+/** 深链参数在数据就绪后才消费（资产/账号是异步取回来的）；数据回来后自动重跑。 */
+watch([() => route.query.asset, () => route.query.new, assets, activeAccounts, loading], consumeCreateQuery)
+// 从别的页带着 ?asset= / ?new=1 切进来时，数据可能已经在 vue-query 缓存里：
+// 上面的 watch 不会再触发，所以挂载时补跑一次。
+onMounted(consumeCreateQuery)
 
 async function afterJobCreated(job: PublishJob) {
   approvalJob.value = job
@@ -476,11 +515,11 @@ watch([() => route.query.job, jobs], openFromQuery)
           </template>
         </PageHead>
 
-        <div v-if="error" class="state-fail" role="alert" style="margin-bottom: 14px">
+        <div v-if="error" class="state-fail" role="alert" style="margin-bottom: var(--s3-5)">
           <p>{{ error }}</p>
           <button class="btn btn--text btn--sm" @click="loadAll">重试</button>
         </div>
-        <div v-else-if="notice" class="mono" style="margin-bottom: 12px">{{ notice }}</div>
+        <div v-else-if="notice" class="mono" style="margin-bottom: var(--s3)">{{ notice }}</div>
 
         <div class="publishing-layout">
           <PublishingQueue
@@ -519,7 +558,8 @@ watch([() => route.query.job, jobs], openFromQuery)
       :workspace-id="workspaceId"
       :accounts="activeAccounts"
       :assets="assets"
-      @close="createOpen = false"
+      :preselect-asset-id="preselectAssetId"
+      @close="closeCreate"
       @created="afterJobCreated"
     />
     <PublishApprovalModal
@@ -571,6 +611,6 @@ watch([() => route.query.job, jobs], openFromQuery)
 
 <style scoped>
 .publishing-page { display: grid; gap: 0; }
-.publishing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
+.publishing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s7); align-items: start; }
 @container viewport (width < 960px) { .publishing-layout { grid-template-columns: 1fr; } }
 </style>

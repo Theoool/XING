@@ -5,16 +5,20 @@ import { computed, ref, watch } from 'vue'
 import { waitForTask } from '@/api'
 import { queryKeys } from '@/api/queryKeys'
 import {
+  addVoiceFeedback,
+  evaluateVoice,
   getVoice,
   getVoicePreview,
   listVoiceFeedback,
   patchVoiceRules,
   rebuildVoice,
   resolveVoiceFeedback,
+  type VoiceEvaluateResult,
   type VoiceFeedbackEvent,
   type VoiceProfile,
 } from '@/api/voice'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import { relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
@@ -24,6 +28,10 @@ const emit = defineEmits<{ close: []; updated: [] }>()
 const app = useAppStore()
 const queryClient = useQueryClient()
 const busy = ref('')
+const evalText = ref('')
+const evalResult = ref<VoiceEvaluateResult | null>(null)
+const fbBefore = ref('')
+const fbAfter = ref('')
 const form = ref({
   tone: '',
   habits: '',
@@ -53,6 +61,55 @@ const feedback = computed<VoiceFeedbackEvent[]>(() => feedbackQuery.data.value ?
 const loading = computed(
   () => detailQuery.isLoading.value || previewQuery.isLoading.value || feedbackQuery.isLoading.value,
 )
+
+const evalVerdictText = computed(() => {
+  const verdict = evalResult.value?.verdict
+  if (verdict === 'IN_ENVELOPE') return '在包络内（像你）'
+  if (verdict === 'DRIFTED') return '漂移（不像你）'
+  if (verdict === 'UNKNOWN') return '样本不足，判不了'
+  return verdict ?? ''
+})
+
+const evalVerdictClass = computed(() => ({
+  'chip--ok': evalResult.value?.verdict === 'IN_ENVELOPE',
+  'chip--warn': evalResult.value?.verdict === 'DRIFTED',
+  'chip--plain': evalResult.value?.verdict === 'UNKNOWN',
+}))
+
+async function runEvaluate() {
+  if (!evalText.value.trim()) return
+  busy.value = 'evaluate'
+  try {
+    evalResult.value = await evaluateVoice(props.workspaceId, {
+      text: evalText.value.trim(),
+      content_type: 'GENERAL',
+    })
+  } catch (error) {
+    app.toast(error instanceof Error ? error.message : '评测失败', 'bad')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function submitFeedback() {
+  if (!fbBefore.value.trim() || !fbAfter.value.trim()) return
+  busy.value = 'feedback'
+  try {
+    await addVoiceFeedback(props.workspaceId, {
+      before: fbBefore.value.trim(),
+      after: fbAfter.value.trim(),
+      origin: 'EXPLICIT',
+    })
+    fbBefore.value = ''
+    fbAfter.value = ''
+    await queryClient.invalidateQueries({ queryKey: queryKeys.voice.feedback(props.workspaceId) })
+    app.toast('已记下这条反馈，等你在列表里确认', 'ok')
+  } catch (error) {
+    app.toast(error instanceof Error ? error.message : '提交失败', 'bad')
+  } finally {
+    busy.value = ''
+  }
+}
 
 function splitItems(value: string): string[] {
   return value
@@ -218,19 +275,19 @@ watch(
 
       <div class="voice-fields">
         <div class="field">
-          <div class="voice-field__head"><label class="field__label">语气</label><label class="voice-lock"><input v-model="form.locks.tone" type="checkbox" />锁定</label></div>
+          <div class="voice-field__head"><label class="field__label">语气</label><label class="voice-lock"><BaseCheckbox v-model="form.locks.tone" aria-label="锁定语气体检" />锁定</label></div>
           <input v-model="form.tone" class="input" placeholder="例如：克制、具体、自嘲、短句" />
         </div>
         <div class="field">
-          <div class="voice-field__head"><label class="field__label">表达习惯</label><label class="voice-lock"><input v-model="form.locks.habits" type="checkbox" />锁定</label></div>
+          <div class="voice-field__head"><label class="field__label">表达习惯</label><label class="voice-lock"><BaseCheckbox v-model="form.locks.habits" aria-label="锁定语气体检" />锁定</label></div>
           <textarea v-model="form.habits" class="textarea" rows="3" placeholder="每行一条，只写能指导下一句的具体习惯" />
         </div>
         <div class="field">
-          <div class="voice-field__head"><label class="field__label">禁用词</label><label class="voice-lock"><input v-model="form.locks.banned" type="checkbox" />锁定</label></div>
+          <div class="voice-field__head"><label class="field__label">禁用词</label><label class="voice-lock"><BaseCheckbox v-model="form.locks.banned" aria-label="锁定语气体检" />锁定</label></div>
           <textarea v-model="form.banned" class="textarea" rows="2" placeholder="每行一个词或短语" />
         </div>
         <div class="field">
-          <div class="voice-field__head"><label class="field__label">少用句式</label><label class="voice-lock"><input v-model="form.locks.avoid_patterns" type="checkbox" />锁定</label></div>
+          <div class="voice-field__head"><label class="field__label">少用句式</label><label class="voice-lock"><BaseCheckbox v-model="form.locks.avoid_patterns" aria-label="锁定语气体检" />锁定</label></div>
           <textarea v-model="form.avoidPatterns" class="textarea" rows="2" placeholder="每行一种句式" />
         </div>
       </div>
@@ -238,6 +295,40 @@ watch(
       <details class="voice-preview" open>
         <summary>模型实际看到的风格提示词</summary>
         <pre>{{ preview || '当前规则为空，写作时会主要依赖范文与统计习惯。' }}</pre>
+      </details>
+
+      <details class="voice-preview" open>
+        <summary>自包络评测 · 这段像不像我</summary>
+        <div class="col gap-2" style="margin-top: var(--s2)">
+          <textarea v-model="evalText" class="textarea" rows="4" placeholder="粘贴一段要判断的正文…" />
+          <div class="row gap-2" style="flex-wrap: wrap">
+            <button class="btn btn--sm btn--primary" :disabled="busy === 'evaluate' || !evalText.trim()" @click="runEvaluate">
+              {{ busy === 'evaluate' ? '正在评测…' : '评测' }}
+            </button>
+            <template v-if="evalResult">
+              <span class="chip" :class="evalVerdictClass">{{ evalVerdictText }}</span>
+              <span v-if="evalResult.percentile != null" class="mono muted">分位 {{ Math.round(evalResult.percentile * 100) }}%</span>
+              <span class="mono muted">{{ evalResult.reference_docs }} 篇参照</span>
+            </template>
+          </div>
+          <p v-if="evalResult?.reason" class="muted">{{ evalResult.reason }}</p>
+          <ul v-if="evalResult?.issues?.length" class="voice-eval-issues">
+            <li v-for="(issue, i) in evalResult.issues" :key="i">{{ issue.description }}</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="voice-preview">
+        <summary>记一条反馈：这句不像我</summary>
+        <div class="col gap-2" style="margin-top: var(--s2)">
+          <input v-model="fbBefore" class="input" placeholder="原句（AI 写法）" />
+          <input v-model="fbAfter" class="input" placeholder="你会怎么写" />
+          <div class="row gap-2">
+            <button class="btn btn--sm" :disabled="busy === 'feedback' || !fbBefore.trim() || !fbAfter.trim()" @click="submitFeedback">
+              {{ busy === 'feedback' ? '正在提交…' : '记下这条反馈' }}
+            </button>
+          </div>
+        </div>
       </details>
 
       <div v-if="feedback.length" class="voice-feedback">
@@ -272,17 +363,18 @@ watch(
 </template>
 
 <style scoped>
-.voice-empty { padding: 28px 8px; text-align: center; }
-.voice-fields { display: grid; gap: 14px; }
+.voice-empty { padding: var(--s7) var(--s2); text-align: center; }
+.voice-fields { display: grid; gap: var(--s3-5); }
 .voice-field__head { display: flex; align-items: center; justify-content: space-between; }
-.voice-lock { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--text-xs); cursor: pointer; }
-.voice-preview { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); }
-.voice-preview summary { cursor: pointer; font-weight: 600; }
-.voice-preview pre { margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: var(--text-sm); line-height: 1.7; color: var(--text-2); }
-.voice-feedback { display: grid; gap: 10px; }
-.voice-feedback__item { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
-.voice-feedback__diff { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: start; font-size: var(--text-sm); line-height: 1.6; color: var(--text-2); }
+.voice-lock { display: inline-flex; align-items: center; gap: var(--s1-5); color: var(--muted); font-size: var(--text-caption); cursor: pointer; }
+.voice-preview { border: 1px solid var(--line); border-radius: var(--r-none); padding: var(--s3) var(--s3-5); background: var(--surface-2); }
+.voice-preview summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.voice-eval-issues { margin: 0; padding-left: var(--s4-5); font-size: var(--text-caption); color: var(--ink-2); line-height: 1.6; }
+.voice-preview pre { margin: var(--s2-5) 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: var(--text-body-sm); line-height: 1.7; color: var(--ink-2); }
+.voice-feedback { display: grid; gap: var(--s2-5); }
+.voice-feedback__item { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-none); }
+.voice-feedback__diff { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--s2-5); align-items: start; font-size: var(--text-body-sm); line-height: 1.6; color: var(--ink-2); }
 .voice-feedback__diff b { color: var(--muted); }
-.voice-exemplar { margin-top: 10px; }
-.voice-exemplar p { margin: 4px 0 0; font-size: var(--text-sm); line-height: 1.7; color: var(--text-2); }
+.voice-exemplar { margin-top: var(--s2-5); }
+.voice-exemplar p { margin: var(--s1) 0 0; font-size: var(--text-body-sm); line-height: 1.7; color: var(--ink-2); }
 </style>

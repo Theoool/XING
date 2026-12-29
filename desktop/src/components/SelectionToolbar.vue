@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useClipboard, useEventListener } from '@vueuse/core'
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { importAsset } from '@/api'
@@ -7,9 +8,12 @@ import { useAppStore } from '@/stores/app'
 
 /** 划词工具条：在阅读正文 / 工作流正文里选中一段文字后浮出。
  *  引用 / 问资产 → 打开问资产抽屉并预填；摘录 → 存成 NOTE 资产；复制 → 剪贴板。
- *  浮弹、抽屉、检查器打开时不出现（避免嵌套浮层）。 */
+ *  浮弹、抽屉、检查器打开时不出现（避免嵌套浮层）。
+ *  三个全局监听（mouseup / keydown / scroll）走 vueuse 的 useEventListener，
+ *  挂载与卸载由它托管；剪贴板走 useClipboard（非安全上下文下它自动降级到 execCommand）。 */
 const app = useAppStore()
 const router = useRouter()
+const { copy: writeClipboard } = useClipboard()
 
 const SELECTORS = '.article-reader, .wf-detail-pane, .wf-detail-body, .wf-preview, .profile-sec, .prose, .reading-body, .insp-quote, .point__body, .revise-doc, .article-body'
 const BLOCKED = '.drawer, .modal-scrim, .palette, .inspector, .drawer-scrim, .help-wrap'
@@ -84,7 +88,7 @@ async function excerpt() {
 async function copy() {
   const value = text.value
   try {
-    await navigator.clipboard.writeText(value)
+    await writeClipboard(value)
     hide()
     app.showSlip('已复制选中文字')
   } catch {
@@ -112,17 +116,9 @@ function onScroll() {
   })
 }
 
-onMounted(() => {
-  document.addEventListener('mouseup', onMouseUp)
-  document.addEventListener('keydown', onKey, true)
-  window.addEventListener('scroll', onScroll, true)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('mouseup', onMouseUp)
-  document.removeEventListener('keydown', onKey, true)
-  window.removeEventListener('scroll', onScroll, true)
-  if (scrollFrame) window.cancelAnimationFrame(scrollFrame)
-})
+useEventListener(document, 'mouseup', onMouseUp)
+useEventListener(document, 'keydown', onKey, { capture: true })
+useEventListener(window, 'scroll', onScroll, { capture: true, passive: true })
 </script>
 
 <template>

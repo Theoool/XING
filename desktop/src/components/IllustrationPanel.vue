@@ -13,6 +13,7 @@ import {
 import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/api/client'
+import BaseSelect from '@/components/BaseSelect.vue'
 import SocialCardCanvas from '@/components/SocialCardCanvas.vue'
 import { renderCardBlob, type CardRenderData } from '@/lib/cardRenderer'
 import {
@@ -83,6 +84,11 @@ const anchorOptions = computed(() => {
       label: visualAnchorLabel(segment.index, effectiveSegments.value),
     }))
 })
+
+/* BaseSelect 只吃字符串值：这里把段落序号折成字符串，回写时再 Number 回去。 */
+const anchorSelectOptions = computed(() =>
+  anchorOptions.value.map((option) => ({ value: String(option.value), label: option.label })),
+)
 
 function load() {
   if (!props.workspaceId || !props.contentId) return
@@ -172,7 +178,7 @@ function addCard() {
   const card: ArticleVisualCard = {
     id,
     kind,
-    eyebrow: template?.eyebrow ?? (kind === 'quote' ? '文中信息图 · 关键判断' : '文中信息图 · 速览'),
+    eyebrow:"",
     title: template?.title ?? selected.value?.title ?? '补充一个判断',
     body: template?.body ?? selected.value?.body ?? '写一句你想强调的解释。',
     bullets: template?.bullets ?? [],
@@ -444,15 +450,12 @@ watch(
           </label>
           <label class="visual-field">
             <span>插入位置</span>
-            <select
-              class="input"
-              :value="selected.anchor"
-              @change="updateSelected({ anchor: Number(($event.target as HTMLSelectElement).value) })"
-            >
-              <option v-for="option in anchorOptions" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </option>
-            </select>
+            <BaseSelect
+              :model-value="String(selected.anchor)"
+              :options="anchorSelectOptions"
+              aria-label="插入位置"
+              @update:model-value="updateSelected({ anchor: Number($event || 0) })"
+            />
           </label>
           <button class="btn btn--sm btn--danger remove-visual" :disabled="config.cards.length <= 1" @click="removeSelected">
             <Trash2 :size="13" />删除这张
@@ -472,29 +475,29 @@ watch(
 .visual-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--s3-5);
 }
 
 .visual-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
+  gap: var(--s4-5);
 }
 
 
 .visual-head h3 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--s1);
   font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 600;
+  font-size: var(--text-title-sm);
+  font-weight: var(--fw-semibold);
 }
 
 .visual-head p {
   max-width: 620px;
   margin: 0;
   color: var(--ink-3);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.65;
 }
 
@@ -502,31 +505,31 @@ watch(
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  padding: 9px 11px;
+  gap: var(--s2);
+  padding: var(--s2-5) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-2);
 }
 
 .visual-theme-label {
-  margin-right: 2px;
+  margin-right: var(--s-half);
   color: var(--ink-3);
-  font-size: var(--text-2xs);
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
 
 .theme-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s1-5);
   height: 26px;
-  padding: 0 9px 0 6px;
+  padding: 0 var(--s2-5) 0 var(--s1-5);
   border: 1px solid var(--line);
   border-radius: var(--r-full);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 
 .theme-pill:hover {
@@ -549,10 +552,10 @@ watch(
 .visual-count {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   margin-left: auto;
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 
 .visual-count svg {
@@ -562,14 +565,14 @@ watch(
 .visual-workspace {
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr) 276px;
-  gap: 12px;
+  gap: var(--s3);
   align-items: start;
 }
 
 .visual-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--s2);
   min-width: 0;
 }
 
@@ -578,9 +581,9 @@ watch(
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) 14px;
   align-items: center;
-  gap: 8px;
+  gap: var(--s2);
   width: 100%;
-  padding: 6px;
+  padding: var(--s1-5);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -605,7 +608,7 @@ watch(
 .visual-row__thumb {
   display: block;
   width: 76px;
-  border-radius: 4px;
+  border-radius: var(--r-none);
   overflow: hidden;
   border: 1px solid var(--line);
 }
@@ -618,16 +621,16 @@ watch(
 
 .visual-row__copy small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.04em;
 }
 
 .visual-row__copy b {
-  margin-top: 2px;
+  margin-top: var(--s-half);
   overflow: hidden;
   color: var(--ink);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
   line-height: 1.35;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -635,10 +638,10 @@ watch(
 }
 
 .visual-row__copy em {
-  margin-top: 3px;
+  margin-top: var(--s1);
   overflow: hidden;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-micro);
   font-style: normal;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -649,13 +652,13 @@ watch(
 }
 
 .add-visual {
-  margin-top: 2px;
+  margin-top: var(--s-half);
   border-style: dashed;
 }
 
 .visual-stage {
   min-width: 0;
-  padding: 10px;
+  padding: var(--s2-5);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);
@@ -665,26 +668,26 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 9px;
+  gap: var(--s2-5);
+  margin-bottom: var(--s2-5);
 }
 
 .visual-stage__bar > div:first-child {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-half);
   min-width: 0;
 }
 
 .visual-stage__bar b {
   color: var(--ink);
-  font-size: var(--text-xs);
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
 }
 
 .visual-stage__bar span {
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 
 .visual-stage__canvas {
@@ -698,10 +701,10 @@ watch(
 .visual-stage__foot {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 8px;
+  gap: var(--s2-5);
+  margin-top: var(--s2);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 
 .visual-editor {
@@ -717,53 +720,53 @@ watch(
 
 .visual-editor__head span {
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 
 .visual-editor__head h4 {
-  margin: 2px 0 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
+  margin: var(--s-half) 0 0;
+  font-size: var(--text-body-sm);
+  font-weight: var(--fw-semibold);
 }
 
 .visual-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 9px;
+  gap: var(--s1);
+  margin-top: var(--s2-5);
 }
 
 .visual-field > span {
   display: flex;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--s1-5);
   color: var(--ink-3);
-  font-size: var(--text-2xs);
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
 
 .visual-field em {
   color: var(--muted);
   font-style: normal;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 
 .visual-field .input,
 .visual-field .textarea {
   width: 100%;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.55;
 }
 
 .remove-visual {
   width: 100%;
-  margin-top: 12px;
+  margin-top: var(--s3);
 }
 
 .visual-foot {
   min-height: 20px;
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   line-height: 1.5;
 }
 
@@ -792,8 +795,8 @@ watch(
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 14px;
-    padding-top: 12px;
+    gap: 0 var(--s3-5);
+    padding-top: var(--s3);
     border-top: 1px solid var(--line);
   }
 

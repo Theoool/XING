@@ -26,7 +26,7 @@ from xing.core.model_secrets import (
 )
 from xing.llm.embedding import OpenAIEmbedder
 from xing.llm.factory import ModelSpec, chat_model
-from xing.llm.provider_presets import get_preset
+from xing.llm.provider_presets import get_preset, is_trusted_host
 from xing.models.model_connection import ModelConnection, WorkspaceModelSetting
 from xing.models.runtime import LlmPurpose
 from xing.schemas.model_connection import (
@@ -102,7 +102,9 @@ def _normalize_base_url(provider: str, raw: str | None) -> str:
     if not raw and not preset.base_url:
         raise ApiError(422, "BASE_URL_REQUIRED", "自定义厂商必须填写 Base URL")
     base = (raw or preset.base_url or "").strip().rstrip("/")
-    _validate_outbound_url(base, known=bool(preset.base_url and base == preset.base_url))
+    host = urlsplit(base).hostname
+    known = bool(preset.base_url and base == preset.base_url) or is_trusted_host(host)
+    _validate_outbound_url(base, known=known)
     return base
 
 

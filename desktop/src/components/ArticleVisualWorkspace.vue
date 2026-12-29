@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import AutoIllustrationPanel from '@/components/AutoIllustrationPanel.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import IllustrationPanel from '@/components/IllustrationPanel.vue'
 import type { ContentSegment } from '@/lib/contentStudio'
 
@@ -20,32 +21,40 @@ const props = withDefaults(
 
 const emit = defineEmits<{ changed: [] }>()
 const tab = ref<'graphics' | 'illustrations'>('graphics')
+
+/* 两项都带一行副标题，副标题按 value 查表，BaseTabs 的 items 仍只用 value/label。 */
+const VISUAL_TABS = [
+  { value: 'graphics', label: '信息图' },
+  { value: 'illustrations', label: '自动配图' },
+]
+const VISUAL_HINTS: Record<string, string> = {
+  graphics: '从正文提炼 16:9 观点卡',
+  illustrations: '素材库 / 网络 / AI 候选',
+}
+/* BaseTabs 吃字符串，tab 保持窄联合类型。 */
+const tabValue = computed({
+  get: () => tab.value,
+  set: (value: string) => {
+    if (value === 'graphics' || value === 'illustrations') tab.value = value
+  },
+})
 </script>
 
 <template>
   <div class="article-visual-workspace">
-    <div class="av-tabs" role="tablist" aria-label="文中视觉模式">
-      <button
-        class="av-tab"
-        :class="{ 'is-active': tab === 'graphics' }"
-        role="tab"
-        :aria-selected="tab === 'graphics'"
-        @click="tab = 'graphics'"
-      >
-        信息图
-        <span>从正文提炼 16:9 观点卡</span>
-      </button>
-      <button
-        class="av-tab"
-        :class="{ 'is-active': tab === 'illustrations' }"
-        role="tab"
-        :aria-selected="tab === 'illustrations'"
-        @click="tab = 'illustrations'"
-      >
-        自动配图
-        <span>素材库 / 网络 / AI 候选</span>
-      </button>
-    </div>
+    <BaseTabs
+      v-model="tabValue"
+      :items="VISUAL_TABS"
+      list-class="av-tabs"
+      item-class="av-tab"
+      active-class="is-active"
+      aria-label="文中视觉模式"
+    >
+      <template #item="{ item }">
+        {{ item.label }}
+        <span>{{ VISUAL_HINTS[item.value] }}</span>
+      </template>
+    </BaseTabs>
 
     <IllustrationPanel
       v-if="tab === 'graphics' && props.contentId"
@@ -74,26 +83,26 @@ const tab = ref<'graphics' | 'illustrations'>('graphics')
 .article-visual-workspace {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--s4);
 }
 
-.av-tabs {
+:deep(.av-tabs) {
   display: inline-flex;
   align-self: flex-start;
-  gap: 4px;
-  padding: 4px;
+  gap: var(--s1);
+  padding: var(--s1);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);
 }
 
-.av-tab {
+:deep(.av-tab) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--s-half);
   min-width: 150px;
-  padding: 8px 13px;
+  padding: var(--s2) var(--s3);
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: transparent;
@@ -103,26 +112,26 @@ const tab = ref<'graphics' | 'illustrations'>('graphics')
   transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast);
 }
 
-.av-tab:hover {
+:deep(.av-tab:hover) {
   background: var(--surface);
   color: var(--ink);
 }
 
-.av-tab.is-active {
+:deep(.av-tab.is-active) {
   border-color: var(--line);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-1);
 }
 
-.av-tab span {
+:deep(.av-tab span) {
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 400;
+  font-size: var(--text-micro);
+  font-weight: var(--fw-regular);
   line-height: 1.35;
 }
 
-.av-tab.is-active span {
+:deep(.av-tab.is-active span) {
   color: var(--ink-3);
 }
 </style>

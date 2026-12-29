@@ -18,6 +18,7 @@ from xing.core.errors import NonRetryableError
 from xing.graphs.rewriter import AGENT_NAME as REWRITER_AGENT
 from xing.graphs.rewriter import GRAPH as REWRITER_GRAPH
 from xing.graphs.runtime import invoke_graph
+from xing.prompts.formats import format_block
 from xing.schemas.rewrite import RewriteDraft
 from xing.worker import graph_rewrite_support as legacy_rewriter
 from xing.worker.context import TaskContext
@@ -57,6 +58,7 @@ async def handle_rewrite_segment(task: TaskContext) -> dict[str, Any]:
         )
     actor_id = await legacy_rewriter._resolve_actor(task)
     style = await legacy_rewriter._style_block(task, content_type)
+    shape = await legacy_rewriter._voice_shape(task, content_type)
     brief = legacy_rewriter._brief_of(version)
     out = await invoke_graph(
         REWRITER_GRAPH,
@@ -68,6 +70,7 @@ async def handle_rewrite_segment(task: TaskContext) -> dict[str, Any]:
             "instruction": instruction,
             "brief": brief.model_dump_json() if brief else "",
             "style": style,
+            "format_rules": format_block(content_type, shape=shape),
             "evidence": "",
             "body": target.text,
         },
@@ -140,6 +143,7 @@ async def handle_rewrite_content(task: TaskContext) -> dict[str, Any]:
     brief = legacy_rewriter._brief_of(version)
     evidence = await legacy_rewriter._citable_evidence(task, content_id=content_id)
     actor_id = await legacy_rewriter._resolve_actor(task)
+    shape = await legacy_rewriter._voice_shape(task, content_type)
     out = await invoke_graph(
         REWRITER_GRAPH,
         task,
@@ -150,6 +154,7 @@ async def handle_rewrite_content(task: TaskContext) -> dict[str, Any]:
             "instruction": instruction,
             "brief": brief.model_dump_json() if brief else "",
             "style": await legacy_rewriter._style_block(task, content_type),
+            "format_rules": format_block(content_type, shape=shape),
             "evidence": json.dumps(evidence, ensure_ascii=False, default=str)[:4000],
             "body": version.body,
         },

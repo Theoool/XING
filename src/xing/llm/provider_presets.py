@@ -39,8 +39,24 @@ PRESETS: dict[str, ProviderPreset] = {
 }
 
 
+#: 官方域名后缀。部分网络里 DNS 会把官方域名解析到保留段（如代理的
+#: 198.18.0.0/15），SSRF 校验会把它当内网拒绝；来自这些后缀的 Base URL
+#: 按「已知官方地址」放行。只列厂商自己的域，不含用户可自填的域名。
+TRUSTED_HOST_SUFFIXES: tuple[str, ...] = (".aliyuncs.com",)
+
+
 def get_preset(key: str) -> ProviderPreset | None:
     return PRESETS.get(key.strip().lower())
+
+
+def is_trusted_host(host: str | None) -> bool:
+    name = (host or "").strip().lower().rstrip(".")
+    if not name:
+        return False
+    return any(
+        name == suffix.lstrip(".") or name.endswith(suffix)
+        for suffix in TRUSTED_HOST_SUFFIXES
+    )
 
 
 def public_presets() -> list[dict[str, object]]:
@@ -55,4 +71,11 @@ def public_presets() -> list[dict[str, object]]:
     ]
 
 
-__all__ = ["PRESETS", "ProviderPreset", "get_preset", "public_presets"]
+__all__ = [
+    "PRESETS",
+    "TRUSTED_HOST_SUFFIXES",
+    "ProviderPreset",
+    "get_preset",
+    "is_trusted_host",
+    "public_presets",
+]

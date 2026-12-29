@@ -15,7 +15,7 @@ function close() {
 <template>
   <div v-if="props.open" class="help-wrap" @click.self="close">
     <div class="help-slip" role="dialog" aria-modal="true" aria-label="快捷键速查">
-      <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px">
+      <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4)">
         <div>
           <div class="help-title">快捷键</div>
           <div class="help-desc">{{ app.isMac ? '记法：⌘ 为 Command，⌥ 为 Option。' : '记法：Ctrl 为控制键，Alt 为 Alt 键。' }}按 Esc 关闭。</div>

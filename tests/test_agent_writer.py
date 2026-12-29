@@ -157,7 +157,9 @@ async def test_write_content_leaves_a_complete_audit_trail(workspace):
     assert run.status == AgentRunStatus.SUCCEEDED
     assert run.agent_name == "writer"
     assert run.attempt == 1
-    assert run.step_count == 1
+    # stub 只回 60 字，必然低于 ARTICLE 的 1400 字下限 → review 会触发
+    # rewrite_form 回炉（最多两轮），所以步数不再固定为 1。
+    assert 1 <= run.step_count <= 6
     assert run.total_cost > 0
     assert run.reserved_cost == 0
     assert run.output["content_id"] == str(content_id)
@@ -166,10 +168,10 @@ async def test_write_content_leaves_a_complete_audit_trail(workspace):
         calls = list(
             (await session.execute(select(LlmCall).where(LlmCall.run_id == run.id))).scalars().all()
         )
-    assert len(calls) == 1
+    assert calls, "至少要有一条模型调用"
     assert calls[0].purpose == "generate"
-    assert calls[0].cost == run.total_cost
     assert calls[0].response
+    assert run.total_cost == sum(call.cost for call in calls)
 
 
 async def test_budget_exhausted_leaves_no_partial_content(workspace):
@@ -353,12 +355,12 @@ def test_reviewer_length_gate_warns_instead_of_failing_on_overrun():
 # ---------------------------------------------------------------- 语义保真
 
 
-def test_research_summary_is_labelled_background_not_evidence():
-    """上游调研摘要是模型写的，不能进 prompt 的「事实」位。
+def test_research_summary_stays_out_of_writer_prompt():
+    """上游调研摘要是模型凭 brief 写的先验，不是检索结果 —— 不再进正文 prompt。
 
     这条断言保护的是一个具体事故：``research_topic`` 不做检索，让模型凭 brief
     写 3-6 句「事实摘要」，写入 ``external_events`` 后再被写作阶段当成可引用事实。
-    整条链上没有任何一环能追溯它，所以标签必须自己说清楚。
+    整条链上没有任何一环能追溯它。2026-12-27 审计后整段退出正文 prompt。
     """
     prompt = writer._build_prompt(
         title="远程办公的信任折扣",
@@ -367,10 +369,9 @@ def test_research_summary_is_labelled_background_not_evidence():
         research={"summary": "某研究显示远程团队效率下降 18%。", "keywords": ["远程", "信任"]},
         evidence=[],
     )
-    assert "模型生成，仅用于理解背景" in prompt
-    assert "不得作为 [n] 引用" in prompt
+    assert "某研究显示远程团队效率下降 18%" not in prompt
+    assert "上游调研摘要" not in prompt
     assert "可引用的事实" not in prompt
-    assert "不得据此写具体数字" in prompt
 
 
 def test_grounding_marks_drafts_without_evidence_as_degraded():

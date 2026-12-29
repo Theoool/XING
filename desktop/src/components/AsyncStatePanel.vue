@@ -41,17 +41,17 @@ const emit = defineEmits<{ retry: [] }>()
   <div v-else-if="empty" class="empty-manuscript">
     <h3>{{ emptyTitle }}</h3>
     <p v-if="emptyBody">{{ emptyBody }}</p>
-    <div v-if="$slots['empty-action']" style="margin-top: 14px"><slot name="empty-action" /></div>
+    <div v-if="$slots['empty-action']" style="margin-top: var(--s3-5)"><slot name="empty-action" /></div>
   </div>
   <slot v-else />
 </template>
 
 <style scoped>
 .state-stack { display: grid; gap: 0; }
-.state-head { padding: 6px 0 10px; letter-spacing: 0.08em; }
-.state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.state-head { padding: var(--s1-5) 0 var(--s2-5); letter-spacing: 0.08em; }
+.state-row { padding: var(--s3-5) 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s2); }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
-.state-fail { border-left: 2px solid var(--claret); padding: 6px 0 6px 14px; }
-.state-fail p { font-size: 13px; line-height: 1.6; color: var(--ink-2); margin-bottom: 6px; }
+.state-fail { border-left: 2px solid var(--claret); padding: var(--s1-5) 0 var(--s1-5) var(--s3-5); }
+.state-fail p { font-size: var(--text-body-sm); line-height: 1.6; color: var(--ink-2); margin-bottom: var(--s1-5); }
 </style>

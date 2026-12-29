@@ -28,6 +28,7 @@ from xing.core.errors import NonRetryableError
 from xing.db.worker import dispose as dispose_worker
 from xing.db.worker import privileged_worker_session
 from xing.models.content import Content, ContentVersion
+from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.event import ExternalEvent, SourceType
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicEvent, TopicStatus
@@ -365,7 +366,7 @@ async def test_deepen_requires_a_topic_that_exists(workspace):
 
 
 async def test_select_topic_enqueues_deepen(workspace):
-    """人点「选定」之后链条自己往下走：一条 dedup_key 挂在 topic 上的深入任务。"""
+    """人点「选定」之后统一走 editorial run：一条 run + 它的第一条 research 任务。"""
     ws, user_id = workspace
     admin = create_async_engine(settings.migration_database_url, poolclass=NullPool)
 
@@ -416,6 +417,18 @@ async def test_select_topic_enqueues_deepen(workspace):
     assert decision_id is not None
 
     async with privileged_worker_session() as session:
+        runs = list(
+            (
+                await session.execute(
+                    select(EditorialRun).where(
+                        EditorialRun.workspace_id == ws,
+                        EditorialRun.topic_id == topic_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         tasks = list(
             (
                 await session.execute(
@@ -425,10 +438,16 @@ async def test_select_topic_enqueues_deepen(workspace):
             .scalars()
             .all()
         )
+    # 选定后统一走 editorial run 控制面：一条 run + 它的第一条 research 任务。
+    assert len(runs) == 1
+    run = runs[0]
+    assert run.stage == "research"
+    assert run.status == EditorialRunStatus.RUNNING
     assert len(tasks) == 1
-    assert tasks[0].dedup_key == f"{topic_id}:deepen"
+    assert tasks[0].dedup_key == f"run:{run.id}:research:0"
     assert tasks[0].status == TaskStatus.READY
     assert tasks[0].input["topic_id"] == str(topic_id)
+    assert tasks[0].input["editorial_run_id"] == str(run.id)
 
     # 再点一次会被状态机挡住，也不会长出第二条深入任务
     from xing.core.errors import ApiError

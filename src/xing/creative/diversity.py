@@ -98,29 +98,19 @@ def most_similar(
 
 
 def render_recent_works_block(works: Sequence[RecentWork]) -> str:
-    """最近文章的负样例块。没有最近文章时返回空串。"""
+    """最近文章的标题清单。没有最近文章时返回空串。
+
+    只给标题，不给开头/结尾/全文/段落节律。旧版把三篇旧稿的正文切片和节律
+    塞进提示词，同题重跑时实测占到整份输入的 65%，再附一句「不要复用、不要
+    连续 8 个字以上」——等于拿 AI 旧稿当负样例 few-shot，模型越绕越像机器。
+    去重靠标题就够了；正文相似度检查走 ``review_draft``，不进提示词。
+    """
 
     if not works:
         return ""
-    lines = ["【最近写过的文章：本篇不要复用这些进入方式、结构和收尾】"]
+    lines = ["【最近写过的文章（只列标题避免撞题；不必刻意绕开同一话题，有自己切口就行）】"]
     for index, work in enumerate(works[:3], 1):
         lines.append(f"{index}.《{work.title}》")
-        if work.opening:
-            lines.append(f"   开头：{work.opening[:100]}")
-        if work.closing:
-            lines.append(f"   结尾：{work.closing[:100]}")
-        if work.shape:
-            heads = [str(item) for item in work.shape.get("headings") or []][:5]
-            kinds = "".join(str(item) for item in work.shape.get("paragraph_kinds") or [])
-            if heads:
-                lines.append("   小标题：" + " / ".join(heads))
-            if kinds:
-                lines.append("   段落节律：" + kinds[:24])
-    lines.append(
-        "要求：不要复用其中的具体场景、物件、人物、动作、句式或连续 8 个字以上的表达；"
-        "不要沿用同样的小标题和段落节律（开头-展开-收尾的节奏要换）；"
-        "如果选题必须使用相似素材，换一个进入角度。"
-    )
     return "\n".join(lines)
 
 

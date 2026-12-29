@@ -75,7 +75,7 @@ onMounted(load)
                 <span class="mono muted">{{ row.calls }} 次</span>
                 <span class="mono">{{ row.cost.toFixed(3) }}</span>
               </div>
-              <div v-if="!group.rows.length" class="muted" style="font-size: var(--text-xs)">暂无数据</div>
+              <div v-if="!group.rows.length" class="muted" style="font-size: var(--text-caption)">暂无数据</div>
             </div>
           </div>
         </template>
@@ -86,13 +86,13 @@ onMounted(load)
 </template>
 
 <style scoped>
-.metric-grid, .cost-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-.metric-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-.metric-card > .row { font-size: var(--text-xs); }
-.cost-num { font-family: var(--font-mono); font-size: var(--text-xl); color: var(--ink); }
-.bucket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; margin-top: 10px; }
-.bucket-card { padding: 12px 14px; }
-.bucket-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
+.metric-grid, .cost-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s2-5); }
+.metric-card { padding: var(--s3) var(--s3-5); display: flex; flex-direction: column; gap: var(--s2); }
+.metric-card > .row { font-size: var(--text-caption); }
+.cost-num { font-family: var(--font-mono); font-size: var(--text-title); color: var(--ink); }
+.bucket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--s2-5); margin-top: var(--s2-5); }
+.bucket-card { padding: var(--s3) var(--s3-5); }
+.bucket-row { display: flex; align-items: center; gap: var(--s2); padding: var(--s1-5) 0; border-bottom: 1px solid var(--line); font-size: var(--text-caption); }
 .bucket-row:last-child { border-bottom: 0; }
 .bucket-row .truncate { flex: 1; min-width: 0; }
 @container viewport (width < 960px) { .bucket-grid { grid-template-columns: 1fr; } }

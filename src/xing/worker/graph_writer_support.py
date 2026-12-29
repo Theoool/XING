@@ -42,8 +42,8 @@ from xing.models.creative import CreativeBrief
 from xing.models.decision import Decision
 from xing.models.topic import Topic
 from xing.prompts import render
+from xing.prompts.formats import format_block
 from xing.schemas.brief import BriefDoc
-from xing.services import narrative_service
 from xing.worker import upstream
 from xing.worker.context import TaskContext
 from xing.worker.graph_writer_review import (  # noqa: F401  （回导给 graph_writer / 测试）
@@ -101,55 +101,39 @@ def _build_prompt(
 ) -> str:
     """拼装写作提示词。
 
-    前五个参数是原有契约，顺序与名字都不能动 —— ``tests/test_deepen.py`` 直接
-    按关键字调它。``brief_doc`` / ``context`` 是**追加的、有默认值**的两个入口：
+    2026-12-27 注入审计后的写法（见 ``.workbuddy/tmp/banfo_strategy/PIPELINE_AUDIT.md``）：
+    正文 prompt 只留五样有正贡献的东西 —— 标题/体裁/篇幅、风格（表达习惯 +
+    硬约束）、原始线索、编号证据、案例素材。
 
-    - ``brief_doc`` 给定后，``brief`` 那段纯文本被结构化简报取代。为什么不是
-      「两者都给」：结构化简报里的 ``outline`` 已经写明每节要解决什么疑问、
-      引用哪几条证据，再叠一段散文要求，模型会把两套结构都写一遍。
-    - ``context`` 给定后，作者档案、知识库切片、背景材料才进得来。在这之前
-      ``context/builder.py`` 与 ``retrieval/service.py`` 建好了却没人调用，
-      知识库里的内容一个字都进不了正文。
-
-    两个新参数都为 ``None`` 时，返回值与改造前**逐字节相同**。
+    退出正文 prompt 的：**简报**（含 ``BriefDoc`` 的 outline / counterpoints，
+    实测让成稿 5 段对 5 个切入点）、**战略全文**（「必须」被逐字执行）、
+    **作者档案**（IP 招商式简介）、**旧稿标题**、**语感范文**（固定取同一篇
+    社会悲剧）、**上游调研摘要**（模型先验）。参数仍保留在签名里只是为了
+    不打断调用方与落库元数据；``brief`` 只用于日志/任务目标，不再进 prompt。
     """
-    material = ""
-    if research:
-        summary = str(research.get("summary") or "").strip()
-        keywords = "、".join(str(k) for k in research.get("keywords") or [])
-        if summary:
-            # 这里曾经写作「调研结论（可引用的事实）」—— 而 ``research.summary``
-            # 是 ``researcher`` **不做检索**、让模型凭 brief 写出来的 3-6 句话。
-            # 把它标成事实，等于给模型的先验发了一张「有来源」的证书：写作阶段
-            # 会据此写出具体数字与结论，而整条链上没有任何一环能追溯它。
-            # 现在只当背景，且明说不许编号、不许写具体事实。
-            material = (
-                "\n上游调研摘要（模型生成，仅用于理解背景；"
-                "不得作为 [n] 引用，不得据此写具体数字、机构名、日期或研究结论）：\n"
-                f"{summary}\n"
-            )
-            if keywords:
-                material += f"关键词：{keywords}\n"
+    _ = (brief, brief_doc, research)
 
+    material = ""
     if evidence:
         material += "\n" + render.numbered_evidence(evidence) + "\n"
-        if brief_doc is not None:
-            sectioned = render.sectioned_evidence(brief_doc.outline, evidence)
-            if sectioned:
-                material += "\n" + sectioned + "\n"
 
-    # 背景材料只走 context 这条路，且必须排在编号证据**之后** —— 放在前面，
-    # 模型会先读一堆没有编号的材料，再看到「只能引用这些编号」，容易混淆。
+    # 案例素材排在编号证据之后：先给「可引用的事实」，再给「可以讲成案例的
+    # 帖子」；反了会让模型把帖子里的数字当成统计证据。
     if context is not None:
         backdrop = render.background(context.evidence)
         if backdrop:
             material += "\n" + backdrop + "\n"
 
-    preface = ""
-    if context is not None:
-        profile = render.profile_block(context)
-        if profile:
-            preface = profile + "\n\n"
+    # 作者声音：开头只放「你是谁」（叙述者人设 + 视角/称呼）。
+    # 风格包（硬约束 + 整篇原文范文）放在 user prompt 最末、紧挨「开始写」——
+    # 模型对末尾最敏感，读完范文立刻动笔，中间不再隔一堆证据把它冲淡。
+    preface_parts: list[str] = []
+    if context is not None and context.persona_text:
+        preface_parts.append(context.persona_text)
+    preface = ("\n\n".join(preface_parts) + "\n\n") if preface_parts else ""
+    style_part = ""
+    if context is not None and context.style:
+        style_part = context.style + "\n\n"
 
     lead_part = ""
     if source_lead:
@@ -165,53 +149,36 @@ def _build_prompt(
             lead_parts.append(f"原文：{source_lead.get('url')}")
         lead_part = "\n".join(lead_parts) + "\n\n"
 
-    if brief_doc is not None:
-        brief_part = render.brief_block(brief_text=brief, brief_doc=brief_doc) + "\n"
-    else:
-        brief_part = f"要求：\n{brief}\n"
-
     guide = guide_for(content_type, max_chars)
+    shape = getattr(context, "voice_shape", None) if context is not None else None
+    fmt = format_block(content_type, shape=shape)
+    fmt_part = f"{fmt}\n" if fmt else ""
     narrative_part = f"\n{narrative}\n" if narrative.strip() else ""
     return (
         f"标题：{title}\n"
         f"类型：{content_type}（{guide.label}）\n"
         f"篇幅：正文 {guide.target} 字左右，不得少于 {guide.floor} 字，"
         f"超过 {guide.ceiling} 字就该收尾。少于 {guide.floor} 字视为没写完。\n"
+        f"{fmt_part}"
         f"{preface}"
         f"{lead_part}"
-        f"{brief_part}"
         f"{material}\n"
         f"{narrative_part}"
+        f"{style_part}"
         "请直接输出正文。"
     )
 
 
 async def _load_narrative(task: TaskContext) -> str:
-    """读（没有就现规划）这道选题的叙事骨架 → 写稿 prompt 的「叙事骨架」段。
+    """写稿 prompt 不再注入「叙事骨架」。
 
-    只有带 ``topic_id`` 的写任务才有（从选题台 / 编辑流程进入的）；对话成稿链路
-    没有选题、也就没有骨架 —— 返回空串，写作 prompt 与之前逐字节相同。
-    任何失败都降级为空串：骨架挂了不该让正文生不出来。
+    旧路径会把规划好的 6 个功能槽、写死的视角（"视角：第三方"）和一句现成的
+    收尾句原样塞进提示词。实测作文：结构、视角、收尾全被提前指定，模型只剩
+    造句，"每段都完成一个预定任务"的模板感就来自这里。结构与收尾交回模型，
+    骨架数据仍留在 ``topics.brief["narrative"]`` 供选题台查看，不再进正文 prompt。
     """
-    raw = task.input.get("topic_id")
-    if not raw:
-        return ""
-    try:
-        topic_id = UUID(str(raw))
-    except (TypeError, ValueError):
-        return ""
-    try:
-        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
-            async with WorkerSession() as session:
-                plan = await narrative_service.ensure_plan(
-                    session, workspace_id=task.workspace_id, topic_id=topic_id
-                )
-        return narrative_service.render_skeleton_text(plan)
-    except Exception as exc:  # noqa: BLE001 - 骨架失败不能拖垮写稿
-        log.warning(
-            "agent.narrative_unavailable", task_id=str(task.id), error=str(exc)[:200]
-        )
-        return ""
+    _ = task  # 保留签名：调用方无需改动
+    return ""
 
 
 async def _load_evidence(task: TaskContext) -> list[EvidenceLine]:
@@ -438,6 +405,7 @@ async def _write_draft(
     context: WritingContext | None = None,
     unsupported_ratio: float | None = None,
     diversity_info: dict[str, Any] | None = None,
+    format_check: dict[str, Any] | None = None,
 ) -> tuple[UUID, int, dict[str, Any]]:
     """内容与 v1 在同一个事务里落库，不留「有内容没正文」的中间态。"""
     guide = guide_for(content_type, _max_chars(task))
@@ -498,6 +466,9 @@ async def _write_draft(
                         # 用了哪些知识库切片。只记 chunk_id + 分数，正文不冗余存一遍。
                         "context": _context_provenance(context),
                         "diversity": diversity_info,
+                        # 形态机检（字数区间 / 段落过碎）的结果：passed=False 说明
+                        # 回炉到上限仍没达标，审核与界面要能看见。
+                        "format_check": format_check,
                         # 段落快照：界面上「每段的铅笔」和漂移检测都靠它。
                         # 首版就要有 —— 否则用户第一次看到文章时改不了任何一段，
                         # 得先「无意义地存一版」才能拿到坐标。

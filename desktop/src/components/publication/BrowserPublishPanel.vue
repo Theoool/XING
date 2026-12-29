@@ -18,6 +18,7 @@ import {
   type PublishJob,
 } from '@/api/publishing'
 import { errorMessage } from '@/api/client'
+import BaseSelect from '@/components/BaseSelect.vue'
 import { buildWechatSnapshot } from '@/lib/wechatSnapshot'
 import PublishApprovalModal from '@/components/publication/PublishApprovalModal.vue'
 
@@ -56,6 +57,13 @@ const stateTone: Record<string, string> = {
   AUTH_REQUIRED: 'chip--warn', LAYOUT_CHANGED: 'chip--warn', NEEDS_REVIEW: 'chip--warn',
 }
 const selectedAccount = computed(() => accounts.value.find((row) => row.id === accountId.value) ?? null)
+/* 账号下拉：一行把显示名 / 平台 / Profile 说清，BaseSelect 的选项就在这里拼。 */
+const accountOptions = computed(() =>
+  accounts.value.map((account) => ({
+    value: account.id,
+    label: `${account.display_name} · ${platformLabel[account.platform] ?? account.platform} · ${account.profile_key}`,
+  })),
+)
 
 async function refreshWorker() {
   const bridge = window.xing?.browserWorker
@@ -248,11 +256,7 @@ onBeforeUnmount(() => unsubscribe?.())
     <div v-else-if="notice" class="quick-pub__banner">{{ notice }}</div>
 
     <div v-if="accounts.length" class="quick-pub__composer">
-      <select v-model="accountId" class="input">
-        <option v-for="account in accounts" :key="account.id" :value="account.id">
-          {{ account.display_name }} · {{ platformLabel[account.platform] }} · {{ account.profile_key }}
-        </option>
-      </select>
+      <BaseSelect v-model="accountId" :options="accountOptions" width="100%" aria-label="平台账号" />
       <button class="btn btn--primary" :disabled="busy || !selectedAccount" @click="createTask">
         <FilePlus2 :size="14" />创建任务并审核
       </button>
@@ -306,18 +310,18 @@ onBeforeUnmount(() => unsubscribe?.())
 </template>
 
 <style scoped>
-.quick-pub { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: linear-gradient(145deg, var(--surface), color-mix(in srgb, var(--surface) 88%, var(--accent-soft))); }
-.quick-pub__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.quick-pub__head h3 { margin: 3px 0; font-family: var(--font-display); font-size: var(--text-md); }
-.quick-pub__head p { color: var(--muted); font-size: var(--text-xs); }
-.quick-pub__banner { padding: 9px 11px; border-radius: var(--r-md); background: var(--surface-2); font-size: var(--text-xs); }
+.quick-pub { display: grid; gap: var(--s3); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r-lg); background: linear-gradient(145deg, var(--surface), color-mix(in srgb, var(--surface) 88%, var(--accent-soft))); }
+.quick-pub__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
+.quick-pub__head h3 { margin: var(--s1) 0; font-family: var(--font-display); font-size: var(--text-lead); }
+.quick-pub__head p { color: var(--muted); font-size: var(--text-caption); }
+.quick-pub__banner { padding: var(--s2-5) var(--s3); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--text-caption); }
 .quick-pub__banner--bad { color: var(--bad); background: var(--bad-soft); }
-.quick-pub__composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.quick-pub__setup { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-xs); }
-.quick-pub__jobs { display: grid; gap: 7px; }
-.quick-job { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.quick-job__main { display: grid; gap: 3px; min-width: 0; }
-.quick-job__main span { font-size: var(--text-2xs); }
-.quick-pub__empty { padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); text-align: center; font-size: var(--text-xs); }
+.quick-pub__composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2); }
+.quick-pub__setup { display: flex; justify-content: space-between; align-items: center; gap: var(--s2-5); padding: var(--s2-5) var(--s3); border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-caption); }
+.quick-pub__jobs { display: grid; gap: var(--s2); }
+.quick-job { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); padding: var(--s2-5) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.quick-job__main { display: grid; gap: var(--s1); min-width: 0; }
+.quick-job__main span { font-size: var(--text-label); }
+.quick-pub__empty { padding: var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); text-align: center; font-size: var(--text-caption); }
 @media (width <= 760px) { .quick-pub__composer, .quick-job { grid-template-columns: 1fr; } .quick-job { align-items: flex-start; } .quick-pub__composer { display: grid; } }
 </style>

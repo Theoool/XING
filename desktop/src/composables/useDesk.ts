@@ -23,6 +23,8 @@ export interface DeskRowHandlers {
   checkedCount?: () => number
   /** 清空受控勾选。 */
   clearChecks?: () => void
+  /** 该页没有批量动作：X 键不产生勾选（避免留下点不掉的无主勾选框）。 */
+  noBatch?: boolean
 }
 
 let handlers: DeskRowHandlers = {}
@@ -78,6 +80,7 @@ export function moveSelection(delta: number) {
 }
 
 export function toggleCheckOnSelection() {
+  if (handlers.noBatch) return
   const el = selectedRow()
   if (!el || !el.dataset.rowId) return
   if (handlers.toggleCheck) {

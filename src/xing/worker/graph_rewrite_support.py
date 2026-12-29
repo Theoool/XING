@@ -33,12 +33,16 @@ AGENT_NAME = "rewriter"
 
 
 async def _style_block(task: TaskContext, content_type: str) -> str:
-    """改写时的作者档案 + 风格三段。取不到就空串，不阻断改写。"""
+    """改写时的风格包：硬约束 + 整篇原文范文。取不到就空串，不阻断改写。
+
+    与写稿主链路用同一个 ``style_pack``：改写最容易把作者语感改没，
+    只给统计习惯和禁令救不回来，必须让模型读到作者本人写的整篇原文。
+    """
     try:
         with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
             async with WorkerSession() as session:
                 return (
-                    await voice_service.style_section(
+                    await voice_service.style_pack(
                         session,
                         workspace_id=task.workspace_id,
                         content_type=content_type,
@@ -52,6 +56,23 @@ async def _style_block(task: TaskContext, content_type: str) -> str:
             error=str(exc)[:200],
         )
         return ""
+
+
+async def _voice_shape(task: TaskContext, content_type: str) -> Any:
+    """改写时也要知道作者的段落/小标题形态，否则改一次就被体裁模板改回报告体。"""
+    try:
+        with bind_worker_tenant(workspace_id=task.workspace_id, user_id=task.created_by):
+            async with WorkerSession() as session:
+                return await voice_service.voice_shape(
+                    session, workspace_id=task.workspace_id, content_type=content_type
+                )
+    except Exception as exc:  # noqa: BLE001 —— 取不到就按体裁模板原样改
+        log.warning(
+            "agent.rewrite_voice_shape_unavailable",
+            task_id=str(task.id),
+            error=str(exc)[:200],
+        )
+        return None
 
 
 async def _capture_rewrite_style(

@@ -9,6 +9,7 @@ import {
   ListChecks,
   Mail,
   Monitor,
+  Moon,
   Palette,
   RefreshCw,
   Server,
@@ -69,7 +70,9 @@ import {
 import { queryKeys } from '@/api/queryKeys'
 import type { KnowledgeAsset, Recipe, Task, Tool, Workspace, WorkspaceInvite, WorkspaceMember } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ModelConnectionsPanel from '@/components/ModelConnectionsPanel.vue'
+import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import BaseSelect from '@/components/BaseSelect.vue'
 import PageHead from '@/components/PageHead.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -861,16 +864,15 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span class="setting-row__label">默认收起侧栏</span>
                   <span class="setting-row__hint">启动时保持侧栏收起。</span>
                 </div>
-                <button
+                <SwitchRoot
                   class="toggle"
                   :class="{ 'is-on': app.railCollapsed }"
-                  role="switch"
+                  :model-value="app.railCollapsed"
                   aria-label="默认收起侧栏"
-                  :aria-checked="app.railCollapsed"
-                  @click="app.toggleRail()"
+                  @update:model-value="app.toggleRail()"
                 >
-                  <span />
-                </button>
+                  <SwitchThumb />
+                </SwitchRoot>
               </div>
               <div class="setting-row">
                 <div>
@@ -894,9 +896,9 @@ const toolSideEffectLabel: Record<string, string> = {
               <p class="block__sub">显示名会出现在成员列表和内容署名里。</p>
               <div class="grid-2">
                 <div class="field"><label class="field__label">显示名</label><input v-model="profileForm.display_name" class="input" /></div>
-                <div class="field"><label class="field__label">头像 URL<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="profileForm.avatar_url" class="input mono" /></div>
+                <div class="field"><label class="field__label">头像 URL<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label><input v-model="profileForm.avatar_url" class="input mono" /></div>
               </div>
-              <div class="row gap-2" style="margin-top: 10px"><span class="mono muted">{{ app.user?.email }}</span><span class="spacer" /><button class="btn btn--sm" :disabled="!!actionBusy" @click="resendEmail">{{ actionBusy === 'verify-email' ? '发送中…' : '重发验证邮件' }}</button><button class="btn btn--sm btn--primary" :disabled="accountBusy === 'profile'" @click="saveProfile">{{ accountBusy === 'profile' ? '保存中…' : '保存资料' }}</button></div>
+              <div class="row gap-2" style="margin-top: var(--s2-5)"><span class="mono muted">{{ app.user?.email }}</span><span class="spacer" /><button class="btn btn--sm" :disabled="!!actionBusy" @click="resendEmail">{{ actionBusy === 'verify-email' ? '发送中…' : '重发验证邮件' }}</button><button class="btn btn--sm btn--primary" :disabled="accountBusy === 'profile'" @click="saveProfile">{{ accountBusy === 'profile' ? '保存中…' : '保存资料' }}</button></div>
             </div>
 
             <div class="block">
@@ -906,8 +908,8 @@ const toolSideEffectLabel: Record<string, string> = {
                 <div class="field"><label class="field__label">当前密码</label><input v-model="passwordForm.current" class="input" type="password" /></div>
                 <div class="field"><label class="field__label">新密码</label><input v-model="passwordForm.next" class="input" type="password" /></div>
               </div>
-              <div class="field" style="margin-top: 10px"><label class="field__label">确认新密码</label><input v-model="passwordForm.confirm" class="input" type="password" /></div>
-              <div class="row" style="margin-top: 10px"><span class="spacer" /><button class="btn btn--primary btn--sm" :disabled="accountBusy === 'password' || !passwordForm.next" @click="savePassword">{{ accountBusy === 'password' ? '更新中…' : '更新密码' }}</button></div>
+              <div class="field" style="margin-top: var(--s2-5)"><label class="field__label">确认新密码</label><input v-model="passwordForm.confirm" class="input" type="password" /></div>
+              <div class="row" style="margin-top: var(--s2-5)"><span class="spacer" /><button class="btn btn--primary btn--sm" :disabled="accountBusy === 'password' || !passwordForm.next" @click="savePassword">{{ accountBusy === 'password' ? '更新中…' : '更新密码' }}</button></div>
             </div>
 
             <div class="block">
@@ -919,7 +921,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   <span v-if="s.current" class="chip chip--ok">本机</span>
                   <button v-else class="link link--danger" :disabled="!!actionBusy" @click="kickSession(s)">{{ actionBusy === `session:${s.id}` ? '退出中…' : '退出' }}</button>
                 </div>
-                <div v-if="!authSessions.length" class="muted" style="font-size: var(--text-xs)">没有设备记录</div>
+                <div v-if="!authSessions.length" class="muted" style="font-size: var(--text-caption)">没有设备记录</div>
               </div>
             </div>
 
@@ -960,7 +962,7 @@ const toolSideEffectLabel: Record<string, string> = {
                   <button class="btn btn--sm btn--danger" :disabled="!!workspaceBusy" @click="workspaceToDelete = w; pendingDanger = 'delete-workspace'">删除</button>
                 </div>
               </div>
-              <p v-else class="muted" style="font-size: var(--text-xs)">没有已归档的工作区。</p>
+              <p v-else class="muted" style="font-size: var(--text-caption)">没有已归档的工作区。</p>
             </div>
             <div class="block">
               <h2 class="block__title">离开或删除</h2>
@@ -978,7 +980,7 @@ const toolSideEffectLabel: Record<string, string> = {
               <div class="row" style="margin-bottom: var(--s4)">
                 <div>
                   <h2 class="block__title" style="margin: 0">成员与权限</h2>
-                  <p class="block__sub" style="margin: 4px 0 0">邀请链接只显示一次。</p>
+                  <p class="block__sub" style="margin: var(--s1) 0 0">邀请链接只显示一次。</p>
                 </div>
                 <span class="spacer" />
                 <span class="chip chip--plain">{{ members.length }} 人</span>
@@ -1086,7 +1088,7 @@ const toolSideEffectLabel: Record<string, string> = {
                 </div>
                 <div v-if="!tasks.length" class="empty" style="padding: var(--s8)">
                   <Server :size="18" />
-                  <span style="font-size: var(--text-sm)">队列为空</span>
+                  <span style="font-size: var(--text-body-sm)">队列为空</span>
                 </div>
               </div>
             </div>
@@ -1137,7 +1139,7 @@ const toolSideEffectLabel: Record<string, string> = {
                     <RefreshCw :size="13" :class="{ spin: registryLoading }" />刷新能力
                   </button>
                 </div>
-                <div v-if="registryLoading && !recipes.length" class="skeleton" style="height: 48px; margin-top: 10px" />
+                <div v-if="registryLoading && !recipes.length" class="skeleton" style="height: 48px; margin-top: var(--s2-5)" />
                 <div v-else class="advanced-list">
                   <div v-for="s in recipes" :key="s.key" class="advanced-row">
                     <Sparkles :size="13" style="color: var(--accent)" />
@@ -1182,12 +1184,12 @@ const toolSideEffectLabel: Record<string, string> = {
       <div class="section">
         <div class="section__head"><span class="section__title">重试历史</span><span class="mono muted">{{ trailRetries.length }} 次</span></div>
         <div v-if="trailRetries.length" class="col gap-2">
-          <div v-for="r in trailRetries" :key="r.id" class="card card--pad" style="padding: 10px 12px">
+          <div v-for="r in trailRetries" :key="r.id" class="card card--pad" style="padding: var(--s2-5) var(--s3)">
             <div class="row gap-2"><span class="mono">第 {{ r.attempt }} 次</span><span class="chip chip--plain">{{ r.previous_status }}</span><span class="spacer" /><span class="mono muted">{{ relativeTime(r.created_at) }}</span></div>
-            <p v-if="r.previous_error" class="task__err" style="margin-top: 6px">{{ errorText(r.previous_error) }}</p>
+            <p v-if="r.previous_error" class="task__err" style="margin-top: var(--s1-5)">{{ errorText(r.previous_error) }}</p>
           </div>
         </div>
-        <p v-else class="muted" style="font-size: var(--text-xs)">还没有重试记录。</p>
+        <p v-else class="muted" style="font-size: var(--text-caption)">还没有重试记录。</p>
       </div>
       <div v-for="r in trail.rounds" :key="r.round" class="section"><div class="section__head"><span class="section__title">第 {{ r.round }} 轮</span><span class="mono muted">{{ r.query_count }} 查询 · {{ r.new_count }} 新增</span></div><pre class="trace-json">{{ JSON.stringify(r.queries, null, 2) }}</pre></div>
     </div>
@@ -1196,7 +1198,7 @@ const toolSideEffectLabel: Record<string, string> = {
   <BaseModal :open="recipeOpen" title="运行配方" :width="620" @close="recipeOpen = false">
     <div class="col gap-4">
       <div class="field"><label class="field__label">配方</label><input v-model="recipeForm.key" class="input mono" readonly /></div>
-      <div class="field"><label class="field__label">Goal<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="recipeForm.goal" class="input" /></div>
+      <div class="field"><label class="field__label">Goal<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label><input v-model="recipeForm.goal" class="input" /></div>
       <div class="field"><label class="field__label">版本</label><input v-model.number="recipeForm.version" class="input" type="number" min="1" /></div>
       <div class="field"><label class="field__label">输入 JSON</label><textarea v-model="recipeForm.input" class="textarea mono" rows="8" /></div>
     </div>
@@ -1223,45 +1225,45 @@ const toolSideEffectLabel: Record<string, string> = {
 
 
 <style scoped>
-.settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 44px; align-items: start; }
+.settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s10); align-items: start; }
 .settings__nav { display: flex; flex-direction: column; border-top: 1px solid var(--rule); position: sticky; top: 0; }
 .settings__tab {
-  position: relative; display: flex; align-items: center; height: 38px; padding: 0 12px;
-  font-size: 13.5px; font-weight: 500; color: var(--ink-3); text-align: left; border-bottom: 1px solid var(--rule);
+  position: relative; display: flex; align-items: center; height: 38px; padding: 0 var(--s3);
+  font-size: var(--text-body); font-weight: var(--fw-medium); color: var(--ink-3); text-align: left; border-bottom: 1px solid var(--rule);
   transition: color var(--dur-1), background var(--dur-1);
 }
 .settings__tab:hover { color: var(--ink); background: var(--sheet-2); }
-.settings__tab.is-on { color: var(--ink); font-weight: 700; }
+.settings__tab.is-on { color: var(--ink); font-weight: var(--fw-bold); }
 .settings__tab.is-on::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; background: var(--cinnabar); }
 .settings__tab svg { display: none; }
 .settings__body { max-width: 680px; min-width: 0; }
 
-.block { margin-bottom: 44px; }
+.block { margin-bottom: var(--s10); }
 .block:last-child { margin-bottom: 0; }
 .block__title {
-  font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--ink-3); margin-bottom: 14px;
+  font-family: var(--font-mono); font-size: var(--text-label); font-weight: var(--fw-medium); letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-3); margin-bottom: var(--s3-5);
 }
-.block__sub { font-size: 12.5px; color: var(--ink-3); margin-top: 4px; }
-.block__note { font-size: 12.5px; line-height: 1.6; color: var(--ink-3); margin-top: 10px; }
+.block__sub { font-size: var(--text-sub); color: var(--ink-3); margin-top: var(--s1); }
+.block__note { font-size: var(--text-sub); line-height: 1.6; color: var(--ink-3); margin-top: var(--s2-5); }
 
 /* 主题：两块纸样 200×120，当前项右下角 6px 朱砂圈点 */
-.theme-grid { display: flex; gap: 16px; }
+.theme-grid { display: flex; gap: var(--s4); }
 .theme-card {
   width: 200px; border: 1px solid var(--rule-strong); background: var(--paper); padding: 0; text-align: left;
   display: flex; flex-direction: column; transition: border-color var(--dur-1);
 }
 .theme-card:hover { border-color: var(--ink); }
 .theme-card.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.theme-card__preview { position: relative; display: block; height: 104px; padding: 14px 14px 0 52px; border-bottom: 1px solid var(--rule); }
+.theme-card__preview { position: relative; display: block; height: 104px; padding: var(--s3-5) var(--s3-5) 0 var(--s14); border-bottom: 1px solid var(--rule); }
 .theme-card__preview--light { background: #ffffff; }
 .theme-card__preview--dark { background: #0b0b0c; }
 .theme-card__preview .tp-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 38px; background: #0a0a0a; }
 .theme-card__preview--dark .tp-rail { background: #050505; border-right: 1px solid #1c1c1f; }
-.theme-card__preview .tp-line { display: block; height: 6px; background: #e4e4e4; margin-bottom: 8px; }
+.theme-card__preview .tp-line { display: block; height: 6px; background: #e4e4e4; margin-bottom: var(--s2); }
 .theme-card__preview--dark .tp-line { background: #232326; }
 .theme-card__preview .tp-line--short { width: 52%; }
-.theme-card > .row { padding: 10px 12px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.theme-card > .row { padding: var(--s2-5) var(--s3); font-size: var(--text-body-sm); font-weight: var(--fw-semibold); color: var(--ink); }
 .theme-card.is-on > .row::after { content: ''; width: 8px; height: 8px; margin-left: auto; border: 1.5px solid var(--cinnabar); border-radius: 50%; }
 
 /* 开关：方轨 38×22，开 = 朱砂 */
@@ -1275,44 +1277,44 @@ const toolSideEffectLabel: Record<string, string> = {
 .toggle.is-on { background: var(--cinnabar); border-color: var(--cinnabar); }
 .toggle.is-on span { transform: translateX(16px); background: #fff; }
 
-.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s5); padding: var(--s3-5) 0; border-top: 1px solid var(--rule); }
 .setting-row:last-of-type { border-bottom: 1px solid var(--rule); }
-.setting-row__label { display: block; font-size: 13.5px; color: var(--ink); }
-.setting-row__hint { display: block; margin-top: 3px; font-size: 12.5px; color: var(--ink-3); line-height: 1.5; }
+.setting-row__label { display: block; font-size: var(--text-body); color: var(--ink); }
+.setting-row__hint { display: block; margin-top: var(--s1); font-size: var(--text-sub); color: var(--ink-3); line-height: 1.5; }
 
-.kv-row { display: flex; gap: 16px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; }
-.kv-row__k { width: 96px; flex: none; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.kv-row { display: flex; gap: var(--s4); padding: var(--s2-5) 0; border-top: 1px solid var(--rule); font-size: var(--text-body-sm); }
+.kv-row__k { width: 96px; flex: none; font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
 .kv-row__v { flex: 1; min-width: 0; color: var(--ink-2); }
-.setting-row + .kv-row { margin-top: 4px; }
+.setting-row + .kv-row { margin-top: var(--s1); }
 
 .members, .sessions, .tasks { display: flex; flex-direction: column; }
 .member, .session-row, .task, .member-role, .invite-row, .advanced-row, .recipe-row {
-  display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule);
+  display: flex; align-items: center; gap: var(--s3); padding: var(--s2-5) 0; border-top: 1px solid var(--rule);
 }
 .member:last-child, .session-row:last-child, .task:last-child, .invite-row:last-child, .advanced-row:last-child { border-bottom: 1px solid var(--rule); }
-.member .avatar { width: 28px; height: 28px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-weight: 800; font-size: 12px; flex: none; }
-.member__name { font-size: 13.5px; font-weight: 600; color: var(--ink); }
-.member__mail { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
-.task__kind { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); width: 108px; flex: none; }
-.task__meta { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
-.task__err { font-size: 12px; color: var(--claret); }
+.member .avatar { width: 28px; height: 28px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-weight: var(--fw-black); font-size: var(--text-caption); flex: none; }
+.member__name { font-size: var(--text-body); font-weight: var(--fw-semibold); color: var(--ink); }
+.member__mail { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.task__kind { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); width: 108px; flex: none; }
+.task__meta { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.task__err { font-size: var(--text-caption); color: var(--claret); }
 .task__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
-.invite-box { border-left: 2px solid var(--ochre); padding: 6px 0 6px 14px; margin-top: 12px; }
-.invite-link { display: block; margin-top: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--indigo); word-break: break-all; }
-.invite-list { margin-top: 10px; }
-.create-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-.advanced-details { border: 1px solid var(--rule); padding: 0 16px; margin-bottom: 16px; }
-.advanced-details summary { cursor: pointer; padding: 12px 0; font-size: 13px; font-weight: 600; color: var(--ink); }
-.advanced-body { padding-bottom: 14px; }
+.invite-box { border-left: 2px solid var(--ochre); padding: var(--s1-5) 0 var(--s1-5) var(--s3-5); margin-top: var(--s3); }
+.invite-link { display: block; margin-top: var(--s1-5); font-family: var(--font-mono); font-size: var(--text-caption); color: var(--indigo); word-break: break-all; }
+.invite-list { margin-top: var(--s2-5); }
+.create-row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; margin-top: var(--s3); }
+.advanced-details { border: 1px solid var(--rule); padding: 0 var(--s4); margin-bottom: var(--s4); }
+.advanced-details summary { cursor: pointer; padding: var(--s3) 0; font-size: var(--text-body-sm); font-weight: var(--fw-semibold); color: var(--ink); }
+.advanced-body { padding-bottom: var(--s3-5); }
 .advanced-list { display: flex; flex-direction: column; }
-.advanced-sources { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
-.registry-card, .queue-card { border-top: 1px solid var(--rule); padding: 12px 0; }
-.trace-json { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
-.testResult { font-size: 12.5px; margin-top: 8px; }
-.recipeRunDetail { margin-top: 10px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+.advanced-sources { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.registry-card, .queue-card { border-top: 1px solid var(--rule); padding: var(--s3) 0; }
+.trace-json { font-family: var(--font-mono); font-size: var(--text-label); line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
+.testResult { font-size: var(--text-sub); margin-top: var(--s2); }
+.recipeRunDetail { margin-top: var(--s2-5); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--s3-5); }
 @container viewport (width < 960px) {
-  .settings { grid-template-columns: 1fr; gap: 20px; }
+  .settings { grid-template-columns: 1fr; gap: var(--s5); }
   .settings__nav { flex-direction: row; flex-wrap: wrap; border: 0; position: static; }
   .settings__tab { border-bottom: 1px solid var(--rule); }
 }

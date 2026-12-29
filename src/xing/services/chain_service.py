@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xing.cache import heartbeat
 from xing.core.errors import ApiError
 from xing.models.content import Content
+from xing.models.editorial import EditorialRun, EditorialRunStatus
 from xing.models.task import Task, TaskStatus
 from xing.models.topic import Topic, TopicStatus
 from xing.schemas.chain import ChainReview, ChainStatus, ChainStep, RetryStep
@@ -259,6 +260,13 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
                 },
             )
 
+    # 有 editorial run 的选题：后三步（deepen / write / review）由 run 的阶段
+    # 决定 —— editorial 的任务 dedup_key 是 run:{id}:{stage}:{attempt}，上面按
+    # 「{topic}:deepen」找不到，不覆盖就会被误报成 DEEPEN_NOT_ENQUEUED。
+    run = await _editorial_run(session, workspace_id=workspace_id, topic_id=topic_id)
+    if run is not None:
+        steps = _apply_run_steps(steps, run)
+
     states = {step.key: step.status for step in steps}
     review = _review_from(review_task)
     content_id = (
@@ -325,6 +333,61 @@ async def get_status(session: AsyncSession, *, workspace_id: UUID, topic_id: UUI
     )
 
 
+async def _editorial_run(
+    session: AsyncSession, *, workspace_id: UUID, topic_id: UUID
+) -> EditorialRun | None:
+    return await session.scalar(
+        select(EditorialRun)
+        .where(
+            EditorialRun.workspace_id == workspace_id,
+            EditorialRun.topic_id == topic_id,
+            EditorialRun.status != EditorialRunStatus.CANCELLED,
+        )
+        .order_by(EditorialRun.created_at.desc())
+        .limit(1)
+    )
+
+
+def _apply_run_steps(steps: list[ChainStep], run: EditorialRun) -> list[ChainStep]:
+    """把 editorial run 的 stage / status 映到七环的后三步。"""
+    stage = run.stage
+    active = {"research": "deepen", "draft": "write", "review": "review", "revise": "review"}.get(
+        stage
+    )
+    if stage in ("human", "done"):
+        new_status = {"deepen": "DONE", "write": "DONE", "review": "DONE"}
+    elif active is None:
+        return steps
+    else:
+        order = ("deepen", "write", "review")
+        idx = order.index(active)
+        new_status = {
+            key: "DONE" if i < idx else ("RUNNING" if i == idx else "PENDING")
+            for i, key in enumerate(order)
+        }
+        if run.status == EditorialRunStatus.FAILED:
+            new_status[active] = "FAILED"
+        elif run.status != EditorialRunStatus.RUNNING:
+            # WAITING_HUMAN / PASSED 但 stage 还停在中间：不是「在跑」。
+            new_status[active] = "WAITING"
+
+    out: list[ChainStep] = []
+    for step in steps:
+        if step.key in new_status:
+            out.append(
+                step.model_copy(
+                    update={
+                        "status": new_status[step.key],
+                        "task_id": None,
+                        "retryable": False,
+                    }
+                )
+            )
+        else:
+            out.append(step)
+    return out
+
+
 def _selectability(
     topic: Topic, states: Mapping[str, str], verdict: str | None
 ) -> tuple[bool, str | None, list[str]]:
@@ -368,6 +431,15 @@ async def retry_step(
     ).scalar_one_or_none()
     if topic is None:
         raise ApiError(404, "TOPIC_NOT_FOUND", "选题不存在")
+
+    if await _editorial_run(session, workspace_id=workspace_id, topic_id=topic_id) is not None:
+        # editorial run 接管后，后三步由 run 的 stage / 控制面推进：这里不再
+        # 另排一条 {topic}:deepen 的旧链任务（会变成两条流水线各跑一遍）。
+        raise ApiError(
+            409,
+            "EDITORIAL_RUN_ACTIVE",
+            "这条选题由编辑流程接管，请到作品里重试当前阶段",
+        )
 
     key = f"{topic_id}:{step}"
     task = (

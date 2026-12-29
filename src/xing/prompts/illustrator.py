@@ -68,9 +68,6 @@ DECISION_PROMPT = build_prompt(
     [("system", DECISION_SYSTEM_PROMPT), ("human", "{prompt}")],
 )
 
-PROMPT_ID = PLAN_ID
-PROMPT = PLAN_PROMPT
-
 __all__ = [
     "DECISION_ID",
     "DECISION_PROMPT",
@@ -78,7 +75,5 @@ __all__ = [
     "PLAN_ID",
     "PLAN_PROMPT",
     "PLAN_SYSTEM_PROMPT",
-    "PROMPT",
-    "PROMPT_ID",
     "PROMPT_VERSION",
 ]

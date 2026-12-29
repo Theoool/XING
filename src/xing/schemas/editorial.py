@@ -14,9 +14,9 @@ class EditorialRunCreate(BaseModel):
     content_id: UUID | None = None
     #: 用户定义的文章最大限度（字符数）。为空时按内容类型默认档位。
     max_chars: int | None = Field(default=None, ge=200, le=50000)
-    #: 写成什么体裁（ARTICLE / VIDEO_SCRIPT / POST / AUDIO / OTHER）。为空按 ARTICLE。
+    #: 写成什么体裁（ARTICLE / VIDEO_SCRIPT / POST / AUDIO / DIALOGUE / OTHER）。为空按 ARTICLE。
     content_type: (
-        Literal["ARTICLE", "VIDEO_SCRIPT", "AUDIO", "POST", "OTHER"] | None
+        Literal["ARTICLE", "VIDEO_SCRIPT", "AUDIO", "POST", "DIALOGUE", "OTHER"] | None
     ) = None
 
 

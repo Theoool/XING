@@ -82,9 +82,10 @@ class TopicReadiness(BaseModel):
 class TopicSelect(BaseModel):
     selected_option: str | None = Field(default=None, max_length=200)
     rationale: str | None = None
-    #: 是否让旧选题链在选定后自动排 ``deepen -> write -> review``。
-    #: 桌面端新工作流由 editorial run 接管后续，传 false，避免同一篇稿子
-    #: 被两条流水线各跑一遍。默认 true 保留旧客户端与既有测试的行为。
+    #: 选定后是否自动推进后续（默认 true）—— 建一条 editorial run
+    #: （research → draft → review → revise → human）。桌面端 workflows 的
+    #: select_topic 动作用的是同一入口（它传 false 后自己 create_run）。
+    #: 传 false 表示只做选定，后续由调用方自己接。
     enqueue_chain: bool = True
 
 

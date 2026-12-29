@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import ArticleReader from '@/components/article/ArticleReader.vue'
 import { createPublishJob, type PlatformAccount, type PublishJob } from '@/api/publishing'
 import { getAsset } from '@/api'
@@ -13,6 +15,8 @@ const props = defineProps<{
   workspaceId: string
   accounts: PlatformAccount[]
   assets: Asset[]
+  /** 从资产详情「去发布」带过来的资产 id：打开时优先选它（不在 READY 列表里则忽略）。 */
+  preselectAssetId?: string
 }>()
 const emit = defineEmits<{ close: []; created: [job: PublishJob] }>()
 
@@ -26,12 +30,30 @@ const error = ref<string | null>(null)
 const preview = ref(false)
 const assetVersion = ref(1)
 
+/* 编辑 / 排版预览：BaseTabs 吃字符串，preview 仍是布尔。 */
+const BODY_VIEWS = [
+  { value: 'edit', label: '编辑' },
+  { value: 'preview', label: '排版预览' },
+]
+const bodyView = computed({
+  get: () => (preview.value ? 'preview' : 'edit'),
+  set: (value: string) => {
+    preview.value = value === 'preview'
+  },
+})
+
 const readyAssets = computed(() => props.assets.filter((asset) => asset.status === 'READY' && asset.current_version_number > 0))
 const selectedAccount = computed(() => props.accounts.find((account) => account.id === accountId.value) ?? null)
 const platformLabel: Record<string, string> = { WECHAT: '公众号', XIAOHONGSHU: '小红书' }
 const titleLimit = computed(() => (selectedAccount.value?.platform === 'XIAOHONGSHU' ? 20 : 64))
 const bodyLimit = computed(() => (selectedAccount.value?.platform === 'XIAOHONGSHU' ? 1000 : 200000))
 const selectedAsset = computed(() => props.assets.find((asset) => asset.id === assetId.value) ?? null)
+const accountOptions = computed(() =>
+  props.accounts.map((account) => ({
+    value: account.id,
+    label: `${account.display_name} · ${platformLabel[account.platform]} · ${account.profile_key}`,
+  })),
+)
 
 watch(
   () => props.open,
@@ -42,7 +64,10 @@ watch(
     if (!accountId.value || !props.accounts.some((row) => row.id === accountId.value)) {
       accountId.value = props.accounts[0]?.id ?? ''
     }
-    if (!assetId.value || !readyAssets.value.some((row) => row.id === assetId.value)) {
+    const wanted = props.preselectAssetId && readyAssets.value.some((row) => row.id === props.preselectAssetId) ? props.preselectAssetId : ''
+    if (wanted) {
+      assetId.value = wanted
+    } else if (!assetId.value || !readyAssets.value.some((row) => row.id === assetId.value)) {
       assetId.value = readyAssets.value[0]?.id ?? ''
     }
   },
@@ -130,11 +155,7 @@ async function submit() {
       <div class="create__left">
         <label class="field">
           <span class="field__label">平台账号</span>
-          <select v-model="accountId" class="input">
-            <option v-for="account in accounts" :key="account.id" :value="account.id">
-              {{ account.display_name }} · {{ platformLabel[account.platform] }} · {{ account.profile_key }}
-            </option>
-          </select>
+          <BaseSelect v-model="accountId" :options="accountOptions" aria-label="平台账号" />
         </label>
         <div class="field">
           <span class="field__label">选择成稿</span>
@@ -161,10 +182,14 @@ async function submit() {
         <div class="field">
           <div class="create__field-head">
             <span class="field__label">正文 <em>{{ body.length }}/{{ bodyLimit }}</em></span>
-            <div class="segmented" role="tablist" aria-label="正文编辑模式">
-              <button type="button" class="segmented__item" :class="{ 'is-active': !preview }" @click="preview = false">编辑</button>
-              <button type="button" class="segmented__item" :class="{ 'is-active': preview }" @click="preview = true">排版预览</button>
-            </div>
+            <BaseTabs
+              v-model="bodyView"
+              :items="BODY_VIEWS"
+              list-class="segmented"
+              item-class="segmented__item"
+              active-class="is-active"
+              aria-label="正文编辑模式"
+            />
           </div>
           <textarea v-if="!preview" v-model="body" class="input create__body" :maxlength="bodyLimit" :disabled="loadingAsset" />
           <div v-else class="create__preview">
@@ -202,25 +227,25 @@ async function submit() {
 </template>
 
 <style scoped>
-.create { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 18px; min-height: 430px; }
-.create__left, .create__right { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.create__assets { display: grid; gap: 6px; max-height: 360px; overflow: auto; padding-right: 4px; }
-.create__asset { display: grid; gap: 3px; width: 100%; padding: 10px 11px; text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.create { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: var(--s4-5); min-height: 430px; }
+.create__left, .create__right { display: grid; align-content: start; gap: var(--s3); min-width: 0; }
+.create__assets { display: grid; gap: var(--s1-5); max-height: 360px; overflow: auto; padding-right: var(--s1); }
+.create__asset { display: grid; gap: var(--s1); width: 100%; padding: var(--s2-5) var(--s3); text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .create__asset:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .create__asset.is-on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft); }
-.create__asset strong { font-size: var(--text-xs); }
-.create__asset span { font-size: var(--text-2xs); }
-.create__field-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.create__asset strong { font-size: var(--text-caption); }
+.create__asset span { font-size: var(--text-label); }
+.create__field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2-5); }
 .create__field-head .field__label { flex: 1; }
 .create__body { min-height: 300px; resize: vertical; line-height: 1.7; user-select: text; }
-.create__preview { min-height: 300px; height: 340px; overflow: auto; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.create__preview-empty { padding: 40px 12px; color: var(--muted); font-size: var(--text-xs); text-align: center; }
-.field { display: grid; gap: 6px; }
-.field__label { display: flex; justify-content: space-between; color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
-.field__label em { font-style: normal; color: var(--muted); font-weight: 400; }
-.create__notice { padding: 9px 11px; border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--text-2xs); }
-.create__error { padding: 9px 11px; border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--text-xs); }
-.create__blocked { display: grid; justify-items: center; gap: 6px; padding: 60px 20px; border: 1px dashed var(--line-strong); border-radius: var(--r-lg); color: var(--muted); text-align: center; }
+.create__preview { min-height: 300px; height: 340px; overflow: auto; padding: var(--s4) var(--s4-5); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.create__preview-empty { padding: var(--s10) var(--s3); color: var(--muted); font-size: var(--text-caption); text-align: center; }
+.field { display: grid; gap: var(--s1-5); }
+.field__label { display: flex; justify-content: space-between; color: var(--ink-3); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
+.field__label em { font-style: normal; color: var(--muted); font-weight: var(--fw-regular); }
+.create__notice { padding: var(--s2-5) var(--s3); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--text-label); }
+.create__error { padding: var(--s2-5) var(--s3); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--text-caption); }
+.create__blocked { display: grid; justify-items: center; gap: var(--s1-5); padding: var(--s16) var(--s5); border: 1px dashed var(--line-strong); border-radius: var(--r-lg); color: var(--muted); text-align: center; }
 .create__blocked strong { color: var(--ink); }
 @media (width <= 880px) { .create { grid-template-columns: 1fr; } }
 </style>

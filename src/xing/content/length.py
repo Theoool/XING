@@ -52,6 +52,7 @@ class LengthGuide:
 LENGTH_GUIDES: dict[str, LengthGuide] = {
     ContentType.ARTICLE: LengthGuide("公众号文章", 1400, 1800, 2600, 4000),
     ContentType.VIDEO_SCRIPT: LengthGuide("口播稿", 500, 700, 1000, 1800),
+    ContentType.DIALOGUE: LengthGuide("对话稿", 500, 800, 1300, 2600),
     ContentType.AUDIO: LengthGuide("音频稿", 900, 1200, 1800, 2800),
     ContentType.POST: LengthGuide("短帖", 200, 320, 500, 900),
     ContentType.OTHER: LengthGuide("正文", 800, 1200, 2000, 3000),

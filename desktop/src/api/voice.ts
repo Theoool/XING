@@ -48,6 +48,38 @@ export interface VoiceFeedbackEvent {
   created_at: string
 }
 
+export interface VoiceEvaluateIssue {
+  type?: string
+  severity?: string
+  description?: string
+}
+
+export interface VoiceEvaluateResult {
+  verdict: string
+  reason: string | null
+  distance: number | null
+  percentile: number | null
+  envelope: Record<string, unknown>
+  issues: VoiceEvaluateIssue[]
+  content_type: string
+  version_number: number
+  reference_docs: number
+}
+
+export interface VoiceEvaluateInput {
+  text?: string
+  content_id?: string
+  version_number?: number
+  content_type?: string
+}
+
+export interface VoiceFeedbackResult {
+  recorded: boolean
+  edit_type: string | null
+  signal: string | null
+  confidence: number
+}
+
 export interface VoiceRulesInput {
   kind?: 'BODY' | 'TITLE'
   content_type?: string
@@ -212,3 +244,33 @@ export async function resolveVoiceFeedback(
   )
 }
 
+
+export async function evaluateVoice(
+  workspaceId: string,
+  payload: VoiceEvaluateInput,
+): Promise<VoiceEvaluateResult> {
+  return withDemo(
+    () => http.post<VoiceEvaluateResult>(`${ws(workspaceId)}/voice/evaluate`, payload),
+    () => ({
+      verdict: 'IN_ENVELOPE',
+      reason: null,
+      distance: 0.31,
+      percentile: 0.42,
+      envelope: { p50: 0.29, p90: 0.4, docs: 18 },
+      issues: [],
+      content_type: payload.content_type ?? 'GENERAL',
+      version_number: demoState.version_number,
+      reference_docs: 18,
+    }),
+  )
+}
+
+export async function addVoiceFeedback(
+  workspaceId: string,
+  payload: { before: string; after: string; content_id?: string | null; origin?: string },
+): Promise<VoiceFeedbackResult> {
+  return withDemo(
+    () => http.post<VoiceFeedbackResult>(`${ws(workspaceId)}/voice/feedback`, payload),
+    () => ({ recorded: true, edit_type: 'VOICE', signal: 'explicit', confidence: 1.0 }),
+  )
+}

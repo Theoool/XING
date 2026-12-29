@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { describeError } from '@/api/client'
 import { queryKeys } from '@/api/queryKeys'
@@ -17,9 +18,11 @@ import {
   type TopicSeries,
 } from '@/api/topic-ledger'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
 import { relativeTime } from '@/lib/format'
 
 const props = defineProps<{ workspaceId: string }>()
+const router = useRouter()
 
 type OriginFilter = 'ALL' | CardOrigin
 const ORIGINS: { key: OriginFilter; label: string }[] = [
@@ -86,7 +89,7 @@ async function promote(card: TopicCard) {
   actionError.value = ''
   try {
     const result = await promoteTopicCard(props.workspaceId, card.id)
-    notice.value = `已选定「${card.title}」，并排入展开任务 ${result.task_id.slice(0, 8)}…`
+    notice.value = `已选定「${card.title}」，展开任务 ${result.task_id.slice(0, 8)}… 已排上；候选出来后在「选题」页选定、进入创作。`
     invalidate()
   } catch (error) {
     actionError.value = describeError(error)
@@ -163,6 +166,21 @@ const seriesQuery = useQuery({
   enabled: computed(() => !!props.workspaceId),
 })
 const seriesOptions = computed<TopicSeries[]>(() => seriesQuery.data.value ?? [])
+
+/* BaseSelect 的选项是 { value: string, label: string }，原来由 <option> 内联给出。 */
+const ORIGIN_OPTIONS = [
+  { value: 'DEMAND', label: '需求侧 · 受众问题' },
+  { value: 'ASSET', label: '资产侧 · 我的母题' },
+  { value: 'TRIGGER', label: '触发侧 · 热点 / 线索' },
+]
+const seriesSelectOptions = computed(() => [
+  { value: '', label: '不挂系列' },
+  ...seriesOptions.value.map((s) => ({ value: s.id, label: s.name })),
+])
+const questionSelectOptions = computed(() => [
+  { value: '', label: '选择一个问题…' },
+  ...questionOptions.value.map((q) => ({ value: q.id, label: q.question })),
+])
 function seriesName(id: string | null): string {
   if (!id) return ''
   return seriesOptions.value.find((row) => row.id === id)?.name ?? '—'
@@ -252,7 +270,7 @@ async function submitCard() {
     </div>
 
     <p v-if="actionError" class="inline-error">{{ actionError }}</p>
-    <p v-if="notice" class="notice">{{ notice }}</p>
+    <p v-if="notice" class="notice">{{ notice }} <button type="button" class="btn btn--text btn--sm" @click="router.push('/topics')">去选题页</button></p>
 
     <div class="sheet-block">
       <p v-if="cardsQuery.isLoading.value" class="lede">正在加载选题卡…</p>
@@ -315,25 +333,20 @@ async function submitCard() {
     <BaseModal :open="cardOpen" title="新建选题卡" subtitle="一句可被反驳的判断 + 为什么是我 + 为什么现在。" :width="620" @close="cardOpen = false">
       <div class="field">
         <label class="field-label">来源</label>
-        <select v-model="cardForm.origin" class="select-line">
-          <option value="DEMAND">需求侧 · 受众问题</option>
-          <option value="ASSET">资产侧 · 我的母题</option>
-          <option value="TRIGGER">触发侧 · 热点 / 线索</option>
-        </select>
+        <BaseSelect v-model="cardForm.origin" :options="ORIGIN_OPTIONS" aria-label="来源" />
       </div>
       <div class="field">
         <label class="field-label">挂到系列 <span>可选</span></label>
-        <select v-model="cardForm.series_id" class="select-line">
-          <option value="">不挂系列</option>
-          <option v-for="s in seriesOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
+        <BaseSelect v-model="cardForm.series_id" :options="seriesSelectOptions" aria-label="挂到系列" />
       </div>
       <div v-if="cardForm.origin === 'DEMAND'" class="field">
         <label class="field-label">回答哪个受众问题 <span>必填</span></label>
-        <select v-model="cardForm.question_id" class="select-line">
-          <option value="">选择一个问题…</option>
-          <option v-for="q in questionOptions" :key="q.id" :value="q.id">{{ q.question }}</option>
-        </select>
+        <BaseSelect
+          v-model="cardForm.question_id"
+          :options="questionSelectOptions"
+          placeholder="选择一个问题…"
+          aria-label="受众问题"
+        />
       </div>
       <div class="field">
         <label class="field-label">标题 <span>必填</span></label>
@@ -372,10 +385,10 @@ async function submitCard() {
 <style scoped>
 .lg-cards { grid-template-columns: minmax(0, 1fr) 76px 92px 120px 200px; }
 .ledger-row.lg-cards { grid-template-columns: minmax(0, 1fr) 76px 92px 120px 200px; }
-.fchip { height: 24px; padding: 0 10px; font-size: 12px; color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
+.fchip { height: 24px; padding: 0 var(--s2-5); font-size: var(--text-caption); color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
 .fchip:hover { border-color: var(--rule-strong); }
 .fchip.on { color: var(--cinnabar); border-color: var(--cinnabar); background: var(--cinnabar-wash); }
-.lede { padding: 16px 0; font-size: 13px; color: var(--ink-3); }
-.notice { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
-.inline-error { margin: 0 0 10px; font-size: 13px; color: var(--claret); }
+.lede { padding: var(--s4) 0; font-size: var(--text-body-sm); color: var(--ink-3); }
+.notice { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--ink-2); }
+.inline-error { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
 </style>

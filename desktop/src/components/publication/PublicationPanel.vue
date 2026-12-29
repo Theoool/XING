@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ExternalLink, Plus, RefreshCw } from 'lucide-vue-next'
 
 import BaseModal from '@/components/BaseModal.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
 import AsyncStatePanel from '@/components/AsyncStatePanel.vue'
 import BrowserPublishPanel from '@/components/publication/BrowserPublishPanel.vue'
 import {
@@ -60,6 +61,17 @@ const platformLabel: Record<string, string> = {
   OTHER: '其他',
 }
 const bucketLabel: AgeBucket[] = ['1H', '6H', '24H', '72H', '7D', '30D']
+/* 原来由 <option> 内联给出的下拉选项。 */
+const PLATFORM_OPTIONS = [
+  { value: 'WECHAT', label: '公众号' },
+  { value: 'XIAOHONGSHU', label: '小红书' },
+  { value: 'ZHIHU', label: '知乎' },
+  { value: 'BILIBILI', label: 'B 站' },
+  { value: 'DOUYIN', label: '抖音' },
+  { value: 'WEBSITE', label: '网站' },
+  { value: 'OTHER', label: '其他' },
+]
+const bucketOptions = bucketLabel.map((bucket) => ({ value: bucket, label: bucket }))
 
 const fmt = (value: string | null) => (value ? new Date(value).toLocaleString('zh-CN') : '—')
 const pct = (value: number | null) => (value == null ? '—' : `${(value * 100).toFixed(1)}%`)
@@ -206,15 +218,7 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
         <div class="grid-2">
           <label class="field">
             <span class="field__label">平台</span>
-            <select v-model="publishForm.platform" class="input">
-              <option value="WECHAT">公众号</option>
-              <option value="XIAOHONGSHU">小红书</option>
-              <option value="ZHIHU">知乎</option>
-              <option value="BILIBILI">B 站</option>
-              <option value="DOUYIN">抖音</option>
-              <option value="WEBSITE">网站</option>
-              <option value="OTHER">其他</option>
-            </select>
+            <BaseSelect v-model="publishForm.platform" :options="PLATFORM_OPTIONS" aria-label="平台" />
           </label>
           <label class="field">
             <span class="field__label">发布时间</span>
@@ -272,9 +276,7 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
           <div class="grid-2">
             <label class="field">
               <span class="field__label">时间桶</span>
-              <select v-model="metricsForm.age_bucket" class="input">
-                <option v-for="bucket in bucketLabel" :key="bucket" :value="bucket">{{ bucket }}</option>
-              </select>
+              <BaseSelect v-model="metricsForm.age_bucket" :options="bucketOptions" aria-label="时间桶" />
             </label>
             <label class="field">
               <span class="field__label">浏览</span>
@@ -305,25 +307,25 @@ watch(() => [props.workspaceId, props.contentId], load, { immediate: true })
 </template>
 
 <style scoped>
-.pub-panel { display: grid; gap: 14px; }
-.pub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.pub-head h3 { margin: 4px 0 0; font-family: var(--font-display); font-size: var(--text-md); }
-.pub-list { display: grid; gap: 8px; }
-.pub-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.pub-row__main { display: grid; gap: 6px; min-width: 0; }
-.pub-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.metrics-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-.metrics-summary div { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); display: grid; gap: 4px; }
-.metrics-summary span { color: var(--muted); font-size: var(--text-2xs); }
-.metrics-summary strong { font-family: var(--font-display); font-size: var(--text-lg); }
-.metrics-table { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; margin-bottom: 16px; }
-.metrics-table__head, .metrics-table__row { display: grid; grid-template-columns: 60px repeat(6, 1fr); gap: 8px; padding: 8px 10px; font-size: var(--text-xs); }
+.pub-panel { display: grid; gap: var(--s3-5); }
+.pub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
+.pub-head h3 { margin: var(--s1) 0 0; font-family: var(--font-display); font-size: var(--text-lead); }
+.pub-list { display: grid; gap: var(--s2); }
+.pub-row { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); padding: var(--s3) var(--s3-5); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.pub-row__main { display: grid; gap: var(--s1-5); min-width: 0; }
+.pub-link { display: inline-flex; align-items: center; gap: var(--s1); color: var(--accent); font-size: var(--text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.metrics-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); margin-bottom: var(--s3-5); }
+.metrics-summary div { padding: var(--s2-5) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); display: grid; gap: var(--s1); }
+.metrics-summary span { color: var(--muted); font-size: var(--text-label); }
+.metrics-summary strong { font-family: var(--font-display); font-size: var(--text-title-sm); }
+.metrics-table { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; margin-bottom: var(--s4); }
+.metrics-table__head, .metrics-table__row { display: grid; grid-template-columns: 60px repeat(6, 1fr); gap: var(--s2); padding: var(--s2) var(--s2-5); font-size: var(--text-caption); }
 .metrics-table__head { background: var(--surface-2); color: var(--muted); }
 .metrics-table__row { border-top: 1px solid var(--line); }
-.metrics-form { display: grid; gap: 10px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
-.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
-.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+.metrics-form { display: grid; gap: var(--s2-5); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--s2-5); }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--s2-5); }
+.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--s2-5); }
 @container viewport (width < 960px) {
   .metrics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

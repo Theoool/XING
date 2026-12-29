@@ -14,6 +14,46 @@ from uuid import UUID
 EXEMPLAR_MIN = 40
 EXEMPLAR_MAX = 400
 
+#: 一句一行的稿件聚合成「整段范文」的目标长度（字）。
+#: 半佛这类原文一行一句、段均 34 字：按空行取段只剩一个短句（整库实测只有
+#: 2 条 40 字范文），学不到节奏。攒到 ~130 字才是一段有推进的文字。
+PASSAGE_TARGET = 130
+
+
+#: 「这是半佛仙人的第 504 篇原创」这类署名行不是正文，混进范文会把开头带歪。
+_BYLINE = re.compile(r"这是半佛仙人的第\s*\d+\s*篇原创")
+
+
+def _passages(body: str) -> list[str]:
+    """把正文切成适合当范文的整段：相邻短行攒到目标长度，原本就长的段落不动。"""
+    parts = []
+    for raw in re.split(r"\n+", body):
+        part = " ".join(raw.split())
+        if not part or _BYLINE.search(part):
+            continue
+        parts.append(part)
+    # 开头的短标题行（没有句末标点）不当范文
+    while parts and len(parts[0]) <= 25 and not re.search(r"[。！？!?…]", parts[0]):
+        parts.pop(0)
+
+    passages: list[str] = []
+    buf = ""
+    for part in parts:
+        if len(part) >= PASSAGE_TARGET:
+            if buf:
+                passages.append(buf)
+                buf = ""
+            passages.append(part)
+            continue
+        if buf and len(buf) + len(part) > PASSAGE_TARGET + 40:
+            passages.append(buf)
+            buf = part
+        else:
+            buf = f"{buf} {part}".strip() if buf else part
+    if buf:
+        passages.append(buf)
+    return passages
+
 
 def pick_exemplars(
     samples: list[tuple[UUID, str]],
@@ -28,15 +68,15 @@ def pick_exemplars(
     transition: tuple[str, UUID] | None = None
     closing: tuple[str, UUID] | None = None
     for content_id, body in samples:
-        paragraphs = [p.strip() for p in re.split(r"\n+", body) if p.strip()]
-        if not paragraphs:
+        passages = [p for p in _passages(body) if EXEMPLAR_MIN <= len(p) <= EXEMPLAR_MAX]
+        if not passages:
             continue
         if opening is None:
-            opening = _fit_pair(paragraphs[0], content_id)
-        if transition is None and len(paragraphs) >= 3:
-            transition = _fit_pair(paragraphs[len(paragraphs) // 2], content_id)
-        if closing is None and len(paragraphs) >= 2:
-            closing = _fit_pair(paragraphs[-1], content_id)
+            opening = (passages[0], content_id)
+        if transition is None and len(passages) >= 3:
+            transition = (passages[len(passages) // 2], content_id)
+        if closing is None and len(passages) >= 2:
+            closing = (passages[-1], content_id)
         if opening and transition and closing:
             break
 

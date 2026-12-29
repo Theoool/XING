@@ -176,7 +176,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
       <div v-if="loading" class="col gap-3"><div v-for="i in 5" :key="i" class="skeleton" style="height: 60px" /></div>
       <div v-else-if="asset" class="revise-layout">
         <section class="card revise-doc">
-          <div class="section__head" style="padding: 12px 14px; border-bottom: 1px solid var(--line)">
+          <div class="section__head" style="padding: var(--s3) var(--s3-5); border-bottom: 1px solid var(--line)">
             <span class="section__title">正文 · {{ segments.length }} 段</span><span class="spacer" /><span class="mono muted">v{{ asset.current_version_number }}</span>
           </div>
           <div class="segments">
@@ -184,7 +184,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
               <span class="seg__no mono">{{ String(seg.index + 1).padStart(2, '0') }}</span>
               <div class="grow">
                 <p class="seg__text selectable">{{ seg.text }}</p>
-                <div class="row gap-2" style="margin-top: 6px">
+                <div class="row gap-2" style="margin-top: var(--s1-5)">
                   <button class="link" @click="useSegment(seg.index)"><MessageSquare :size="12" />对这段说</button>
                   <button class="link" :disabled="busy === `segment-${seg.index}`" @click="rewrite(seg.index)"><PenLine :size="12" />重写本段</button>
                 </div>
@@ -195,7 +195,7 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
         </section>
 
         <aside class="card revise-chat">
-          <div class="section__head" style="padding: 12px 14px; border-bottom: 1px solid var(--line)"><span class="section__title">修订对话</span><span class="spacer" /><span class="mono muted">{{ messages.length }}</span></div>
+          <div class="section__head" style="padding: var(--s3) var(--s3-5); border-bottom: 1px solid var(--line)"><span class="section__title">修订对话</span><span class="spacer" /><span class="mono muted">{{ messages.length }}</span></div>
           <div class="revise-messages">
             <article v-for="m in messages" :key="m.id" class="rmsg" :class="`rmsg--${m.role.toLowerCase()}`">
               <span class="mono muted">{{ m.role === 'USER' ? '你' : 'XING' }} · {{ relativeTime(m.created_at) }}</span>
@@ -217,16 +217,16 @@ watch(() => route.params.assetId, () => { if (route.name === 'revise') void load
 <style scoped>
 .revise-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--s4); height: calc(100dvh - 210px); min-height: 420px; }
 .revise-doc, .revise-chat { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.segments { flex: 1; overflow: auto; padding: 14px; }
-.seg { display: flex; gap: 11px; padding: 10px; border-radius: var(--r-sm); border: 1px solid transparent; }
+.segments { flex: 1; overflow: auto; padding: var(--s3-5); }
+.seg { display: flex; gap: var(--s3); padding: var(--s2-5); border-radius: var(--r-sm); border: 1px solid transparent; }
 .seg:hover, .seg.is-on { border-color: var(--line); background: var(--surface-2); }
-.seg__no { color: var(--muted); font-size: var(--text-2xs); padding-top: 3px; }
-.seg__text { white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.85; color: var(--ink-2); }
-.revise-messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 11px; }
-.rmsg { max-width: 92%; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.seg__no { color: var(--muted); font-size: var(--text-label); padding-top: var(--s1); }
+.seg__text { white-space: pre-wrap; font-size: var(--text-body-sm); line-height: 1.85; color: var(--ink-2); }
+.revise-messages { flex: 1; overflow: auto; padding: var(--s3-5); display: flex; flex-direction: column; gap: var(--s3); }
+.rmsg { max-width: 92%; padding: var(--s2-5) var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
 .rmsg--user { align-self: flex-end; background: var(--accent-soft); }
-.rmsg p { margin-top: 4px; white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.7; color: var(--ink-2); }
-.revise-composer { padding: 12px; border-top: 1px solid var(--line); background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; }
+.rmsg p { margin-top: var(--s1); white-space: pre-wrap; font-size: var(--text-body-sm); line-height: 1.7; color: var(--ink-2); }
+.revise-composer { padding: var(--s3); border-top: 1px solid var(--line); background: var(--surface-2); display: flex; flex-direction: column; gap: var(--s2); }
 .revise-composer .textarea { resize: none; }
 @container viewport (width < 960px) {
   .revise-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }

@@ -29,10 +29,11 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
-from sqlalchemy import case, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.creative import diversity
@@ -41,6 +42,7 @@ from xing.editorial.tokens import estimate_tokens, truncate
 from xing.knowledge import usage
 from xing.models.content import Content, ContentVersion
 from xing.models.event import ExternalEvent, SourceType
+from xing.models.knowledge import KnowledgeItem
 from xing.models.profile import IpContentPillar, IpProfile
 from xing.models.topic import TopicEvent
 from xing.retrieval import service as retrieval
@@ -48,19 +50,23 @@ from xing.schemas.knowledge import SearchHit
 from xing.services import voice_service
 from xing.style import shape as shape_tools
 
+if TYPE_CHECKING:
+    from xing.style.context import VoiceShape
+
 log = structlog.get_logger(__name__)
 
 #: 各段的默认上限。数字来源：profile 是一屏身份描述（约 400 字），知识是
 #: 2~4 块的切片，证据是 5~8 条标题+摘要。加起来约 4900 token，在主流模型的
 #: 有效上下文里占比很小，但足够让模型「知道在为谁写、手里有什么」。
 PROFILE_TOKENS = 800
-#: 风格段。约等于两段范文 + 十行判断；它排在 profile 之后、知识之前 ——
-#: 「怎么说」要在读材料之前就位，否则模型会先按通用语气想好句子再去套材料。
-STYLE_TOKENS = 900
+#: 风格包：整篇原文范文 + 可执行硬约束。仿写必须看到完整文章，900 token 级别
+#: 的切片装不下任何一篇；单独给 6000，3 篇千字文可整篇装入，永不截断。
+STYLE_TOKENS = 6000
 #: 战略段（定位 / 读者 / 语气 / 标题规则）。它是「怎么写」的硬约束，
 #: 排在风格之前：风格来自范文统计，战略来自用户的明确选择，后者优先。
-#: 完整战略归一化后约 700~800 token；给 900 才不会截掉内容线。
-STRATEGY_TOKENS = 900
+#: 完整战略归一化后约 900~1200 token（含内容线、标题禁令、风险边界）；
+#: 给 1400 才不会截在「标题」那一行把后面的内容线与底线全砍掉。
+STRATEGY_TOKENS = 1400
 #: 最近文章负样例：只用来告诉模型「不要复用这些进入方式」，不是结构库。
 DIVERSITY_TOKENS = 900
 PILLAR_TOKENS = 300
@@ -130,6 +136,10 @@ class WritingContext:
     budget: int
     used_tokens: int
     dropped: dict[str, int]
+    #: 「你是谁」——叙述者人设段（第一人称 persona + 视角/称呼）。来自画像反推的
+    #: ``ip_profiles.voice``。正文 prompt 只认这一段作为人设，不把招商式档案
+    #: （headline / positioning 等）塞回去。
+    persona_text: str = ""
     #: 风格段（习惯 / 硬约束 / 范文）。空串表示「还没学到档案」，
     #: 不是「这个作者没有风格」——后者在系统里根本不可观测。
     style: str = ""
@@ -138,12 +148,16 @@ class WritingContext:
     #: 最近文章的负样例。只用于「不要复用这些进入方式和收尾」。
     diversity_text: str = ""
     recent_works: tuple[diversity.RecentWork, ...] = ()
+    #: 声音档案的形态指标（段落长度 / 小标题密度）。给 ``prompts.formats`` 决定
+    #: 体裁模板里的形态条款是否让位给作者实测习惯；没有档案时为 ``None``。
+    voice_shape: VoiceShape | None = None
 
     @property
     def is_empty(self) -> bool:
         """有没有任何材料。空上下文不该被当成「写作成功」。"""
         return not (
             self.profile_text
+            or self.persona_text
             or self.pillars
             or self.knowledge
             or self.evidence
@@ -187,9 +201,21 @@ async def build(
     remaining = budget
     dropped: dict[str, int] = {}
 
-    profile_text, used = await _profile_section(session, workspace_id, remaining)
+    profile_text, persona_text, used = await _profile_section(session, workspace_id, remaining)
     remaining -= used
     dropped["profile"] = 0  # profile 只截断不丢弃，见 _profile_section
+
+    voice_shape = None
+    try:
+        voice_shape = await voice_service.voice_shape(
+            session, workspace_id=workspace_id, content_type=content_type
+        )
+    except Exception as exc:  # noqa: BLE001 —— 形态取不到就按体裁模板原样写
+        log.warning(
+            "context.voice_shape_unavailable",
+            workspace_id=str(workspace_id),
+            error=str(exc)[:200],
+        )
 
     strategy_text = await _strategy_section(workspace_id, cap=min(STRATEGY_TOKENS, remaining))
     remaining -= estimate_tokens(strategy_text) if strategy_text else 0
@@ -208,7 +234,10 @@ async def build(
     recent_works: tuple[diversity.RecentWork, ...] = ()
     if purpose == "draft":
         diversity_text, recent_works, used = await _diversity_section(
-            session, workspace_id, cap=min(DIVERSITY_TOKENS, remaining)
+            session,
+            workspace_id,
+            cap=min(DIVERSITY_TOKENS, remaining),
+            topic_id=topic_id,
         )
         remaining -= used
     dropped["diversity"] = 0
@@ -268,6 +297,7 @@ async def build(
 
     context = WritingContext(
         profile_text=profile_text,
+        persona_text=persona_text,
         pillars=tuple(pillars),
         knowledge=knowledge,
         evidence=tuple(evidence),
@@ -278,6 +308,7 @@ async def build(
         strategy_text=strategy_text,
         diversity_text=diversity_text,
         recent_works=recent_works,
+        voice_shape=voice_shape,
     )
     log.info(
         "context.built",
@@ -294,28 +325,67 @@ async def build(
     return context
 
 
-async def _profile_section(session: AsyncSession, workspace_id: UUID, cap: int) -> tuple[str, int]:
-    """身份描述。超预算时按行截断，不整段丢弃。
+async def _profile_section(
+    session: AsyncSession, workspace_id: UUID, cap: int
+) -> tuple[str, str, int]:
+    """身份描述 + 叙述者人设段。超预算时按行截断档案，不整段丢弃。
 
     理由：一份写了一半的身份描述仍能告诉模型「这个人在做定价咨询」，
     而完全拿掉它会让后面所有材料失去归属。
+
+    人设段（「你是谁」）优先于档案行占预算：正文 prompt 现在不注入档案，
+    只靠这段告诉模型以谁的身份、用什么人称说话；它被截掉等于人设消失。
     """
     if cap <= 0:
-        return "", 0
+        return "", "", 0
     profile = await session.scalar(select(IpProfile).where(IpProfile.workspace_id == workspace_id))
     if profile is None:
-        return "", 0
+        return "", "", 0
+
+    persona_text = _persona_block(profile)
+    persona_cost = estimate_tokens(persona_text) if persona_text else 0
+    if persona_cost > cap:
+        persona_text, persona_cost = "", 0
 
     lines = _profile_lines(profile)
     kept: list[str] = []
-    used = 0
+    used = persona_cost
     for line in lines:
         cost = estimate_tokens(line)
         if used + cost > cap:
             break
         kept.append(line)
         used += cost
-    return "\n".join(kept), used
+    return "\n".join(kept), persona_text, used
+
+
+def _persona_block(profile: IpProfile) -> str:
+    """从画像的 ``voice`` 里取第一人称人设与叙述视角。
+
+    画像反推（``ip.profile``）会在 ``voice`` 里写 ``persona``（第一人称的「我是谁」）
+    与 ``pov``（视角与称呼）。没有这两项的老画像退回一条最小视角规则 ——
+    不能空着：正文 prompt 里一旦没有「你是谁」，模型会默认用第三人称通稿体。
+    """
+    voice = profile.voice if isinstance(profile.voice, dict) else {}
+    persona = str(voice.get("persona") or "").strip()
+    pov = str(voice.get("pov") or "").strip()
+    name = (profile.display_name or "").strip() or "这个账号的作者"
+    if not persona and not pov:
+        return (
+            "【你是谁】\n"
+            f"你就是「{name}」本人，不是报道这件事的记者：用第一人称「我」对读者说话，"
+            "把读者叫作「你」或「咱们」。\n"
+            "不要用「本文」「笔者」「读者」这类书面第三人称，也不要借别人之口"
+            "转述自己的观点。"
+        )
+    lines = ["【你是谁】", f"你是「{name}」。"]
+    if persona:
+        lines.append(persona)
+    if pov:
+        lines.append("视角：" + pov if not pov.startswith("视角") else pov)
+    else:
+        lines.append("视角：用第一人称「我」对读者说话，称呼读者「你」；不要第三人称转述自己。")
+    return "\n".join(lines)
 
 
 def _profile_lines(profile: IpProfile) -> list[str]:
@@ -354,13 +424,22 @@ async def _strategy_section(workspace_id: UUID, *, cap: int) -> str:
 
 
 async def _diversity_section(
-    session: AsyncSession, workspace_id: UUID, *, cap: int
+    session: AsyncSession,
+    workspace_id: UUID,
+    *,
+    cap: int,
+    topic_id: UUID | None = None,
 ) -> tuple[str, tuple[diversity.RecentWork, ...], int]:
-    """最近文章的负样例。读不到就当没有，不阻断写作。"""
+    """最近文章的标题去重块。读不到就当没有，不阻断写作。
+
+    同题旧稿排除在外：重跑同一道选题时若把上一版当「最近文章」，模型会一边
+    抄它的数字与收尾、一边被要求「不许复用」，结果是同义绕写；犯的毛病还会
+    被带到下一版。这里只认**别的选题**的稿子。
+    """
     if cap <= 0:
         return "", (), 0
     try:
-        rows = await session.execute(
+        stmt = (
             select(Content.title, ContentVersion.body)
             .join(ContentVersion, ContentVersion.content_id == Content.id)
             .where(
@@ -369,9 +448,10 @@ async def _diversity_section(
                 Content.asset_type.in_(("ARTICLE", "POST", "NOTE")),
                 ContentVersion.version_number == Content.current_version_number,
             )
-            .order_by(Content.created_at.desc())
-            .limit(5)
         )
+        if topic_id is not None:
+            stmt = stmt.where(or_(Content.topic_id.is_(None), Content.topic_id != topic_id))
+        rows = await session.execute(stmt.order_by(Content.created_at.desc()).limit(5))
         works: list[diversity.RecentWork] = []
         for title, body in rows.all():
             text = str(body or "").strip()
@@ -428,8 +508,11 @@ async def _style_section(
     if cap <= 0:
         return "", 0
     try:
-        text = await voice_service.style_section(
-            session, workspace_id=workspace_id, content_type=content_type
+        text = await voice_service.style_pack(
+            session,
+            workspace_id=workspace_id,
+            content_type=content_type,
+            budget=cap,
         )
     except Exception as exc:  # noqa: BLE001 —— 风格取不到不该让正文生不出来
         log.warning(
@@ -438,11 +521,7 @@ async def _style_section(
         return "", 0
     if not text:
         return "", 0
-    cost = estimate_tokens(text)
-    if cost > cap:
-        # 超预算不截断：截断会砍掉范文的尾巴，把长句教成短句。
-        return "", 0
-    return text, cost
+    return text, estimate_tokens(text)
 
 
 async def _pillar_section(
@@ -503,6 +582,13 @@ async def _knowledge_section(
     """
     if cap <= 0:
         return (), 0, 0
+    # 工作区还没有任何知识条目时先短路：``retrieval.search`` 会先发一次 query
+    # embedding，而空库永远命中 0 条 —— 纯开销，还占住写稿首字节延迟。
+    has_items = await session.scalar(
+        select(KnowledgeItem.id).where(KnowledgeItem.workspace_id == workspace_id).limit(1)
+    )
+    if has_items is None:
+        return (), 0, 0
     hits = await retrieval.search(
         session,
         workspace_id=workspace_id,
@@ -532,6 +618,21 @@ async def _knowledge_section(
             stage="INJECTED",
         )
     return tuple(kept), used, 0
+
+
+def _evidence_meta(source_platform: str | None, published_at: datetime | None) -> str:
+    """证据行前缀：给得出平台与发布日期就写出来，让模型引用数字时带上口径。
+
+    平台名原样保留（可能是 ``weibo`` 也可能是中文名）；日期只取到天。
+    两者都没有时返回空串，证据行格式退回原来的「- 标题：摘要」。
+    """
+    parts: list[str] = []
+    platform = (source_platform or "").strip()
+    if platform:
+        parts.append(platform)
+    if published_at is not None:
+        parts.append(published_at.strftime("%Y-%m-%d"))
+    return f"〔{' · '.join(parts)}〕" if parts else ""
 
 
 async def _topic_evidence_section(
@@ -576,6 +677,7 @@ async def _topic_evidence_section(
                 ExternalEvent.url,
                 ExternalEvent.source_published_at,
                 ExternalEvent.source_kind,
+                ExternalEvent.source_platform,
             )
             .join(ExternalEvent, ExternalEvent.id == TopicEvent.event_id)
             .where(
@@ -596,14 +698,16 @@ async def _topic_evidence_section(
     kept: list[EvidenceLine] = []
     used = 0
     dropped = 0
-    for event_id, role, title, summary, url, published_at, source_kind in rows:
+    for event_id, role, title, summary, url, published_at, source_kind, source_platform in rows:
         if event_id in excluded:
             continue
         body = (summary or "").strip()
         # 反方证据必须自己说出来。它和支撑证据混在一个不带标签的列表里，
         # 模型会把两条矛盾的材料都写成「资料显示」。
         label = "（反方证据）" if role == "CONTRADICTING" else ""
-        text = f"- {label}{title}" + (f"：{body}" if body else "")
+        text = f"- {label}{_evidence_meta(source_platform, published_at)}{title}" + (
+            f"：{body}" if body else ""
+        )
         if url:
             text += f"（{url}）"
         cost = estimate_tokens(text)
@@ -653,7 +757,10 @@ async def _evidence_section(
     used = 0
     dropped = 0
     for row in rows:
-        text = f"- {row.title}" + (f"：{row.summary.strip()}" if row.summary else "")
+        text = (
+            f"- {_evidence_meta(row.source_platform, row.source_published_at)}{row.title}"
+            + (f"：{row.summary.strip()}" if row.summary else "")
+        )
         if row.url:
             text += f"（{row.url}）"
         line = EvidenceLine(

@@ -93,6 +93,41 @@ def test_model_from_schema_builds_nested_contract() -> None:
         model.model_validate({"title": "t", "body": "b", "facts_used": [], "extra": 1})  # forbid
 
 
+def test_model_from_schema_keeps_nullable_union_types() -> None:
+    schema = {
+        "type": "object",
+        "required": ["bio"],
+        "properties": {
+            "bio": {"type": ["string", "null"], "maxLength": 20},
+            "evidence": {
+                "type": "object",
+                "properties": {
+                    "bio": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["note"],
+                            "properties": {"note": {"type": ["string", "null"]}},
+                        },
+                    }
+                },
+            },
+        },
+        "additionalProperties": False,
+    }
+    model = recipe_graph.model_from_schema("NullableOutput", schema)
+    assert model.model_validate({"bio": "x"}).bio == "x"
+    assert model.model_validate({"bio": None}).bio is None
+    assert (
+        model.model_validate({"bio": "x", "evidence": {"bio": [{"note": None}]}}).evidence
+        is not None
+    )
+    with pytest.raises(ValidationError):
+        model.model_validate({"bio": {"value": "x"}})  # 可空联合类型不能退化成 Any
+    with pytest.raises(ValidationError):
+        model.model_validate({"bio": "x" * 21})
+
+
 def test_route_after_step_stops_when_cursor_reaches_end() -> None:
     steps = [{"type": "tool"}, {"type": "model"}]
     assert recipe_graph.route_after_step({"steps": steps, "cursor": 0}) == "step"
@@ -108,9 +143,9 @@ class _FakeRecipe:
 
     async def resolve(self, payload: Any) -> dict[str, Any]:
         self.calls.append("resolve")
-        assert payload.get("recipe_key") == "article.draft"
+        assert payload.get("recipe_key") == "variant.post"
         return {
-            "recipe_key": "article.draft",
+            "recipe_key": "variant.post",
             "version": 4,
             "output_schema": OUTPUT_SCHEMA,
             "steps": [{"type": "tool", "tool": "content.evidence"}, {"type": "model"}],
@@ -121,7 +156,7 @@ class _FakeRecipe:
         self.prompt_previous.append(dict(previous) if previous else None)
         return {
             "system": "你是 XING 的配方执行器。",
-            "prompt": "RECIPE: article.draft\n请输出 JSON。",
+            "prompt": "RECIPE: variant.post\n请输出 JSON。",
             "purpose": "generate",
             "temperature": None,
             "max_output_tokens": 800,
@@ -154,7 +189,7 @@ async def test_recipe_graph_runs_tool_then_model_then_validate(tenant) -> None:
         agent_name=recipe_graph.AGENT_NAME,
         workspace_id=ws,
         user_id=user,
-        input={"recipe_key": "article.draft", "input": {"source_asset_id": "a1"}},
+        input={"recipe_key": "variant.post", "input": {"source_asset_id": "a1"}},
         goal="跑一个配方",
         max_steps=6,
         max_cost=Decimal("0.5"),

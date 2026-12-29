@@ -143,7 +143,7 @@ async def handle_generate_brief(task: TaskContext) -> dict[str, Any]:
         topic_id=conversation.topic_id,
         cited_event_ids=[item.event_id for item in evidence],
     )
-    _, composed = compose.compose_brief(
+    composed = compose.compose_brief(
         goal=goal,
         content_type=content_type,
         context=context,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { onClickOutside, useEventListener } from '@vueuse/core'
 import { ChevronDown } from 'lucide-vue-next'
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useTaskCenter } from '@/composables/useTaskCenter'
@@ -51,7 +52,7 @@ const groups = computed(() => [
 const activeKey = computed(() => {
   const p = route.path
   if (p === '/') return 'home'
-  if (p.startsWith('/discover') || p.startsWith('/hotlist') || p.startsWith('/authors'))
+  if (p.startsWith('/discover') || p.startsWith('/hotlist') || p.startsWith('/viral') || p.startsWith('/authors'))
     return 'discover'
   if (p.startsWith('/topics')) return 'topics'
   if (p.startsWith('/work') || p.startsWith('/revise')) return 'works'
@@ -67,19 +68,25 @@ const userOpen = ref(false)
 const signingOut = ref(false)
 const root = ref<HTMLElement | null>(null)
 
-function onDocClick(e: MouseEvent) {
-  if (root.value && !root.value.contains(e.target as Node)) {
-    wsOpen.value = false
-    userOpen.value = false
-  }
-}
-
-function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || (!wsOpen.value && !userOpen.value)) return
-  e.stopPropagation()
+function closePops() {
   wsOpen.value = false
   userOpen.value = false
 }
+
+/** 目录里的两个弹出（工作区 / 账号）：点外部关闭交给 vueuse 的 onClickOutside，
+ *  Esc 也由它代管；原来手写的 mousedown 监听与 onBeforeUnmount 清理一并删掉。 */
+onClickOutside(root, closePops)
+
+useEventListener(
+  window,
+  'keydown',
+  (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || (!wsOpen.value && !userOpen.value)) return
+    e.stopPropagation()
+    closePops()
+  },
+  { capture: true },
+)
 
 /** 切换工作区时，如果当前停在某个详情页（/library/:id 之类），
  *  那个 id 属于旧工作区，URL 指的是一条不存在的记录。
@@ -114,15 +121,6 @@ async function signOut() {
     signingOut.value = false
   }
 }
-
-onMounted(() => {
-  document.addEventListener('mousedown', onDocClick)
-  window.addEventListener('keydown', onKey, true)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocClick)
-  window.removeEventListener('keydown', onKey, true)
-})
 
 const userLabel = computed(() => app.user?.display_name ?? '未登录')
 const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
@@ -243,11 +241,11 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
 <style scoped>
 .rail-pop {
   position: absolute;
-  z-index: 60;
+  z-index: var(--z-rail-pop);
   min-width: 208px;
   background: var(--sheet);
   border: 1px solid var(--rule-strong);
-  padding: 6px 0;
+  padding: var(--s1-5) 0;
 }
 .rail-pop--ws {
   left: 14px;
@@ -260,9 +258,9 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
   bottom: 76px;
 }
 .rp-label {
-  padding: 6px 12px 4px;
+  padding: var(--s1-5) var(--s3) var(--s1);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ink-3);
@@ -271,11 +269,11 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--s2-5);
   width: 100%;
   height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
+  padding: 0 var(--s3);
+  font-size: var(--text-body-sm);
   color: var(--ink-2);
   text-align: left;
 }
@@ -285,19 +283,19 @@ const avatarLetter = computed(() => userLabel.value.trim().slice(0, 1) || '星')
 }
 .rp-item.is-on {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .rp-item--danger {
   color: var(--claret);
 }
 .rp-opt {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 .rp-sep {
   height: 1px;
-  margin: 6px 0;
+  margin: var(--s1-5) 0;
   background: var(--rule);
 }
 </style>

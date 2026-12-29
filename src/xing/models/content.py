@@ -59,7 +59,7 @@ class Content(Base):
         ForeignKey("tasks.id", ondelete="SET NULL", name="contents_source_task_id_fkey"),
     )
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    # VIDEO_SCRIPT / ARTICLE / POST / AUDIO / OTHER
+    # VIDEO_SCRIPT / ARTICLE / POST / AUDIO / DIALOGUE / OTHER
     content_type: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'VIDEO_SCRIPT'")
     )
@@ -353,6 +353,7 @@ class ContentType:
     ARTICLE = "ARTICLE"
     POST = "POST"
     AUDIO = "AUDIO"
+    DIALOGUE = "DIALOGUE"
     OTHER = "OTHER"
 
 

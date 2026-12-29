@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { forgotPassword, getAuthProviders, resetPassword, verifyEmail, type AuthProviders } from '@/api/account'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
@@ -162,13 +163,13 @@ async function githubLogin() {
           </div>
 
           <div v-if="mode === 'register'" class="field">
-            <label class="field__label">工作区名称<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label>
+            <label class="field__label">工作区名称<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label>
             <input v-model="workspace" class="input" placeholder="例如：晚风与算法" />
           </div>
 
           <div v-if="mode === 'login'" class="row" style="justify-content: space-between">
-            <label class="row gap-2" style="font-size: var(--text-xs); color: var(--ink-3); cursor: pointer">
-              <input v-model="remember" type="checkbox" style="accent-color: var(--accent)" />
+            <label class="row gap-2" style="font-size: var(--text-caption); color: var(--ink-3); cursor: pointer">
+              <BaseCheckbox v-model="remember" aria-label="在这台设备上记住我" />
               在这台设备上记住我
             </label>
             <button type="button" class="link" @click="mode = 'forgot'; error = ''">忘记密码</button>
@@ -230,35 +231,35 @@ async function githubLogin() {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 48px 40px;
+  padding: var(--s12) var(--s10);
   overflow-y: auto;
 }
 .auth__form { width: 360px; max-width: 100%; }
-.auth__brandline { display: flex; align-items: center; gap: 10px; margin-bottom: 44px; }
+.auth__brandline { display: flex; align-items: center; gap: var(--s2-5); margin-bottom: var(--s10); }
 .brand__mark {
   width: 26px; height: 26px; display: grid; place-items: center; background: var(--cinnabar); color: #fff;
-  font-family: var(--font-serif); font-size: 13px; font-weight: 800; font-stretch: 125%;
+  font-family: var(--font-serif); font-size: var(--text-body-sm); font-weight: var(--fw-black); font-stretch: 125%;
 }
-.brand__name { font-family: var(--font-serif); font-size: 20px; font-weight: 800; font-stretch: 112%; letter-spacing: 0.04em; color: var(--ink); }
-.brand__sub { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-3); }
-.auth__head { margin-bottom: 28px; }
+.brand__name { font-family: var(--font-serif); font-size: var(--text-title-md); font-weight: var(--fw-black); font-stretch: 112%; letter-spacing: 0.04em; color: var(--ink); }
+.brand__sub { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.1em; color: var(--ink-3); }
+.auth__head { margin-bottom: var(--s7); }
 .auth__title {
-  font-family: var(--font-serif); font-stretch: 118%; font-size: 36px; line-height: 1.06; font-weight: 800;
+  font-family: var(--font-serif); font-stretch: 118%; font-size: var(--text-display); line-height: 1.06; font-weight: var(--fw-black);
   letter-spacing: -0.028em; color: var(--ink);
 }
-.auth__desc { margin-top: 10px; font-size: 13.5px; line-height: 1.7; color: var(--ink-3); }
+.auth__desc { margin-top: var(--s2-5); font-size: var(--text-body); line-height: 1.7; color: var(--ink-3); }
 .pwd { position: relative; }
-.pwd .input { padding-right: 40px; }
+.pwd .input { padding-right: var(--s10); }
 .pwd__toggle {
   position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px;
   display: grid; place-items: center; color: var(--ink-3);
 }
 .pwd__toggle:hover { color: var(--ink); }
-.auth__error { font-size: 12.5px; line-height: 1.6; color: var(--claret); }
-.auth__switch { margin-top: 20px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); }
+.auth__error { font-size: var(--text-sub); line-height: 1.6; color: var(--claret); }
+.auth__switch { margin-top: var(--s5); display: flex; align-items: center; gap: var(--s1-5); font-size: var(--text-body-sm); color: var(--ink-3); }
 .auth__or {
-  display: flex; align-items: center; gap: 12px; margin: 22px 0 14px;
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; color: var(--ink-3);
+  display: flex; align-items: center; gap: var(--s3); margin: var(--s5-5) 0 var(--s3-5);
+  font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.14em; color: var(--ink-3);
 }
 .auth__or::before, .auth__or::after { content: ''; flex: 1; height: 1px; background: var(--rule); }
 @container viewport (width < 900px) {
@@ -266,8 +267,8 @@ async function githubLogin() {
   .auth::before { display: none; }
 }
 @container viewport (width < 720px) {
-  .auth__form-wrap { padding: 28px 20px; }
-  .auth__brandline { margin-bottom: 28px; }
-  .auth__title { font-size: 30px; }
+  .auth__form-wrap { padding: var(--s7) var(--s5); }
+  .auth__brandline { margin-bottom: var(--s7); }
+  .auth__title { font-size: var(--text-display-sm); }
 }
 </style>

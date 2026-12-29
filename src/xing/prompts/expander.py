@@ -66,16 +66,11 @@ CANDIDATES_PROMPT = build_prompt(
     ],
 )
 
-PROMPT_ID = PLAN_ID
-PROMPT = PLAN_PROMPT
-
 __all__ = [
     "CANDIDATES_PROMPT",
     "CANDIDATE_ID",
     "PLAN_ID",
     "PLAN_PROMPT",
-    "PROMPT",
-    "PROMPT_ID",
     "PROMPT_VERSION",
     "STANCES_PROMPT",
     "STANCE_ID",

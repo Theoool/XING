@@ -202,10 +202,10 @@ async function submitAdd() {
 <style scoped>
 .lg-questions { grid-template-columns: minmax(0, 1fr) 76px 60px 84px 168px; }
 .ledger-row.lg-questions { grid-template-columns: minmax(0, 1fr) 76px 60px 84px 168px; }
-.fchip { height: 24px; padding: 0 10px; font-size: 12px; color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
+.fchip { height: 24px; padding: 0 var(--s2-5); font-size: var(--text-caption); color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
 .fchip:hover { border-color: var(--rule-strong); }
 .fchip.on { color: var(--cinnabar); border-color: var(--cinnabar); background: var(--cinnabar-wash); }
-.lede { padding: 16px 0; font-size: 13px; color: var(--ink-3); }
-.inline-error { margin: 0 0 10px; font-size: 13px; color: var(--claret); }
+.lede { padding: var(--s4) 0; font-size: var(--text-body-sm); color: var(--ink-3); }
+.inline-error { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 </style>

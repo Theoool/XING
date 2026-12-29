@@ -30,6 +30,7 @@ class RewriterState(TypedDict, total=False):
     instruction: str
     brief: str
     style: str
+    format_rules: str
     evidence: str
     body: str
     draft: RewriteDraft
@@ -42,6 +43,7 @@ def render_inputs(state: RewriterState) -> dict[str, str]:
         "instruction": str(state.get("instruction") or ""),
         "brief": str(state.get("brief") or "（无）"),
         "style": str(state.get("style") or "（无）"),
+        "format_rules": str(state.get("format_rules") or "（无）"),
         "evidence": str(state.get("evidence") or "（无）"),
         "body": str(state.get("body") or ""),
     }

@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import { queryKeys } from '@/api/queryKeys'
 import { getLedgerHealth } from '@/api/topic-ledger'
 import PageHead from '@/components/PageHead.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import LedgerCardsTab from '@/components/ledger/LedgerCardsTab.vue'
 import LedgerFeedbackTab from '@/components/ledger/LedgerFeedbackTab.vue'
 import LedgerGapsTab from '@/components/ledger/LedgerGapsTab.vue'
@@ -23,11 +24,20 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'gaps', label: '内容缺口' },
   { key: 'feedback', label: '反馈回流' },
 ]
+/* BaseTabs 的 items 用 value 作键；tab 保持窄联合类型。 */
+const tabItems = TABS.map((t) => ({ value: t.key as string, label: t.label }))
 
 const app = useAppStore()
 const router = useRouter()
 const wsId = computed(() => app.currentWorkspaceId)
 const tab = ref<Tab>('cards')
+const tabValue = computed({
+  get: () => tab.value,
+  set: (value: string) => {
+    const hit = TABS.find((t) => t.key === value)
+    if (hit) tab.value = hit.key
+  },
+})
 
 const healthQuery = useQuery({
   queryKey: computed(() => queryKeys.ledger.health(wsId.value)),
@@ -55,20 +65,7 @@ function pct(value: number): string {
           </template>
         </PageHead>
 
-        <div class="tabs" role="tablist">
-          <button
-            v-for="t in TABS"
-            :key="t.key"
-            type="button"
-            class="tab"
-            :class="{ active: tab === t.key }"
-            role="tab"
-            :aria-selected="tab === t.key"
-            @click="tab = t.key"
-          >
-            {{ t.label }}
-          </button>
-        </div>
+        <BaseTabs v-model="tabValue" :items="tabItems" aria-label="账本分区" />
 
         <section v-if="health" class="ledger-health" aria-label="选题账本组合体检">
           <div class="health-line">
@@ -106,12 +103,12 @@ function pct(value: number): string {
 </template>
 
 <style scoped>
-.ledger-health { margin: 0 0 18px; padding: 10px 0 2px; border-bottom: 1px solid var(--rule); }
-.health-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ledger-health { margin: 0 0 var(--s4-5); padding: var(--s2-5) 0 var(--s-half); border-bottom: 1px solid var(--rule); }
+.health-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1-5); font-family: var(--font-mono); font-size: var(--text-caption); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .health-k { color: var(--ink-4); }
 .health-n { color: var(--ink-2); }
 .health-sep { color: var(--ink-4); }
 .health-warn { color: var(--claret); }
-.health-warns { list-style: none; margin: 8px 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.warn-chip { font-size: 12px; line-height: 1.5; color: var(--ochre, #8A6A1F); }
+.health-warns { list-style: none; margin: var(--s2) 0 var(--s2-5); padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1-5); }
+.warn-chip { font-size: var(--text-caption); line-height: 1.5; color: var(--ochre, #8A6A1F); }
 </style>

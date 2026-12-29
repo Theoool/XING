@@ -19,6 +19,7 @@ import { createVariant } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { Asset } from '@/api/types'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import SocialCardCanvas from '@/components/SocialCardCanvas.vue'
 import { renderCardBlob, type CardRenderData } from '@/lib/cardRenderer'
 import {
@@ -147,6 +148,15 @@ function switchPlatform(next: SocialPlatform) {
   activeIndex.value = 0
   loadCurrent()
   flash(`${PLATFORM_META[next].name}方案已就绪`)
+}
+
+/* 发布平台标签：卡片内还有「名称 + 比例 + 当前勾」，内容交给 BaseTabs 的 item 插槽。 */
+const PLATFORM_TABS = [
+  { value: 'wechat', label: PLATFORM_META.wechat.name },
+  { value: 'xiaohongshu', label: PLATFORM_META.xiaohongshu.name },
+]
+function onPlatformTab(value: string) {
+  if (value === 'wechat' || value === 'xiaohongshu') switchPlatform(value)
 }
 
 function pickTemplate(id: CardTemplateId) {
@@ -405,26 +415,26 @@ watch(
     <div class="studio">
       <aside class="studio-side">
         <div class="block-label">发布平台</div>
-        <div class="platform-switch" role="tablist" aria-label="发布平台">
-          <button
-            v-for="item in (['wechat', 'xiaohongshu'] as SocialPlatform[])"
-            :key="item"
-            class="platform-option"
-            :class="{ 'is-active': platform === item }"
-            role="tab"
-            :aria-selected="platform === item"
-            @click="switchPlatform(item)"
-          >
+        <BaseTabs
+          :model-value="platform"
+          :items="PLATFORM_TABS"
+          list-class="platform-switch"
+          item-class="platform-option"
+          active-class="is-active"
+          aria-label="发布平台"
+          @update:model-value="onPlatformTab"
+        >
+          <template #item="{ item }">
             <span>
-              <b>{{ PLATFORM_META[item].name }}</b>
-              <em>{{ PLATFORM_META[item].ratio }}</em>
+              <b>{{ PLATFORM_META[item.value as SocialPlatform].name }}</b>
+              <em>{{ PLATFORM_META[item.value as SocialPlatform].ratio }}</em>
             </span>
-            <Check v-if="platform === item" :size="14" />
-          </button>
-        </div>
+            <Check v-if="platform === item.value" :size="14" />
+          </template>
+        </BaseTabs>
         <p class="platform-note">{{ platformMeta.summary }}</p>
 
-        <div class="block-label" style="margin-top: 18px">视觉主题</div>
+        <div class="block-label" style="margin-top: var(--s4-5)">视觉主题</div>
         <div class="template-grid">
           <button
             v-for="item in CARD_TEMPLATES"
@@ -628,7 +638,7 @@ watch(
 .studio {
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr) 286px;
-  gap: 18px;
+  gap: var(--s4-5);
   align-items: start;
 }
 
@@ -639,26 +649,26 @@ watch(
 
 .block-label {
   display: block;
-  margin: 0 0 8px;
+  margin: 0 0 var(--s2);
   color: var(--ink-3);
-  font-size: var(--text-2xs);
-  font-weight: 650;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.08em;
 }
 
-.platform-switch {
+:deep(.platform-switch) {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: var(--s1-5);
 }
 
-.platform-option {
+:deep(.platform-option) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: var(--s1-5);
   min-width: 0;
-  padding: 9px 9px 8px;
+  padding: var(--s2-5) var(--s2-5) var(--s2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -667,59 +677,59 @@ watch(
   transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast);
 }
 
-.platform-option span {
+:deep(.platform-option span) {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.platform-option b {
-  font-size: var(--text-xs);
+:deep(.platform-option b) {
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
-.platform-option em {
-  margin-top: 2px;
+:deep(.platform-option em) {
+  margin-top: var(--s-half);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-style: normal;
   white-space: nowrap;
 }
 
-.platform-option:hover {
+:deep(.platform-option:hover) {
   border-color: var(--line-strong);
   background: var(--surface-2);
 }
 
-.platform-option.is-active {
+:deep(.platform-option.is-active) {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
 }
 
 .platform-note {
-  margin: 8px 0 0;
+  margin: var(--s2) 0 0;
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   line-height: 1.55;
 }
 
 .template-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: var(--s2);
 }
 
 .template-option {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 7px;
+  gap: var(--s2);
+  padding: var(--s1-5) var(--s2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   text-align: left;
   transition: border-color var(--t-fast), background var(--t-fast);
 }
@@ -742,10 +752,10 @@ watch(
   width: 29px;
   height: 35px;
   border: 1px solid rgb(23 20 16 / 0.14);
-  border-radius: 3px;
+  border-radius: var(--r-none);
   font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--text-body-sm);
+  font-weight: var(--fw-bold);
   overflow: hidden;
 }
 
@@ -755,22 +765,22 @@ watch(
   bottom: 4px;
   width: 8px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-none);
 }
 
 .side-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 18px 0 8px;
+  margin: var(--s4-5) 0 var(--s2);
 }
 
 .link-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   color: var(--accent);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 
 .link-btn:hover {
@@ -780,8 +790,8 @@ watch(
 .copy-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 10px;
+  gap: var(--s1-5);
+  margin-top: var(--s2-5);
 }
 
 .copy-field > span {
@@ -789,14 +799,14 @@ watch(
   align-items: center;
   justify-content: space-between;
   color: var(--ink-3);
-  font-size: var(--text-2xs);
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
 
 .copy-field em {
   color: var(--muted);
   font-style: normal;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 
 .copy-field em.is-over {
@@ -806,7 +816,7 @@ watch(
 .copy-field .input,
 .copy-field .textarea {
   width: 100%;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.55;
 }
 
@@ -817,7 +827,7 @@ watch(
 
 .stage {
   min-width: 0;
-  padding: 12px;
+  padding: var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface-2);
@@ -827,20 +837,20 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: var(--s2-5);
 }
 
 .stage__meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s2);
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .stage__meta b {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .step-dot {
@@ -862,8 +872,8 @@ watch(
 .thumbs {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 10px;
+  gap: var(--s1-5);
+  margin-top: var(--s2-5);
 }
 
 .thumb {
@@ -871,7 +881,7 @@ watch(
   min-width: 0;
   padding: 0;
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-none);
   overflow: hidden;
   background: var(--surface);
   transition: border-color var(--t-fast), transform var(--t-fast);
@@ -889,30 +899,30 @@ watch(
   position: absolute;
   right: 3px;
   bottom: 3px;
-  padding: 1px 4px;
-  border-radius: 3px;
+  padding: 1px var(--s1);
+  border-radius: var(--r-none);
   background: rgb(23 20 16 / 0.72);
   color: #fff8ef;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
 }
 
 .editor {
-  padding: 0 0 0 2px;
+  padding: 0 0 0 var(--s-half);
 }
 
 .editor__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--s2-5);
   min-height: 45px;
 }
 
 .editor__head h3 {
-  margin: 4px 0 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
+  margin: var(--s1) 0 0;
+  font-size: var(--text-body-sm);
+  font-weight: var(--fw-semibold);
 }
 
 .icon-btn--danger:hover {
@@ -921,39 +931,39 @@ watch(
 }
 
 .add-btn {
-  margin-top: 12px;
+  margin-top: var(--s3);
   border-style: dashed;
 }
 
 .checklist {
-  margin-top: 18px;
-  padding-top: 12px;
+  margin-top: var(--s4-5);
+  padding-top: var(--s3);
   border-top: 1px solid var(--line);
 }
 
 .checklist__title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 9px;
+  gap: var(--s1-5);
+  margin-bottom: var(--s2-5);
   color: var(--ink-2);
-  font-size: var(--text-xs);
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
 }
 
 .checklist p {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin: 0 0 7px;
+  gap: var(--s1-5);
+  margin: 0 0 var(--s2);
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   line-height: 1.5;
 }
 
 .checklist p svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: var(--s-half);
   color: var(--ok);
 }
 
@@ -969,13 +979,13 @@ watch(
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--s2) var(--s3);
   width: 100%;
 }
 
 .studio-footer__note {
   flex: 1 1 180px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .studio-footer__actions {
@@ -983,13 +993,13 @@ watch(
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: var(--s2);
   margin-left: auto;
 }
 
 .notice {
   margin-right: auto;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.4;
 }
 
@@ -1018,9 +1028,9 @@ watch(
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 16px;
+    gap: 0 var(--s4);
     border-top: 1px solid var(--line);
-    padding-top: 14px;
+    padding-top: var(--s3-5);
   }
 
   .editor__head,

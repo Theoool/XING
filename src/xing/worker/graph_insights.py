@@ -247,8 +247,31 @@ async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
             origins=voice_service.LEARNABLE_ORIGINS,
             edit_types=("VOICE", "TONE"),
         )
+        existing = await voice_service.get_voice(
+            session,
+            workspace_id=task.workspace_id,
+            kind=kind,
+            content_type=content_type,
+        )
+        # 规则归纳必须看作者原文：只给统计数字和修改对，模型只能产出
+        # 「短句、口语、有洞察力」这类无法说明也改不动的评价词。
+        samples_text = ""
+        if kind == "BODY":
+            bodies = await voice_service.sample_texts(
+                session, workspace_id=task.workspace_id, content_type=content_type
+            )
+            excerpts = [
+                f"—— 原文 {index} ——\n{body[:1200]}"
+                for index, body in enumerate(bodies[:4], start=1)
+            ]
+            samples_text = "\n\n".join(excerpts)
     rules: dict[str, Any] | None = None
-    if learnable:
+    # 首次建档案时用原文归纳一版基础规则；之后只有出现新的人工反馈才再调模型，
+    # 避免每 10 分钟导入合并窗口重跑一次归纳、产出互相打架的规则。
+    should_induce = kind == "BODY" and (
+        bool(learnable) or existing is None or existing.current_version_number <= 0
+    )
+    if should_induce:
         lines = "\n".join(
             f"{index}. [{item.signal}] {(item.before_text or '').strip()} → "
             f"{(item.after_text or '').strip()}"
@@ -259,7 +282,11 @@ async def handle_derive_voice(task: TaskContext) -> dict[str, Any]:
                 VOICE_GRAPH,
                 task,
                 agent_name=VOICE_AGENT,
-                input={"fingerprint": "（由 voice_service.rebuild 计算）", "events": lines},
+                input={
+                    "samples": samples_text or "（无原文片段）",
+                    "fingerprint": "（见原文片段；统计数字只作诊断，不要抄进规则）",
+                    "events": lines,
+                },
                 goal="归纳创作者表达规则",
                 max_steps=2,
                 max_cost=Decimal("0.2"),

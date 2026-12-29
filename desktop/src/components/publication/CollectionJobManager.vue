@@ -10,6 +10,7 @@ import {
   type CollectionJob,
   type PublishJob,
 } from '@/api/publishing'
+import BaseSelect from '@/components/BaseSelect.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -285,12 +286,10 @@ function canDelete(row: CollectionJob): boolean {
         <span class="muted">Worker 在计划时间之后的下一次轮询领取</span>
       </div>
       <div class="sampling__form">
-        <label v-if="editor.mode === 'create'" class="field">
+        <div v-if="editor.mode === 'create'" class="field">
           <span class="field__label">时间桶</span>
-          <select v-model="form.bucket" class="input">
-            <option v-for="opt in bucketOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </label>
+          <BaseSelect v-model="form.bucket" :options="bucketOptions" aria-label="时间桶" />
+        </div>
         <label class="field">
           <span class="field__label">计划时间</span>
           <input v-model="form.dueAt" class="input" type="datetime-local" />
@@ -353,36 +352,36 @@ function canDelete(row: CollectionJob): boolean {
 </template>
 
 <style scoped>
-.sampling { display: grid; gap: 9px; }
-.sampling__head { display: flex; align-items: center; gap: 7px; }
-.sampling__title { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
+.sampling { display: grid; gap: var(--s2-5); }
+.sampling__head { display: flex; align-items: center; gap: var(--s2); }
+.sampling__title { display: inline-flex; align-items: center; gap: var(--s1-5); color: var(--ink-3); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
 .sampling__count { height: 18px; }
-.sampling__banner { padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--text-2xs); }
+.sampling__banner { padding: var(--s2) var(--s2-5); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--text-label); }
 .sampling__banner--bad { color: var(--bad); background: var(--bad-soft); }
-.sampling__editor { display: grid; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
-.sampling__editor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: var(--text-xs); }
-.sampling__editor-head span { font-size: var(--text-2xs); }
-.sampling__form { display: grid; grid-template-columns: repeat(2, minmax(160px, 1fr)); gap: 10px; }
-.sampling__editor-actions { display: flex; justify-content: flex-end; gap: 6px; }
-.field { display: grid; gap: 5px; }
-.field__label { color: var(--ink-3); font-size: var(--text-2xs); font-weight: 600; }
-.sampling__rows { display: grid; gap: 8px; }
-.sampling__row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 11px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.sampling__bucket { width: 38px; height: 24px; flex: none; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--surface-3); color: var(--ink-3); font-family: var(--font-mono); font-size: var(--text-2xs); }
-.sampling__main { display: grid; gap: 3px; flex: 1; min-width: 0; font-size: var(--text-2xs); }
-.sampling__line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.sampling__editor { display: grid; gap: var(--s2-5); padding: var(--s3) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
+.sampling__editor-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2-5); font-size: var(--text-caption); }
+.sampling__editor-head span { font-size: var(--text-label); }
+.sampling__form { display: grid; grid-template-columns: repeat(2, minmax(160px, 1fr)); gap: var(--s2-5); }
+.sampling__editor-actions { display: flex; justify-content: flex-end; gap: var(--s1-5); }
+.field { display: grid; gap: var(--s1-5); }
+.field__label { color: var(--ink-3); font-size: var(--text-label); font-weight: var(--fw-semibold); }
+.sampling__rows { display: grid; gap: var(--s2); }
+.sampling__row { display: flex; align-items: flex-start; gap: var(--s2-5); padding: var(--s2-5) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.sampling__bucket { width: 38px; height: 24px; flex: none; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--surface-3); color: var(--ink-3); font-family: var(--font-mono); font-size: var(--text-label); }
+.sampling__main { display: grid; gap: var(--s1); flex: 1; min-width: 0; font-size: var(--text-label); }
+.sampling__line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1-5); }
 .sampling__line .chip { height: 18px; }
-.sampling__due { font-size: var(--text-2xs); }
-.sampling__metric { color: var(--ok); font-weight: 600; }
+.sampling__due { font-size: var(--text-label); }
+.sampling__metric { color: var(--ok); font-weight: var(--fw-semibold); }
 .sampling__error { color: var(--bad); }
-.sampling__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; max-width: 52%; }
-.sampling__actions .btn { padding: 0 7px; }
-.sampling__confirm-text { color: var(--muted); font-size: var(--text-2xs); }
-.sampling__hint { font-size: var(--text-2xs); }
-.sampling__empty { padding: 15px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.sampling__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s1); max-width: 52%; }
+.sampling__actions .btn { padding: 0 var(--s2); }
+.sampling__confirm-text { color: var(--muted); font-size: var(--text-label); }
+.sampling__hint { font-size: var(--text-label); }
+.sampling__empty { padding: var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-caption); text-align: center; }
 @media (width <= 640px) {
   .sampling__row { flex-wrap: wrap; }
-  .sampling__actions { max-width: none; width: 100%; justify-content: flex-start; padding-left: 48px; }
+  .sampling__actions { max-width: none; width: 100%; justify-content: flex-start; padding-left: var(--s12); }
   .sampling__form { grid-template-columns: 1fr; }
 }
 </style>

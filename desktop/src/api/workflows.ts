@@ -96,6 +96,7 @@ export interface WorkflowArtifacts {
   content_id: string | null
   editorial_run_id: string | null
   next_workflow_id: string | null
+  content_type?: string | null
 }
 
 export interface WorkflowSnapshot {
@@ -142,6 +143,7 @@ export interface WorkflowActionRequest {
   reason?: string
   step?: string
   max_chars?: number | null
+  content_type?: string
 }
 
 export type WorkflowCreatePayload =

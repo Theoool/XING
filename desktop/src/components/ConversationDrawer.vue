@@ -1,12 +1,22 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
+import { AnimatePresence, Motion } from 'motion-v'
 
+import BaseTabs from '@/components/BaseTabs.vue'
 import BlockList from '@/components/agent/BlockList.vue'
 import { useConversationChat } from '@/composables/useConversationChat'
 import { relativeTime } from '@/lib/format'
 
 /** 全局抽屉：问资产（带资产范围）/ 助手（可执行、带记忆）。
- *  不离开当前工作、不遮挡纸页阅读（透明遮罩），引用在抽屉内浮纸展开。 */
+ *  不离开当前工作、不遮挡纸页阅读（透明遮罩），引用在抽屉内浮纸展开。
+ *  进出动效由 motion-v 驱动（原来是 v-if + CSS drawerIn，关闭时没有退出动画）。 */
+const EASE_ENTER = [0.16, 1, 0.3, 1] as const
+const EASE_EXIT = [0.4, 0, 1, 1] as const
+const drawerMotion = {
+  initial: { opacity: 0, x: 16 },
+  animate: { opacity: 1, x: 0, transition: { duration: 0.2, ease: EASE_ENTER } },
+  exit: { opacity: 0, x: 16, transition: { duration: 0.16, ease: EASE_EXIT } },
+}
 
 const {
   app, mode, showMemory, bodyEl, inputEl, draft, sending, loading, historyOpen, agentMode, intentText,
@@ -14,15 +24,37 @@ const {
   openAsk, openAgent, createNew, send, stop, onInputKey, saveAsAsset, copy, retry,
   onBlockRoute, onBlockPrompt, decideApproval, citePop, onBodyClick, openCitation, setMode,
 } = useConversationChat()
+
+const MODE_TABS = [
+  { value: 'ask', label: '问资产' },
+  { value: 'agent', label: '助手' },
+]
+function onModeChange(value: string) {
+  if (value === 'ask' || value === 'agent') setMode(value)
+}
 </script>
 
 <template>
-  <aside v-if="app.drawerMode" class="drawer" role="dialog" aria-modal="true" aria-label="问资产与助手">
+  <AnimatePresence>
+    <Motion
+      v-if="app.drawerMode"
+      key="drawer"
+      as="aside"
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="问资产与助手"
+      v-bind="drawerMotion"
+    >
     <div class="drawer-head">
-      <div class="seg" role="tablist" aria-label="对话模式" style="gap: 0">
-        <button class="seg-item" :class="{ active: mode === 'ask' }" role="tab" @click="setMode('ask')">问资产</button>
-        <button class="seg-item" :class="{ active: mode === 'agent' }" role="tab" @click="setMode('agent')">助手</button>
-      </div>
+      <BaseTabs
+        :model-value="mode"
+        :items="MODE_TABS"
+        variant="seg"
+        :list-style="{ gap: '0' }"
+        aria-label="对话模式"
+        @update:model-value="onModeChange"
+      />
       <div class="drawer-tools">
         <button class="btn btn--text btn--sm" @click="historyOpen = !historyOpen">
           {{ activeId ? '最近 ▾' : '会话 ▾' }}
@@ -53,7 +85,7 @@ const {
       <!-- 记忆（助手抽屉的第三个标签） -->
       <template v-if="showMemory">
         <p class="mem-lead">记忆由助手在对话中自动积累，只读为主；删除需要确认。</p>
-        <div v-if="memory.loading" class="mono" style="padding: 8px 0">载入中…</div>
+        <div v-if="memory.loading" class="mono" style="padding: var(--s2) 0">载入中…</div>
         <div class="mem-sec">
           <div class="label">今天</div>
           <div v-for="e in memory.today?.highlights ?? []" :key="e.id" class="mem-item">
@@ -147,7 +179,7 @@ const {
           <button @click="app.drawerTab = 'chat'">对话</button>
           <button class="active" @click="app.drawerTab = 'memory'">记忆</button>
         </div>
-        <div class="mono" style="padding: 4px 0 2px">只读视图 · 删除记忆需在对话里确认</div>
+        <div class="mono" style="padding: var(--s1) 0 var(--s-half)">只读视图 · 删除记忆需在对话里确认</div>
       </template>
       <template v-else>
         <div v-if="mode === 'agent'" class="mem-tabs">
@@ -171,13 +203,14 @@ const {
             </span>
             <button v-if="sending" class="send" @click="stop">停止</button>
             <button v-else class="send" @click="send">
-              发送 <span style="font-family: var(--font-mono); font-weight: 400">Enter</span>
+              发送 <span style="font-family: var(--font-mono); font-weight: var(--fw-regular)">Enter</span>
             </button>
           </div>
         </div>
       </template>
     </div>
-  </aside>
+    </Motion>
+  </AnimatePresence>
 </template>
 
 <style scoped>
@@ -191,13 +224,13 @@ const {
   max-height: 220px;
   overflow-y: auto;
   border-bottom: 1px solid var(--rule);
-  padding: 6px 0;
+  padding: var(--s1-5) 0;
   background: var(--sheet-2);
 }
 .dh-label {
-  padding: 6px 22px 4px;
+  padding: var(--s1-5) var(--s5-5) var(--s1);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-label);
   letter-spacing: 0.1em;
   color: var(--ink-3);
 }
@@ -205,11 +238,11 @@ const {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
   width: 100%;
   height: 32px;
-  padding: 0 22px;
-  font-size: 13px;
+  padding: 0 var(--s5-5);
+  font-size: var(--text-body-sm);
   color: var(--ink-2);
   text-align: left;
 }
@@ -219,44 +252,44 @@ const {
   color: var(--ink);
 }
 .drawer-empty {
-  padding: 6px 0;
+  padding: var(--s1-5) 0;
 }
 .caret {
   display: inline-block;
   width: 2px;
   height: 15px;
-  margin-left: 2px;
+  margin-left: var(--s-half);
   vertical-align: -2px;
   background: var(--cinnabar);
   animation: caretBlink 1s steps(1) infinite;
 }
 .answer :deep(.ah) {
   font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-body-sm);
+  font-weight: var(--fw-semibold);
   color: var(--ink);
-  margin: 14px 0 6px;
+  margin: var(--s3-5) 0 var(--s1-5);
 }
 .answer :deep(code) {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-sub);
   background: var(--sheet-2);
-  padding: 1px 4px;
+  padding: 1px var(--s1);
 }
 .answer :deep(ul) {
   list-style: disc;
-  padding-left: 20px;
-  margin: 0 0 14px;
+  padding-left: var(--s5);
+  margin: 0 0 var(--s3-5);
 }
 .answer :deep(ul li) {
-  margin-bottom: 6px;
+  margin-bottom: var(--s1-5);
   font-family: var(--font-serif);
-  font-size: 15px;
+  font-size: var(--text-lead);
   line-height: 1.75;
 }
 .answer :deep(blockquote) {
-  margin: 0 0 14px;
-  padding-left: 14px;
+  margin: 0 0 var(--s3-5);
+  padding-left: var(--s3-5);
   border-left: 2px solid var(--rule-strong);
   color: var(--ink-2);
 }

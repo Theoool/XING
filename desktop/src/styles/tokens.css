@@ -1,14 +1,123 @@
 /* ────────────────────────────────────────────────────────────────
-   XING 桌面端 · 令牌 v3「Signal Print / 信号印刷」
-   留白 · 墨黑 · 信号橙 / 零圆角 · 发丝线 · 无阴影
+   XING 桌面端 · 设计令牌（唯一尺度来源）
+   v5.1 · Signal Print
 
-   规范令牌（--paper / --ink / --cinnabar / --rule …）定义在
-   signal.css 的 :root 中；本文件只保留旧变量名到新令牌的别名，
-   让尚未重写的页面样式依然指向同一套取值。
+   三类令牌分家，各管一处，不重复定义：
+   · 尺度（本文件） 字号 / 间距 / 字重 / 圆角 / 动效 / 层级 / 密度
+   · 颜色（signal.css :root + [data-theme]）纸面 / 墨 / 信号橙 / 状态色 / 阴影
+   · 字体族（signal.css）sans / serif(display) / mono
+
+   规矩：写样式只引用令牌，不写裸 px / 裸 em 字号。
    ──────────────────────────────────────────────────────────────── */
 
 :root {
-  /* 纸面层次（旧名 → 新令牌） */
+  /* ── 字号阶梯（17 档，中文最小 12） ───────────────────────────
+     命名按“角色”排：micro → 正文 → 标题 → 展示。同一档只有一个名字。 */
+  --text-micro: 10.5px;      /* 等宽小标签：账本表头、面板小标题（拉丁大写） */
+  --text-label: 11.5px;      /* 等宽元信息：时间、计数、kicker、键帽 */
+  --text-caption: 12px;      /* 最小中文可读：密集辅助说明 */
+  --text-sub: 12.5px;        /* 状态词、次级说明 */
+  --text-body-sm: 13px;      /* 账本行次文、面板说明 */
+  --text-body: 13.5px;       /* 界面正文档位：按钮、标签、表单 */
+  --text-body-lg: 14px;      /* 表单输入、正文小档 */
+  --text-answer: 14.5px;     /* 抽屉回答、焦点卡原因 */
+  --text-lead: 15px;         /* 账本行标题、刊头 deck */
+  --text-prose: 16px;        /* 阅读正文 */
+  --text-title-sm: 17px;     /* 区块标题 sec-title */
+  --text-title-md: 20px;     /* 面板头、空态标题 */
+  --text-title: 22px;        /* 浮层标题、检查器标题 */
+  --text-statement: 26px;    /* 洞察结论句 */
+  --text-title-lg: 28px;     /* 工作流标题 */
+  --text-display-sm: 30px;   /* 今天页焦点标题 */
+  --text-display: 36px;      /* 其他页 H1 */
+  --text-display-lg: 48px;   /* 今天页 H1 */
+
+  /* ── 字重（5 档） ───────────────────────────────────────────── */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-black: 800;
+
+  /* ── 间距阶梯（偶数 2–24 + 大档 28 起） ──────────────────────── */
+  --s-half: 2px;
+  --s1: 4px;
+  --s1-5: 6px;
+  --s2: 8px;
+  --s2-5: 10px;
+  --s3: 12px;
+  --s3-5: 14px;
+  --s4: 16px;
+  --s4-5: 18px;
+  --s5: 20px;
+  --s5-5: 22px;
+  --s6: 24px;
+  --s7: 28px;
+  --s8: 32px;
+  --s9: 36px;
+  --s10: 40px;
+  --s12: 48px;
+  --s14: 56px;
+  --s16: 64px;
+
+  /* ── 圆角：内容区零圆角；只有浮层（modal / palette / 下拉 / 抽屉）用 --r-lg ── */
+  --r-none: 0px;
+  --r-lg: 14px;
+  --r-full: 999px;
+  /* 旧名（保留兼容，全部等于 0） */
+  --r-xs: 0px;
+  --r-sm: 0px;
+  --r-md: 0px;
+  --r-xl: 0px;
+
+  /* ── 阴影：内容区不投影；只有浮层用 --shadow-slip / --shadow-case（颜色在 signal.css） ── */
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: none;
+
+  /* ── 动效（时长 + 缓动，缓动值在 signal.css） ────────────────── */
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 280ms;
+  --ease: var(--ease-standard);
+  --ease-out: var(--ease-enter);
+  --t-fast: var(--dur-1) var(--ease-standard);
+  --t-base: var(--dur-2) var(--ease-standard);
+  --t-slow: var(--dur-3) var(--ease-standard);
+
+  /* ── 层级（z-index 唯一表；与 design.md §7.3 一致） ──────────── */
+  --z-demo-strip: 19;
+  --z-topbar: 20;
+  --z-grain: 40;
+  --z-rail-scrim: 45;
+  --z-rail: 50;
+  --z-rail-pop: 60;
+  --z-focus-drag: 79;
+  --z-focus-exit: 80;
+  --z-detail: 120;
+  --z-cite-pop: 6; /* 抽屉内的引用浮纸，层叠在抽屉内容之上即可 */
+  --z-inspector: 200;
+  --z-drawer: 210;
+  --z-task: 230;
+  --z-menu: 250;
+  --z-palette-scrim: 255;
+  --z-palette: 260;
+  --z-help: 265;
+  --z-modal: 270;
+  --z-select: 290;
+  --z-hint: 295;
+  --z-seltool: 298;
+  --z-batch: 305;
+  --z-toast: 320;
+
+  /* ── 版面（密度档在 signal.css 覆写） ───────────────────────── */
+  --page-max: 1200px;
+  --rail-w: 232px;
+  --rail-w-collapsed: 0px;
+  --titlebar-h: 40px;
+  --inspector-w: 400px;
+
+  /* ── 纸面层次（旧名 → 新令牌） ──────────────────────────────── */
   --surface: var(--sheet);
   --surface-2: var(--sheet-2);
   --surface-3: var(--sheet-3);
@@ -47,53 +156,14 @@
   --font-ui: var(--font-sans);
   --font-display: var(--font-serif);
 
-  /* 字号阶梯 */
-  --text-2xs: 11px;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 15px;
-  --text-lg: 18px;
-  --text-xl: 22px;
-  --text-2xl: 30px;
-  --text-3xl: 40px;
-
-  /* 间距 */
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 20px;
-  --s6: 24px;
-  --s8: 32px;
-  --s10: 40px;
-  --s12: 48px;
-
-  /* 圆角：Signal Print 不用圆角；仅头像/墨点/开关豁免 */
-  --r-xl: 0px;
-  --r-full: 999px;
-
-  /* 阴影：内容与浮纸都不投影，层级交给发丝线与明度 */
-  --shadow-1: none;
-  --shadow-2: none;
-  --shadow-3: none;
-
-  /* 反白块 */
-  --invert-bg: var(--ink);
-  --invert-fg: var(--paper);
-  --invert-line: rgb(255 255 255 / 0.2);
-
-  /* 窗口尺度 */
-  --rail-w: 232px;
-  --rail-w-collapsed: 0px;
-  --titlebar-h: 40px;
-  --inspector-w: 400px;
-  --page-max: 1200px;
-
-  /* 动效（旧名） */
-  --ease: var(--ease-standard);
-  --ease-out: var(--ease-enter);
-  --t-fast: var(--dur-1) var(--ease-standard);
-  --t-base: var(--dur-2) var(--ease-standard);
-  --t-slow: var(--dur-3) var(--ease-standard);
+  /* 旧字号名 → 新名（保留一档过渡，全站已改用新名） */
+  --text-2xs: var(--text-label);
+  --text-xs: var(--text-caption);
+  --text-sm: var(--text-body-sm);
+  --text-base: var(--text-body-lg);
+  --text-md: var(--text-lead);
+  --text-lg: var(--text-title-sm);
+  --text-xl: var(--text-title);
+  --text-2xl: var(--text-display-sm);
+  --text-3xl: var(--text-display);
 }

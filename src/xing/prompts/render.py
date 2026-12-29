@@ -79,42 +79,20 @@ def numbered_evidence(evidence: Sequence[CitableEvidence]) -> str:
     return "\n".join(lines)
 
 
-def sectioned_evidence(sections: Sequence, evidence: Sequence[CitableEvidence]) -> str:
-    """按小节列证据：写第 N 节时该用哪几条，直接写明。
-
-    以前只给一个全局编号块，writer 要自己决定「这一节用第 3 条还是第 7 条」。
-    猜的结果是有证据的节反复引用，没证据的节靠常识补 —— 而 brief 里
-    ``evidence_refs`` 本来就是为这一刻记录的。
-
-    编号仍然指向同一份材料：这里只是把编号分组，不新增编号。
-    """
-    by_index = {item.index: item for item in evidence}
-    lines: list[str] = []
-    for section in sections:
-        refs = [index for index in getattr(section, "evidence_refs", []) if index in by_index]
-        if not refs:
-            continue
-        lines.append(f"【{section.heading}】")
-        for index in refs:
-            item = by_index[index]
-            lines.append(f"  [{item.index}] {item.role}《{item.title[:60]}》{item.body[:200]}")
-    if not lines:
-        return ""
-    header = "按节证据（写对应小节时优先用这些材料；编号只用于区分材料，不要写进正文）："
-    return "\n".join([header, *lines])
-
-
 def background(evidence: Sequence[EvidenceView]) -> str:
-    """背景材料块。**不带编号**，并明说不许编号。
+    """案例素材块（原「背景材料」）。**不带编号**，并明说不许编号。
 
-    它是「按时间取的最近几条」，没有相关性排序，所以不能承担引用的角色。
-    写成「可参考，不要编号」比「不要使用」好：这些材料对理解语境确实有用，
-    一律禁掉会让模型在缺乏背景时凭空补设定。
+    重新定性：这些帖子/自述是**可以当案例讲**的一手素材，不是可以当统计
+    引用的证据。旧写法叫「背景材料」又写「不要当作引用来源」，结果模型照用
+    里面的数字（950 元/克、20% 损耗、工费 150/3000），事实纪律形同虚设；
+    改成「案例素材 + 说清来源类型 + 不许编号」才和实际用法一致。
     """
     if not evidence:
         return ""
     lines = [
-        "背景材料（帮助理解语境，**不要在正文里标注编号**，也不要当作引用来源）：",
+        "案例素材（来自社交平台帖子、消费者自述等公开内容；可以当案例和场景用，"
+        "说清「有消费者说」「帖子里」这类来源，不要当成机构统计或研究结论；"
+        "不要在正文里标注编号）：",
     ]
     for item in evidence:
         lines.append(f"- {item.title}：{item.text}")
@@ -124,6 +102,8 @@ def background(evidence: Sequence[EvidenceView]) -> str:
 def profile_block(context: WritingContext) -> str:
     """「我是谁」那一段。空上下文切成空串，让调用方可以整体跳过。"""
     chunks: list[str] = []
+    if context.persona_text:
+        chunks.append(context.persona_text)
     if context.profile_text:
         chunks.append("作者档案（写的时候要像这个人写的）：\n" + context.profile_text)
     # 战略排在风格之前：风格是从范文统计出来的习惯，战略是作者亲手写下的
@@ -147,19 +127,6 @@ def profile_block(context: WritingContext) -> str:
             lines.append(f"- {hit.content}")
         chunks.append("\n".join(lines))
     return "\n\n".join(chunks)
-
-
-def brief_block(*, brief_text: str = "", brief_doc: BriefDoc | None = None) -> str:
-    """简报段。有结构化简报就用它，否则退回纯文本 brief。
-
-    为什么结构化优先：``BriefDoc`` 里的 ``outline`` 已经写明「每节要解决什么
-    疑问」和「这一节引用哪几条证据」。把它压回一段散文，这些约束就丢了，
-    模型会重新发明一套结构。
-    """
-    if brief_doc is not None:
-        return format_brief(brief_doc)
-    text = brief_text.strip()
-    return f"写作要求：\n{text}" if text else ""
 
 
 def format_brief(brief: BriefDoc) -> str:
@@ -187,7 +154,10 @@ def format_brief(brief: BriefDoc) -> str:
         lines.append("叙事节点：" + "；".join(brief.story_beats))
 
     lines.append("")
-    lines.append("分节大纲（按此顺序写，节标题可以微调但不要增删）：")
+    lines.append(
+        "分节大纲（这是论证走向，不是排版编号：按这个顺序推进，不必逐节设小标题，"
+        "也不必逐条照搬节标题；相邻两节可以并成一段讲完）："
+    )
     for index, section in enumerate(brief.outline, start=1):
         refs = "、".join(f"[{r}]" for r in section.evidence_refs) or "无"
         points = "；".join(section.key_points)
@@ -231,7 +201,6 @@ __all__ = [
     "CitableEvidence",
     "EvidenceView",
     "background",
-    "brief_block",
     "format_brief",
     "numbered_evidence",
     "outline_for_segment",

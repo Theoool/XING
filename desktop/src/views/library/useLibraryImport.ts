@@ -442,5 +442,8 @@ return {
   onFilePicked, onFilesPicked, onOpmlPicked, onZipPicked, pickFile, pickFiles, pickOpml, pickZip,
   retryFailedBatch, selectAllRssItems, setImportMode, startBatchPolling, stopBatchPolling, submitImport,
   toggleRssSelection,
+  // 四个 file input 的模板 ref：弹窗里的 `ref="fileInput"` 绑的是当前组件作用域，
+  // 必须从这里导出，pickFile() 里的 fileInput.value?.click() 才拿得到元素。
+  fileInput, filesInput, zipInput, opmlInput,
 }
 }

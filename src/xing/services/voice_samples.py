@@ -110,6 +110,49 @@ async def sample_bodies(
     return samples
 
 
+async def sample_documents(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_type: str,
+) -> list[tuple[UUID, str, str, str]]:
+    """取整篇样本 ``(content_id, title, content_type, body)``，用于整篇仿写范文包。
+
+    与 :func:`sample_bodies` 同一套口径：当前版本不是机器写的（无
+    ``metadata.agent``）、且是已定稿或作者自己导入的稿子。唯一区别是带上标题
+    与真实体裁，供渲染时标注「〈范文·ARTICLE·《…》〉」。
+    """
+    query = (
+        select(Content.id, Content.title, Content.content_type, ContentVersion.body)
+        .join(Content, Content.id == ContentVersion.content_id)
+        .where(
+            Content.workspace_id == workspace_id,
+            Content.deleted_at.is_(None),
+            ContentVersion.version_number == Content.current_version_number,
+            Content.asset_type.in_(_ASSET_TYPES),
+            ~is_machine_version(),
+            or_(
+                Content.status == ContentStatus.READY,
+                Content.source_type.in_(IMPORTED_SOURCE_TYPES),
+            ),
+        )
+        .order_by(Content.updated_at.desc(), Content.id)
+        .limit(MAX_SAMPLES)
+    )
+    if content_type != GENERAL:
+        query = query.where(Content.content_type == content_type)
+    rows = await session.execute(query)
+    documents: list[tuple[UUID, str, str, str]] = []
+    for content_id, title, kind, body in rows.all():
+        text = (body or "").strip()
+        if len(text) < 200:
+            continue
+        documents.append(
+            (content_id, str(title or "").strip(), str(kind or ""), text[:MAX_SAMPLE_CHARS])
+        )
+    return documents
+
+
 async def title_samples(
     session: AsyncSession, *, workspace_id: UUID, content_type: str
 ) -> list[tuple[UUID, str]]:
@@ -180,6 +223,7 @@ __all__ = [
     "exemplars_of",
     "is_machine_version",
     "sample_bodies",
+    "sample_documents",
     "sample_origin",
     "title_samples",
 ]

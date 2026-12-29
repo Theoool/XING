@@ -111,7 +111,7 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
 
 .md-heading {
   font-family: var(--font-ui);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   color: var(--ink);
   letter-spacing: -0.005em;
 }
@@ -151,13 +151,13 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
 
 .md-quote {
   margin: 1.25em 0;
-  padding: 12px 14px;
+  padding: var(--s3) var(--s3-5);
   border-left: 3px solid var(--accent-line);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   background: color-mix(in srgb, var(--accent) 6%, var(--surface-2));
   color: var(--ink-2);
 }
-.md-quote :deep(.md-blocks) { display: grid; gap: 6px; }
+.md-quote :deep(.md-blocks) { display: grid; gap: var(--s1-5); }
 .md-quote :deep(.md-p) { margin: 0; font-size: calc(var(--article-size, 15px) * 0.96); }
 
 .md-list {
@@ -171,7 +171,7 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
 .md-list.is-task { padding-left: 0; list-style: none; }
 .md-list__item { padding-left: 0.1em; }
 .md-list__item + .md-list__item { margin-top: 0.35em; }
-.md-list__item.is-task { display: flex; align-items: flex-start; gap: 8px; }
+.md-list__item.is-task { display: flex; align-items: flex-start; gap: var(--s2); }
 .md-list__item :deep(.md-p) {
   margin: 0 0 0.35em;
   font-size: inherit;
@@ -192,11 +192,11 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
   flex: none;
   margin-top: 0.42em;
   border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: var(--r-none);
   background: var(--surface);
   color: var(--accent-ink);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1;
 }
 .md-check.is-done { border-color: var(--accent); background: var(--accent); }
@@ -211,10 +211,10 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
   background: var(--surface-2);
 }
 .md-figure figcaption {
-  margin-top: 8px;
+  margin-top: var(--s2);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   line-height: 1.55;
   text-align: center;
 }
@@ -237,12 +237,12 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
 .md-table th {
   background: var(--surface-2);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   text-align: left;
 }
 .md-table th,
 .md-table td {
-  padding: 9px 12px;
+  padding: var(--s2-5) var(--s3);
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
@@ -251,23 +251,23 @@ function alignStyle(align: ArticleAlign | null | undefined): Record<string, stri
 .md-code {
   position: relative;
   margin: 1.25em 0;
-  padding: 12px 14px;
+  padding: var(--s3) var(--s3-5);
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);
   color: var(--ink-2);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.7;
   white-space: pre;
 }
 .md-code__lang {
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: var(--s1-5);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }

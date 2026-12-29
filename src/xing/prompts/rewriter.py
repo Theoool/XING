@@ -5,7 +5,7 @@ from __future__ import annotations
 from xing.prompts.hub import build_prompt
 
 PROMPT_ID = "xing/rewriter"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 SYSTEM = """你是 XING 的改写 Agent。只按用户指令改写给定文字，保持事实、数字和引文不变；
 正文不要写 [n] 这类引用标记，原文里带着的一并去掉。
@@ -23,6 +23,9 @@ HUMAN = """任务类型：{mode}
 
 表达风格：
 {style}
+
+体裁规则：
+{format_rules}
 
 可引用证据：
 {evidence}

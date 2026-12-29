@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { NButton, NEmpty, NSpin, NTag } from '@/components/ui/naive-shim'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import {
@@ -14,6 +13,7 @@ import {
   type IllustrationSlot,
 } from '@/api/illustrations'
 import { errorMessage } from '@/api/client'
+import BaseSelect from '@/components/BaseSelect.vue'
 import { saveBlob } from '@/lib/download'
 
 const props = defineProps<{
@@ -219,6 +219,15 @@ function sourceLabel(source: string) {
   return source === 'LIBRARY' ? '素材库' : source === 'WEB' ? '网络' : 'AI'
 }
 
+/** 标签语义 → chip 色号（与 signal.css 的 chip--ok/warn/bad/info 一一对应）。 */
+function chipClass(type: string): string {
+  if (type === 'success') return 'chip--ok'
+  if (type === 'warning') return 'chip--warn'
+  if (type === 'error') return 'chip--bad'
+  if (type === 'info') return 'chip--info'
+  return ''
+}
+
 function licenseLabel(license: string) {
   const map: Record<string, string> = {
     LICENSE_FREE: '免费授权',
@@ -256,22 +265,58 @@ onBeforeUnmount(stopPoll)
         <h3>先搜素材库，再搜网络，最后才用 AI</h3>
       </div>
       <div class="row gap-2">
-        <select v-model="styleKey" class="input style-select" :disabled="busy || planning" aria-label="配图风格">
-          <option v-for="item in STYLE_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
-        </select>
-        <NButton size="small" secondary :loading="loading" @click="load">刷新</NButton>
-        <NButton size="small" secondary :loading="busy" @click="downloadZip">导出 ZIP</NButton>
-        <NButton v-if="pendingCount" size="small" secondary :loading="busy" @click="acceptAll">采用全部候选</NButton>
-        <NButton size="small" type="primary" :loading="busy" @click="runPlan">
+        <BaseSelect
+          v-model="styleKey"
+          :options="STYLE_OPTIONS"
+          :disabled="busy || planning"
+          width="112px"
+          size="sm"
+          aria-label="配图风格"
+        />
+        <button
+          type="button"
+          class="btn btn--sm btn--secondary"
+          :class="{ 'is-loading': loading }"
+          :disabled="loading"
+          @click="load"
+        >
+          刷新
+        </button>
+        <button
+          type="button"
+          class="btn btn--sm btn--secondary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="downloadZip"
+        >
+          导出 ZIP
+        </button>
+        <button
+          v-if="pendingCount"
+          type="button"
+          class="btn btn--sm btn--secondary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="acceptAll"
+        >
+          采用全部候选
+        </button>
+        <button
+          type="button"
+          class="btn btn--sm btn--primary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="runPlan"
+        >
           {{ data?.slots.length ? '重新策划' : '自动配图' }}
-        </NButton>
+        </button>
       </div>
     </div>
 
     <p v-if="error" class="panel-error">{{ error }}</p>
 
     <div v-if="planning || activeSlots.length" class="panel-progress">
-      <NSpin size="small" />
+      <span class="mono">载入中…</span>
       <div>
         <b v-if="planning && !data?.slots.length">正在拆分配图槽位…</b>
         <b v-else>正在配图：{{ doneCount }} / {{ data?.slots.length ?? 0 }} 已完成</b>
@@ -282,27 +327,59 @@ onBeforeUnmount(stopPoll)
       </div>
     </div>
 
-    <div v-if="loading && !data" class="panel-loading"><NSpin size="small" /> 正在读取配图…</div>
+    <div v-if="loading && !data" class="panel-loading"><span class="mono">载入中…</span> 正在读取配图…</div>
 
-    <NEmpty v-else-if="!data?.slots.length" description="还没有配图方案">
-      <template #extra>
-        <NButton size="small" secondary :loading="busy" @click="downloadZip">导出 ZIP</NButton>
-        <NButton v-if="pendingCount" size="small" secondary :loading="busy" @click="acceptAll">采用全部候选</NButton>
-        <NButton size="small" type="primary" :loading="busy" @click="runPlan">
+    <div v-else-if="!data?.slots.length" class="empty">
+      <div class="empty__title">还没有配图方案</div>
+      <div style="margin-top: var(--s2-5)">
+        <button
+          type="button"
+          class="btn btn--sm btn--secondary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="downloadZip"
+        >
+          导出 ZIP
+        </button>
+        <button
+          v-if="pendingCount"
+          type="button"
+          class="btn btn--sm btn--secondary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="acceptAll"
+        >
+          采用全部候选
+        </button>
+        <button
+          type="button"
+          class="btn btn--sm btn--primary"
+          :class="{ 'is-loading': busy }"
+          :disabled="busy"
+          @click="runPlan"
+        >
           {{ data?.slots.length ? '重新策划' : '自动配图' }}
-        </NButton>
-      </template>
-    </NEmpty>
+        </button>
+      </div>
+    </div>
 
     <div v-else class="slot-list">
       <section v-for="slot in data.slots" :key="slot.id" class="slot-card">
         <div class="slot-head">
           <div class="row gap-2">
-            <NTag size="small" :type="slot.role === 'COVER' ? 'info' : 'default'">{{ roleLabel(slot) }}</NTag>
-            <NTag size="small" :type="statusType(slot.status)">{{ statusLabel(slot.status) }}</NTag>
+            <span class="chip" :class="chipClass(slot.role === 'COVER' ? 'info' : 'default')">{{ roleLabel(slot) }}</span>
+            <span class="chip" :class="chipClass(statusType(slot.status))">{{ statusLabel(slot.status) }}</span>
             <span class="mono muted">{{ slot.aspect_ratio }}</span>
           </div>
-          <NButton size="tiny" secondary :loading="busy" @click="rerun(slot)">重新找图</NButton>
+          <button
+            type="button"
+            class="btn btn--sm btn--secondary"
+            :class="{ 'is-loading': busy }"
+            :disabled="busy"
+            @click="rerun(slot)"
+          >
+            重新找图
+          </button>
         </div>
 
         <p class="slot-purpose">{{ slot.purpose }}</p>
@@ -322,9 +399,9 @@ onBeforeUnmount(stopPoll)
               <span v-else class="image-fallback">无预览</span>
             </div>
             <div class="candidate-meta">
-              <NTag size="tiny" :type="candidate.source_type === 'LIBRARY' ? 'success' : candidate.source_type === 'WEB' ? 'info' : 'warning'">
+              <span class="chip" :class="chipClass(candidate.source_type === 'LIBRARY' ? 'success' : candidate.source_type === 'WEB' ? 'info' : 'warning')">
                 {{ sourceLabel(candidate.source_type) }}
-              </NTag>
+              </span>
               <span v-if="candidate.media.provider" class="provider">{{ candidate.media.provider }}</span>
               <span class="license">{{ licenseLabel(candidate.media.license_type) }}</span>
               <span v-if="candidate.vision_score != null" class="vision mono">视觉 {{ Math.round(candidate.vision_score * 100) }}</span>
@@ -333,13 +410,14 @@ onBeforeUnmount(stopPoll)
             <p class="candidate-reason">{{ candidate.reason }}</p>
             <p v-if="candidate.vision_reason" class="candidate-vision">{{ candidate.vision_reason }}</p>
             <div class="candidate-actions">
-              <NButton
-                size="tiny"
-                :type="slot.selected_candidate_id === candidate.id ? 'primary' : 'default'"
+              <button
+                type="button"
+                class="btn btn--sm"
+                :class="{ 'btn--primary': slot.selected_candidate_id === candidate.id }"
                 :disabled="slot.selected_candidate_id === candidate.id"
                 @click="choose(candidate)"
-              >{{ slot.selected_candidate_id === candidate.id ? '已选' : '用这张' }}</NButton>
-              <NButton size="tiny" secondary @click="reject(candidate)">不用</NButton>
+              >{{ slot.selected_candidate_id === candidate.id ? '已选' : '用这张' }}</button>
+              <button type="button" class="btn btn--sm btn--secondary" @click="reject(candidate)">不用</button>
             </div>
           </article>
         </div>
@@ -352,37 +430,37 @@ onBeforeUnmount(stopPoll)
 </template>
 
 <style scoped>
-.style-select { width: 112px; height: 28px; padding: 0 8px; font-size: var(--text-xs); }
-.illustration-panel { display: flex; flex-direction: column; gap: 16px; }
-.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.panel-head h3 { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
-.panel-error { color: var(--bad); font-size: 13px; margin: 0; }
-.panel-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; padding: 24px 0; }
-.panel-progress { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.panel-progress div { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
-.panel-progress b { font-weight: 600; }
+.style-select { width: 112px; height: 28px; padding: 0 var(--s2); font-size: var(--text-caption); }
+.illustration-panel { display: flex; flex-direction: column; gap: var(--s4); }
+.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+.panel-head h3 { margin: var(--s1) 0 0; font-size: var(--text-title-sm); font-weight: var(--fw-semibold); }
+.panel-error { color: var(--bad); font-size: var(--text-body-sm); margin: 0; }
+.panel-loading { display: flex; align-items: center; gap: var(--s2-5); color: var(--muted); font-size: var(--text-body-sm); padding: var(--s6) 0; }
+.panel-progress { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s3-5); border: 1px solid var(--line); border-radius: var(--r-none); background: var(--sheet); }
+.panel-progress div { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--text-body-sm); }
+.panel-progress b { font-weight: var(--fw-semibold); }
 .panel-progress span { color: var(--muted); }
-.panel-progress small { color: var(--muted); font-size: 11px; }
-.slot-list { display: flex; flex-direction: column; gap: 14px; }
-.slot-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--surface); }
-.slot-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.slot-purpose { margin: 10px 0 4px; font-size: 14px; font-weight: 600; }
-.slot-search { margin: 0 0 3px; color: var(--accent); font-size: 12px; }
-.slot-brief { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.slot-anchor { margin: 8px 0 0; color: var(--muted); font-size: 12px; border-left: 2px solid var(--line); padding-left: 8px; }
-.candidate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
-.candidate { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
+.panel-progress small { color: var(--muted); font-size: var(--text-label); }
+.slot-list { display: flex; flex-direction: column; gap: var(--s3-5); }
+.slot-card { border: 1px solid var(--line); border-radius: var(--r-none); padding: var(--s3-5); background: var(--surface); }
+.slot-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.slot-purpose { margin: var(--s2-5) 0 var(--s1); font-size: var(--text-body-lg); font-weight: var(--fw-semibold); }
+.slot-search { margin: 0 0 var(--s1); color: var(--accent); font-size: var(--text-caption); }
+.slot-brief { margin: 0; color: var(--muted); font-size: var(--text-body-sm); line-height: 1.6; }
+.slot-anchor { margin: var(--s2) 0 0; color: var(--muted); font-size: var(--text-caption); border-left: 2px solid var(--line); padding-left: var(--s2); }
+.candidate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s3); margin-top: var(--s3); }
+.candidate { border: 1px solid var(--line); border-radius: var(--r-none); overflow: hidden; background: var(--sheet); display: flex; flex-direction: column; }
 .candidate.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .candidate-image { aspect-ratio: 16 / 9; background: var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .candidate-image img { width: 100%; height: 100%; object-fit: cover; }
-.image-fallback { color: var(--muted); font-size: 12px; }
-.candidate-meta { display: flex; align-items: center; gap: 6px; padding: 8px 10px 0; font-size: 12px; color: var(--muted); }
-.provider { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+.image-fallback { color: var(--muted); font-size: var(--text-caption); }
+.candidate-meta { display: flex; align-items: center; gap: var(--s1-5); padding: var(--s2) var(--s2-5) 0; font-size: var(--text-caption); color: var(--muted); }
+.provider { color: var(--muted); font-size: var(--text-micro); text-transform: uppercase; }
 .license { margin-left: auto; }
-.score { color: var(--accent); font-weight: 600; }
-.vision { color: var(--ok); font-size: 11px; }
-.candidate-reason { margin: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--muted); min-height: 36px; }
-.candidate-vision { margin: 0 10px 8px; font-size: 11px; line-height: 1.45; color: var(--ok); }
-.candidate-actions { display: flex; gap: 6px; padding: 0 10px 10px; margin-top: auto; }
-.slot-empty { margin-top: 10px; padding: 16px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.score { color: var(--accent); font-weight: var(--fw-semibold); }
+.vision { color: var(--ok); font-size: var(--text-label); }
+.candidate-reason { margin: var(--s1-5) var(--s2-5); font-size: var(--text-caption); line-height: 1.5; color: var(--muted); min-height: 36px; }
+.candidate-vision { margin: 0 var(--s2-5) var(--s2); font-size: var(--text-label); line-height: 1.45; color: var(--ok); }
+.candidate-actions { display: flex; gap: var(--s1-5); padding: 0 var(--s2-5) var(--s2-5); margin-top: auto; }
+.slot-empty { margin-top: var(--s2-5); padding: var(--s4); border: 1px dashed var(--line); border-radius: var(--r-none); color: var(--muted); font-size: var(--text-body-sm); text-align: center; }
 </style>

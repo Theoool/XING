@@ -116,8 +116,51 @@ export interface PublishJobDetail extends PublishJob {
   attempts: PublishAttempt[]
 }
 
-const demoDevices: BrowserDevice[] = []
-const demoAccounts: PlatformAccount[] = []
+/* 演示模式的种子：一台已配对的本机 + 两个已就绪的平台账号。
+ *  没有它们，发布页永远停在「请先在右侧完成设备配对」，新建发布浮弹也打不开，
+ *  「通过终审 → 去发布」这条主链路在演示模式里走不通。 */
+const demoNow = '2026-12-05T10:24:00+08:00'
+const demoDevices: BrowserDevice[] = [
+  {
+    id: 'demo-device-1',
+    workspace_id: 'ws-1',
+    name: '本机',
+    status: 'ACTIVE',
+    token_prefix: 'demo',
+    agent_version: '0.1.0',
+    os: 'win32',
+    capabilities: {},
+    last_seen_at: demoNow,
+    paired_at: demoNow,
+    pairing_expires_at: null,
+    revoked_at: null,
+    created_at: demoNow,
+  },
+]
+const demoAccounts: PlatformAccount[] = [
+  {
+    id: 'demo-account-1',
+    workspace_id: 'ws-1',
+    device_id: 'demo-device-1',
+    platform: 'WECHAT',
+    profile_key: 'main',
+    display_name: '晚风与算法 · 公众号',
+    status: 'READY',
+    last_checked_at: demoNow,
+    created_at: demoNow,
+  },
+  {
+    id: 'demo-account-2',
+    workspace_id: 'ws-1',
+    device_id: 'demo-device-1',
+    platform: 'XIAOHONGSHU',
+    profile_key: 'main',
+    display_name: '晚风与算法 · 小红书',
+    status: 'READY',
+    last_checked_at: demoNow,
+    created_at: demoNow,
+  },
+]
 const demoJobs: PublishJob[] = []
 const demoAttempts = new Map<string, PublishAttempt[]>()
 const demoCollections: CollectionJob[] = []
@@ -225,8 +268,8 @@ export function createPublishJob(
         content_id: contentId,
         content_version_number: 1,
         platform_account_id: payload.platform_account_id,
-        device_id: 'demo-device',
-        platform: 'WECHAT',
+        device_id: 'demo-device-1',
+        platform: demoAccounts.find((row) => row.id === payload.platform_account_id)?.platform ?? 'WECHAT',
         job_kind: 'WECHAT_DRAFT',
         state: 'DRAFT',
         payload: {

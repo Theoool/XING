@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton } from '@/components/ui/naive-shim'
-import { ArrowLeft, RefreshCw } from 'lucide-vue-next'
+import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-vue-next'
 
 import {
+  chaseAuthorWork,
   getAuthor,
   listAuthorWorks,
   listAuthorWorkSnapshots,
@@ -36,6 +36,7 @@ const syncing = ref(false)
 const toggling = ref(false)
 const togglingOwn = ref(false)
 const togglingTranscripts = ref(false)
+const chasingId = ref('')
 const errorText = ref('')
 
 const snapshotWorkId = ref('')
@@ -175,6 +176,20 @@ async function togglePause() {
   }
 }
 
+async function toggleAutoChase() {
+  if (!wsId.value || !author.value || toggling.value) return
+  toggling.value = true
+  try {
+    author.value = await updateAuthor(wsId.value, author.value.id, {
+      auto_chase: !author.value.auto_chase,
+    })
+  } catch (error) {
+    errorText.value = describeError(error)
+  } finally {
+    toggling.value = false
+  }
+}
+
 async function toggleOwnAccount() {
   if (!wsId.value || !author.value || togglingOwn.value) return
   togglingOwn.value = true
@@ -200,6 +215,21 @@ async function toggleTranscripts() {
     errorText.value = describeError(error)
   } finally {
     togglingTranscripts.value = false
+  }
+}
+
+async function chase(work: AuthorWork) {
+  if (!wsId.value || chasingId.value) return
+  chasingId.value = work.id
+  errorText.value = ''
+  try {
+    const result = await chaseAuthorWork(wsId.value, authorId.value, work.id)
+    app.toast('已提交追爆款，正在分析…', 'ok')
+    void router.push({ path: '/viral', query: { report: result.report_id } })
+  } catch (error) {
+    errorText.value = describeError(error)
+  } finally {
+    chasingId.value = ''
   }
 }
 
@@ -247,24 +277,53 @@ watch(authorId, () => void loadAuthor())
           :eyebrow="`${platformLabel(author.platform)} · ${statusText(author.status)}`"
         >
           <template #actions>
-            <NButton size="small" :loading="syncing" @click="syncNow">
-              <template #icon><RefreshCw :size="14" /></template>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-loading': syncing }"
+              :disabled="syncing"
+              @click="syncNow"
+            >
+              <span class="btn__ico"><RefreshCw :size="14" /></span>
               立即同步
-            </NButton>
-            <NButton size="small" :loading="toggling" @click="togglePause">
+            </button>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-loading': toggling }"
+              :disabled="toggling"
+              @click="togglePause"
+            >
               {{ author.status === 'PAUSED' ? '恢复追踪' : '暂停追踪' }}
-            </NButton>
-            <NButton size="small" :loading="togglingOwn" @click="toggleOwnAccount">
+            </button>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-loading': toggling }"
+              :disabled="toggling"
+              @click="toggleAutoChase"
+            >
+              自动追爆款：{{ author.auto_chase ? '开' : '关' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-loading': togglingOwn }"
+              :disabled="togglingOwn"
+              @click="toggleOwnAccount"
+            >
               我的号：{{ author.is_own_account ? '开' : '关' }}
-            </NButton>
-            <NButton
+            </button>
+            <button
               v-if="author.platform === 'douyin'"
-              size="small"
-              :loading="togglingTranscripts"
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-loading': togglingTranscripts }"
+              :disabled="togglingTranscripts"
               @click="toggleTranscripts"
             >
               口播稿：{{ author.collect_transcripts ? '开' : '关' }}
-            </NButton>
+            </button>
           </template>
         </PageHead>
 
@@ -304,12 +363,22 @@ watch(authorId, () => void loadAuthor())
                 · {{ KIND_TEXT[work.media_kind] ?? work.media_kind }}
               </p>
               <div class="work-actions">
-                <NButton size="tiny" @click="toggleSnapshots(work)">
+                <button
+                  type="button"
+                  class="btn btn--sm btn--primary"
+                  :class="{ 'is-loading': chasingId === work.id }"
+                  :disabled="chasingId === work.id"
+                  @click="chase(work)"
+                >
+                  <span class="btn__ico"><Sparkles :size="12" /></span>
+                  追爆款
+                </button>
+                <button type="button" class="btn btn--sm" @click="toggleSnapshots(work)">
                   {{ snapshotWorkId === work.id ? '收起快照' : '快照' }}
-                </NButton>
-                <NButton size="tiny" @click="toggleBody(work)">
+                </button>
+                <button type="button" class="btn btn--sm" @click="toggleBody(work)">
                   {{ bodyWorkId === work.id ? '收起正文' : work.body_chars ? `正文 ${work.body_chars} 字` : '正文' }}
-                </NButton>
+                </button>
               </div>
               <AuthorWorkBodyPanel
                 v-if="bodyWorkId === work.id"
@@ -340,7 +409,15 @@ watch(authorId, () => void loadAuthor())
         </div>
 
         <div v-if="nextCursor" class="load-more">
-          <NButton size="small" :loading="loadingMore" @click="loadMore">加载更多</NButton>
+          <button
+            type="button"
+            class="btn btn--sm"
+            :class="{ 'is-loading': loadingMore }"
+            :disabled="loadingMore"
+            @click="loadMore"
+          >
+            加载更多
+          </button>
         </div>
 
         <AuthorCommentsPanel :author-id="authorId" :platform="author.platform" />
@@ -353,38 +430,38 @@ watch(authorId, () => void loadAuthor())
 .back-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   margin-bottom: var(--s3);
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .author-error {
   margin-bottom: var(--s3);
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: var(--s2) var(--s2-5);
+  border-radius: var(--r-none);
   background: var(--bad-soft);
   color: var(--bad);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .author-empty {
   padding: var(--s6) var(--s4);
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-none);
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-body-sm);
   text-align: center;
 }
 .auth-banner {
   margin-bottom: var(--s3);
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: var(--s2-5) var(--s3);
+  border-radius: var(--r-none);
   background: var(--warn-soft);
   color: var(--warn);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .author-stats {
@@ -394,21 +471,21 @@ watch(authorId, () => void loadAuthor())
   align-items: baseline;
   padding: var(--s4);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-none);
   background: var(--surface);
 }
 .stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-half);
 }
 .stat__num {
   font-family: var(--font-display);
-  font-size: var(--text-xl);
+  font-size: var(--text-title);
   color: var(--ink);
 }
 .stat__label {
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--muted);
 }
 .stat--meta {
@@ -422,7 +499,7 @@ watch(authorId, () => void loadAuthor())
 }
 .work-card {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-none);
   background: var(--surface);
   overflow: hidden;
   display: flex;
@@ -447,16 +524,16 @@ watch(authorId, () => void loadAuthor())
   width: 100%;
   height: 100%;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .work-pin,
 .work-duration {
   position: absolute;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: var(--s-half) var(--s1-5);
+  border-radius: var(--r-none);
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
 }
 .work-pin {
   top: 6px;
@@ -470,11 +547,11 @@ watch(authorId, () => void loadAuthor())
   padding: var(--s3);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s1);
 }
 .work-title {
   margin: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-body-sm);
   color: var(--ink);
   line-height: 1.4;
   display: -webkit-box;
@@ -484,32 +561,32 @@ watch(authorId, () => void loadAuthor())
 }
 .work-stats {
   margin: 0;
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 .work-meta {
   margin: 0;
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--muted);
 }
 .work-actions {
   display: flex;
   gap: var(--s2);
-  margin-top: 4px;
+  margin-top: var(--s1);
 }
 .snap-list {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: var(--s1-5);
+  padding-top: var(--s1-5);
   border-top: 1px dashed var(--line);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: var(--text-2xs);
+  gap: var(--s1);
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 .snap-row {
   display: flex;
-  gap: 6px;
+  gap: var(--s1-5);
 }
 .snap-time {
   color: var(--muted);

@@ -8,10 +8,10 @@ system 那部分要么算重要么算漏 —— 而「预留是花费上界」�
 
 ## 为什么是「可挑选的块」而不是「按用途给固定几套」
 
-写正文、写简报、改一段，三者对**事实纪律**、**语气**、**平台习惯**的需求
-几乎完全相同，但**结构规则**正好相反：
+写正文、写简报、改一段，三者对**事实纪律**、**语气**的需求几乎相同，但
+**结构规则**正好相反：
 
-- 写正文需要「六种文章结构」，因为整篇要成形；
+- 整篇成稿需要文章结构（已迁到 ``articles.ARTICLE_SYSTEM``）；
 - 改一段绝不能看到它 —— 模型会照着选一个结构，把一段写成一篇。
 
 所以组合方式是「哪些块进场」。三套独立写法的直接后果是：改一处事实纪律
@@ -51,33 +51,14 @@ class PromptParts:
 
 
 def article_system() -> str:
-    """写整篇文章的 system（article v3，见 ``xing.prompts.articles``）。
+    """写整篇文章的 system（article v5，见 ``xing.prompts.articles``）。
 
     旧版把十一章长清单（六种结构、传播价值、情感共鸣、六步自检……）全部塞进
-    system，模型被推着「每段都深刻、结尾都升华」。v3 只留四件事：优先级、
-    事实纪律、怎么写成人写的、输出边界。读者问题 / 角度 / 结构已经在简报
-    （``BriefDoc``）和作者声音档案里，这里不再重复。
+    system，模型被推着「每段都深刻、结尾都升华」。现在只留四件事：优先级、
+    事实纪律（含案例素材边界）、怎么写成人写的、输出边界；结构由证据本身决定，
+    不再规定「按简报大纲推进」。
     """
     return articles.ARTICLE_SYSTEM
-
-
-def brief_system() -> str:
-    """写简报的 system。
-
-    只要「策划姿态 + 信息清单 + 事实纪律 + 宣传边界 + 输出格式」。
-    刻意不给 ``STRUCTURE_RULES`` / ``TITLE_AND_HOOK`` / ``ENDING_RULES`` ——
-    那三段是「怎么写好看」，而简报要解决的是「写什么值得」。给早了，
-    模型会在简报阶段就开始造句子，大纲变成一篇缩微文章。
-    """
-    return PromptParts(
-        parts=(
-            blocks.ROLE_BRIEFER,
-            blocks.INPUT_CHECKLIST,
-            blocks.FACT_DISCIPLINE,
-            blocks.RISK_BOUNDARY,
-            blocks.OUTPUT_BRIEF_JSON,
-        )
-    ).system()
 
 
 def segment_system() -> str:
@@ -109,8 +90,8 @@ def compose_brief(
     context: WritingContext | None = None,
     instruction: str | None = None,
     evidence: Sequence[CitableEvidence] = (),
-) -> tuple[str, str]:
-    """生成简报的 (system, prompt)。
+) -> str:
+    """拼装生成简报的 user prompt（system 由 ``graphs.briefer`` 的 ``PROMPT`` 提供）。
 
     ``evidence`` 带编号进场，因为 ``BriefSection.evidence_refs`` 写的就是这些
     编号。不给编号而只说「有材料可用」，模型会在大纲里写 ``[1]`` 指一条它想象
@@ -136,7 +117,7 @@ def compose_brief(
             "没有材料支撑的节填空列表，并在 ``evidence_gaps`` 里写明缺什么。"
         )
     chunks.append("请输出这份文章的简报。")
-    return brief_system(), "\n\n".join(chunks)
+    return "\n\n".join(chunks)
 
 
 def compose_segment(
@@ -238,7 +219,6 @@ def compose_chat(
 __all__ = [
     "PromptParts",
     "article_system",
-    "brief_system",
     "chat_system",
     "compose_brief",
     "compose_chat",

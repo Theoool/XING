@@ -180,6 +180,49 @@ def test_style_context_returns_none_when_nothing_usable() -> None:
     assert context.render(fingerprint=None, rules={}, exemplars=[], confidence=0.0) is None
 
 
+def test_style_pack_keeps_whole_works_and_never_truncates() -> None:
+    """风格包给整篇原文、不带统计数字；装不下就整篇跳过，绝不截断。"""
+    pack = context.render_pack(
+        rules={"banned": ["赋能"], "tone": "像饭桌上算账"},
+        works=[
+            ("短文一", "ARTICLE", "我上周把三个选题全毙了。\n\n读者不缺信息，缺的是判断。"),
+            ("太长", "ARTICLE", "很长的文章。" * 1000),
+            ("短文二", "POST", "先把账算清，再谈态度。"),
+        ],
+        budget=context.STYLE_PACK_TOKENS,
+        max_works=3,
+    )
+    assert pack is not None
+    assert "【硬约束（必须遵守）】" in pack
+    assert "禁用词：赋能" in pack
+    assert "【作者原文范文（学写法，不抄内容）】" in pack
+    assert "我上周把三个选题全毙了。" in pack
+    assert "先把账算清，再谈态度。" in pack
+    # 超长的整篇不进包，而不是被砍成半篇
+    assert "很长的文章。" not in pack
+    # 统计数字不进 prompt
+    assert "句子平均" not in pack and "段落短" not in pack
+
+
+def test_style_pack_skips_work_that_exceeds_budget_without_truncating() -> None:
+    pack = context.render_pack(
+        rules={},
+        works=[("一", "ARTICLE", "一" * 500), ("二", "ARTICLE", "二" * 50)],
+        budget=200,
+        max_works=2,
+    )
+    assert pack is not None
+    assert "二" * 50 in pack
+    assert "一" * 500 not in pack
+
+
+def test_style_pack_without_samples_still_renders_constraints() -> None:
+    pack = context.render_pack(rules={"banned": ["闭环"]}, works=[])
+    assert pack is not None
+    assert "禁用词：闭环" in pack
+    assert "【作者原文范文" not in pack
+
+
 def test_title_profile_prefers_short_questions_without_extremes() -> None:
     titles = [
         "为什么你的内容没人看？",

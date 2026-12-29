@@ -6,13 +6,14 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-vue-next'
-import { NButton, NEmpty, NInput, NSelect, NSkeleton, NTag } from '@/components/ui/naive-shim'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { fetchEventFeed, fetchEventText, generateEventClues, updateLeadVerdictStatus } from '@/api'
 import type { EventClue, EventFeedItem } from '@/api/types'
 import { createWorkflow } from '@/api/workflows'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
 import PageHead from '@/components/PageHead.vue'
 import { relativeTime, shortDate } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
@@ -37,12 +38,21 @@ const fullTextOnly = ref(false)
 const quotaPerDay = ref<number | 'ALL'>(15)
 const reveal = reactive<Record<string, boolean>>({})
 
+/* BaseSelect 的 value 只吃字符串：选项用字符串，quotaPerDay 保持数字 |
+ * 'ALL'（quotaGroups 里要跟 slice 用），中间由 quotaPerDaySelect 换算。 */
 const quotaOptions = [
-  { label: '每源每天 10 条', value: 10 },
-  { label: '每源每天 15 条', value: 15 },
-  { label: '每源每天 20 条', value: 20 },
-  { label: '不限额', value: 'ALL' as const },
+  { label: '每源每天 10 条', value: '10' },
+  { label: '每源每天 15 条', value: '15' },
+  { label: '每源每天 20 条', value: '20' },
+  { label: '不限额', value: 'ALL' },
 ]
+
+const quotaPerDaySelect = computed<string>({
+  get: () => String(quotaPerDay.value),
+  set: (value) => {
+    quotaPerDay.value = value === 'ALL' ? 'ALL' : Number(value)
+  },
+})
 
 const sourceOptions = [
   { label: '全部来源', value: '' },
@@ -149,6 +159,15 @@ function statusType(status: string): 'success' | 'warning' | 'error' | 'default'
   return 'error'
 }
 
+/** 标签语义 → chip 色号（与 signal.css 的 chip--ok/warn/bad/info 一一对应）。 */
+function chipClass(type: string): string {
+  if (type === 'success') return 'chip--ok'
+  if (type === 'warning') return 'chip--warn'
+  if (type === 'error') return 'chip--bad'
+  if (type === 'info') return 'chip--info'
+  return ''
+}
+
 async function lazyFetch(item: EventFeedItem) {
   if (!item.url || fetchingId.value) return
   fetchingId.value = item.id
@@ -233,57 +252,71 @@ onMounted(() => load(true))
     <div class="page-inner">
       <PageHead eyebrow="发现 / 阅览全部" title="全部线索" sub="按来源分组：只保留能与你资产求交集的条目；抓正文与提炼线索都在行内。">
         <template #actions>
-          <NButton secondary @click="router.push('/discover')">
-            <template #icon><ArrowLeft :size="14" /></template>
+          <button type="button" class="btn btn--secondary" @click="router.push('/discover')">
+            <span class="btn__ico"><ArrowLeft :size="14" /></span>
             回到发现
-          </NButton>
-          <NButton :loading="loading" @click="load(true)">
-            <template #icon><RefreshCw :size="14" /></template>
+          </button>
+          <button
+            type="button"
+            class="btn"
+            :class="{ 'is-loading': loading }"
+            :disabled="loading"
+            @click="load(true)"
+          >
+            <span class="btn__ico"><RefreshCw :size="14" /></span>
             刷新
-          </NButton>
+          </button>
         </template>
       </PageHead>
 
       <div class="reader-filter">
-        <NSelect v-model:value="sourceType" :options="sourceOptions" size="small" style="width: 130px" @update:value="load(true)" />
-        <NInput v-model:value="query" size="small" placeholder="搜索标题或摘要…" style="width: 260px" @keyup.enter="load(true)" />
+        <BaseSelect
+          v-model="sourceType"
+          :options="sourceOptions"
+          size="sm"
+          width="130px"
+          @update:model-value="load(true)"
+        />
+        <input
+          v-model="query"
+          class="input"
+          style="width: 260px"
+          placeholder="搜索标题或摘要…"
+          @keyup.enter="load(true)"
+        />
         <label class="check-label">
-          <input v-model="fullTextOnly" type="checkbox" />
+          <BaseCheckbox v-model="fullTextOnly" aria-label="只看有全文" />
           只看有全文
         </label>
-        <NSelect
-          v-model:value="quotaPerDay"
-          :options="quotaOptions"
-          size="small"
-          style="width: 150px"
-        />
+        <BaseSelect v-model="quotaPerDaySelect" :options="quotaOptions" size="sm" width="150px" />
         <span class="spacer" />
         <span class="mono muted">{{ visible.length }} 条 · {{ groups.length }} 个来源</span>
       </div>
 
       <div v-if="loading" class="col gap-3">
-        <NSkeleton v-for="i in 5" :key="i" height="96px" />
+        <div v-for="i in 5" :key="i" class="skeleton" :style="{ height: '96px', width: '100%' }" />
       </div>
 
-      <NEmpty v-else-if="!groups.length" description="没有匹配的事件">
-        <template #extra>
-          <span class="muted" style="font-size: var(--text-xs)">试试关闭“只看有全文”，或换一个来源。</span>
-        </template>
-      </NEmpty>
+      <div v-else-if="!groups.length" class="empty">
+        <div class="empty__title">没有匹配的事件</div>
+        <div style="margin-top: var(--s2-5)">
+          <span class="muted" style="font-size: var(--text-caption)">试试关闭“只看有全文”，或换一个来源。</span>
+        </div>
+      </div>
 
       <div v-else class="source-groups">
         <section v-for="(group, index) in quotaGroups" :key="group.domain" class="source-group">
           <button class="source-group__head" @click="toggle(group.domain)">
             <span class="source-group__domain">{{ group.domain }}</span>
             <span class="mono muted">{{ group.allRows.length }} 条</span>
-            <NTag v-if="group.hidden" size="small" type="warning">
+            <span v-if="group.hidden" class="chip chip--warn">
               另 {{ group.hidden }} 条按源日配额折叠
-            </NTag>
+            </span>
             <span class="spacer" />
             <span
               v-if="group.hidden"
               class="link"
-              style="margin-right: 10px"
+              style="margin-right: var(--s2-5)"
               @click.stop="reveal[group.domain] = !reveal[group.domain]"
             >
               {{ reveal[group.domain] ? '恢复配额' : '显示全部' }}
@@ -298,7 +331,7 @@ onMounted(() => load(true))
               class="event-row"
             >
               <div class="event-row__meta">
-                <NTag :type="statusType(item.fetch_status)" size="small">{{ statusLabel[item.fetch_status] ?? item.fetch_status }}</NTag>
+                <span class="chip" :class="chipClass(statusType(item.fetch_status))">{{ statusLabel[item.fetch_status] ?? item.fetch_status }}</span>
                 <span class="mono muted">{{ relativeTime(item.source_published_at || item.discovered_at) }}</span>
                 <span v-if="item.source_published_at" class="mono muted">· {{ shortDate(item.source_published_at) }}</span>
               </div>
@@ -306,39 +339,75 @@ onMounted(() => load(true))
               <p v-if="item.summary">{{ item.summary }}</p>
 
               <div class="event-row__actions">
-                <NButton size="tiny" secondary :disabled="!item.url" @click="openOriginal(item)">
-                  <template #icon><ExternalLink :size="12" /></template>
+                <button
+                  type="button"
+                  class="btn btn--sm btn--secondary"
+                  :disabled="!item.url"
+                  @click="openOriginal(item)"
+                >
+                  <span class="btn__ico"><ExternalLink :size="12" /></span>
                   打开原文
-                </NButton>
-                <NButton
-                  size="tiny"
-                  :loading="fetchingId === item.id"
-                  :disabled="!item.url || item.fetch_status === 'FULL'"
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--sm"
+                  :class="{ 'is-loading': fetchingId === item.id }"
+                  :disabled="!item.url || item.fetch_status === 'FULL' || fetchingId === item.id"
                   @click="lazyFetch(item)"
                 >
-                  <template #icon><FileSearch :size="12" /></template>
+                  <span class="btn__ico"><FileSearch :size="12" /></span>
                   {{ item.fetch_status === 'FULL' ? '已有正文' : '抓正文' }}
-                </NButton>
-                <NButton size="tiny" :loading="clueLoadingId === item.id" @click="makeClues(item)">
-                  <template #icon><Sparkles :size="12" /></template>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--sm"
+                  :class="{ 'is-loading': clueLoadingId === item.id }"
+                  :disabled="clueLoadingId === item.id"
+                  @click="makeClues(item)"
+                >
+                  <span class="btn__ico"><Sparkles :size="12" /></span>
                   生成线索
-                </NButton>
+                </button>
               </div>
 
               <div v-if="clues[item.id]?.length" class="clue-list">
                 <div v-for="clue in clues[item.id]" :key="clue.id" class="clue">
                   <div class="row gap-2" style="flex-wrap: wrap">
-                    <NTag size="small" type="success">{{ clue.tier }}</NTag>
-                    <NTag v-if="clues[item.id].length > 1" size="small">
+                    <span class="chip chip--ok">{{ clue.tier }}</span>
+                    <span v-if="clues[item.id].length > 1" class="chip">
                       线索 {{ clue.clue_index + 1 }}
-                    </NTag>
-                    <NTag size="small">{{ clue.pillar_name || '未定栏目' }}</NTag>
-                    <NTag v-if="clue.kind" size="small">{{ clue.kind }}</NTag>
-                    <NTag size="small" :type="clue.status === 'IGNORED' ? 'default' : 'info'">{{ clue.status }}</NTag>
+                    </span>
+                    <span class="chip">{{ clue.pillar_name || '未定栏目' }}</span>
+                    <span v-if="clue.kind" class="chip">{{ clue.kind }}</span>
+                    <span class="chip" :class="chipClass(clue.status === 'IGNORED' ? 'default' : 'info')">{{ clue.status }}</span>
                     <span class="spacer" />
-                    <NButton size="tiny" secondary :loading="statusBusyId === clue.id" :disabled="clue.status === 'SAVED'" @click="setClueStatus(item, clue, 'SAVED')">保存</NButton>
-                    <NButton size="tiny" secondary :loading="statusBusyId === clue.id" :disabled="clue.status === 'IGNORED'" @click="setClueStatus(item, clue, 'IGNORED')">忽略</NButton>
-                    <NButton size="tiny" :loading="researchingClueId === clue.id" @click="researchClue(item, clue)">调研成选题</NButton>
+                    <button
+                      type="button"
+                      class="btn btn--sm btn--secondary"
+                      :class="{ 'is-loading': statusBusyId === clue.id }"
+                      :disabled="clue.status === 'SAVED' || statusBusyId === clue.id"
+                      @click="setClueStatus(item, clue, 'SAVED')"
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--sm btn--secondary"
+                      :class="{ 'is-loading': statusBusyId === clue.id }"
+                      :disabled="clue.status === 'IGNORED' || statusBusyId === clue.id"
+                      @click="setClueStatus(item, clue, 'IGNORED')"
+                    >
+                      忽略
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--sm"
+                      :class="{ 'is-loading': researchingClueId === clue.id }"
+                      :disabled="researchingClueId === clue.id"
+                      @click="researchClue(item, clue)"
+                    >
+                      调研成选题
+                    </button>
                   </div>
                   <strong>{{ clue.headline || '未给出合规标题' }}</strong>
                   <span>{{ clue.angle }}</span>
@@ -351,7 +420,15 @@ onMounted(() => load(true))
       </div>
 
       <div v-if="nextCursor" class="load-more">
-        <NButton :loading="loadingMore" @click="load(false)">加载更多</NButton>
+        <button
+          type="button"
+          class="btn"
+          :class="{ 'is-loading': loadingMore }"
+          :disabled="loadingMore"
+          @click="load(false)"
+        >
+          加载更多
+        </button>
       </div>
     </div>
   </div>
@@ -368,8 +445,8 @@ onMounted(() => load(true))
 .check-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
+  gap: var(--s1-5);
+  font-size: var(--text-caption);
   color: var(--ink-3);
 }
 
@@ -380,7 +457,7 @@ onMounted(() => load(true))
 .source-groups {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--s2);
 }
 
 .source-group {
@@ -396,9 +473,9 @@ onMounted(() => load(true))
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2-5);
   width: 100%;
-  padding: 10px 13px;
+  padding: var(--s2-5) var(--s3);
   background: var(--surface-2);
   text-align: left;
   border-bottom: 1px solid var(--line);
@@ -406,7 +483,7 @@ onMounted(() => load(true))
 
 .source-group__domain {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--ink-2);
 }
 
@@ -416,7 +493,7 @@ onMounted(() => load(true))
 }
 
 .event-row {
-  padding: 13px 14px;
+  padding: var(--s3) var(--s3-5);
   border-bottom: 1px solid var(--line);
 }
 
@@ -427,18 +504,18 @@ onMounted(() => load(true))
 .event-row__meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s2);
   flex-wrap: wrap;
 }
 
 .event-row h3 {
-  font-size: var(--text-md);
-  margin: 6px 0 3px;
+  font-size: var(--text-lead);
+  margin: var(--s1-5) 0 var(--s1);
 }
 
 .event-row p {
   color: var(--ink-3);
-  font-size: var(--text-sm);
+  font-size: var(--text-body-sm);
   line-height: 1.6;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -448,42 +525,42 @@ onMounted(() => load(true))
 
 .event-row__actions {
   display: flex;
-  gap: 7px;
+  gap: var(--s2);
   flex-wrap: wrap;
-  margin-top: 9px;
+  margin-top: var(--s2-5);
 }
 
 .clue-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-top: 10px;
+  gap: var(--s2);
+  margin-top: var(--s2-5);
 }
 
 .clue {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: var(--s1);
+  padding: var(--s2-5) var(--s3);
   border-left: 2px solid var(--accent);
   background: var(--accent-soft);
 }
 
 .clue strong {
-  font-size: var(--text-sm);
-  margin-top: 3px;
+  font-size: var(--text-body-sm);
+  margin-top: var(--s1);
 }
 
 .clue span {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--ink-3);
 }
 
 .clue blockquote {
-  margin: 2px 0 0;
-  padding: 6px 8px;
+  margin: var(--s-half) 0 0;
+  padding: var(--s1-5) var(--s2);
   background: var(--surface);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--muted);
 }
 
@@ -493,18 +570,18 @@ onMounted(() => load(true))
   padding: var(--s5);
 }
 /* ---- v5 · Signal Print 覆盖 ---- */
-.reader-filter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-.check-label { font-size: 12.5px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
-.source-groups { display: grid; gap: 28px; }
+.reader-filter { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s4-5); }
+.check-label { font-size: var(--text-sub); color: var(--ink-3); display: inline-flex; align-items: center; gap: var(--s1-5); }
+.source-groups { display: grid; gap: var(--s7); }
 .source-group { border-top: 2px solid var(--ink); }
-.source-group__head { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 12px 0 8px; border-bottom: 1px solid var(--rule); }
-.source-group__domain { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
+.source-group__head { display: flex; align-items: baseline; gap: var(--s3); width: 100%; padding: var(--s3) 0 var(--s2); border-bottom: 1px solid var(--rule); }
+.source-group__domain { font-family: var(--font-mono); font-size: var(--text-caption); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
 .event-rows { display: block; }
-.event-row { padding: 16px 0; border-bottom: 1px solid var(--rule); }
+.event-row { padding: var(--s4) 0; border-bottom: 1px solid var(--rule); }
 .event-row:hover { background: var(--sheet-2); }
-.event-row h3 { font-family: var(--font-serif); font-size: 16px; line-height: 1.45; font-weight: 500; color: var(--ink); margin: 6px 0 4px; }
-.event-row p { font-size: 13px; line-height: 1.65; color: var(--ink-3); max-width: 52em; }
-.event-row__meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.event-row__actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.event-row h3 { font-family: var(--font-serif); font-size: var(--text-prose); line-height: 1.45; font-weight: var(--fw-medium); color: var(--ink); margin: var(--s1-5) 0 var(--s1); }
+.event-row p { font-size: var(--text-body-sm); line-height: 1.65; color: var(--ink-3); max-width: 52em; }
+.event-row__meta { display: flex; align-items: center; gap: var(--s2-5); flex-wrap: wrap; }
+.event-row__actions { display: flex; gap: var(--s1-5); flex-wrap: wrap; margin-top: var(--s2-5); }
 </style>
 

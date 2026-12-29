@@ -1,9 +1,3 @@
-"""FastAPI 应用入口。
-
-启动顺序：日志 -> Redis -> 数据库连通性校验 -> 对外提供服务。
-任何一步失败都直接抛出，让容器退出而不是带病运行。
-"""
-
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 

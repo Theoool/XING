@@ -157,10 +157,10 @@ const deletable = () => ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(props.task
 </template>
 
 <style scoped>
-.task-edit { display: grid; gap: 12px; }
-.task-edit__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.task-edit { display: grid; gap: var(--s3); }
+.task-edit__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2-5); }
 .task-edit__json { min-height: 220px; resize: vertical; user-select: text; }
-.field { display: grid; gap: 5px; }
-.field__label { color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
+.field { display: grid; gap: var(--s1-5); }
+.field__label { color: var(--ink-3); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
 @media (width <= 640px) { .task-edit__grid { grid-template-columns: 1fr; } }
 </style>

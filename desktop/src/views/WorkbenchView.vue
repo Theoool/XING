@@ -246,7 +246,7 @@ useActivateRefresh(() => listQuery.refetch())
             <div v-else-if="!activeWorks.length" class="empty-manuscript">
               <h3>还没有进行中的作品</h3>
               <p>从选题池挑一条判断完的选题开始写，工作流会出现在这里。</p>
-              <div style="margin-top: 14px">
+              <div style="margin-top: var(--s3-5)">
                 <button class="btn btn--primary" @click="router.push('/topics')">从选题开始</button>
               </div>
             </div>
@@ -339,9 +339,9 @@ useActivateRefresh(() => listQuery.refetch())
 </template>
 
 <style scoped>
-.works-batch { margin-bottom: 24px; }
+.works-batch { margin-bottom: var(--s6); }
 .state-stack { display: grid; gap: 0; }
-.state-row { padding: 14px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.state-row { padding: var(--s3-5) 0; border-top: 1px solid var(--rule); display: grid; gap: var(--s2); }
 .state-line { display: block; height: 10px; background: var(--sheet-2); animation: breathe2 2.4s ease-in-out infinite; }
 .state-line--sub { height: 8px; opacity: 0.7; }
 </style>

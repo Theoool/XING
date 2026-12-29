@@ -139,6 +139,7 @@ async def _select_topic_action(
             topic_id=topic.id,
             content_id=None,
             max_chars=payload.max_chars,
+            content_type=payload.content_type,
         )
 
     workflow_id = make_ref("work", run.id)
@@ -466,6 +467,7 @@ async def perform_action(
             topic_id=run.topic_id,
             content_id=None if run.topic_id is not None else run.content_id,
             max_chars=(run.state or {}).get("max_chars"),
+            content_type=(run.state or {}).get("content_type"),
         )
         new_ref = make_ref("work", new_run.id)
         snapshot = await _work_snapshot(

@@ -501,6 +501,7 @@ async def _work_snapshot(
             topic_id=run.topic_id,
             content_id=content_id,
             editorial_run_id=run.id,
+            content_type=(run.state or {}).get("content_type"),
         ),
         cost_total=round(float(editorial_cost or 0.0) + prelude_cost, 4),
         started_at=discovery_started_at or run.created_at,
@@ -698,6 +699,14 @@ async def get_snapshot(
         )
     if kind == "work":
         return await _work_snapshot(session, workspace_id=workspace_id, run_id=entity_id, role=role)
+    if kind == "topic":
+        # 有 editorial run 的选题直接给生产快照 —— ``topic_`` 旧入口只在还没
+        # 进入 editorial 流程（历史七环数据）时才走 LEGACY_TOPIC 投影。
+        run = await _latest_run_for_topic(session, workspace_id=workspace_id, topic_id=entity_id)
+        if run is not None and run.status != EditorialRunStatus.CANCELLED:
+            return await _work_snapshot(
+                session, workspace_id=workspace_id, run_id=run.id, role=role
+            )
     return await _legacy_topic_snapshot(
         session, workspace_id=workspace_id, topic_id=entity_id, role=role
     )

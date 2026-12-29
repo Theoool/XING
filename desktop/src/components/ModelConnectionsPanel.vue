@@ -26,6 +26,7 @@ import {
 } from '@/api/models'
 import { queryKeys } from '@/api/queryKeys'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { relativeTime } from '@/lib/format'
@@ -361,7 +362,7 @@ async function saveEmbedding(connectionId: string) {
         </button>
       </div>
 
-      <div v-if="loading" class="muted" style="font-size: var(--text-xs)">加载中…</div>
+      <div v-if="loading" class="muted" style="font-size: var(--text-caption)">加载中…</div>
       <div v-else-if="!userConnections.length" class="mcp-empty">
         还没有配置自己的模型，当前使用平台默认模型。
       </div>
@@ -499,11 +500,19 @@ async function saveEmbedding(connectionId: string) {
       </div>
       <div class="field">
         <label class="field__label">用途</label>
-        <label class="row gap-2" style="font-size: var(--text-sm)">
-          <input type="checkbox" :checked="form.capabilities.includes('CHAT')" @change="toggleCapability('CHAT', ($event.target as HTMLInputElement).checked)" />
+        <label class="row gap-2" style="font-size: var(--text-body-sm)">
+          <BaseCheckbox
+            :model-value="form.capabilities.includes('CHAT')"
+            aria-label="对话"
+            @update:model-value="toggleCapability('CHAT', Boolean($event))"
+          />
           对话
           <template v-if="scope === 'WORKSPACE'">
-            <input type="checkbox" :checked="form.capabilities.includes('EMBEDDING')" @change="toggleCapability('EMBEDDING', ($event.target as HTMLInputElement).checked)" />
+            <BaseCheckbox
+              :model-value="form.capabilities.includes('EMBEDDING')"
+              aria-label="内容索引"
+              @update:model-value="toggleCapability('EMBEDDING', Boolean($event))"
+            />
             内容索引
           </template>
           <span v-else class="muted">内容索引由工作区统一配置</span>
@@ -533,8 +542,8 @@ async function saveEmbedding(connectionId: string) {
           <input class="input" value="标准" readonly />
         </div>
       </div>
-      <label class="row gap-2" style="font-size: var(--text-sm); margin-top: 12px">
-        <input v-model="form.is_default" type="checkbox" />
+      <label class="row gap-2" style="font-size: var(--text-body-sm); margin-top: var(--s3)">
+        <BaseCheckbox v-model="form.is_default" aria-label="设为默认连接" />
         设为默认连接
       </label>
       <div v-if="testResult" class="mcp-test-result" :class="{ 'is-bad': !testResult.ok }">
@@ -556,36 +565,36 @@ async function saveEmbedding(connectionId: string) {
 </template>
 
 <style scoped>
-.mcp-list { display: grid; gap: 10px; }
+.mcp-list { display: grid; gap: var(--s2-5); }
 .mcp-card {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: var(--s3);
+  padding: var(--s3) var(--s3-5);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);
 }
 .mcp-card__main { min-width: 0; }
-.mcp-card__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mcp-card__meta { color: var(--muted); font-size: var(--text-xs); margin-top: 5px; overflow-wrap: anywhere; }
-.mcp-card__actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.mcp-card__title { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.mcp-card__meta { color: var(--muted); font-size: var(--text-caption); margin-top: var(--s1-5); overflow-wrap: anywhere; }
+.mcp-card__actions { display: flex; align-items: center; gap: var(--s1); flex-shrink: 0; }
 .mcp-empty {
-  padding: 22px 16px;
+  padding: var(--s5-5) var(--s4);
   border: 1px dashed var(--line);
   border-radius: var(--r-md);
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   text-align: center;
 }
 .mcp-error { color: var(--bad); }
 .mcp-test-result {
-  margin-top: 12px;
-  padding: 10px 12px;
+  margin-top: var(--s3);
+  padding: var(--s2-5) var(--s3);
   border-radius: var(--r-sm);
   background: var(--surface-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .mcp-test-result.is-bad { color: var(--bad); }
 .spin { animation: spin 0.8s linear infinite; }

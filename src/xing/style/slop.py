@@ -13,7 +13,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-SCHEMA = "slop.v1"
+SCHEMA = "slop.v2"
 
 _SENTENCE = re.compile(r"[^。！？!?…\n]*[。！？!?…]+[」』”’）)]*|[^。！？!?…\n]+")
 _PARAGRAPH = re.compile(r"\n+")
@@ -118,6 +118,27 @@ _RULES: tuple[tuple[str, str, int, re.Pattern[str]], ...] = (
     ),
     (
         "formula",
+        "跨句对仗反转",
+        4,
+        re.compile(
+            r"(?:你|大家|很多人|我们)?以为[^。！？\n]{1,30}[，。；][^。！？\n]{0,6}"
+            r"(?:实际上|其实|不过是|只是)|"
+            r"(?:从来)?不是[^。！？\n]{1,24}[。；]\s*(?:而)?是|"
+            r"并非[^。！？\n]{1,24}[。；]\s*而是"
+        ),
+    ),
+    (
+        "emotion",
+        "情绪煽动与战争/围猎比喻",
+        3,
+        re.compile(
+            r"围猎|收割|割韭菜|韭菜|接盘侠|组合拳|镰刀|棋盘|棋子|猎物|燃料|"
+            r"印钞机|绞肉机|遮羞布|救命稻草|毒药|解药|牌桌|牌局|赌局|修罗场|"
+            r"商业机器|暴利机器|大型机器"
+        ),
+    ),
+    (
+        "formula",
         "序数枚举分段",
         2,
         re.compile(
@@ -204,6 +225,10 @@ def scan(text: str) -> dict[str, Any]:
             }
         )
 
+    closing = _closing_slogan(paragraphs)
+    if closing is not None:
+        hits.append(closing)
+
     raw_score = sum(int(hit["count"]) * int(hit["weight"]) for hit in hits)
     if metrics["sequence_count"] >= 3:
         raw_score += 6
@@ -273,6 +298,10 @@ def _suggestions(
         suggestions.append("检查机械对比、递进和「真正的……是……」式金句；直接陈述往往更有力。")
     if "slogan" in categories:
         suggestions.append("结尾不要强行升华或喊口号；回到具体事实、判断或行动。")
+    if "emotion" in categories:
+        suggestions.append("围猎、收割、燃料这类情绪化比喻过密时，读者会感到被牵着愤怒；换成具体的人、金额和动作。")
+    if "格言式金句收尾" in patterns:
+        suggestions.append("最后两段是格言式金句：把收尾落回具体事实、一笔账或一个未解决的问题。")
     if "rhetorical" in categories:
         suggestions.append("少用反问和设问推进，能直接说的就直接说。")
     if metrics["sequence_count"] >= 3 or "序数枚举分段" in patterns:
@@ -290,6 +319,36 @@ def _suggestions(
     if not suggestions and risk == "LOW":
         suggestions.append("未命中固定模式；仍需结合事实、语气和作者样本人工审阅。")
     return suggestions
+
+
+_CLOSING_SLOGAN = re.compile(
+    r"比[^。！？\n]{1,12}(?:值钱|重要|贵)|别让|不要让|才是|不过是|就是|"
+    r"从来不是|永远不是|本质上|最[^。！？\n]{1,8}的[^。！？\n]{0,8}[。！？]?$"
+)
+
+
+def _closing_slogan(paragraphs: Sequence[str]) -> dict[str, Any] | None:
+    """最后两段里的短格言（<=40 字命中警句句式）。
+
+    只查末尾两段，是因为「清醒比冲动值钱。别让你的恐慌成为燃料。」这类收束
+    常常拆成两行；放到全文匹配会把正文里的正常判断误判成金句。
+    """
+    examples: list[str] = []
+    for part in list(paragraphs)[-2:]:
+        text = part.strip()
+        if not text or _chars(text) > 40:
+            continue
+        if _CLOSING_SLOGAN.search(text):
+            examples.append(text[:120])
+    if not examples:
+        return None
+    return {
+        "category": "slogan",
+        "pattern": "格言式金句收尾",
+        "count": len(examples),
+        "weight": 4,
+        "examples": examples,
+    }
 
 
 def _uniform_paragraph_penalty(paragraphs: Sequence[str]) -> int:

@@ -166,24 +166,24 @@ function scheduleBacklog(card: CalendarCard) {
 </template>
 
 <style scoped>
-.plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.plan-nav { display: flex; gap: 4px; }
-.plan-range { font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); }
-.inline-error { margin: 0 0 10px; font-size: 13px; color: var(--claret); }
-.lede { padding: 12px 0; font-size: 13px; color: var(--ink-3); }
-.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.day-col { min-height: 120px; padding: 8px; border: 1px solid var(--rule); background: var(--paper, transparent); }
-.day-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
-.day-wd { font-size: 12px; color: var(--ink-3); }
-.day-date { font-family: var(--font-mono); font-size: 12px; color: var(--ink-4); }
-.day-empty { font-size: 12px; color: var(--ink-4); }
-.plan-card { padding: 6px 0; border-top: 1px solid var(--rule); }
+.plan-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
+.plan-nav { display: flex; gap: var(--s1); }
+.plan-range { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--ink-3); }
+.inline-error { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
+.lede { padding: var(--s3) 0; font-size: var(--text-body-sm); color: var(--ink-3); }
+.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s2); }
+.day-col { min-height: 120px; padding: var(--s2); border: 1px solid var(--rule); background: var(--paper, transparent); }
+.day-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--s1-5); }
+.day-wd { font-size: var(--text-caption); color: var(--ink-3); }
+.day-date { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--ink-4); }
+.day-empty { font-size: var(--text-caption); color: var(--ink-4); }
+.plan-card { padding: var(--s1-5) 0; border-top: 1px solid var(--rule); }
 .plan-card:first-of-type { border-top: none; }
-.pc-title { font-size: 13px; line-height: 1.4; color: var(--ink-1); }
-.pc-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+.pc-title { font-size: var(--text-body-sm); line-height: 1.4; color: var(--ink); }
+.pc-meta { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s1); font-size: var(--text-caption); color: var(--ink-3); }
 .pc-dim { color: var(--ink-4); }
-.backlog { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--rule); }
-.backlog-title { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
-.backlog-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.backlog { margin-top: var(--s5-5); padding-top: var(--s3-5); border-top: 1px solid var(--rule); }
+.backlog-title { margin: 0 0 var(--s2); font-size: var(--text-body-sm); font-weight: var(--fw-medium); color: var(--ink-2); }
+.backlog-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; align-items: center; gap: var(--s2-5); padding: var(--s2-5) 0; border-bottom: 1px solid var(--rule); }
 .day-input { height: 32px; }
 </style>

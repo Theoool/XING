@@ -1,21 +1,3 @@
-"""风格档案的读写：取样本、算指纹、发版本、装配提示词段。
-
-## 什么样的正文算「这个人的风格」
-
-这条规则决定了整个系统的成败，所以写死在这里并解释：
-
-- **导入的存量文章**（``source_type`` ∈ UPLOAD/URL/PASTE/IMPORT）：他在外面写过、
-  正是要学的对象。
-- **人亲手改过的稿子**：``GENERATED``/``CHAT`` 来源，但当前版本没有 ``agent``
-  标记 —— 至少被人重写过一遍。
-- **不算**：当前版本带 ``agent`` 的稿子（writer / rewriter / 配方）。哪怕被署名成
-  READY，那仍是上一版模型的声音 —— 拿它训练等于自我强化，越学越像 AI。
-
-## 为什么样例上限是 20 篇
-
-风格是稳定量，20 篇足够收敛；再多是重复同样的信息，却让每次重算都变慢。
-真正的增量信息来自改写反馈，不来自第 21 篇旧文。
-"""
 
 from __future__ import annotations
 
@@ -44,6 +26,7 @@ from xing.services.voice_exemplars import pick_exemplars as _pick_exemplars
 from xing.services.voice_samples import MAX_SAMPLES
 from xing.services.voice_samples import exemplars_of as _exemplars_of
 from xing.services.voice_samples import sample_bodies as _samples
+from xing.services.voice_samples import sample_documents as _sample_documents
 from xing.services.voice_samples import title_samples as _title_samples
 from xing.style import context as style_context
 from xing.style import evaluate as style_evaluate
@@ -407,6 +390,7 @@ async def style_section(
     *,
     workspace_id: UUID,
     content_type: str = GENERAL,
+    include_exemplars: bool = True,
 ) -> str | None:
     """给写作提示词的那一段。没有档案时退回旧 ``ip_profiles.voice``。
 
@@ -414,6 +398,10 @@ async def style_section(
     那是明确的偏好，比统计量更权威。以前它被压成
     ``tone=克制；metrics={'char_count': 5200}`` 塞给模型，现在只取其中
     **可执行**的部分。
+
+    ``include_exemplars``：写稿主链路（``context.builder``）传 ``False`` —— 审计
+    发现固定取同一篇《货拉拉》三段范文会把社会悲剧的哀悼节奏带进消费稿，且与
+    旧稿标题同源；预览接口仍默认 ``True``，供人看「机器读到的语感」。
     """
     voice = None
     # 先找这一档（如 ARTICLE），没有再退 GENERAL。退档不是降级容错，是设计：
@@ -432,7 +420,7 @@ async def style_section(
             )
         )
         if version is not None:
-            exemplars = await _exemplars_of(session, version.id)
+            exemplars = await _exemplars_of(session, version.id) if include_exemplars else []
             rendered = style_context.render(
                 fingerprint=version.fingerprint,
                 rules=version.rules,
@@ -446,6 +434,100 @@ async def style_section(
     if not legacy:
         return None
     return style_context.render(rules=_legacy_rules(legacy), confidence=0.0)
+
+
+async def style_pack(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_type: str = GENERAL,
+    budget: int = style_context.STYLE_PACK_TOKENS,
+) -> str | None:
+    """写作主链路的风格包：硬约束 + **整篇**作者原文，给模型照着写。
+
+    这是「风格仿写」的入口。与 :func:`style_section` 的分工：
+
+    - ``style_section``：统计习惯 + 禁令 + 3 段切片范文 —— 给预览/诊断、
+      humanize/variant 这些小输入配方用，``STYLE_TOKENS`` 900 就够。
+    - ``style_pack``：**不出现任何统计数字**，把作者自己写过的完整文章
+      （当前版本不是机写的，见 ``voice_samples``）按同体裁优先、整篇不截断
+      地装进 prompt，外加少量可执行禁令。900 token 装不下任何一篇完整文章，
+      所以单开预算。
+
+    没有风格档案时也能工作：只要导入过作者原文，就有范文可学。
+    """
+    rules: dict[str, Any] = {}
+    for candidate in _candidates(content_type):
+        voice = await get_voice(
+            session, workspace_id=workspace_id, kind="BODY", content_type=candidate
+        )
+        if voice is None:
+            continue
+        version = await session.scalar(
+            select(CreatorVoiceVersion).where(
+                CreatorVoiceVersion.voice_id == voice.id,
+                CreatorVoiceVersion.version_number == voice.current_version_number,
+            )
+        )
+        if version is not None:
+            rules = dict(version.rules or {})
+            break
+    # 旧画像里的禁用词/语气是用户亲手写的，档案没有覆盖时继续生效。
+    legacy = _legacy_rules(await _legacy_voice(session, workspace_id=workspace_id))
+    merged_rules = {**legacy, **rules}
+
+    max_works = 3 if content_type == "ARTICLE" else 2
+    works: list[tuple[str, str, str]] = []
+    seen: set[UUID] = set()
+    for candidate in _candidates(content_type):
+        rows = await _sample_documents(
+            session, workspace_id=workspace_id, content_type=candidate
+        )
+        for content_id, title, kind, body in rows:
+            if content_id in seen:
+                continue
+            seen.add(content_id)
+            works.append((title, kind, body))
+            if len(works) >= max_works:
+                break
+        if len(works) >= max_works:
+            break
+    return style_context.render_pack(
+        rules=merged_rules,
+        works=works,
+        budget=budget,
+        max_works=max_works,
+    )
+
+
+async def voice_shape(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    content_type: str = GENERAL,
+) -> style_context.VoiceShape | None:
+    """这份档案的「形态指标」：段落多长、有没有小标题、句子多长。
+
+    与 ``style_section`` 走同一套取档顺序（先该体裁档、再 GENERAL），但只返回
+    几个数字 —— 给 ``prompts.formats`` 决定体裁模板里哪些形态条款该让位给
+    作者档案，而不是让提示词里出现两段互相打架的段落长度要求。
+    """
+    for candidate in _candidates(content_type):
+        voice = await get_voice(
+            session, workspace_id=workspace_id, kind="BODY", content_type=candidate
+        )
+        if voice is None:
+            continue
+        version = await session.scalar(
+            select(CreatorVoiceVersion).where(
+                CreatorVoiceVersion.voice_id == voice.id,
+                CreatorVoiceVersion.version_number == voice.current_version_number,
+            )
+        )
+        if version is None:
+            continue
+        return style_context.shape_of(version.fingerprint, float(version.confidence))
+    return None
 
 
 async def title_section(
@@ -932,6 +1014,7 @@ __all__ = [
     "record_feedback",
     "resolve_feedback",
     "sample_texts",
+    "style_pack",
     "style_section",
     "title_section",
     "voice_detail",

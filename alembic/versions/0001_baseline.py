@@ -1,13 +1,4 @@
-"""baseline: 通用基础设施
 
-Revision ID: 0001_baseline
-Revises:
-Create Date: 2026-11-25
-
-只放全库共用的基础设施，不含业务表。
-扩展（vector / pg_trgm / pg_stat_statements）由 docker/postgres/init 在
-启动时创建，需要超级用户权限，因此不放在迁移里。
-"""
 
 from collections.abc import Sequence
 

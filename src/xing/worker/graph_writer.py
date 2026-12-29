@@ -113,6 +113,7 @@ class WriterGraphService:
                 }
                 for work in context.recent_works
             ]
+        guide = legacy.guide_for(material["content_type"], legacy._max_chars(task))
         return {
             "reused": False,
             "title": material["title"],
@@ -120,7 +121,16 @@ class WriterGraphService:
             "actor_id": str(material["actor_id"]),
             "prompt": material["prompt"],
             "max_output_tokens": legacy._max_output_tokens(task, material["content_type"]),
-            "profile": (context.style or context.profile_text) if context is not None else "",
+            "length_floor": guide.floor,
+            "length_ceiling": guide.ceiling,
+            # 改写节点继承「你是谁」+「表达习惯 + 硬约束」；招商式档案不再进正文链路。
+            "profile": "\n\n".join(
+                part
+                for part in (
+                    (context.persona_text, context.style) if context is not None else ()
+                )
+                if part
+            ),
             "recent_works": recent,
         }
 
@@ -149,6 +159,13 @@ class WriterGraphService:
             if settings.grounding_attribution
             else None
         )
+        review = dict(data.get("review") or {})
+        format_check = {
+            "passed": str(review.get("needs") or "done") != "form",
+            "needs": review.get("needs"),
+            "part": review.get("part"),
+            "metrics": review.get("metrics"),
+        }
         content_id, version_number, grounding = await legacy._write_draft(
             task=task,
             actor_id=material["actor_id"],
@@ -162,6 +179,7 @@ class WriterGraphService:
             context=material["context"],
             unsupported_ratio=unsupported,
             diversity_info={"rewrites": list(data.get("history") or [])},
+            format_check=format_check,
         )
         await legacy._link_conversation(task, content_id)
         await legacy._flag_grounding(

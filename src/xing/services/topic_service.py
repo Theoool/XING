@@ -29,10 +29,8 @@ from xing.models.event import LEAD_SOURCE_TYPES, ExternalEvent
 from xing.models.strategy import Strategy, StrategyStatus
 from xing.models.task import Task
 from xing.models.topic import Topic, TopicStatus
-from xing.schemas.task import TaskCreate
 from xing.schemas.topic import TopicOut, TopicReadiness, TopicRecommendation
 from xing.services import activity_service, lead_relevance, lead_service, topic_gate
-from xing.services.task_service import create_task
 
 # 时效性权重：社交平台上的东西半衰期更短，权重给高
 _SOURCE_WEIGHT = {
@@ -402,28 +400,20 @@ async def select_topic(
     )
     await session.flush()
 
-    # 选定之后链条自己往下走：排一个深入任务（检索 → 证据 → 完整 brief →
-    # 写 + 审）。dedup_key 建在 topic 上，所以重复点「选定」、或者这次请求
-    # 在响应阶段失败后重试，都不会长出第二条生产线。
-    #
-    # 放在 commit 之后而不是同一事务里，是因为 ``create_task`` 自己会提交
-    # （它要拿触发器推进后的 status）。代价是「选定成功但排产失败」这个极窄
-    # 的窗口 —— 此时再点一次选定会报 TOPIC_NOT_SELECTABLE。
-    # 补偿路径在链路状态里：``get_status`` 过了空窗仍看不到 deepen 任务，会把
-    # 那一步标成 FAILED（``DEEPEN_NOT_ENQUEUED``）并允许重跑，重跑即补排。
-    # 相比让决策记录与任务创建共享一个事务、却因为嵌套提交而半途失效，
-    # 这个代价更小也更容易解释。
+    # 选定之后不再排旧「七环」的 deepen 任务 —— 统一交给 editorial run 控制面。
+    # 与 workflows 的 select_topic 动作同一个入口行为：create_run 自带幂等（同一
+    # topic 已有活跃 run 会原样返回），之后 research → draft → review → revise →
+    # human 的阶段由 editorial_service.advance 推进。旧的 ``{topic}:deepen`` 链
+    # 只剩历史数据可读（chain_service 会在有 run 时改读 run 的阶段）。
     if enqueue_chain:
-        await create_task(
+        from xing.services import editorial_service
+
+        await editorial_service.create_run(
             session,
             workspace_id=workspace_id,
-            created_by=user_id,
-            payload=TaskCreate(
-                task_type="deepen_topic",
-                input={"topic_id": str(topic_id), "actor_id": str(user_id)},
-                assigned_agent="deepener",
-                dedup_key=f"{topic_id}:deepen",
-            ),
+            user_id=user_id,
+            topic_id=topic_id,
+            content_id=None,
         )
 
     return (

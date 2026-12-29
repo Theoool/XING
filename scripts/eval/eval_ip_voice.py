@@ -106,12 +106,15 @@ def validate_card(card: dict[str, Any]) -> list[str]:
 
 
 def style_section(card: dict[str, Any]) -> str:
-    """与 writer 拿到的那段完全相同：confidence=0.5 时 habits 会一起渲染。"""
-    text_value = style_context.render(
-        fingerprint={},
+    """与 writer 拿到的那段完全相同：硬约束 + 整篇/整段原文范文（不再拼统计）。"""
+    works = [
+        (f"{e['role']}", str(card.get("content_type") or "ARTICLE"), str(e["text"]))
+        for e in card.get("exemplars") or []
+    ]
+    text_value = style_context.render_pack(
         rules=dict(card.get("voice") or {}),
-        exemplars=[(str(e["role"]), str(e["text"])) for e in card.get("exemplars") or []],
-        confidence=float(CARD_CONFIDENCE),
+        works=works,
+        max_works=len(works) or 3,
     )
     return text_value or ""
 
@@ -122,20 +125,19 @@ def dry_run(cards: list[dict[str, Any]]) -> int:
         issues = validate_card(card)
         section = style_section(card)
         tokens = estimate_tokens(section)
-        blocks = [
-            name for name in ("【你的表达习惯】", "【硬约束】", "【语感参照】") if name in section
-        ]
+        markers = ("【硬约束（必须遵守）】", "【作者原文范文（学写法，不抄内容）】")
+        blocks = [name for name in markers if name in section]
         print(
             f"[{card.get('id')}] {card.get('display_name')} · {card.get('content_type')} · "
             f"topics={len(card.get('topics') or [])} · style_tokens={tokens} · "
-            f"blocks={len(blocks)}/3"
+            f"blocks={len(blocks)}/2"
         )
-        if tokens > style_context.STYLE_TOKENS:
+        if tokens > style_context.STYLE_PACK_TOKENS:
             issues.append(
-                f"风格段 {tokens} token 超过预算 {style_context.STYLE_TOKENS}，会被整段丢弃"
+                f"风格包 {tokens} token 超过预算 {style_context.STYLE_PACK_TOKENS}"
             )
-        if len(blocks) < 3:
-            issues.append(f"风格段缺块：{blocks}")
+        if len(blocks) < 1:
+            issues.append(f"风格包缺块：{blocks}")
         for issue in issues:
             failed += 1
             print(f"    ! {issue}")

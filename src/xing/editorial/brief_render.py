@@ -25,8 +25,11 @@ def render_brief(title: str, brief: dict[str, Any]) -> str:
 
     outline = [str(item).strip() for item in brief.get("outline") or [] if str(item).strip()]
     if outline:
-        lines.append("结构：")
-        lines.extend(f"{index}. {item}" for index, item in enumerate(outline, start=1))
+        lines.append(
+            "几个可能的切入点（只是参考，不必逐条回答、也不必按这个顺序；"
+            "哪条撑不起来就跳过，可以自己另找切口）："
+        )
+        lines.extend(f"- {item}" for item in outline)
 
     counterpoints = [
         str(item).strip() for item in brief.get("counterpoints") or [] if str(item).strip()

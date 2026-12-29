@@ -103,6 +103,25 @@ def test_build_prompt_text_carries_ip_card_and_recent_openings() -> None:
     assert "opening_type" in text
 
 
+def test_build_prompt_text_carries_strategy_rules_and_bans_action_default() -> None:
+    from xing.prompts.narrative import SYSTEM_PROMPT
+
+    topic = Topic(title="测试标题", brief={})
+    text = narrative_service.build_prompt_text(
+        topic,
+        strategy={
+            "positioning": "替普通人算清坑",
+            "pillars": [{"name": "骗局尽调", "rule": "算一笔账", "share": 1.0}],
+            "rhythm": {"structure": "反常识结论 → 拆账 → 回到读者"},
+            "voice": {"ending": "一个反问收住，不升华", "dont": ["不喊口号"]},
+        },
+    )
+    assert "骗局尽调" in text
+    assert "反常识结论 → 拆账 → 回到读者" in text
+    assert "收尾（closing 按它写）：一个反问收住，不升华" in text
+    assert "ACTION 节：它不是默认选项" in SYSTEM_PROMPT
+
+
 def test_writer_prompt_includes_narrative_block() -> None:
     prompt = legacy._build_prompt(
         title="标题",

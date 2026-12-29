@@ -61,7 +61,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 .drawer-scrim {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index:var(--z-inspector);
   background: rgb(10 10 10 / 0.32);
   display: flex;
   justify-content: flex-end;
@@ -81,22 +81,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
     width: 100vw;
     border-left: 0;
   }
-  .side-drawer__head { padding: 16px 10px 12px 16px; }
-  .side-drawer__body { padding: 16px 16px 24px; }
+  .side-drawer__head { padding: var(--s4) var(--s2-5) var(--s3) var(--s4); }
+  .side-drawer__body { padding: var(--s4) var(--s4) var(--s6); }
 }
 .side-drawer__head {
   flex: none;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 20px 14px 16px 24px;
+  gap: var(--s3);
+  padding: var(--s5) var(--s3-5) var(--s4) var(--s6);
   border-bottom: 1px solid var(--ink);
 }
 .side-drawer__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px 28px;
+  padding: var(--s5) var(--s6) var(--s7);
 }
 [data-theme='dark'] .drawer-scrim {
   background: rgb(0 0 0 / 0.55);

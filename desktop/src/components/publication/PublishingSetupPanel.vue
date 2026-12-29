@@ -9,6 +9,7 @@ import {
   type PlatformAccount,
 } from '@/api/publishing'
 import { errorMessage } from '@/api/client'
+import BaseSelect from '@/components/BaseSelect.vue'
 
 interface WorkerStatus {
   available: boolean
@@ -46,6 +47,19 @@ const accountStatusLabel: Record<string, string> = { UNKNOWN: '未验证', READY
 const profileDefaults: Record<string, string> = { WECHAT: 'wechat-p0', XIAOHONGSHU: 'xiaohongshu-main', DOUYIN: 'douyin-main' }
 
 const activeDevices = computed(() => props.devices.filter((row) => row.status === 'ACTIVE'))
+/* BaseSelect 只认字符串：platform 保持原来的联合类型，靠这层转换落到下拉上。 */
+const PLATFORM_OPTIONS = [
+  { value: 'WECHAT', label: '公众号' },
+  { value: 'XIAOHONGSHU', label: '小红书' },
+  { value: 'DOUYIN', label: '抖音' },
+]
+const platformSelect = computed({
+  get: () => platform.value,
+  set: (value: string) => {
+    if (value === 'WECHAT' || value === 'XIAOHONGSHU' || value === 'DOUYIN') platform.value = value
+  },
+})
+const deviceOptions = computed(() => activeDevices.value.map((device) => ({ value: device.id, label: device.name })))
 const enabledAccounts = computed(() => props.accounts.filter((row) => row.status !== 'DISABLED'))
 const visibleDevices = computed(() => props.devices.filter((row) => row.status !== 'REVOKED'))
 const duplicateBinding = computed(() => props.accounts.find((row) => row.device_id === selectedDeviceId.value && row.platform === platform.value && row.profile_key === profileKey.value.trim()) ?? null)
@@ -256,10 +270,10 @@ async function copyPairing() {
       </div>
     </div>
 
-    <div v-if="worker?.lastError" class="state-fail" role="alert" style="margin-top: 12px">
+    <div v-if="worker?.lastError" class="state-fail" role="alert" style="margin-top: var(--s3)">
       <p>{{ worker.lastError }}</p>
     </div>
-    <div v-if="error" class="state-fail" role="alert" style="margin-top: 12px">
+    <div v-if="error" class="state-fail" role="alert" style="margin-top: var(--s3)">
       <p>{{ error }}</p>
     </div>
 
@@ -287,14 +301,8 @@ async function copyPairing() {
     <div v-if="activeDevices.length" class="setup-block">
       <div class="sec-head"><span class="sec-kicker">绑定平台账号</span></div>
       <div class="setup-bind">
-        <select v-model="selectedDeviceId" class="select">
-          <option v-for="device in activeDevices" :key="device.id" :value="device.id">{{ device.name }}</option>
-        </select>
-        <select v-model="platform" class="select">
-          <option value="WECHAT">公众号</option>
-          <option value="XIAOHONGSHU">小红书</option>
-          <option value="DOUYIN">抖音</option>
-        </select>
+        <BaseSelect v-model="selectedDeviceId" :options="deviceOptions" aria-label="执行设备" />
+        <BaseSelect v-model="platformSelect" :options="PLATFORM_OPTIONS" aria-label="平台" />
         <input v-model="profileKey" class="input mono" placeholder="profile key" />
         <input v-model="accountName" class="input" placeholder="账号显示名" />
         <button
@@ -305,7 +313,7 @@ async function copyPairing() {
           {{ duplicateBinding ? '该 Profile 已绑定' : '绑定 Profile' }}
         </button>
       </div>
-      <p v-if="duplicateBinding" class="mono" style="margin-top: 8px">
+      <p v-if="duplicateBinding" class="mono" style="margin-top: var(--s2)">
         已绑定为「{{ duplicateBinding.display_name }}」，可以直接在发布任务里选择，无需重复绑定。
       </p>
     </div>
@@ -314,15 +322,15 @@ async function copyPairing() {
 
 <style scoped>
 .setup { min-width: 0; }
-.lg-setup { grid-template-columns: minmax(0, 1fr) 112px auto; column-gap: 14px; }
-.setup-block { margin-top: 24px; }
-.setup-block .sec-head { margin-bottom: 8px; }
-.setup-bind { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lg-setup { grid-template-columns: minmax(0, 1fr) 112px auto; column-gap: var(--s3-5); }
+.setup-block { margin-top: var(--s6); }
+.setup-block .sec-head { margin-bottom: var(--s2); }
+.setup-bind { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
 .setup-bind .btn { justify-self: start; }
 .setup-bind input, .setup-bind select { width: 100%; }
 .pair-code {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ink); background: var(--sheet-2);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  margin-top: var(--s2-5); padding: var(--s2-5) var(--s3); border: 1px solid var(--ink); background: var(--sheet-2);
 }
-.pair-code strong { display: block; margin-top: 2px; font-size: 18px; letter-spacing: 0.12em; color: var(--ink); }
+.pair-code strong { display: block; margin-top: var(--s-half); font-size: var(--text-title-sm); letter-spacing: 0.12em; color: var(--ink); }
 </style>

@@ -501,7 +501,7 @@ export function buildDefaultArticleVisualConfig(
     {
       id: 'article-summary',
       kind: 'summary',
-      eyebrow: '文中信息图 · 速览',
+      eyebrow: '',
       title: shortenTitle(source.title, 26),
       body: truncate(summary, 96),
       bullets: points.map((item) => item.headline),
@@ -514,7 +514,7 @@ export function buildDefaultArticleVisualConfig(
     cards.push({
       id: 'article-quote',
       kind: 'quote',
-      eyebrow: '文中信息图 · 关键判断',
+      eyebrow: '',
       title: lead.headline,
       body: truncate(lead.sentence, 118),
       bullets: [],

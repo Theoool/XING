@@ -2,6 +2,7 @@
 import { inject, ref, watch } from 'vue'
 import { FileText, FolderClosed, FolderPlus, Loader2, RotateCcw, Trash2, X } from 'lucide-vue-next'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ResourcePermissionsModal from '@/components/ResourcePermissionsModal.vue'
@@ -105,7 +106,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
           <div v-for="row in trashRows" :key="row.id" class="mgmt-row">
             <FileText :size="15" style="color: var(--ink-3); flex: none" />
             <div class="grow" style="min-width: 0">
-              <span class="truncate" style="display: block; font-size: var(--text-sm)">{{ row.title }}</span>
+              <span class="truncate" style="display: block; font-size: var(--text-body-sm)">{{ row.title }}</span>
               <span class="mgmt-row__sub">删除于 {{ fullDate(row.deleted_at) }} · {{ row.days_left }} 天后清理</span>
             </div>
             <button class="btn btn--sm" @click="restoreOne(row)">
@@ -118,7 +119,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
         </div>
       </div>
       <template #footer>
-        <span class="muted" style="font-size: var(--text-xs); margin-right: auto">
+        <span class="muted" style="font-size: var(--text-caption); margin-right: auto">
           彻底删除不可恢复；30 天后系统也会自动清理。
         </span>
         <button class="btn" @click="trashOpen = false">关闭</button>
@@ -200,7 +201,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
             <span class="mono">v{{ v.version_number }}</span>
             <span class="grow">{{ fullDate(v.created_at) }}</span>
           </button>
-          <div v-if="!assetVersions.length" class="muted" style="font-size: var(--text-xs)">还没有版本记录</div>
+          <div v-if="!assetVersions.length" class="muted" style="font-size: var(--text-caption)">还没有版本记录</div>
         </div>
         <div class="col gap-3 grow">
           <div class="field"><label class="field__label">标题</label><input v-model="versionForm.title" class="input" /></div>
@@ -219,7 +220,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
         <div class="row gap-2"><input v-model="newTagForm.name" class="input grow" placeholder="新标签名称" /><BaseSelect v-model="newTagForm.dimension" :options="TAG_DIMENSION_OPTIONS" width="110px" /><button class="btn btn--sm" :disabled="!canWrite || !newTagForm.name.trim()" @click="createNewTag">创建</button></div>
         <div class="tag-picker">
           <label v-for="tag in tagRows.filter((t) => t.status === 'ACTIVE')" :key="tag.id" class="tag-choice">
-            <input v-model="assetTagIds" type="checkbox" :value="tag.id" />
+            <BaseCheckbox v-model="assetTagIds" :value="tag.id" :aria-label="`选择标签 ${tag.name}`" />
             <span>{{ tag.name }}</span><em>{{ tag.dimension }}</em>
             <button class="link link--danger" type="button" @click.prevent="archiveTagRow(tag)">归档</button>
           </label>
@@ -243,7 +244,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 .create-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s2);
 }
 .create-row > .input {
   flex: 1;
@@ -257,20 +258,20 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 .mgmt-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2-5);
   min-height: 52px;
-  padding: 9px 2px;
+  padding: var(--s2-5) var(--s-half);
   border-bottom: 1px solid var(--rule);
-  font-size: 13px;
+  font-size: var(--text-body-sm);
 }
 .mgmt-row .link {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .mgmt-row__sub {
   display: block;
-  margin-top: 2px;
-  font-size: 12px;
+  margin-top: var(--s-half);
+  font-size: var(--text-caption);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -278,7 +279,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 }
 .version-layout {
   display: flex;
-  gap: 20px;
+  gap: var(--s5);
   align-items: flex-start;
 }
 .version-list {
@@ -289,11 +290,11 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 .version-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2-5);
   width: 100%;
-  padding: 9px 8px;
+  padding: var(--s2-5) var(--s2);
   border-bottom: 1px solid var(--rule);
-  font-size: 12.5px;
+  font-size: var(--text-sub);
   color: var(--ink-2);
   text-align: left;
   transition: background var(--dur-1), color var(--dur-1);
@@ -312,7 +313,7 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 .tag-picker {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-half);
   max-height: 260px;
   overflow-y: auto;
   border-top: 1px solid var(--rule);
@@ -320,21 +321,21 @@ function pickVersion(v: { id: string; version_number: number; body: string; titl
 .tag-choice {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 2px;
+  gap: var(--s2-5);
+  padding: var(--s2) var(--s-half);
   border-bottom: 1px solid var(--rule);
-  font-size: 13px;
+  font-size: var(--text-body-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
 .tag-choice em {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-style: normal;
   color: var(--ink-3);
 }
 .tag-choice .link {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 </style>

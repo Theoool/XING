@@ -171,3 +171,22 @@ async def test_workspace_model_connection_and_embedding_setting(client):
         async with admin.begin() as conn:
             await conn.execute(text("delete from workspaces where id = :id"), {"id": workspace_id})
         await admin.dispose()
+
+
+def test_token_plan_base_url_is_trusted_without_dns(monkeypatch):
+    """官方域名在代理网络里会解析到保留段，不能因此被 SSRF 校验拦下。"""
+    from xing.llm.provider_presets import is_trusted_host
+    from xing.services import model_connection_service as mcs
+
+    base = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+
+    def _no_dns(*args: object, **kwargs: object) -> object:
+        raise AssertionError("trusted host should not be resolved")
+
+    monkeypatch.setattr(mcs.socket, "getaddrinfo", _no_dns)
+
+    assert is_trusted_host("token-plan.cn-beijing.maas.aliyuncs.com") is True
+    assert is_trusted_host("dashscope.aliyuncs.com") is True
+    assert is_trusted_host("aliyuncs.com.evil.test") is False
+    assert is_trusted_host("127.0.0.1") is False
+    assert mcs._normalize_base_url("dashscope", base) == base

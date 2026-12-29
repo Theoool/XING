@@ -36,6 +36,9 @@ import {
   type ProfileVersion,
 } from '@/api/profile-advanced'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
+import IpNarrativePanel from '@/components/IpNarrativePanel.vue'
 import VoiceGovernanceModal from '@/components/VoiceGovernanceModal.vue'
 import MeterBar from '@/components/MeterBar.vue'
 import PageHead from '@/components/PageHead.vue'
@@ -52,6 +55,19 @@ const wsId = computed(() => app.currentWorkspaceId)
 type Tab = 'hot' | 'profile' | 'opinion'
 
 const tab = ref<Tab>((route.query.tab as Tab) || 'hot')
+/* 标签：BaseTabs 吃字符串，tab 保持原来的窄联合类型。 */
+const INSIGHT_TABS: { value: Tab; label: string }[] = [
+  { value: 'hot', label: '热点' },
+  { value: 'profile', label: '画像' },
+  { value: 'opinion', label: '观点' },
+]
+const tabValue = computed({
+  get: () => tab.value,
+  set: (value: string) => {
+    const hit = INSIGHT_TABS.find((item) => item.value === value)
+    if (hit) tab.value = hit.value
+  },
+})
 const refreshing = ref(false)
 const onlySuitable = ref(true)
 const profileEditOpen = ref(false)
@@ -527,19 +543,18 @@ const changeLabel: Record<string, string> = {
         </template>
       </PageHead>
 
-      <div class="tabs" role="tablist">
-        <button class="tab" :class="{ active: tab === 'hot' }" role="tab" @click="tab = 'hot'">热点</button>
-        <button class="tab" :class="{ active: tab === 'profile' }" role="tab" @click="tab = 'profile'">画像</button>
-        <button class="tab" :class="{ active: tab === 'opinion' }" role="tab" @click="tab = 'opinion'">观点</button>
-        <div class="tabs-right">
-          <label v-if="tab === 'hot'" class="row gap-2" style="font-size: 12.5px; color: var(--ink-3); cursor: pointer">
-            <input v-model="onlySuitable" type="checkbox" style="accent-color: var(--ink)" />
-            只看「我能写」
-          </label>
-        </div>
-      </div>
+      <BaseTabs v-model="tabValue" :items="INSIGHT_TABS" aria-label="洞察视图">
+        <template #right>
+          <div class="tabs-right">
+            <label v-if="tab === 'hot'" class="row gap-2" style="font-size: var(--text-sub); color: var(--ink-3); cursor: pointer">
+              <BaseCheckbox v-model="onlySuitable" aria-label="只看我能写" />
+              只看「我能写」
+            </label>
+          </div>
+        </template>
+      </BaseTabs>
 
-      <div v-if="errorText" class="state-fail" role="alert" style="margin-bottom: 14px">
+      <div v-if="errorText" class="state-fail" role="alert" style="margin-bottom: var(--s3-5)">
         <p>洞察数据没有完整载入：{{ errorText }}</p>
         <button class="btn btn--text btn--sm" @click="reloadInsight">重试</button>
       </div>
@@ -563,7 +578,7 @@ const changeLabel: Record<string, string> = {
             </div>
 
             <div class="hot__main">
-              <div class="row gap-2" style="margin-bottom: 5px">
+              <div class="row gap-2" style="margin-bottom: var(--s1-5)">
                 <span v-if="h.suitable" class="sm sm--todo"><i />我能写</span>
                 <span v-else class="sm sm--neutral"><i />不适合</span>
                 <span class="mono muted">{{ relativeTime(h.discovered_at) }}发现</span>
@@ -591,7 +606,7 @@ const changeLabel: Record<string, string> = {
                 </div>
               </div>
 
-              <div class="row gap-2" style="flex-wrap: wrap; margin-top: 9px">
+              <div class="row gap-2" style="flex-wrap: wrap; margin-top: var(--s2-5)">
                 <span v-for="t in h.matched_terms" :key="t" class="tag">{{ t }}</span>
                 <span class="spacer" />
                 <button
@@ -679,7 +694,7 @@ const changeLabel: Record<string, string> = {
               <div class="stat"><span class="stat__num mono">{{ evidenceGapFields.length }}</span><span class="stat__label">个字段待补证</span></div>
               <div class="stat"><span class="stat__num mono">{{ styleProfile?.sample_count ?? '—' }}</span><span class="stat__label">风格样本</span></div>
             </div>
-            <p class="mono" style="margin-top: 10px">画像来自你的内容资产；低于 10 篇时画像仅供参考。</p>
+            <p class="mono" style="margin-top: var(--s2-5)">画像来自你的内容资产；低于 10 篇时画像仅供参考。</p>
             <dl class="metrics-grid">
               <div><dt>平均句长</dt><dd class="mono">{{ styleMetric('avg_sentence_chars') ?? '—' }} 字</dd></div>
               <div><dt>段落平均</dt><dd class="mono">{{ styleMetric('avg_paragraph_chars') ?? '—' }} 字</dd></div>
@@ -688,6 +703,8 @@ const changeLabel: Record<string, string> = {
               <div><dt>风格特征</dt><dd>{{ (styleProfile?.traits ?? []).join(' · ') || '—' }}</dd></div>
             </dl>
           </section>
+
+          <IpNarrativePanel :workspace-id="app.currentWorkspaceId ?? ''" />
 
           <section v-if="profileNextSteps.length" class="section">
             <div class="sec-head"><h2 class="sec-title">下一步</h2></div>
@@ -706,7 +723,7 @@ const changeLabel: Record<string, string> = {
             <span class="sec-kicker">时间线</span>
             <span class="sec-meta">{{ points.length }} 条立场</span>
           </div>
-          <div class="row gap-2" style="margin-bottom: 10px; flex-wrap: wrap">
+          <div class="row gap-2" style="margin-bottom: var(--s2-5); flex-wrap: wrap">
             <span class="mono">{{ opinionClusters.length }} 个主题 · {{ opinionChanges.length }} 处变化</span>
             <span class="spacer" />
             <button class="btn btn--text btn--sm" :disabled="opinionBusy" @click="rerunOpinion">
@@ -743,13 +760,13 @@ const changeLabel: Record<string, string> = {
               <div class="q">「{{ currentPoint.quote }}」</div>
               <div class="src">{{ currentPoint.title }}</div>
             </blockquote>
-            <div class="row gap-3" style="margin-top: 12px">
+            <div class="row gap-3" style="margin-top: var(--s3)">
               <button class="btn btn--text btn--sm" @click="router.push(`/library/${currentPoint.content_id}`)">打开原文</button>
               <span class="mono">左侧按年份倒序；点一条切换到它的原文与判断</span>
             </div>
           </template>
 
-          <section class="section" style="margin-top: 36px">
+          <section class="section" style="margin-top: var(--s9)">
             <div class="sec-head">
               <h2 class="sec-title">观点主题</h2>
               <span class="sec-meta">{{ opinionClusters.length }} 个</span>
@@ -777,7 +794,7 @@ const changeLabel: Record<string, string> = {
               <span class="sec-meta">{{ opinionChanges.length }} 处</span>
             </div>
             <div v-for="c in opinionChanges" :key="c.cluster_key + c.change_type" class="change">
-              <div class="row gap-2" style="margin-bottom: 6px">
+              <div class="row gap-2" style="margin-bottom: var(--s1-5)">
                 <span class="chip">{{ changeLabel[c.change_type] }}</span>
                 <span class="mono">{{ c.cluster_key }}</span>
               </div>
@@ -792,7 +809,7 @@ const changeLabel: Record<string, string> = {
             </div>
           </section>
 
-          <div v-if="opinionAnalysis?.warnings?.length" class="state-fail" style="margin-top: 20px">
+          <div v-if="opinionAnalysis?.warnings?.length" class="state-fail" style="margin-top: var(--s5)">
             <p>已丢弃 {{ opinionAnalysis.warnings.length }} 条无法回指原文的引文：{{ opinionAnalysis.warnings.slice(0, 3).join('；') }}</p>
           </div>
         </div>
@@ -802,7 +819,7 @@ const changeLabel: Record<string, string> = {
 
   <BaseModal :open="profileEditOpen" :title="profile ? '编辑画像' : '新建画像'" subtitle="保存会生成一个新版本，旧版保留。" :width="680" @close="profileEditOpen = false">
     <div class="col gap-4">
-      <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
+      <p class="muted" style="font-size: var(--text-caption); line-height: 1.6">
         只有改动过的字段会进入新版本；该字段旧证据会失效并标记为待补证，未改字段的证据保留。
       </p>
       <div class="grid-2"><div class="field"><label class="field__label">显示名</label><input v-model="profileForm.display_name" class="input" /></div><div class="field"><label class="field__label">一句话头衔</label><input v-model="profileForm.headline" class="input" /></div></div>
@@ -826,7 +843,7 @@ const changeLabel: Record<string, string> = {
         <span v-if="v.is_current" class="chip chip--ok">当前</span>
         <span class="mono muted">{{ fullDate(v.created_at) }}</span>
       </div>
-      <div v-if="!profileVersions.length" class="muted" style="font-size: var(--text-xs)">还没有版本记录</div>
+      <div v-if="!profileVersions.length" class="muted" style="font-size: var(--text-caption)">还没有版本记录</div>
     </div>
   </BaseModal>
 
@@ -848,104 +865,104 @@ const changeLabel: Record<string, string> = {
 
 <style scoped>
 /* 热点：无卡片、发丝线分行；分数用墨色等宽，不用朱砂写数字 */
-.hot { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.hot { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s5); padding: var(--s4-5) 0; border-bottom: 1px solid var(--rule); }
 .hot:hover { background: var(--sheet-2); }
 .hot.is-unsuitable { opacity: 0.62; }
-.hot__score { display: flex; flex-direction: column; gap: 2px; }
-.hot__score-num { font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.1; color: var(--ink); }
-.hot__score-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--ink-3); }
+.hot__score { display: flex; flex-direction: column; gap: var(--s-half); }
+.hot__score-num { font-family: var(--font-mono); font-size: var(--text-title); font-weight: var(--fw-medium); line-height: 1.1; color: var(--ink); }
+.hot__score-label { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.08em; color: var(--ink-3); }
 .hot__main { min-width: 0; }
-.hot__title { font-family: var(--font-serif); font-size: 17px; line-height: 1.4; font-weight: 600; color: var(--ink); margin: 4px 0 6px; }
-.hot__summary { font-size: 13.5px; line-height: 1.65; color: var(--ink-3); max-width: 52em; }
-.hot__fit { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--rule-strong); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
-.hot__bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px 28px; margin-top: 12px; }
-.bar-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) 32px; align-items: center; gap: 10px; }
-.bar-item span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.hot__title { font-family: var(--font-serif); font-size: var(--text-title-sm); line-height: 1.4; font-weight: var(--fw-semibold); color: var(--ink); margin: var(--s1) 0 var(--s1-5); }
+.hot__summary { font-size: var(--text-body); line-height: 1.65; color: var(--ink-3); max-width: 52em; }
+.hot__fit { display: flex; gap: var(--s2); align-items: flex-start; margin-top: var(--s2-5); padding-left: var(--s3); border-left: 2px solid var(--rule-strong); font-size: var(--text-body-sm); line-height: 1.6; color: var(--ink-2); }
+.hot__bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--s2-5) var(--s7); margin-top: var(--s3); }
+.bar-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) 32px; align-items: center; gap: var(--s2-5); }
+.bar-item span { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
 .bar-item em { text-align: right; }
 
-.evi-inline { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--rule); }
-.evi-inline__quote { font-family: var(--font-serif); font-size: 14px; line-height: 1.7; color: var(--ink-2); }
-.evi-inline__asset { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.evi-inline { margin-top: var(--s2-5); padding-left: var(--s3); border-left: 2px solid var(--rule); }
+.evi-inline__quote { font-family: var(--font-serif); font-size: var(--text-body-lg); line-height: 1.7; color: var(--ink-2); }
+.evi-inline__asset { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
 
 /* 画像 */
-.profile-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
-.profile-card { border: 0; border-top: 2px solid var(--ink); padding: 18px 0 0; background: none; }
-.profile-card__head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
-.profile-card__head .avatar { width: 40px; height: 40px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-size: 15px; font-weight: 800; }
-.pillar-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 24px; }
-.change { border-top: 1px solid var(--rule); padding: 10px 0; }
-.change__row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-.change__tag { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
-.change__note { font-size: 12.5px; color: var(--ink-3); line-height: 1.6; margin-top: 4px; }
-.version-item { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13px; }
-.version-item .mono, .version-item .muted { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
-.year-block { margin-top: 18px; }
-.year { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--ink-3); padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.profile-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s7); }
+.profile-card { border: 0; border-top: 2px solid var(--ink); padding: var(--s4-5) 0 0; background: none; }
+.profile-card__head { display: flex; align-items: center; gap: var(--s3-5); margin-bottom: var(--s3-5); }
+.profile-card__head .avatar { width: 40px; height: 40px; border-radius: 0; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-family: var(--font-serif); font-size: var(--text-lead); font-weight: var(--fw-black); }
+.pillar-row { display: flex; align-items: center; gap: var(--s3); padding: var(--s2-5) 0; border-top: 1px solid var(--rule); font-size: var(--text-body-sm); }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 var(--s6); }
+.change { border-top: 1px solid var(--rule); padding: var(--s2-5) 0; }
+.change__row { display: flex; align-items: center; gap: var(--s2-5); font-size: var(--text-body-sm); }
+.change__tag { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.change__note { font-size: var(--text-sub); color: var(--ink-3); line-height: 1.6; margin-top: var(--s1); }
+.version-item { padding: var(--s2) 0; border-top: 1px solid var(--rule); font-size: var(--text-body-sm); }
+.version-item .mono, .version-item .muted { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.year-block { margin-top: var(--s4-5); }
+.year { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.16em; color: var(--ink-3); padding-bottom: var(--s1-5); border-bottom: 1px solid var(--rule); }
 .timeline { border-left: 0; padding-left: 0; }
-.recur { display: flex; gap: 12px; align-items: baseline; padding: 6px 0; font-size: 13px; }
-.recur__count { font-family: var(--font-mono); font-size: 12px; color: var(--ink); min-width: 20px; }
+.recur { display: flex; gap: var(--s3); align-items: baseline; padding: var(--s1-5) 0; font-size: var(--text-body-sm); }
+.recur__count { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--ink); min-width: 20px; }
 .recur__text { flex: 1; min-width: 0; color: var(--ink-2); }
-.recur__span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.recur__span { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
 
 /* 观点地图 */
-.opinion-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; align-items: start; }
-.opinion-head { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); padding-bottom: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 4px; }
-.point { display: flex; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.opinion-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--s8); align-items: start; }
+.opinion-head { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); padding-bottom: var(--s2); border-bottom: 1px solid var(--rule); margin-bottom: var(--s1); }
+.point { display: flex; gap: var(--s2-5); padding: var(--s3) 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
 .point:hover { background: var(--sheet-2); }
-.point__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); margin-top: 7px; flex: none; }
-.point__statement { font-family: var(--font-serif); font-size: 15px; line-height: 1.45; font-weight: 500; color: var(--ink); }
-.point__body { font-size: 13px; line-height: 1.65; color: var(--ink-3); margin-top: 4px; }
-.point__quote { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--rule-strong); font-family: var(--font-serif); font-size: 14px; line-height: 1.7; color: var(--ink-2); }
-.point__src { margin-top: 4px; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
-.field-block { padding: 10px 0; border-top: 1px solid var(--rule); }
-.field-block__label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-3); }
-.field-block__value { margin-top: 4px; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+.point__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); margin-top: var(--s2); flex: none; }
+.point__statement { font-family: var(--font-serif); font-size: var(--text-lead); line-height: 1.45; font-weight: var(--fw-medium); color: var(--ink); }
+.point__body { font-size: var(--text-body-sm); line-height: 1.65; color: var(--ink-3); margin-top: var(--s1); }
+.point__quote { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--rule-strong); font-family: var(--font-serif); font-size: var(--text-body-lg); line-height: 1.7; color: var(--ink-2); }
+.point__src { margin-top: var(--s1); font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
+.field-block { padding: var(--s2-5) 0; border-top: 1px solid var(--rule); }
+.field-block__label { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.1em; color: var(--ink-3); }
+.field-block__value { margin-top: var(--s1); font-size: var(--text-body); line-height: 1.7; color: var(--ink-2); }
 @container viewport (width < 960px) { .opinion-grid { grid-template-columns: 1fr; } }
 
 /* ── 画像：A 型阅读纸页 ─────────────────────────────────────── */
-.a-notes { gap: 8px; color: var(--ink-3); line-height: 1.6; }
-.sub-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-.a-title { margin-top: 4px; }
-.profile-sec__head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.profile-sec__head h3 { margin-bottom: 8px; }
-.profile-sec .insp-quote { margin: 4px 0 14px; }
+.a-notes { gap: var(--s2); color: var(--ink-3); line-height: 1.6; }
+.sub-toolbar { display: flex; align-items: center; gap: var(--s1-5); flex-wrap: wrap; margin-bottom: var(--s2-5); }
+.a-title { margin-top: var(--s1); }
+.profile-sec__head { display: flex; align-items: baseline; gap: var(--s3); flex-wrap: wrap; }
+.profile-sec__head h3 { margin-bottom: var(--s2); }
+.profile-sec .insp-quote { margin: var(--s1) 0 var(--s3-5); }
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.stat-row .stat { padding: 14px 0; }
-.stat__num { display: block; font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.1; color: var(--ink); }
-.metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 24px; margin: 16px 0 0; }
-.metrics-grid div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13px; }
-.metrics-grid dt { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+.stat-row .stat { padding: var(--s3-5) 0; }
+.stat__num { display: block; font-family: var(--font-mono); font-size: var(--text-title); font-weight: var(--fw-medium); line-height: 1.1; color: var(--ink); }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 var(--s6); margin: var(--s4) 0 0; }
+.metrics-grid div { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s2) 0; border-top: 1px solid var(--rule); font-size: var(--text-body-sm); }
+.metrics-grid dt { font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); }
 .metrics-grid dd { margin: 0; color: var(--ink-2); text-align: right; }
 .todo { list-style: none; padding: 0; margin: 0; }
-.todo li { display: flex; gap: 14px; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; line-height: 1.65; color: var(--ink-2); }
-.todo li .mono { flex: none; padding-top: 2px; }
+.todo li { display: flex; gap: var(--s3-5); padding: var(--s2-5) 0; border-top: 1px solid var(--rule); font-size: var(--text-body-lg); line-height: 1.65; color: var(--ink-2); }
+.todo li .mono { flex: none; padding-top: var(--s-half); }
 
 /* ── 观点地图：左 300px 时间线 + 右详情 ─────────────────────── */
 .opinion-list { width: 300px; }
-.opinion-year .year { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--ink-3); padding: 12px 0 6px; }
-.opinion-item .mono { display: block; font-size: 11px; margin-bottom: 3px; }
-.opinion-item__statement { display: block; font-family: var(--font-serif); font-size: 14.5px; line-height: 1.5; font-weight: 500; color: var(--ink-2); text-align: left; }
+.opinion-year .year { font-family: var(--font-mono); font-size: var(--text-label); letter-spacing: 0.16em; color: var(--ink-3); padding: var(--s3) 0 var(--s1-5); }
+.opinion-item .mono { display: block; font-size: var(--text-label); margin-bottom: var(--s1); }
+.opinion-item__statement { display: block; font-family: var(--font-serif); font-size: var(--text-answer); line-height: 1.5; font-weight: var(--fw-medium); color: var(--ink-2); text-align: left; }
 .opinion-item.active .opinion-item__statement { color: var(--paper); }
 .opinion-item.active .mono { color: color-mix(in srgb, var(--paper) 60%, transparent); }
 .opinion-detail { flex: 1; min-width: 0; max-width: 680px; background: transparent; padding: 0; }
-.opinion-statement { font-family: var(--font-serif); font-stretch: 112%; font-size: 24px; line-height: 1.4; font-weight: 800; letter-spacing: -0.015em; color: var(--ink); margin: 8px 0 16px; }
-.opinion-detail .insp-quote { margin: 0 0 8px; }
+.opinion-statement { font-family: var(--font-serif); font-stretch: 112%; font-size: var(--text-statement); line-height: 1.4; font-weight: var(--fw-black); letter-spacing: -0.015em; color: var(--ink); margin: var(--s2) 0 var(--s4); }
+.opinion-detail .insp-quote { margin: 0 0 var(--s2); }
 .cluster-list { border-top: 1px solid var(--rule); }
-.cluster-row { padding: 14px 0; border-bottom: 1px solid var(--rule); }
-.cluster-row__top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.cluster-row__top strong { font-family: var(--font-serif); font-size: 16px; font-weight: 600; color: var(--ink); }
-.cluster-row p { margin-top: 6px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
-.cluster-row p.mono { font-size: 12px; color: var(--ink-3); }
-.change { padding: 14px 0; border-bottom: 1px solid var(--rule); }
-.change__row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
-.change__row--now p { color: var(--ink); font-weight: 500; }
-.change__tag { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); width: 30px; }
-.change__arrow { color: var(--ink-4); padding: 2px 0 2px 40px; }
-.change__note { margin: 6px 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--ink-3); padding-left: 40px; }
+.cluster-row { padding: var(--s3-5) 0; border-bottom: 1px solid var(--rule); }
+.cluster-row__top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+.cluster-row__top strong { font-family: var(--font-serif); font-size: var(--text-prose); font-weight: var(--fw-semibold); color: var(--ink); }
+.cluster-row p { margin-top: var(--s1-5); font-size: var(--text-body); line-height: 1.65; color: var(--ink-2); }
+.cluster-row p.mono { font-size: var(--text-caption); color: var(--ink-3); }
+.change { padding: var(--s3-5) 0; border-bottom: 1px solid var(--rule); }
+.change__row { display: flex; gap: var(--s2-5); align-items: baseline; font-size: var(--text-body); line-height: 1.65; color: var(--ink-2); }
+.change__row--now p { color: var(--ink); font-weight: var(--fw-medium); }
+.change__tag { flex: none; font-family: var(--font-mono); font-size: var(--text-label); color: var(--ink-3); width: 30px; }
+.change__arrow { color: var(--ink-4); padding: var(--s-half) 0 var(--s-half) var(--s10); }
+.change__note { margin: var(--s1-5) 0 var(--s2); font-size: var(--text-sub); line-height: 1.6; color: var(--ink-3); padding-left: var(--s10); }
 @container viewport (width < 960px) {
   .a-layout, .opinion-layout { flex-direction: column; }
-  .a-notes { flex-direction: row; flex-wrap: wrap; width: auto; gap: 14px; }
+  .a-notes { flex-direction: row; flex-wrap: wrap; width: auto; gap: var(--s3-5); }
   .opinion-list { width: 100%; }
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }</style>

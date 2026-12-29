@@ -1,13 +1,25 @@
 <script setup lang="ts">
-import { inject } from 'vue'
-import { Archive, FileUp, FolderClosed, Upload } from 'lucide-vue-next'
+import { computed, inject } from 'vue'
+import { Archive, FileText, FileUp, FolderClosed, Upload } from 'lucide-vue-next'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import { LIBRARY_CONTEXT } from './context'
 
 const controller = inject(LIBRARY_CONTEXT)
 if (!controller) throw new Error('LibraryImportModal must be used inside LibraryView')
-const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressPercent, batchStatusText, cancelBatch, closeBatch, collectionMoveOptions, formatSize, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, itemStatusLabel, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onZipPicked, pickFile, pickFiles, pickOpml, pickZip, retryFailedBatch, selectAllRssItems, setImportMode, submitImport, toggleRssSelection } = controller
+const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressPercent, batchStatusText, cancelBatch, closeBatch, collectionMoveOptions, formatSize, importArchive, importFileValue, importFilesValue, importForm, importMode, importModes, importOpen, importOpmlValue, importRssLoading, importRssRows, importRssSelected, importStatus, importUrlValue, importUrlsText, importZipValue, importing, itemStatusLabel, onDropFile, onFilePicked, onFilesPicked, onOpmlPicked, onZipPicked, pickFile, pickFiles, pickOpml, pickZip, retryFailedBatch, selectAllRssItems, setImportMode, submitImport, toggleRssSelection, fileInput, filesInput, zipInput, opmlInput } = controller
+
+/* 导入方式标签：图标按 key 查表，BaseTabs 的 items 只用 value/label。 */
+const importModeItems = computed(() => importModes.map((m) => ({ value: m.key, label: m.label })))
+function importModeIcon(key: string) {
+  return importModes.find((m) => m.key === key)?.icon ?? FileText
+}
+function onImportModeChange(value: string) {
+  const hit = importModes.find((m) => m.key === value)
+  if (hit) setImportMode(hit.key)
+}
 </script>
 
 <template>
@@ -19,18 +31,21 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
     @close="importOpen = false"
   >
     <div class="col gap-4">
-      <div class="segmented" style="align-self: flex-start; flex-wrap: wrap">
-        <button
-          v-for="m in importModes"
-          :key="m.key"
-          class="segmented__item"
-          :class="{ 'is-active': importMode === m.key }"
-          @click="setImportMode(m.key)"
-        >
-          <component :is="m.icon" :size="13" :stroke-width="1.8" />
-          {{ m.label }}
-        </button>
-      </div>
+      <BaseTabs
+        :model-value="importMode"
+        :items="importModeItems"
+        list-class="segmented"
+        item-class="segmented__item"
+        active-class="is-active"
+        :list-style="{ alignSelf: 'flex-start', flexWrap: 'wrap' }"
+        aria-label="导入方式"
+        @update:model-value="onImportModeChange"
+      >
+        <template #item="{ item }">
+          <component :is="importModeIcon(item.value)" :size="13" :stroke-width="1.8" />
+          {{ item.label }}
+        </template>
+      </BaseTabs>
 
       <template v-if="importMode === 'text'">
         <div class="field">
@@ -60,11 +75,11 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
           <span v-else>支持 PDF / DOCX / Markdown / 纯文本 / HTML，单篇上限 {{ MAX_UPLOAD_MB }}MB</span>
         </button>
         <div class="field">
-          <label class="field__label">标题<em class="muted" style="font-style: normal; font-weight: 400">（默认取文件名）</em></label>
+          <label class="field__label">标题<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（默认取文件名）</em></label>
           <input v-model="importForm.title" class="input" placeholder="导入后可以在详情里改" />
         </div>
         <label class="checkline">
-          <input v-model="importArchive" type="checkbox" />
+          <BaseCheckbox v-model="importArchive" aria-label="同时归档原件到知识库" />
           <span>
             同时归档原件到知识库
             <em>原文件会单独保存，不影响正文导入</em>
@@ -154,10 +169,10 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
         </div>
         <div v-else class="batch-rss-list">
           <label v-for="row in importRssRows" :key="row.id" class="batch-rss-row">
-            <input
-              type="checkbox"
-              :checked="importRssSelected.includes(row.id)"
-              @change="toggleRssSelection(row.id)"
+            <BaseCheckbox
+              :model-value="importRssSelected.includes(row.id)"
+              :aria-label="`选择 ${row.title}`"
+              @update:model-value="toggleRssSelection(row.id)"
             />
             <span class="batch-rss-row__text">
               <strong>{{ row.title }}</strong>
@@ -174,7 +189,7 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
         v-if="['text', 'file', 'url', 'urls', 'files', 'zip'].includes(importMode)"
         class="field"
       >
-        <label class="field__label">归入集合<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label>
+        <label class="field__label">归入集合<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label>
         <BaseSelect v-model="importForm.collection_id" :options="collectionMoveOptions" />
       </div>
 
@@ -265,14 +280,14 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--s1-5);
   width: 100%;
   min-height: 132px;
-  padding: 20px;
+  padding: var(--s5);
   border: 1px dashed var(--rule-strong);
   background: var(--sheet-2);
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--text-body-sm);
   text-align: center;
   transition: border-color var(--dur-1), background var(--dur-1), color var(--dur-1);
 }
@@ -282,8 +297,8 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
   color: var(--ink);
 }
 .dropzone strong {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--text-body-lg);
+  font-weight: var(--fw-semibold);
   color: var(--ink);
 }
 .dropzone svg {
@@ -292,21 +307,21 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
 .checkline {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  font-size: 13px;
+  gap: var(--s2-5);
+  font-size: var(--text-body-sm);
   line-height: 1.6;
   color: var(--ink-2);
   cursor: pointer;
 }
 .checkline input {
-  margin-top: 3px;
+  margin-top: var(--s1);
   accent-color: var(--cinnabar);
 }
 .checkline em {
   display: block;
-  margin-top: 2px;
+  margin-top: var(--s-half);
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--ink-3);
 }
 .text-danger {
@@ -315,26 +330,26 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
 .import-status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--s2);
+  padding: var(--s2-5) var(--s3);
   border-left: 2px solid var(--ink);
   background: var(--sheet-2);
-  font-size: 13px;
+  font-size: var(--text-body-sm);
   color: var(--ink-2);
 }
 .batch-file-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: var(--s1-5) var(--s3-5);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 .batch-rss-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .batch-rss-list {
   max-height: 220px;
@@ -344,8 +359,8 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
 .batch-rss-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 9px 2px;
+  gap: var(--s2-5);
+  padding: var(--s2-5) var(--s-half);
   border-bottom: 1px solid var(--rule);
   cursor: pointer;
 }
@@ -353,19 +368,19 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
   background: var(--sheet-2);
 }
 .batch-rss-row input {
-  margin-top: 3px;
+  margin-top: var(--s1);
   accent-color: var(--cinnabar);
 }
 .batch-rss-row__text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-half);
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-body-sm);
   line-height: 1.5;
 }
 .batch-rss-row__text strong {
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--ink);
 }
 .batch-rss-row__text em {
@@ -373,11 +388,11 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
   text-overflow: ellipsis;
   white-space: nowrap;
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--ink-3);
 }
 .batch-panel {
-  padding: 14px 16px;
+  padding: var(--s3-5) var(--s4);
   border: 1px solid var(--ink);
   background: var(--paper);
 }
@@ -385,10 +400,10 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
   flex-wrap: wrap;
-  margin-bottom: 10px;
-  font-size: 13px;
+  margin-bottom: var(--s2-5);
+  font-size: var(--text-body-sm);
   color: var(--ink);
 }
 .batch-progress {
@@ -405,15 +420,15 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
 .batch-items {
   display: flex;
   flex-direction: column;
-  margin-top: 10px;
+  margin-top: var(--s2-5);
 }
 .batch-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2-5);
   min-height: 30px;
   border-bottom: 1px solid var(--rule);
-  font-size: 12.5px;
+  font-size: var(--text-sub);
   color: var(--ink-2);
 }
 .batch-item > .truncate {
@@ -440,14 +455,14 @@ const { IMPORT_TERMINAL, MAX_TEXT_CHARS, MAX_UPLOAD_MB, batchJob, batchProgressP
 .batch-item__status {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 .batch-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--s2);
+  margin-top: var(--s3);
 }
 </style>

@@ -74,3 +74,6 @@ desktop/.agents/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# graphify 知识图谱产物（本地生成，体积大）
+graphify-out/

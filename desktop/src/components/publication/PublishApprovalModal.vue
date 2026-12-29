@@ -64,12 +64,12 @@ const body = computed(() => String(props.job?.payload.body ?? ''))
 </template>
 
 <style scoped>
-.approval { display: grid; gap: 14px; }
-.approval__meta { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: var(--text-xs); }
-.approval__field { display: grid; gap: 6px; }
-.approval__field > span { color: var(--muted); font-size: var(--text-2xs); }
-.approval__field strong { font-size: var(--text-md); }
-.approval__body { padding: 18px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-xs); text-align: center; }
-.approval__preview { max-height: 380px; overflow: auto; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.approval__notice { margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--muted); font-size: var(--text-xs); }
+.approval { display: grid; gap: var(--s3-5); }
+.approval__meta { display: flex; flex-wrap: wrap; gap: var(--s3-5); color: var(--muted); font-size: var(--text-caption); }
+.approval__field { display: grid; gap: var(--s1-5); }
+.approval__field > span { color: var(--muted); font-size: var(--text-label); }
+.approval__field strong { font-size: var(--text-lead); }
+.approval__body { padding: var(--s4-5); border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--text-caption); text-align: center; }
+.approval__preview { max-height: 380px; overflow: auto; padding: var(--s4) var(--s4-5); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.approval__notice { margin: 0; padding: var(--s2-5) var(--s3); border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--muted); font-size: var(--text-caption); }
 </style>

@@ -191,7 +191,7 @@ async function save() {
               <span class="mono muted">{{ grants.length }} 条</span>
             </div>
             <div class="col gap-2">
-              <div v-for="(g, i) in grants" :key="`${g.subject_type}-${g.user_id ?? g.role}-${g.capability}-${i}`" class="row gap-2 card card--pad" style="padding: 10px 12px">
+              <div v-for="(g, i) in grants" :key="`${g.subject_type}-${g.user_id ?? g.role}-${g.capability}-${i}`" class="row gap-2 card card--pad" style="padding: var(--s2-5) var(--s3)">
                 <span class="grow">{{ grantLabel(g) }}</span>
                 <span class="chip chip--plain">{{ CAPABILITY_LABEL[g.capability] ?? g.capability }}</span>
                 <button class="icon-btn" aria-label="移除授权" @click="removeGrant(i)"><Trash2 :size="13" /></button>
@@ -205,7 +205,7 @@ async function save() {
           </div>
         </template>
 
-        <p class="muted" style="font-size: var(--text-xs); line-height: 1.6">
+        <p class="muted" style="font-size: var(--text-caption); line-height: 1.6">
           可见范围决定谁可以查看和修改。
         </p>
       </template>

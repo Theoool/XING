@@ -9,7 +9,6 @@ import {
   type CommentQuestionExtraction,
   type WorkComment,
 } from '@/api/comments'
-import { NButton } from '@/components/ui/naive-shim'
 import { relativeTime } from '@/lib/format'
 import { useAppStore } from '@/stores/app'
 
@@ -90,10 +89,24 @@ watch(
         <p class="comments-sub">把评论区的「读者在问什么」抽成受众问题，记进选题账本（source=COMMENT）。</p>
       </div>
       <div class="comments-actions">
-        <NButton size="small" :loading="syncing" :disabled="!supported" @click="syncComments">采集评论</NButton>
-        <NButton size="small" :loading="extracting" :disabled="!comments.length" @click="extractQuestions">
+        <button
+          type="button"
+          class="btn btn--sm"
+          :class="{ 'is-loading': syncing }"
+          :disabled="!supported || syncing"
+          @click="syncComments"
+        >
+          采集评论
+        </button>
+        <button
+          type="button"
+          class="btn btn--sm"
+          :class="{ 'is-loading': extracting }"
+          :disabled="!comments.length || extracting"
+          @click="extractQuestions"
+        >
           从评论抽受众问题
-        </NButton>
+        </button>
       </div>
     </div>
 
@@ -126,18 +139,18 @@ watch(
 </template>
 
 <style scoped>
-.comments { margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--rule); }
-.comments-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.comments-title { font-family: var(--font-serif); font-size: 20px; font-weight: 500; color: var(--ink); }
-.comments-sub { margin-top: 4px; font-size: 13px; line-height: 1.6; color: var(--ink-3); }
-.comments-actions { display: flex; gap: 8px; flex: none; }
-.comments-hint, .comments-note, .comments-empty { margin-top: 10px; font-size: 13px; line-height: 1.6; color: var(--ink-3); }
+.comments { margin-top: var(--s10); padding-top: var(--s5-5); border-top: 1px solid var(--rule); }
+.comments-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+.comments-title { font-family: var(--font-serif); font-size: var(--text-title-md); font-weight: var(--fw-medium); color: var(--ink); }
+.comments-sub { margin-top: var(--s1); font-size: var(--text-body-sm); line-height: 1.6; color: var(--ink-3); }
+.comments-actions { display: flex; gap: var(--s2); flex: none; }
+.comments-hint, .comments-note, .comments-empty { margin-top: var(--s2-5); font-size: var(--text-body-sm); line-height: 1.6; color: var(--ink-3); }
 .comments-note { color: var(--ink-2); }
-.comments-error { margin-top: 10px; font-size: 13px; color: var(--claret); }
-.comments-questions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.q-chip { font-size: 12px; padding: 2px 8px; color: var(--ink-2); background: var(--sheet-2); border: 1px solid var(--rule); }
-.comment-list { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--rule); }
-.comment-row { padding: 10px 0; border-bottom: 1px solid var(--rule); }
-.comment-text { font-size: 14px; line-height: 1.6; color: var(--ink); }
-.comment-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); }
+.comments-error { margin-top: var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
+.comments-questions { margin-top: var(--s2); display: flex; flex-wrap: wrap; gap: var(--s1-5); }
+.q-chip { font-size: var(--text-caption); padding: var(--s-half) var(--s2); color: var(--ink-2); background: var(--sheet-2); border: 1px solid var(--rule); }
+.comment-list { list-style: none; margin: var(--s3) 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.comment-row { padding: var(--s2-5) 0; border-bottom: 1px solid var(--rule); }
+.comment-text { font-size: var(--text-body-lg); line-height: 1.6; color: var(--ink); }
+.comment-meta { margin-top: var(--s1); display: flex; flex-wrap: wrap; gap: var(--s1-5); font-family: var(--font-mono); font-size: var(--text-caption); color: var(--ink-3); }
 </style>

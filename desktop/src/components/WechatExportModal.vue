@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import { errorMessage } from '@/api/client'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import { renderCardDataUrl, type CardRenderData } from '@/lib/cardRenderer'
 import {
   loadArticleVisualConfig,
@@ -144,7 +145,7 @@ function injectVisuals(baseHtml: string, items: Array<{ card: ArticleVisualCard;
       img.alt = item.card.title
       img.setAttribute(
         'style',
-        'display:block;width:100%;max-width:100%;height:auto;margin:0 auto;border-radius:10px;border:1px solid #e5dfd3;',
+        'display:block;width:100%;max-width:100%;height:auto;margin:0 auto;border-radius:0;border:1px solid #e5dfd3;',
       )
       figure.appendChild(img)
       const caption = doc.createElement('figcaption')
@@ -341,18 +342,18 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div class="wx-label" style="margin-top: 16px">包含内容</div>
+        <div class="wx-label" style="margin-top: var(--s4)">包含内容</div>
         <div class="toggle-list">
           <label class="toggle-row">
-            <input v-model="withTitle" type="checkbox" />
+            <BaseCheckbox v-model="withTitle" aria-label="文章标题" />
             <span><b>文章标题</b><em>放在图文最上方</em></span>
           </label>
           <label class="toggle-row">
-            <input v-model="withSummary" type="checkbox" />
+            <BaseCheckbox v-model="withSummary" aria-label="文章摘要" />
             <span><b>文章摘要</b><em>保留导语与上下文</em></span>
           </label>
           <label class="toggle-row">
-            <input v-model="includeVisuals" type="checkbox" />
+            <BaseCheckbox v-model="includeVisuals" aria-label="内嵌文中信息图" />
             <span>
               <b>内嵌文中信息图</b>
               <em>{{ includeVisuals ? `${visualCount} 张 PNG 自动插入正文` : '只复制文字排版，稍后可手动上传' }}</em>
@@ -423,31 +424,31 @@ onBeforeUnmount(() => {
 .wx-layout {
   display: grid;
   grid-template-columns: 306px minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--s4-5);
   align-items: start;
 }
 
 .wx-label {
-  margin-bottom: 7px;
+  margin-bottom: var(--s2);
   color: var(--ink-3);
-  font-size: var(--text-2xs);
-  font-weight: 650;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.08em;
 }
 
 .theme-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: var(--s1-5);
 }
 
 .theme-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--s2);
   min-width: 0;
-  padding: 6px 7px;
+  padding: var(--s1-5) var(--s2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -473,11 +474,11 @@ onBeforeUnmount(() => {
   width: 28px;
   height: 35px;
   border: 1px solid;
-  border-radius: 3px;
+  border-radius: var(--r-none);
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: var(--fw-bold);
 }
 
 .theme-swatch i {
@@ -486,7 +487,7 @@ onBeforeUnmount(() => {
   left: 5px;
   width: 8px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-none);
 }
 
 .theme-meta {
@@ -498,17 +499,17 @@ onBeforeUnmount(() => {
 .theme-meta b {
   overflow: hidden;
   color: var(--ink);
-  font-size: var(--text-2xs);
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .theme-meta em {
-  margin-top: 2px;
+  margin-top: var(--s-half);
   overflow: hidden;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-micro);
   font-style: normal;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -524,14 +525,14 @@ onBeforeUnmount(() => {
 .toggle-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s1-5);
 }
 
 .toggle-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 9px;
+  gap: var(--s2);
+  padding: var(--s2) var(--s2-5);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -543,7 +544,7 @@ onBeforeUnmount(() => {
 }
 
 .toggle-row input {
-  margin-top: 2px;
+  margin-top: var(--s-half);
   accent-color: var(--accent);
 }
 
@@ -555,14 +556,14 @@ onBeforeUnmount(() => {
 
 .toggle-row b {
   color: var(--ink-2);
-  font-size: var(--text-xs);
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
 }
 
 .toggle-row em {
-  margin-top: 2px;
+  margin-top: var(--s-half);
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   font-style: normal;
   line-height: 1.4;
 }
@@ -570,20 +571,20 @@ onBeforeUnmount(() => {
 .wx-tip {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  margin-top: 14px;
-  padding: 10px 11px;
+  gap: var(--s2);
+  margin-top: var(--s3-5);
+  padding: var(--s2-5) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--ink-3);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   line-height: 1.6;
 }
 
 .wx-tip svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: var(--s-half);
   color: var(--accent);
 }
 
@@ -599,15 +600,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 13px;
+  gap: var(--s2-5);
+  padding: var(--s2-5) var(--s3);
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .wx-preview__bar b {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .preview-dot {
@@ -619,7 +620,7 @@ onBeforeUnmount(() => {
 .wx-preview__stage {
   display: flex;
   justify-content: center;
-  padding: 16px;
+  padding: var(--s4);
   background:
     radial-gradient(circle at 20% 12%, rgb(255 255 255 / 0.45), transparent 35%),
     #e8e2d7;
@@ -629,7 +630,7 @@ onBeforeUnmount(() => {
   width: min(100%, 408px);
   min-height: 560px;
   border: 1px solid rgb(23 20 16 / 0.12);
-  border-radius: 12px;
+  border-radius: var(--r-none);
   background: #fff;
   box-shadow: 0 18px 38px -26px rgb(23 20 16 / 0.5);
   overflow: hidden;
@@ -647,12 +648,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--s2);
   min-height: 560px;
   margin: 0;
-  padding: 24px;
+  padding: var(--s6);
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.7;
   text-align: center;
 }
@@ -665,7 +666,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--s2) var(--s3);
   width: 100%;
 }
 
@@ -674,13 +675,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: var(--s2);
   margin-left: auto;
 }
 
 .wx-notice {
   flex: 1 1 180px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.45;
 }
 
@@ -694,7 +695,7 @@ onBeforeUnmount(() => {
 
 .wx-foot-note {
   flex: 1 1 180px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .spin {

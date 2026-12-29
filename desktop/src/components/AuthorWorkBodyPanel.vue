@@ -9,7 +9,6 @@ import {
   type AuthorWorkBody,
 } from '@/api/authors'
 import { describeError } from '@/api/client'
-import { NButton } from '@/components/ui/naive-shim'
 
 const props = defineProps<{ workspaceId: string; authorId: string; work: AuthorWork }>()
 const emit = defineEmits<{ refreshed: [] }>()
@@ -106,7 +105,15 @@ watch(
         </p>
         <div class="wb-text">{{ body.body_text }}</div>
         <div class="wb-actions">
-          <NButton size="tiny" :loading="saving" @click="saveToKnowledge">存进知识库</NButton>
+          <button
+            type="button"
+            class="btn btn--sm"
+            :class="{ 'is-loading': saving }"
+            :disabled="saving"
+            @click="saveToKnowledge"
+          >
+            存进知识库
+          </button>
         </div>
         <p v-if="saveNote" class="wb-line">{{ saveNote }}</p>
       </template>
@@ -114,14 +121,16 @@ watch(
         <p class="wb-line">
           还没有正文<template v-if="body?.body_error">（上次失败：{{ body.body_error }}）</template>。
         </p>
-        <NButton
+        <button
           v-if="body?.media_kind === 'article' || body?.media_kind === 'video'"
-          size="tiny"
-          :loading="fetching"
+          type="button"
+          class="btn btn--sm"
+          :class="{ 'is-loading': fetching }"
+          :disabled="fetching"
           @click="fetchBody"
         >
           {{ body?.media_kind === 'video' ? '转写口播稿' : '抓正文' }}
-        </NButton>
+        </button>
       </template>
       <p v-if="note" class="wb-line">{{ note }}</p>
     </template>
@@ -130,20 +139,20 @@ watch(
 
 <style scoped>
 .work-body {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: var(--s1-5);
+  padding-top: var(--s1-5);
   border-top: 1px dashed var(--line);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s1-5);
 }
 .wb-line,
 .wb-meta {
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--muted);
 }
 .wb-error {
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   color: var(--claret);
 }
 .wb-actions {
@@ -153,7 +162,7 @@ watch(
 .wb-text {
   max-height: 220px;
   overflow: auto;
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   line-height: 1.7;
   color: var(--ink-2);
   white-space: pre-wrap;

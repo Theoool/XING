@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ContentType = Literal["VIDEO_SCRIPT", "ARTICLE", "POST", "AUDIO", "OTHER"]
+ContentType = Literal["VIDEO_SCRIPT", "ARTICLE", "POST", "AUDIO", "DIALOGUE", "OTHER"]
 ApprovalStatus = Literal["PENDING", "APPROVED", "REJECTED", "CANCELLED"]
 
 
@@ -74,6 +74,11 @@ class ContentRevise(BaseModel):
 
     instruction: str = Field(min_length=1, max_length=2000)
     base_version: int | None = None
+
+
+class ContentHumanize(BaseModel):
+
+    instruction: str | None = Field(default=None, max_length=1000)
 
 
 class ApprovalOut(BaseModel):

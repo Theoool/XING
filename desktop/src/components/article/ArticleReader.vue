@@ -237,7 +237,7 @@ const cardMap = computed(() => {
           />
           <figcaption>
             <span>{{ entry.card.eyebrow }}</span>
-            <span>由正文提炼 · 可在「文中信息图」中编辑</span>
+            <span class="article-reader__hint">由正文提炼 · 可在「文中信息图」中编辑</span>
           </figcaption>
         </figure>
       </template>
@@ -262,7 +262,7 @@ const cardMap = computed(() => {
 }
 
 .article-reader__cover {
-  margin: 0 0 18px;
+  margin: 0 0 var(--s4-5);
 }
 .article-reader__cover img {
   display: block;
@@ -276,17 +276,17 @@ const cardMap = computed(() => {
 .article-reader__cover figcaption {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 8px;
+  gap: var(--s1) var(--s2);
+  margin-top: var(--s2);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   line-height: 1.5;
   letter-spacing: 0.02em;
 }
 .article-reader__cover figcaption span + span::before {
   content: '·';
-  margin-right: 8px;
+  margin-right: var(--s2);
   color: var(--line-strong);
 }
 
@@ -294,11 +294,11 @@ const cardMap = computed(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 8px;
-  margin: 0 0 16px;
+  gap: var(--s1-5) var(--s2);
+  margin: 0 0 var(--s4);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1.4;
   letter-spacing: 0.02em;
 }
@@ -328,17 +328,17 @@ const cardMap = computed(() => {
 .article-reader__figure figcaption {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 8px;
+  gap: var(--s1) var(--s2);
+  margin-top: var(--s2);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   line-height: 1.5;
   letter-spacing: 0.02em;
 }
 .article-reader__figure figcaption span + span::before {
   content: '·';
-  margin-right: 8px;
+  margin-right: var(--s2);
   color: var(--line-strong);
 }
 
@@ -354,25 +354,39 @@ const cardMap = computed(() => {
 .article-reader__card figcaption {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
+  gap: var(--s3);
+  margin-top: var(--s2);
   color: var(--muted);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1.5;
   letter-spacing: 0.02em;
 }
 .article-reader.is-compact .article-reader__card figcaption {
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-half);
+}
+/* 编辑提示只在悬停/聚焦配图时出现：平时阅读和截图里不该像正文模板残留。 */
+.article-reader__hint {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.article-reader__card:hover .article-reader__hint,
+.article-reader__card:focus-within .article-reader__hint {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .article-reader__hint {
+    transition: none;
+  }
 }
 
 .article-reader__empty {
-  padding: 18px;
+  padding: var(--s4-5);
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-md);
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-body-sm);
   text-align: center;
 }
 </style>

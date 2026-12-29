@@ -115,17 +115,17 @@ async function markAnswered(item: TopicGapItem) {
 </template>
 
 <style scoped>
-.fchip { height: 24px; padding: 0 10px; font-size: 12px; color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
+.fchip { height: 24px; padding: 0 var(--s2-5); font-size: var(--text-caption); color: var(--ink-2); background: transparent; border: 1px solid var(--rule); border-radius: 0; cursor: pointer; }
 .fchip:hover { border-color: var(--rule-strong); }
 .fchip.on { color: var(--cinnabar); border-color: var(--cinnabar); background: var(--cinnabar-wash); }
-.gap-stats { display: flex; gap: 28px; margin: 0 0 18px; padding: 14px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.gap-stat { display: flex; flex-direction: column; gap: 2px; }
-.gap-stat .num { font-family: var(--font-mono); font-size: 22px; font-variant-numeric: tabular-nums; color: var(--ink); }
-.gap-stat .lbl { font-size: 12px; color: var(--ink-3); }
+.gap-stats { display: flex; gap: var(--s7); margin: 0 0 var(--s4-5); padding: var(--s3-5) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.gap-stat { display: flex; flex-direction: column; gap: var(--s-half); }
+.gap-stat .num { font-family: var(--font-mono); font-size: var(--text-title); font-variant-numeric: tabular-nums; color: var(--ink); }
+.gap-stat .lbl { font-size: var(--text-caption); color: var(--ink-3); }
 .gap-stat--accent .num { color: var(--cinnabar); }
 .lg-gaps { grid-template-columns: minmax(0, 1fr) 56px 92px 86px 110px; }
 .ledger-row.lg-gaps { grid-template-columns: minmax(0, 1fr) 56px 92px 86px 110px; }
-.lede { padding: 16px 0; font-size: 13px; color: var(--ink-3); }
-.inline-error { margin: 0 0 10px; font-size: 13px; color: var(--claret); }
+.lede { padding: var(--s4) 0; font-size: var(--text-body-sm); color: var(--ink-3); }
+.inline-error { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 </style>

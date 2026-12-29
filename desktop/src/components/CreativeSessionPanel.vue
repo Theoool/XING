@@ -125,9 +125,9 @@ watch(open, (value) => {
               <span class="chip chip--info">{{ selected.status }}</span>
               <span class="chip chip--plain">{{ selected.resolved_asset_count }} 篇资产</span>
             </div>
-            <p class="muted" style="font-size: var(--text-xs)">受众：{{ selected.audience || '未填写' }}</p>
+            <p class="muted" style="font-size: var(--text-caption)">受众：{{ selected.audience || '未填写' }}</p>
 
-            <div v-if="detailLoading" class="muted" style="font-size: var(--text-xs)">读取信号与创意中…</div>
+            <div v-if="detailLoading" class="muted" style="font-size: var(--text-caption)">读取信号与创意中…</div>
             <template v-else>
               <div class="session-section">
                 <span class="eyebrow"><Sparkles :size="12" />信号 {{ signals.length }}</span>
@@ -160,19 +160,19 @@ watch(open, (value) => {
 
 <style scoped>
 .session-entry { display: flex; justify-content: flex-end; }
-.session-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; }
-.session-list { display: grid; align-content: start; gap: 6px; }
-.session-row { text-align: left; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); display: grid; gap: 4px; }
+.session-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: var(--s3); }
+.session-list { display: grid; align-content: start; gap: var(--s1-5); }
+.session-row { text-align: left; padding: var(--s2-5) var(--s2-5); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); display: grid; gap: var(--s1); }
 .session-row.is-on { border-color: var(--accent); background: var(--accent-soft); }
-.session-row strong { font-size: var(--text-xs); }
-.session-del { margin-top: 2px; color: var(--muted); width: fit-content; }
+.session-row strong { font-size: var(--text-caption); }
+.session-del { margin-top: var(--s-half); color: var(--muted); width: fit-content; }
 .session-del:hover { color: var(--bad); }
-.session-row span { font-size: 10px; }
-.session-detail { display: grid; gap: 10px; min-width: 0; }
-.session-section { display: grid; gap: 7px; padding-top: 8px; border-top: 1px solid var(--line); }
-.session-signal, .session-idea { padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); display: grid; gap: 5px; }
-.session-signal p, .session-idea p { margin: 0; font-size: var(--text-xs); line-height: 1.6; }
-.session-idea strong { font-size: var(--text-xs); }
-.session-section .eyebrow { display: inline-flex; align-items: center; gap: 5px; }
+.session-row span { font-size: var(--text-micro); }
+.session-detail { display: grid; gap: var(--s2-5); min-width: 0; }
+.session-section { display: grid; gap: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.session-signal, .session-idea { padding: var(--s2-5) var(--s2-5); border: 1px solid var(--line); border-radius: var(--r-sm); display: grid; gap: var(--s1-5); }
+.session-signal p, .session-idea p { margin: 0; font-size: var(--text-caption); line-height: 1.6; }
+.session-idea strong { font-size: var(--text-caption); }
+.session-section .eyebrow { display: inline-flex; align-items: center; gap: var(--s1-5); }
 @container viewport (width < 720px) { .session-layout { grid-template-columns: 1fr; } }
 </style>

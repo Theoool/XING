@@ -100,7 +100,7 @@ async def derive_profile_evidence(
 ) -> TaskRef:
     return await insight_service.enqueue_profile_evidence(
         session, workspace_id=workspace_id, user_id=user_id, payload=payload
-    )
+)
 
 
 @router.post(

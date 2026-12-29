@@ -70,36 +70,36 @@ function run(key: string, action: BatchActionItem) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 7px 12px;
+  gap: var(--s1-5) var(--s3);
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--ink);
   border-radius: 0;
   background: var(--paper);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .batch-action-bar__count {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--s1);
   white-space: nowrap;
   color: var(--ink-2);
 }
 .batch-action-bar__count strong {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-body-sm);
+  font-weight: var(--fw-semibold);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .batch-action-bar__select,
 .batch-action-bar__clear {
-  padding: 2px 0;
+  padding: var(--s-half) 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--ink-3);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -120,19 +120,19 @@ function run(key: string, action: BatchActionItem) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: var(--s-half) var(--s2-5);
 }
 .batch-action-bar__act {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 2px;
+  gap: var(--s1-5);
+  padding: var(--s1) var(--s-half);
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
   white-space: nowrap;
   transition: color var(--dur-1) var(--ease-standard);

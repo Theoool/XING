@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useEventListener, useMediaQuery } from '@vueuse/core'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { MotionConfig } from 'motion-v'
 import { useRoute, useRouter } from 'vue-router'
+import { Toaster } from 'vue-sonner'
 
-import AnnotationSlip from '@/components/AnnotationSlip.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -37,8 +39,8 @@ const route = useRoute()
 const router = useRouter()
 
 /* ── 响应式窗口：内容列 < 1024 时侧栏为覆盖式抽屉 ───────────────── */
-const narrowQuery = window.matchMedia('(width < 1024px)')
-const narrow = ref(narrowQuery.matches)
+/* useMediaQuery 自己管 matchMedia 的 change 监听，不必再手写 addEventListener + 卸载清理。 */
+const narrow = useMediaQuery('(width < 1024px)')
 const railOpen = ref(false)
 const railHidden = computed(() => (narrow.value ? !railOpen.value : app.railCollapsed))
 let railReturnFocus: HTMLElement | null = null
@@ -155,13 +157,13 @@ function closeRail(restoreFocus = true) {
   if (restoreFocus && el?.isConnected) void nextTick(() => el.focus())
 }
 
-function onNarrowChange(e: MediaQueryListEvent) {
-  narrow.value = e.matches
-  if (!e.matches) {
+function closeRailOnWide() {
+  if (!narrow.value) {
     railOpen.value = false
     railReturnFocus = null
   }
 }
+watch(narrow, closeRailOnWide)
 
 function toggleRail() {
   if (narrow.value) {
@@ -283,12 +285,11 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
   if (mod && (e.key === 'z' || e.key === 'Z') && !e.shiftKey && !typing) {
-    const slip = app.slip
-    if (slip?.action) {
+    const action = app.slipAction
+    if (action) {
       e.preventDefault()
-      const run = slip.action.run
       app.hideSlip()
-      run()
+      action.run()
       return
     }
     return
@@ -425,13 +426,13 @@ watch(
 
 const menuOff: (() => void)[] = []
 
-onMounted(() => {
-  // 先挂监听再启动 boot：探活后端可能耗时数百毫秒，期间快捷键与菜单不应失效。
-  window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('keydown', onModNumber)
-  window.addEventListener('mousemove', revealFocusHint, { passive: true })
-  narrowQuery.addEventListener('change', onNarrowChange)
+/* 三个全局监听交给 vueuse 的 useEventListener：注册时机是 setup 而不是 onMounted
+   （等价于原来的「先挂监听再 boot」），卸载清理也不用手写。 */
+useEventListener(window, 'keydown', onKeyDown)
+useEventListener(window, 'keydown', onModNumber)
+useEventListener(window, 'mousemove', revealFocusHint, { passive: true })
 
+onMounted(() => {
   const bridge = window.xing
   if (bridge) {
     menuOff.push(
@@ -449,10 +450,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeyDown)
-  window.removeEventListener('keydown', onModNumber)
-  window.removeEventListener('mousemove', revealFocusHint)
-  narrowQuery.removeEventListener('change', onNarrowChange)
+  /* 窗口监听已交给 useEventListener 托管，这里只剩定时器与菜单桥。 */
   menuOff.splice(0).forEach((off) => off?.())
   if (focusHintTimer) clearTimeout(focusHintTimer)
   if (scrollRaf) cancelAnimationFrame(scrollRaf)
@@ -469,6 +467,9 @@ const appClass = computed(() => ({
 </script>
 
 <template>
+  <!-- reducedMotion="user"：系统开了「减少动态效果」时 motion-v 把所有动效降级为瞬时，
+       全站的浮层 / 列表动效不必各自判断。 -->
+  <MotionConfig reduced-motion="user">
   <div class="app" :class="appClass">
     <button
       v-if="narrow && railOpen"
@@ -513,7 +514,21 @@ const appClass = computed(() => ({
     <MarginInspector v-if="app.authed" />
     <ConversationDrawer v-if="app.authed" />
     <TaskSlip v-if="app.authed" />
-    <AnnotationSlip />
+    <!-- 全站唯一的轻反馈：底部居中的纸色提示条（样式见 signal.css「提示条 sonner」）。
+         hotkey 必须是「永远不会匹配的键」：sonner 的判断是 hotkey.every(k => event[k] || event.code === k)，
+         空数组的 every 恒为 true —— 传 [] 会让每次按键都当成热键，把焦点抢去提示条（再被 reka FocusScope
+         拉回并全选输入框），导致所有输入框打字即被覆盖、输入法被中断。 -->
+    <Toaster
+      class="xing-toaster"
+      position="bottom-center"
+      :theme="app.theme"
+      :duration="4000"
+      :gap="8"
+      :visible-toasts="1"
+      :offset="24"
+      :hotkey="['__xing_never__']"
+      :toast-options="{ class: 'xing-toast' }"
+    />
     <BatchBar v-if="app.authed" />
     <SelectionToolbar v-if="app.authed" />
     <ConfirmDialog
@@ -553,6 +568,7 @@ const appClass = computed(() => ({
     </div>
     <HelpSheet v-model:open="app.helpOpen" />
   </div>
+  </MotionConfig>
 </template>
 
 <style>
@@ -563,7 +579,7 @@ const appClass = computed(() => ({
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: var(--s3-5);
 }
 /* 视图切换只淡入（与 design.md 的 pageFade 一致），离开不占时间。 */
 .vfade-enter-active {

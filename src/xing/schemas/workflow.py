@@ -112,6 +112,8 @@ class WorkflowArtifacts(BaseModel):
     content_id: UUID | None = None
     editorial_run_id: UUID | None = None
     next_workflow_id: str | None = None
+    #: 这条作品的体裁（ARTICLE / VIDEO_SCRIPT / POST / AUDIO / DIALOGUE / OTHER），来自 run.state。
+    content_type: str | None = None
 
 
 class WorkflowSnapshot(BaseModel):
@@ -154,6 +156,10 @@ class WorkflowActionRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
     step: str | None = Field(default=None, max_length=40)
     max_chars: int | None = Field(default=None, ge=200, le=50000)
+    #: 选定后新建 editorial run 的体裁（可选，空则按 ARTICLE）。
+    content_type: (
+        Literal["ARTICLE", "VIDEO_SCRIPT", "AUDIO", "POST", "DIALOGUE", "OTHER"] | None
+    ) = None
 
 
 class WorkflowActionOut(BaseModel):

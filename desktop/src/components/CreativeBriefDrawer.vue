@@ -244,11 +244,11 @@ watch(
 </template>
 
 <style scoped>
-.brief-empty { display: grid; gap: 10px; place-items: start; padding: 8px 0; }
+.brief-empty { display: grid; gap: var(--s2-5); place-items: start; padding: var(--s2) 0; }
 .brief-empty h3 { margin: 0; font-family: var(--font-display); }
-.brief-empty p { margin: 0; color: var(--muted); font-size: var(--text-xs); line-height: 1.7; }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.draft-box { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
-.draft-box h3 { margin: 3px 0 0; font-family: var(--font-display); font-size: var(--text-md); }
-.draft-preview { margin: 0; white-space: pre-wrap; line-height: 1.8; color: var(--ink-2); font-size: var(--text-sm); max-height: 260px; overflow: auto; }
+.brief-empty p { margin: 0; color: var(--muted); font-size: var(--text-caption); line-height: 1.7; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2-5); }
+.draft-box { display: grid; gap: var(--s2-5); padding-top: var(--s3-5); border-top: 1px solid var(--line); }
+.draft-box h3 { margin: var(--s1) 0 0; font-family: var(--font-display); font-size: var(--text-lead); }
+.draft-preview { margin: 0; white-space: pre-wrap; line-height: 1.8; color: var(--ink-2); font-size: var(--text-body-sm); max-height: 260px; overflow: auto; }
 </style>

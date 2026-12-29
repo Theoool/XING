@@ -96,7 +96,11 @@ async def preview_voice(
             session, workspace_id=workspace_id, content_type=content_type
         )
     else:
-        text = await voice_service.style_section(
+        # 预览要展示「真正进写作 prompt 的那一段」：整篇原文范文 + 硬约束，
+        # 而不是旧的统计三件套。没有范文时才退回旧渲染。
+        text = await voice_service.style_pack(
+            session, workspace_id=workspace_id, content_type=content_type
+        ) or await voice_service.style_section(
             session, workspace_id=workspace_id, content_type=content_type
         )
     detail = await voice_service.voice_detail(

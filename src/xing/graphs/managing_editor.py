@@ -1,10 +1,3 @@
-"""managing_editor：门禁失败后的边缘判断（editorial/managing_editor.consult）。
-
-单节点图：把「阶段 / 门禁摘要 / findings / 轮次 / 允许动作」拼好的 prompt 交给
-结构化输出 ``EditorChoice``。真正的规则判断在 :mod:`xing.editorial.control`，
-这里只补 G6-LOW_BANDWIDTH / G3-NO_COUNTER 两种 edge。
-"""
-
 from __future__ import annotations
 
 from typing import TypedDict

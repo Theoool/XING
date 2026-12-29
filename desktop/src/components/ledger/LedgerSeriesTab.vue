@@ -190,12 +190,12 @@ function cadenceText(n: number): string {
 </template>
 
 <style scoped>
-.query { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.lede { font-size: 13px; color: var(--ink-3); }
-.inline-error { margin: 0 0 10px; font-size: 13px; color: var(--claret); }
+.query { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s2); }
+.lede { font-size: var(--text-body-sm); color: var(--ink-3); }
+.inline-error { margin: 0 0 var(--s2-5); font-size: var(--text-body-sm); color: var(--claret); }
 .series-list { border-top: 1px solid var(--rule); }
-.series-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
-.series-name { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-1); }
+.series-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) 0; border-bottom: 1px solid var(--rule); }
+.series-name { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-lead); color: var(--ink); }
 .row-main { min-width: 0; }
-.row-action { display: flex; gap: 4px; flex-shrink: 0; }
+.row-action { display: flex; gap: var(--s1); flex-shrink: 0; }
 </style>

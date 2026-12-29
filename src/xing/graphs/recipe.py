@@ -14,8 +14,8 @@ START → resolve → step ─(还有下一步)──→ step   （自环，curs
   ``recipes.tool_gateway.call_tool``（白名单 + 审计）。
 - ``validate`` 步骤按 ``output_schema`` 校验最终输出，并把 ``recipe_runs`` 收尾。
 
-6 个 key（article.brief/draft、ip.*、voice.profile、recipe.echo）走同一张图，
-**不用为每个 key 写一份代码** ——
+15 个 key（article.brief/draft、style.humanize、variant.*、ip.*、viral.*、
+voice.profile、recipe.echo）走同一张图，**不用为每个 key 写一份代码** ——
 「一个模板 + 版本化定义」就是 Recipe 层存在的意义。
 """
 
@@ -65,14 +65,7 @@ class RecipeState(TypedDict, total=False):
     result: dict[str, object]
 
 
-def _field_type(prop: Any) -> Any:
-    """JSON Schema 片段 → Python 类型（只覆盖 Recipe 定义里实际用到的构造）。"""
-    if not isinstance(prop, dict):
-        return Any
-    enum = prop.get("enum")
-    if isinstance(enum, list) and enum:
-        return Literal[tuple(enum)]  # type: ignore[misc]
-    kind = prop.get("type")
+def _kind_type(prop: dict[str, Any], kind: Any) -> Any:
     if kind == "array":
         items = prop.get("items")
         item_type = _field_type(items) if isinstance(items, dict) else Any
@@ -84,6 +77,32 @@ def _field_type(prop: Any) -> Any:
     return _SCALARS.get(str(kind), Any)
 
 
+def _field_type(prop: Any) -> Any:
+    """JSON Schema 片段 → Python 类型（只覆盖 Recipe 定义里实际用到的构造）。
+
+    ``type`` 可以是列表（如 ``["string", "null"]``）：不能只拿 ``str(kind)``
+    去查标量表，否则会退化成 ``Any``——结构化输出契约里该字段就只剩 ``{}``，
+    模型可以随便塞对象，最后由 ``recipes.schema.validate`` 在收尾时炸掉。
+    这里把每个分支转成联合类型，可空字段在 schema 里就是真正的 ``string|null``。
+    """
+    if not isinstance(prop, dict):
+        return Any
+    enum = prop.get("enum")
+    if isinstance(enum, list) and enum:
+        return Literal[tuple(enum)]  # type: ignore[misc]
+    kind = prop.get("type")
+    kinds: list[Any] = list(kind) if isinstance(kind, list) else [kind]
+    branches: list[Any] = []
+    for item in kinds:
+        branches.append(type(None) if item == "null" else _kind_type(prop, item))
+    if not branches:
+        return Any
+    result = branches[0]
+    for branch in branches[1:]:
+        result = result | branch
+    return result
+
+
 def model_from_schema(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
     """把配方声明的 ``output_schema`` 变成 Pydantic 模型（形状只定义一次）。"""
     props = schema.get("properties") or {}
@@ -93,12 +112,14 @@ def model_from_schema(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
         prop_dict = prop if isinstance(prop, dict) else {}
         annotation = _field_type(prop_dict)
         kwargs: dict[str, Any] = {"description": prop_dict.get("description")}
-        if prop_dict.get("type") == "string":
+        kind = prop_dict.get("type")
+        kinds = set(kind) if isinstance(kind, list) else {kind}
+        if "string" in kinds:
             if isinstance(prop_dict.get("minLength"), int):
                 kwargs["min_length"] = prop_dict["minLength"]
             if isinstance(prop_dict.get("maxLength"), int):
                 kwargs["max_length"] = prop_dict["maxLength"]
-        if prop_dict.get("type") == "array":
+        if "array" in kinds:
             if isinstance(prop_dict.get("minItems"), int):
                 kwargs["min_length"] = prop_dict["minItems"]
             if isinstance(prop_dict.get("maxItems"), int):

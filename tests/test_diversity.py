@@ -43,9 +43,11 @@ def test_render_recent_works_sets_negative_constraint() -> None:
         diversity.RecentWork("D", "开头 D", "", "结尾 D"),
     ]
     text = diversity.render_recent_works_block(works)
-    assert "不要复用" in text
+    assert "只列标题" in text
     assert "《A》" in text and "《C》" in text
     assert "《D》" not in text
+    # 只给标题：旧稿的开头/结尾/正文不得再进提示词
+    assert "开头 A" not in text and "结尾 A" not in text
 
 
 def test_normalize_voice_rules_softens_fixed_template() -> None:
@@ -63,7 +65,7 @@ def test_normalize_voice_rules_softens_fixed_template() -> None:
     assert "不要每篇都用同一种" in ending
 
 
-def test_render_recent_works_includes_structure_negative_examples() -> None:
+def test_render_recent_works_drops_structure_and_body() -> None:
     works = [
         diversity.RecentWork(
             "A",
@@ -79,9 +81,9 @@ def test_render_recent_works_includes_structure_negative_examples() -> None:
         )
     ]
     text = diversity.render_recent_works_block(works)
-    assert "小标题：一、为什么会这样" in text
-    assert "段落节律：MS" in text
-    assert "不要沿用同样的小标题" in text
+    assert "小标题" not in text
+    assert "段落节律" not in text
+    assert "开头 A" not in text
 
 
 def test_shape_similarity_flags_the_same_structure() -> None:

@@ -137,8 +137,8 @@ onMounted(load)
 <template>
   <div class="ops-layout">
     <aside class="card ops-list">
-      <div class="row" style="padding: 12px"><span class="section__title">战略列表</span><span class="spacer" /><button class="btn btn--sm btn--secondary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />新建</button></div>
-      <div v-if="loading" class="col gap-2" style="padding: 10px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
+      <div class="row" style="padding: var(--s3)"><span class="section__title">战略列表</span><span class="spacer" /><button class="btn btn--sm btn--secondary" :disabled="!canWrite" @click="openCreate"><Plus :size="13" />新建</button></div>
+      <div v-if="loading" class="col gap-2" style="padding: var(--s2-5)"><div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" /></div>
       <EmptyState v-else-if="!strategies.length" title="还没有战略" body="先建一份，选题推荐和决策都会引用当前生效版本。"><template #icon><Rocket :size="18" /></template></EmptyState>
       <button v-for="s in strategies" v-else :key="s.id" class="strategy-row" :class="{ 'is-on': selected?.id === s.id }" @click="pick(s)">
         <div class="row gap-2"><strong>{{ s.name }}</strong><span class="spacer" /><span class="chip" :class="s.status === 'ACTIVE' ? 'chip--ok' : 'chip--plain'">{{ s.status === 'ACTIVE' ? '生效中' : '已停用' }}</span></div>
@@ -149,8 +149,8 @@ onMounted(load)
     <section class="card ops-detail">
       <template v-if="selected">
         <div class="row gap-2"><span class="eyebrow">当前战略</span><span class="spacer" /><span class="chip chip--plain">v{{ selected.current_version_number }}</span><span class="chip" :class="selected.status === 'ACTIVE' ? 'chip--ok' : 'chip--warn'">{{ selected.status === 'ACTIVE' ? '生效中' : '已停用' }}</span></div>
-        <h2 class="display" style="font-size: var(--text-xl); margin-top: 8px">{{ selected.name }}</h2>
-        <div class="row gap-2" style="margin-top: 12px">
+        <h2 class="display" style="font-size: var(--text-title); margin-top: var(--s2)">{{ selected.name }}</h2>
+        <div class="row gap-2" style="margin-top: var(--s3)">
           <button class="btn btn--sm" :disabled="!canWrite" @click="openRename">改名</button>
           <button class="btn btn--sm" :disabled="!canWrite" @click="openVersion"><Plus :size="13" />新增版本</button>
           <button class="btn btn--sm btn--primary" :disabled="!canWrite || selected.status === 'ACTIVE' || busy === 'activate'" @click="activate"><Loader2 v-if="busy === 'activate'" :size="13" class="spin" /><Check v-else :size="13" />激活</button>
@@ -173,7 +173,7 @@ onMounted(load)
         <div class="field"><label class="field__label">名称</label><input v-model="form.name" class="input" placeholder="例如：v0.2 AI 采用率方向" /></div>
         <div class="grid-2"><div class="field"><label class="field__label">定位</label><input v-model="form.positioning" class="input" placeholder="面向谁、提供什么判断" /></div><div class="field"><label class="field__label">目标受众</label><input v-model="form.audience" class="input" placeholder="产品负责人，独立开发者" /></div></div>
         <div class="field"><label class="field__label">内容方向</label><input v-model="form.directions" class="input" placeholder="AI 采用率，可撤销性，内容系统" /></div>
-        <div class="field"><label class="field__label">高级 JSON<em class="muted" style="font-style: normal; font-weight: 400">（填了会覆盖上面的字段）</em></label><textarea v-model="form.raw" class="textarea mono" rows="6" placeholder='{"positioning":"...","content_directions":["..."],"target_audience":["..."]}' /></div>
+        <div class="field"><label class="field__label">高级 JSON<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（填了会覆盖上面的字段）</em></label><textarea v-model="form.raw" class="textarea mono" rows="6" placeholder='{"positioning":"...","content_directions":["..."],"target_audience":["..."]}' /></div>
       </div>
       <template #footer><button class="btn" @click="createOpen = false">取消</button><button class="btn btn--primary" :disabled="busy === 'create' || !form.name.trim()" @click="create">创建</button></template>
     </BaseModal>
@@ -183,7 +183,7 @@ onMounted(load)
         <div class="grid-2"><div class="field"><label class="field__label">定位</label><input v-model="form.positioning" class="input" /></div><div class="field"><label class="field__label">目标受众</label><input v-model="form.audience" class="input" /></div></div>
         <div class="field"><label class="field__label">内容方向</label><input v-model="form.directions" class="input" /></div>
         <div class="field"><label class="field__label">变更说明</label><input v-model="form.summary" class="input" placeholder="为什么改？" /></div>
-        <div class="field"><label class="field__label">高级 JSON<em class="muted" style="font-style: normal; font-weight: 400">（填了会覆盖上面的字段）</em></label><textarea v-model="form.raw" class="textarea mono" rows="6" /></div>
+        <div class="field"><label class="field__label">高级 JSON<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（填了会覆盖上面的字段）</em></label><textarea v-model="form.raw" class="textarea mono" rows="6" /></div>
       </div>
       <template #footer><button class="btn" @click="versionOpen = false">取消</button><button class="btn btn--primary" :disabled="busy === 'version'" @click="addVersion"><Save :size="14" />保存版本</button></template>
     </BaseModal>
@@ -196,13 +196,13 @@ onMounted(load)
 .ops-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--s4); min-height: 620px; }
 .ops-list, .ops-detail { min-height: 0; overflow: auto; }
 @container viewport (width < 960px) { .ops-list { max-height: 280px; border-bottom: 1px solid var(--rule); } }
-.strategy-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 11px 12px; border: 0; border-top: 1px solid var(--line); text-align: left; background: transparent; cursor: pointer; }
+.strategy-row { display: flex; flex-direction: column; gap: var(--s1-5); width: 100%; padding: var(--s3) var(--s3); border: 0; border-top: 1px solid var(--line); text-align: left; background: transparent; cursor: pointer; }
 .strategy-row:hover, .strategy-row.is-on { background: var(--surface-2); }
 .ops-detail { padding: var(--s5); }
-.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-top: var(--s5); }
-.config-grid > div { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
-.config-k { display: block; font-size: var(--text-2xs); color: var(--muted); }
-.config-v { display: block; margin-top: 5px; font-size: var(--text-sm); line-height: 1.55; color: var(--ink-2); }
-.version-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
+.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--s2-5); margin-top: var(--s5); }
+.config-grid > div { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
+.config-k { display: block; font-size: var(--text-label); color: var(--muted); }
+.config-v { display: block; margin-top: var(--s1-5); font-size: var(--text-body-sm); line-height: 1.55; color: var(--ink-2); }
+.version-row { display: flex; align-items: center; gap: var(--s2-5); padding: var(--s2-5) 0; border-bottom: 1px solid var(--line); font-size: var(--text-caption); }
 @container viewport (width < 960px) { .ops-layout { grid-template-columns: 1fr; } }
 </style>

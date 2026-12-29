@@ -8,6 +8,9 @@
  *
  * ``danger`` 只影响按钮颜色，不影响文案：红色本身不是理由，文案要说清
  * 「删了之后什么没了、还能不能回来」。
+ *
+ * 内部按 reka-ui AlertDialog 的语义走（role=alertdialog、点外部不关闭），
+ * 壳子仍是 BaseModal，视觉与调用点都不变。
  */
 import { ref, watch } from 'vue'
 
@@ -53,18 +56,28 @@ async function confirm() {
     busy.value = false
   }
 }
+
+/** 处理中或异步动作抛错时保持打开（错误由上层通过 toast 报告）。 */
+async function onConfirmClick() {
+  try {
+    await confirm()
+  } catch {
+    /* 保持打开：onConfirm 抛错不该把浮弹关掉。 */
+  }
+}
 </script>
 
 <template>
-  <BaseModal :open="open" :title="title" :width="480" @close="emit('close')">
-    <p v-if="body" style="font-size: 13.5px; line-height: 1.75; color: var(--ink-2)">{{ body }}</p>
+  <BaseModal :open="open" :title="title" :width="480" alert @close="emit('close')">
+    <p v-if="body" class="dialog-lead">{{ body }}</p>
     <template #footer>
-      <button class="btn btn--text" :disabled="busy" @click="emit('close')">{{ cancelText }}</button>
+      <button class="btn btn--text" type="button" :disabled="busy" @click="emit('close')">{{ cancelText }}</button>
       <button
         class="btn"
         :class="danger ? 'btn--danger-solid' : 'btn--primary'"
+        type="button"
         :disabled="busy"
-        @click="confirm"
+        @click="onConfirmClick"
       >
         {{ busy ? '正在处理…' : confirmText }}
       </button>

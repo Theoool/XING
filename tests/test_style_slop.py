@@ -64,3 +64,34 @@ def test_scan_does_not_flag_concrete_reports():
     result = scan(text)
     assert result["hits"] == []
     assert result["score"] == 0
+
+
+def test_scan_catches_cross_sentence_antithesis_and_closing_slogan():
+    text = (
+        "1095元。\n\n"
+        "你以为你在投资。实际上你可能只是在为库存买单。\n\n"
+        "因为商家卖的从来不是金子。而是焦虑，是信息差。\n\n"
+        "清醒比冲动值钱。\n\n"
+        "别让你的恐慌，成为别人财报里最廉价的燃料。"
+    )
+
+    result = scan(text)
+    patterns = {hit["pattern"] for hit in result["hits"]}
+
+    assert "跨句对仗反转" in patterns
+    assert "格言式金句收尾" in patterns
+    assert result["risk"] in {"MEDIUM", "HIGH"}
+
+
+def test_scan_catches_emotional_trope_density():
+    text = (
+        "这是一场精心设计的心理围猎。你只是接盘侠，钱包里最坚硬的壁垒是别人翻译出来的"
+        "庞大商业机器。第二套组合拳之后，你成了镰刀下的韭菜。"
+    )
+
+    result = scan(text)
+    hit = next(item for item in result["hits"] if item["pattern"] == "情绪煽动与战争/围猎比喻")
+
+    assert hit["category"] == "emotion"
+    assert hit["count"] >= 3
+    assert any("情绪化比喻" in suggestion for suggestion in result["suggestions"])

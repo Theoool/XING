@@ -52,7 +52,14 @@ def test_topic_fields(folder: Path):
     meta = json.loads((folder / "topic.json").read_text(encoding="utf-8"))
     for key in ("slug", "title", "angle", "content_type", "audience", "source_hint"):
         assert isinstance(meta.get(key), str) and meta[key].strip(), key
-    assert meta["content_type"] in {"ARTICLE", "POST", "VIDEO_SCRIPT", "AUDIO", "OTHER"}
+    assert meta["content_type"] in {
+        "ARTICLE",
+        "POST",
+        "VIDEO_SCRIPT",
+        "AUDIO",
+        "DIALOGUE",
+        "OTHER",
+    }
     assert isinstance(meta.get("must_cover"), list) and len(meta["must_cover"]) >= 3
 
 
@@ -91,17 +98,29 @@ def _ip_cards() -> list[dict]:
     return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
 
 
-def test_ip_cards_cover_three_content_types() -> None:
+def test_ip_cards_cover_four_content_types() -> None:
     cards = _ip_cards()
     assert {card["id"] for card in cards} >= {"banfo", "xiaolinshuo", "xushiyu"}
-    assert {card["content_type"] for card in cards} == {"ARTICLE", "VIDEO_SCRIPT", "POST"}
+    assert {card["content_type"] for card in cards} == {
+        "ARTICLE",
+        "VIDEO_SCRIPT",
+        "POST",
+        "DIALOGUE",
+    }
 
 
 @pytest.mark.parametrize("card", _ip_cards(), ids=lambda card: card["id"])
 def test_ip_card_fields(card: dict) -> None:
     for key in ("id", "display_name", "content_type", "positioning", "domain", "target_audience"):
         assert isinstance(card.get(key), str) and card[key].strip(), key
-    assert card["content_type"] in {"ARTICLE", "POST", "VIDEO_SCRIPT", "AUDIO", "OTHER"}
+    assert card["content_type"] in {
+        "ARTICLE",
+        "POST",
+        "VIDEO_SCRIPT",
+        "AUDIO",
+        "DIALOGUE",
+        "OTHER",
+    }
     voice = card["voice"]
     assert voice["tone"].strip() and voice["habits"] and voice["banned"]
     for exemplar in card["exemplars"]:
@@ -119,13 +138,13 @@ def test_ip_card_style_section_fits_prompt_budget(card: dict) -> None:
     from xing.knowledge.chunker import estimate_tokens
     from xing.style import context as style_context
 
-    section = style_context.render(
-        fingerprint={},
+    card_type = str(card["content_type"])
+    section = style_context.render_pack(
         rules=dict(card["voice"]),
-        exemplars=[(item["role"], item["text"]) for item in card["exemplars"]],
-        confidence=0.5,
+        works=[(item["role"], card_type, item["text"]) for item in card["exemplars"]],
+        max_works=4,
     )
-    assert section, "风格段渲染为空"
-    for block in ("【你的表达习惯】", "【硬约束】", "【语感参照】"):
+    assert section, "风格包渲染为空"
+    for block in ("【硬约束（必须遵守）】", "【作者原文范文（学写法，不抄内容）】"):
         assert block in section, block
-    assert estimate_tokens(section) <= style_context.STYLE_TOKENS
+    assert estimate_tokens(section) <= style_context.STYLE_PACK_TOKENS

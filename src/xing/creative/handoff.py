@@ -90,6 +90,28 @@ def render_strategy(config: dict[str, Any]) -> str:
     if contract.audience_allergy:
         lines.append("读者反感：" + "、".join(contract.audience_allergy))
 
+    # 顺序是有意的：内容线、标题禁令、底线放前面 —— 它们决定「写什么、不写什么」，
+    # 一旦被预算截断，被砍掉的应该是后面的语气形容，而不是这些硬约束。
+    pillar_lines = [
+        f"- {pillar.name}：{pillar.rule}" if pillar.rule else f"- {pillar.name}"
+        for pillar in contract.pillars
+    ]
+    if pillar_lines:
+        lines.append("常写的内容线：\n" + "\n".join(pillar_lines))
+
+    title_bits: list[str] = []
+    if contract.titles_max_chars:
+        title_bits.append(f"不超过 {contract.titles_max_chars} 字")
+    if contract.titles_forms:
+        title_bits.append("形式：" + "、".join(contract.titles_forms))
+    if contract.titles_forbid:
+        title_bits.append("禁止：" + "、".join(contract.titles_forbid))
+    if title_bits:
+        lines.append("标题：" + "；".join(title_bits))
+
+    if contract.risk_content:
+        lines.append("底线：\n" + "\n".join(f"- {item}" for item in contract.risk_content))
+
     if contract.tone:
         lines.append(f"语气：{contract.tone}")
     for label, value in (
@@ -114,23 +136,6 @@ def render_strategy(config: dict[str, Any]) -> str:
         lines.append(f"篇幅：{contract.length}")
     if contract.cadence:
         lines.append(f"更新节奏：{contract.cadence}")
-
-    title_bits: list[str] = []
-    if contract.titles_max_chars:
-        title_bits.append(f"不超过 {contract.titles_max_chars} 字")
-    if contract.titles_forms:
-        title_bits.append("形式：" + "、".join(contract.titles_forms))
-    if contract.titles_forbid:
-        title_bits.append("禁止：" + "、".join(contract.titles_forbid))
-    if title_bits:
-        lines.append("标题：" + "；".join(title_bits))
-
-    pillar_lines = [
-        f"- {pillar.name}：{pillar.rule}" if pillar.rule else f"- {pillar.name}"
-        for pillar in contract.pillars
-    ]
-    if pillar_lines:
-        lines.append("常写的内容线：\n" + "\n".join(pillar_lines))
 
     if contract.risk_style:
         lines.append("风格风险：" + "；".join(contract.risk_style))

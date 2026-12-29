@@ -47,13 +47,13 @@ function linkTarget(href: string): string | undefined {
 </template>
 
 <style scoped>
-.md-inline-strong { font-weight: 700; color: var(--ink); }
+.md-inline-strong { font-weight: var(--fw-bold); color: var(--ink); }
 .md-inline-em { font-style: italic; }
 .md-inline-del { color: var(--muted); text-decoration: line-through; }
 .md-inline-code {
-  padding: 1px 5px;
+  padding: 1px var(--s1-5);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r-none);
   background: var(--surface-2);
   color: var(--ink-2);
   font-family: var(--font-mono);
@@ -71,7 +71,7 @@ function linkTarget(href: string): string | undefined {
   color: var(--accent);
   font-family: var(--font-ui);
   font-size: 0.72em;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 0;
   vertical-align: super;
 }
@@ -79,6 +79,6 @@ function linkTarget(href: string): string | undefined {
   max-width: 100%;
   border-radius: var(--r-sm);
   vertical-align: middle;
-  margin: 2px 0;
+  margin: var(--s-half) 0;
 }
 </style>

@@ -21,9 +21,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from xing.core.errors import ApiError
+from xing.creative.strategy_config import strategy_contract
 from xing.editorial.brief_render import render_brief
 from xing.llm import direct
+from xing.models.editorial import EditorialRun
 from xing.models.runtime import LlmPurpose
+from xing.models.strategy import Strategy, StrategyStatus, StrategyVersion
 from xing.models.topic import Topic
 from xing.prompts.narrative import SYSTEM_PROMPT
 from xing.schemas.narrative import (
@@ -78,10 +81,33 @@ def build_prompt_text(
     *,
     recent_openings: Sequence[str] = (),
     ip_card: Mapping[str, object] | None = None,
+    content_type: str = "",
+    strategy: Mapping[str, object] | None = None,
 ) -> str:
-    """给叙事规划模型看的材料：简报 + 词表 + 最近用过的开场类型 + IP 叙事卡。"""
+    """给叙事规划模型看的材料：简报 + 词表 + 最近用过的开场类型 + IP 叙事卡 + 战略。"""
     brief = topic.brief if isinstance(topic.brief, dict) else {}
     parts = [render_brief(topic.title, brief)]
+    if content_type:
+        # 「视角按这篇的体裁选」—— 不告诉它是哪种体裁，这句话就是空话。
+        parts.append(f"体裁：{content_type}（perspective 按体裁选）")
+
+    if strategy:
+        contract = strategy_contract(dict(strategy))
+        hint_lines: list[str] = []
+        if contract.pillars:
+            hint_lines.append(
+                "内容线：" + "、".join(p.name for p in contract.pillars)
+            )
+        if contract.structure_beats:
+            hint_lines.append("常用结构：" + " → ".join(contract.structure_beats))
+        if contract.ending:
+            hint_lines.append("收尾（closing 按它写）：" + contract.ending)
+        if contract.voice_dont:
+            hint_lines.append("禁止：" + "；".join(contract.voice_dont[:4]))
+        if hint_lines:
+            parts.append("这个号的写作纪律（骨架要服从）：\n" + "\n".join(
+                f"- {line}" for line in hint_lines
+            ))
 
     if recent_openings:
         labels = "、".join(
@@ -165,6 +191,27 @@ async def _call_model(*, workspace_id: UUID, prompt: str) -> NarrativeDraft | No
         return None
 
 
+async def _active_strategy_config(
+    session: AsyncSession, *, workspace_id: UUID
+) -> dict[str, object] | None:
+    """当前生效战略的配置；没有就 None（叙事规划不因缺战略而失败）。"""
+    row = (
+        await session.execute(
+            select(StrategyVersion.strategy_config)
+            .join(Strategy, Strategy.id == StrategyVersion.strategy_id)
+            .where(
+                Strategy.workspace_id == workspace_id,
+                Strategy.status == StrategyStatus.ACTIVE,
+                StrategyVersion.version_number == Strategy.current_version_number,
+            )
+            .limit(1)
+        )
+    ).first()
+    if row is None or not isinstance(row[0], dict):
+        return None
+    return dict(row[0])
+
+
 async def plan_narrative(
     session: AsyncSession,
     *,
@@ -185,7 +232,27 @@ async def plan_narrative(
         )
         if narrative_row is not None and isinstance(narrative_row.card, dict):
             ip_card = narrative_row.card
-    prompt = build_prompt_text(topic, recent_openings=recent_openings, ip_card=ip_card)
+    content_type = str((topic.brief or {}).get("content_type") or "").strip()
+    if not content_type:
+        run = await session.scalar(
+            select(EditorialRun)
+            .where(
+                EditorialRun.workspace_id == workspace_id,
+                EditorialRun.topic_id == topic_id,
+            )
+            .order_by(EditorialRun.created_at.desc())
+            .limit(1)
+        )
+        if run is not None:
+            content_type = str((run.state or {}).get("content_type") or "")
+    strategy = await _active_strategy_config(session, workspace_id=workspace_id)
+    prompt = build_prompt_text(
+        topic,
+        recent_openings=recent_openings,
+        ip_card=ip_card,
+        content_type=content_type,
+        strategy=strategy,
+    )
     draft = await _call_model(workspace_id=workspace_id, prompt=prompt)
     if draft is None:
         return None

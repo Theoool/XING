@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
+import { toast as sonner } from 'vue-sonner'
 
 import {
   dataMode,
@@ -31,7 +32,7 @@ export interface Toast {
   kind: 'plain' | 'ok' | 'bad'
 }
 
-/** 批注条的动作（撤销 / 查看）。同一时刻只有一条批注条。 */
+/** 提示条的动作（撤销 / 查看）。同一时刻只有一条提示，所以只记最近一个动作。 */
 export interface SlipAction {
   label: string
   run: () => void
@@ -54,15 +55,6 @@ export interface PromptRequest {
   cancelText?: string
   /** 多行输入（段落改写说明等） */
   multiline?: boolean
-}
-
-export interface Slip {
-  id: number
-  text: string
-  kind: 'plain' | 'ok' | 'bad'
-  action?: SlipAction
-  /** 停留时长（ms）：普通 4000，带动作 6000 */
-  duration: number
 }
 
 /** 桌面端原生的那部分能力。
@@ -127,7 +119,8 @@ export const useAppStore = defineStore('app', () => {
   const drawerMode = ref<DrawerMode | null>(null)
   const drawerTab = ref<'chat' | 'memory'>('chat')
   const toasts = ref<Toast[]>([])
-  const slip = ref<Slip | null>(null)
+  /** 最近一条提示带的动作：Ctrl/Cmd+Z 直接触发它（键位沿用批注条时代的记法）。 */
+  const slipAction = ref<SlipAction | null>(null)
   const workspaces = ref<Workspace[]>([])
   const currentWorkspaceId = ref<string>(localStorage.getItem(LS_WS) || '')
   const user = ref<{ id: string; display_name: string; email: string } | null>(null)
@@ -220,28 +213,48 @@ export const useAppStore = defineStore('app', () => {
     focusMode.value = !focusMode.value
   }
 
-  let slipTimer: ReturnType<typeof setTimeout> | null = null
-  function showSlip(text: string, opts: { kind?: Slip['kind']; action?: SlipAction; duration?: number } = {}) {
+  /** 提示条的时间与单条互斥交给 vue-sonner：它默认悬停暂停、同屏堆叠、自动消退。
+   *  这里只保留 XING 的口径 —— 普通 4s、带动作 6s、危险 6s，且同一时刻只有一条。 */
+  const SLIP_DURATION = { plain: 4000, ok: 4000, bad: 6000, action: 6000 } as const
+
+  function showSlip(
+    text: string,
+    opts: { kind?: Toast['kind']; action?: SlipAction; duration?: number } = {},
+  ) {
     const kind = opts.kind ?? 'plain'
     const id = Date.now() + Math.random()
-    const duration = opts.duration ?? (opts.action ? 6000 : kind === 'bad' ? 6000 : 4000)
-    slip.value = { id, text, kind, action: opts.action, duration }
-    if (slipTimer) clearTimeout(slipTimer)
-    slipTimer = setTimeout(() => {
-      if (slip.value?.id === id) slip.value = null
-    }, duration)
-  }
-
-  function hideSlip() {
-    if (slipTimer) clearTimeout(slipTimer)
-    slipTimer = null
-    slip.value = null
-  }
-
-  /** 兼容旧调用：所有提示都走底部居中的批注条（单条，替代右下角 toast）。 */
-  function toast(text: string, kind: Toast['kind'] = 'plain', action?: SlipAction) {
-    const id = Date.now() + Math.random()
+    const duration = opts.duration ?? (opts.action ? SLIP_DURATION.action : SLIP_DURATION[kind])
     toasts.value = [{ id, text, kind }]
+    slipAction.value = opts.action ?? null
+    const data = {
+      duration,
+      id: String(id),
+      action: opts.action
+        ? {
+            label: opts.action.label,
+            onClick: () => {
+              const run = opts.action?.run
+              slipAction.value = null
+              run?.()
+            },
+          }
+        : undefined,
+    }
+    if (kind === 'ok') sonner.success(text, data)
+    else if (kind === 'bad') sonner.error(text, data)
+    else sonner(text, data)
+  }
+
+  /** 关掉当前提示（动作被执行后清掉待撤销的动作）。 */
+  function hideSlip() {
+    slipAction.value = null
+    sonner.dismiss()
+  }
+
+  /** 全站唯一的轻反馈入口：签名保持 (text, kind, action)，渲染交给 vue-sonner。
+   *  同一时刻只留一条：先 dismiss 再弹，避免连续调用时叠成一摞。 */
+  function toast(text: string, kind: Toast['kind'] = 'plain', action?: SlipAction) {
+    sonner.dismiss()
     showSlip(text, { kind, action })
   }
 
@@ -404,7 +417,7 @@ export const useAppStore = defineStore('app', () => {
     drawerMode,
     drawerTab,
     toasts,
-    slip,
+    slipAction,
     workspaces,
     currentWorkspaceId,
     currentWorkspace,

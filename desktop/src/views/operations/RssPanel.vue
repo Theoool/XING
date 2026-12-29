@@ -24,7 +24,9 @@ import {
 import BatchActionBar from '@/components/BatchActionBar.vue'
 import BatchCheckBox from '@/components/BatchCheckBox.vue'
 import BaseModal from '@/components/BaseModal.vue'
+import BaseCheckbox from '@/components/BaseCheckbox.vue'
 import BaseSelect from '@/components/BaseSelect.vue'
+import BaseTabs from '@/components/BaseTabs.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useBatchSelection } from '@/composables/useBatchSelection'
@@ -155,6 +157,14 @@ async function loadItems() {
   }
 }
 
+/* 视图切换标签：名称 + 计数；active 类沿用原来的 .is-on。 */
+const VIEW_TABS = computed(() => [
+  { value: 'sources', label: '订阅源', count: sources.value.length },
+  { value: 'items', label: '抓到什么', count: itemsTotal.value },
+])
+function onViewTab(value: string) {
+  if (value === 'sources' || value === 'items') switchView(value)
+}
 function switchView(next: 'sources' | 'items') {
   view.value = next
   if (next === 'items' && !items.value.length) void loadItems()
@@ -359,16 +369,21 @@ onMounted(() => {
 
 <template>
   <div class="col gap-4">
-    <div class="seg">
-      <button class="seg__btn" :class="{ 'is-on': view === 'sources' }" @click="switchView('sources')">
-        <Radio :size="13" />订阅源
-        <span class="mono">{{ sources.length }}</span>
-      </button>
-      <button class="seg__btn" :class="{ 'is-on': view === 'items' }" @click="switchView('items')">
-        <Inbox :size="13" />抓到什么
-        <span class="mono">{{ itemsTotal }}</span>
-      </button>
-    </div>
+    <BaseTabs
+      :model-value="view"
+      :items="VIEW_TABS"
+      list-class="seg"
+      item-class="seg__btn"
+      active-class="is-on"
+      aria-label="RSS 视图"
+      @update:model-value="onViewTab"
+    >
+      <template #item="{ item }">
+        <component :is="item.value === 'sources' ? Radio : Inbox" :size="13" />
+        {{ item.label }}
+        <span class="mono">{{ item.count ?? 0 }}</span>
+      </template>
+    </BaseTabs>
 
     <template v-if="view === 'sources'">
     <div class="rss-stats">
@@ -404,7 +419,7 @@ onMounted(() => {
     />
 
     <div class="card">
-      <div v-if="loading" class="col gap-2" style="padding: 12px"><div v-for="i in 4" :key="i" class="skeleton" style="height: 48px" /></div>
+      <div v-if="loading" class="col gap-2" style="padding: var(--s3)"><div v-for="i in 4" :key="i" class="skeleton" style="height: 48px" /></div>
       <EmptyState v-else-if="!sources.length" title="还没有订阅源" body="添加订阅源，自动收集更新。"><template #icon><Radio :size="18" /></template></EmptyState>
       <EmptyState v-else-if="!visibleSources.length" title="没有匹配的订阅源" body="换个关键词、状态或分类。"><template #icon><Radio :size="18" /></template></EmptyState>
       <template v-else>
@@ -446,7 +461,7 @@ onMounted(() => {
           <span class="mono muted">{{ r.inserted_count }} 新增 / {{ r.item_count }} 条</span>
           <span class="mono muted">{{ fullDate(r.started_at) }}</span>
         </div>
-        <div v-if="!runs.length" class="muted" style="padding: 18px; font-size: var(--text-xs)">还没有采集记录</div>
+        <div v-if="!runs.length" class="muted" style="padding: var(--s4-5); font-size: var(--text-caption)">还没有采集记录</div>
       </div>
     </div>
 
@@ -460,7 +475,7 @@ onMounted(() => {
         <input v-model="itemQuery" class="input" style="width: 200px; height: 30px" placeholder="搜标题或摘要" @keyup.enter="loadItems" />
         <BaseSelect v-model="itemSource" :options="itemSourceOptions" width="150px" size="sm" />
         <label class="check">
-          <input v-model="onlyUnimported" type="checkbox" @change="loadItems" />
+          <BaseCheckbox v-model="onlyUnimported" aria-label="只看未导入" @update:model-value="loadItems" />
           只看未导入
         </label>
         <button class="btn btn--sm" :disabled="itemsLoading" @click="loadItems">
@@ -469,7 +484,7 @@ onMounted(() => {
       </div>
 
       <div class="card">
-        <div v-if="itemsLoading && !items.length" class="col gap-2" style="padding: 12px">
+        <div v-if="itemsLoading && !items.length" class="col gap-2" style="padding: var(--s3)">
           <div v-for="i in 4" :key="i" class="skeleton" style="height: 54px" />
         </div>
         <EmptyState
@@ -486,7 +501,7 @@ onMounted(() => {
               <span v-if="row.imported_content_id" class="chip chip--ok">已导入</span>
             </div>
             <p class="item-row__sum">{{ row.summary || '这条没有摘要，点开看原文。' }}</p>
-            <span class="mono muted" style="font-size: var(--text-2xs)">
+            <span class="mono muted" style="font-size: var(--text-label)">
               {{ row.source_name || '未知来源' }} · {{ relativeTime(row.published_at || row.discovered_at) }}
             </span>
           </div>
@@ -507,14 +522,14 @@ onMounted(() => {
 
     <BaseModal :open="detailItem !== null" :title="detailItem?.title || ''" :width="680" @close="detailItem = null">
       <div v-if="detailItem" class="col gap-3">
-        <div class="row gap-2 muted" style="font-size: var(--text-xs)">
+        <div class="row gap-2 muted" style="font-size: var(--text-caption)">
           <span>{{ detailItem.source_name || '未知来源' }}</span>
           <span>·</span>
           <span>{{ fullDate(detailItem.published_at || detailItem.discovered_at) }}</span>
           <span v-if="detailItem.imported_content_id" class="chip chip--ok">已导入</span>
         </div>
         <p class="detail-body">{{ detailItem.summary || '源站没有提供摘要。导入时会尝试抓取原文；抓不到就只保留标题与链接。' }}</p>
-        <p class="muted" style="font-size: var(--text-xs); line-height: 1.7">
+        <p class="muted" style="font-size: var(--text-caption); line-height: 1.7">
           导入时会尝试抓取全文，抓不到时保留摘要。
         </p>
       </div>
@@ -558,7 +573,7 @@ onMounted(() => {
       <div class="col gap-4">
         <div class="grid-2"><div class="field"><label class="field__label">名称</label><input v-model="form.name" class="input" /></div><div class="field"><label class="field__label">分类</label><input v-model="form.category" class="input" placeholder="AI / 产品 / 行业" /></div></div>
         <div class="field"><label class="field__label">订阅地址</label><input v-model="form.url" class="input mono" placeholder="https://example.com/feed.xml" /></div>
-        <div class="field"><label class="field__label">站点 URL<em class="muted" style="font-style: normal; font-weight: 400">（可选）</em></label><input v-model="form.site_url" class="input mono" /></div>
+        <div class="field"><label class="field__label">站点 URL<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label><input v-model="form.site_url" class="input mono" /></div>
         <div class="grid-2"><div class="field"><label class="field__label">采集间隔（分钟）</label><input v-model.number="form.fetch_interval_minutes" class="input" type="number" min="60" max="1440" /></div><div class="field"><label class="field__label">状态</label><BaseSelect v-model="form.status" :options="[{ value: 'ACTIVE', label: '启用' }, { value: 'PAUSED', label: '暂停' }]" /></div></div>
         <div class="field"><label class="field__label">包含关键词</label><input v-model="form.include_keywords" class="input" placeholder="AI，产品，模型" /></div>
         <div class="field"><label class="field__label">排除关键词</label><input v-model="form.exclude_keywords" class="input" placeholder="招聘，广告" /></div>
@@ -570,27 +585,27 @@ onMounted(() => {
 
 <style scoped>
 .rss-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); gap: var(--s3); }
-.stat-card { padding: 14px 16px; text-align: left; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; }
+.stat-card { padding: var(--s3-5) var(--s4); text-align: left; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; }
 .stat-card:hover { border-color: var(--ink-3); }
 .stat-card.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.stat-card span { display: block; font-size: var(--text-xl); color: var(--ink); }
-.stat-card em { display: block; margin-top: 2px; font-style: normal; font-size: var(--text-2xs); color: var(--muted); }
-.rss-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.stat-card span { display: block; font-size: var(--text-title); color: var(--ink); }
+.stat-card em { display: block; margin-top: var(--s-half); font-style: normal; font-size: var(--text-label); color: var(--muted); }
+.rss-row { display: flex; align-items: center; gap: var(--s2-5); padding: var(--s3) var(--s3-5); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .rss-row:last-child { border-bottom: 0; }
 .rss-row.is-checked { background: var(--cinnabar-wash); }
-.rss-row--head { padding: 7px 14px; background: var(--surface-2); }
-.rss-url { display: block; margin: 3px 0; font-size: var(--text-2xs); color: var(--ink-3); max-width: 560px; }
-.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); width: fit-content; }
-.seg__btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); font-size: var(--text-xs); cursor: pointer; }
-.seg__btn:hover { color: var(--ink); }
-.seg__btn.is-on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
-.seg__btn .mono { font-size: var(--text-2xs); color: var(--muted); }
-.item-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.rss-row--head { padding: var(--s2) var(--s3-5); background: var(--surface-2); }
+.rss-url { display: block; margin: var(--s1) 0; font-size: var(--text-label); color: var(--ink-3); max-width: 560px; }
+:deep(.seg) { display: inline-flex; gap: var(--s-half); padding: var(--s-half); border: 1px solid var(--line); border-radius: var(--r-none); background: var(--surface-2); width: fit-content; }
+:deep(.seg__btn) { display: inline-flex; align-items: center; gap: var(--s1-5); padding: var(--s1-5) var(--s3); border: 0; border-radius: var(--r-none); background: transparent; color: var(--ink-3); font-size: var(--text-caption); cursor: pointer; }
+:deep(.seg__btn:hover) { color: var(--ink); }
+:deep(.seg__btn.is-on) { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+:deep(.seg__btn .mono) { font-size: var(--text-label); color: var(--muted); }
+.item-row { display: flex; align-items: center; gap: var(--s2-5); padding: var(--s3) var(--s3-5); border-bottom: 1px solid var(--line); cursor: pointer; }
 .item-row:last-child { border-bottom: 0; }
 .item-row:hover { background: var(--surface-2); }
-.item-row__sum { margin: 3px 0 4px; font-size: var(--text-xs); color: var(--ink-3); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.detail-body { font-size: var(--text-sm); line-height: 1.85; color: var(--ink-2); white-space: pre-wrap; }
-.check { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--ink-3); cursor: pointer; }
-.run-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
+.item-row__sum { margin: var(--s1) 0 var(--s1); font-size: var(--text-caption); color: var(--ink-3); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.detail-body { font-size: var(--text-body-sm); line-height: 1.85; color: var(--ink-2); white-space: pre-wrap; }
+.check { display: inline-flex; align-items: center; gap: var(--s1-5); font-size: var(--text-caption); color: var(--ink-3); cursor: pointer; }
+.run-row { display: flex; align-items: center; gap: var(--s2-5); padding: var(--s2-5) var(--s3-5); border-bottom: 1px solid var(--line); font-size: var(--text-caption); }
 .run-row:last-child { border-bottom: 0; }
 </style>

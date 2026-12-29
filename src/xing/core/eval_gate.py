@@ -1,16 +1,3 @@
-"""AI 质量发布门禁。
-
-两种检查严格分开：
-
-* **离线门禁**（CI 默认）：校验金标集、评分口径、报告阈值配置与指标纯函数，
-  不调用模型、不连数据库，零费用且可重复。
-* **线上报告门禁**：读取真实 ``eval_run.py`` 产物，按 ``evals/gate.json``
-  检查通过率、引用完整率、降级率和无支撑段落占比，不达标直接失败。
-
-真实跑分仍由 ``scripts/eval/eval_gate.py --run-live`` 显式触发；默认离线模式
-不会暗中花钱。
-"""
-
 from __future__ import annotations
 
 import csv
@@ -20,7 +7,7 @@ from typing import Any
 
 from xing.evals.datasets import validate_catalog
 from xing.evals.metrics import check_experiment_payload, summarize_calls
-from xing.services.ranking_eval import evaluate_ranking
+from xing.evals.ranking_eval import evaluate_ranking
 
 DIMENSIONS = (
     "论点清晰度",
@@ -32,7 +19,7 @@ DIMENSIONS = (
     "原创性",
     "平台适配",
 )
-_ALLOWED_CONTENT_TYPES = {"ARTICLE", "POST", "VIDEO_SCRIPT", "AUDIO", "OTHER"}
+_ALLOWED_CONTENT_TYPES = {"ARTICLE", "POST", "VIDEO_SCRIPT", "AUDIO", "DIALOGUE", "OTHER"}
 
 
 def _load_json(path: Path) -> dict[str, Any]:

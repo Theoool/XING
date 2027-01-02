@@ -27,7 +27,6 @@
     "context/builder.py::domain::sqlalchemy",
     "context/builder.py::domain::sqlalchemy.ext.asyncio",
     "context/builder.py::domain::xing.services",
-    "core/eval_gate.py::core::xing.services.ranking_eval",
     "creative/handoff.py::domain::sqlalchemy",
     "creative/handoff.py::domain::xing.db.worker",
     "creative/ideas.py::domain::sqlalchemy",

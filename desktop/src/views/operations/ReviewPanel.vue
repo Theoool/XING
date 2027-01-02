@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, FileText, Loader2, Plus, RefreshCw, Sparkles, X } from 'lucide-vue-next'
+import { Check, FileText, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 
 import { waitForTask } from '@/api'
@@ -8,7 +8,6 @@ import {
   approveContent,
   createContent,
   getContent,
-  humanizeContent,
   listApprovals,
   listContents,
   listContentVersions,
@@ -34,10 +33,8 @@ const busy = ref('')
 const filter = ref<'PENDING' | 'ALL'>('PENDING')
 const createOpen = ref(false)
 const reviseOpen = ref(false) 
-const humanizeOpen = ref(false)
 const createForm = ref({ title: '', body: '' })
 const reviseInstruction = ref('')
-const humanizeInstruction = ref('')
 const versionBody = ref('')
 const versionSummary = ref('')
 
@@ -113,40 +110,6 @@ async function doRevise() {
   finally { busy.value = '' }
 }
 
-async function doHumanize() {
-  if (!selected.value) return
-  busy.value = 'humanize'
-  try {
-    const ref = await humanizeContent(app.currentWorkspaceId, selected.value.id, {
-      instruction: humanizeInstruction.value.trim() || undefined,
-    })
-    const done = await waitForTask(app.currentWorkspaceId, ref.task_id, () => undefined, 1500, 180000)
-    if (done.status !== 'SUCCEEDED') {
-      throw new Error(done.error?.message ?? '去 AI 味任务失败')
-    }
-    humanizeOpen.value = false
-    humanizeInstruction.value = ''
-    await load()
-    const output = done.output ?? {}
-    const factCheck = output.fact_check
-    if (output.changed === false) {
-      app.toast('扫描完成，当前版本不需要改写', 'plain')
-    } else if (
-      factCheck &&
-      typeof factCheck === 'object' &&
-      (factCheck as { passed?: boolean }).passed === false
-    ) {
-      app.toast('新版本已生成，但事实校验存在冲突，请人工复核', 'bad')
-    } else {
-      app.toast('已生成更自然的版本，旧版保留', 'ok')
-    }
-  } catch (e) {
-    app.toast(e instanceof Error ? e.message : '去 AI 味失败', 'bad')
-  } finally {
-    busy.value = ''
-  }
-}
-
 async function addVersion() {
   if (!selected.value || !versionBody.value.trim()) return
   busy.value = 'version'
@@ -197,7 +160,6 @@ onMounted(load)
           <button v-if="selected.pending_approval" class="btn btn--sm btn--primary" :disabled="!canApprove || busy === 'approve'" @click="doApprove"><Check :size="13" />通过</button>
           <button v-if="selected.pending_approval" class="btn btn--sm" :disabled="!canApprove || busy === 'reject'" @click="doReject"><X :size="13" />驳回</button>
           <button class="btn btn--sm" :disabled="!canWrite" @click="reviseOpen = true">AI 改写</button>
-          <button class="btn btn--sm" :disabled="!canWrite" @click="humanizeOpen = true"><Sparkles :size="13" />去 AI 味</button>
           <button class="btn btn--sm btn--ghost" @click="load"><RefreshCw :size="13" />刷新</button>
         </div>
 
@@ -234,18 +196,6 @@ onMounted(load)
       <template #footer><button class="btn" @click="reviseOpen = false">取消</button><button class="btn btn--primary" :disabled="busy === 'revise' || !reviseInstruction.trim()" @click="doRevise"><Loader2 v-if="busy === 'revise'" :size="14" class="spin" />开始改写</button></template>
     </BaseModal>
 
-    <BaseModal :open="humanizeOpen" title="去 AI 味" subtitle="扫描模板化表达，生成更自然的新版本；旧版本保留，不会自动发布。" :width="560" @close="humanizeOpen = false">
-      <div class="col gap-4">
-        <p class="muted" style="margin: 0; font-size: var(--text-caption); line-height: 1.7">
-          会保留事实、数字、引用、语气和作者立场。结果以草稿版本保存，事实校验有冲突时会提示人工复核。
-        </p>
-        <div class="field">
-          <label class="field__label">补充要求<em class="muted" style="font-style: normal; font-weight: var(--fw-regular)">（可选）</em></label>
-          <textarea v-model="humanizeInstruction" class="textarea" rows="4" maxlength="1000" placeholder="例如：更直接一些，保留所有数字和引用" />
-        </div>
-      </div>
-      <template #footer><button class="btn" @click="humanizeOpen = false">取消</button><button class="btn btn--primary" :disabled="busy === 'humanize'" @click="doHumanize"><Loader2 v-if="busy === 'humanize'" :size="14" class="spin" /><Sparkles v-else :size="14" />{{ busy === 'humanize' ? '处理中…' : '生成新版' }}</button></template>
-    </BaseModal>
   </div>
 </template>
 

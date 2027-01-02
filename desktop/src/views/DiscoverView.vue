@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { Search } from 'lucide-vue-next'
 import { computed, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
@@ -15,9 +14,8 @@ import { useAppStore } from '@/stores/app'
 import DiscoverRecPanel from './discover/DiscoverRecPanel.vue'
 import { DISCOVER_CONTEXT } from './discover/context'
 import { useDiscoverController } from './discover/useDiscoverController'
-import { useDiscoverViral } from './discover/useDiscoverViral'
 
-type OuterTab = 'rec' | 'rank' | 'viral' | 'authors'
+type OuterTab = 'rec' | 'rank' | 'authors'
 
 const route = useRoute()
 const app = useAppStore()
@@ -26,19 +24,13 @@ const controller = useDiscoverController()
 provide(DISCOVER_CONTEXT, controller)
 const { assetCandidates, briefIdea, briefOpen, currentLeads, refresh: refreshLeads, relativeTime, router, tab, wsId } = controller
 
-const {
-  viralUrl, viralBusy, viralPasteOpen, viralTitle, viralBody, viralQuery, viralReports,
-  createViral, createViralFromText, openViral,
-} = useDiscoverViral(wsId)
-
 // 页面被缓存：再次进入「发现」时刷新当前视图的数据，筛选与选中状态保留。
 useActivateRefresh(() => refreshAll())
 
-/* ── 外层四个标签：推荐 / 热榜 / 追爆款 / 作者 ─────────────────── */
+/* ── 外层三个标签：推荐 / 热榜 / 作者 ─────────────────────────── */
 function readOuter(value: unknown): OuterTab {
   if (value === 'hot' || value === 'match' || value === 'asset') return 'rec'
   if (value === 'rank' || value === 'hotlist') return 'rank'
-  if (value === 'viral') return 'viral'
   if (value === 'authors') return 'authors'
   return 'rec'
 }
@@ -60,7 +52,6 @@ function setOuter(next: OuterTab) {
 const OUTER_TABS: { value: OuterTab; label: string }[] = [
   { value: 'rec', label: '推荐' },
   { value: 'rank', label: '热榜' },
-  { value: 'viral', label: '追爆款' },
   { value: 'authors', label: '作者' },
 ]
 function setOuterSelect(value: string) {
@@ -76,7 +67,6 @@ const deck = computed(() => {
       : `${n} 条线索在「${tab.value === 'match' ? '外部匹配' : '热点'}」里；只有能和你资产求交集的才值得写。`
   }
   if (outer.value === 'rank') return '各平台实时热榜：只保留能与你资产求交集的条目。'
-  if (outer.value === 'viral') return '粘贴一篇爆款，拆成可复用的结构、角度与标题。'
   return '你追踪的作者与最近更新。'
 })
 
@@ -130,7 +120,7 @@ const authorsQuery = useQuery({
 const authors = computed(() => authorsQuery.data.value ?? [])
 
 async function refreshAll() {
-  await Promise.all([refreshLeads(), viralQuery.refetch(), authorsQuery.refetch()])
+  await Promise.all([refreshLeads(), authorsQuery.refetch()])
 }
 
 const authorOpen = ref(false)
@@ -145,8 +135,8 @@ async function addAuthor() {
     await createAuthor(
       wsId.value,
       /^https?:\/\//i.test(raw)
-        ? { url: raw, auto_chase: true }
-        : { platform: 'wechat_mp', nickname: raw, auto_chase: true },
+        ? { url: raw }
+        : { platform: 'wechat_mp', nickname: raw },
     )
     authorUrl.value = ''
     authorOpen.value = false
@@ -225,65 +215,6 @@ function openAuthor(id: string) {
           </div>
         </div>
 
-        <!-- 追爆款 -->
-        <div v-else-if="outer === 'viral'">
-          <div class="query">
-            <label class="search" style="max-width: 560px">
-              <Search :size="14" :stroke-width="1.5" style="color: var(--ink-3); flex: none" />
-              <input v-model="viralUrl" placeholder="粘贴爆款文章链接…" @keydown.enter="createViral" />
-            </label>
-            <div class="query-right">
-              <button class="btn btn--text btn--sm" :aria-expanded="viralPasteOpen" @click="viralPasteOpen = !viralPasteOpen">
-                {{ viralPasteOpen ? '收起正文' : '手动粘贴正文' }}
-              </button>
-              <button class="btn btn--secondary btn--sm" :disabled="viralBusy || !viralUrl.trim()" @click="createViral">
-                {{ viralBusy ? '正在拆解…' : '拆解' }}
-              </button>
-            </div>
-          </div>
-          <div v-if="viralPasteOpen" class="viral-paste sheet-block">
-            <div class="field">
-              <label class="field-label">标题</label>
-              <input v-model="viralTitle" class="input-line" placeholder="爆款标题 / 第一句话" />
-            </div>
-            <div class="field">
-              <label class="field-label">正文 <span>抖音 / 小红书抓不到正文时，把文案贴到这里</span></label>
-              <textarea v-model="viralBody" class="textarea" rows="5" placeholder="把爆款的正文 / 口播稿贴到这里…" />
-            </div>
-            <div class="row gap-2" style="justify-content: flex-end">
-              <button class="btn btn--text btn--sm" @click="viralPasteOpen = false">取消</button>
-              <button class="btn btn--primary btn--sm" :disabled="viralBusy || !viralTitle.trim() || !viralBody.trim()" @click="createViralFromText">
-                {{ viralBusy ? '正在拆解…' : '拆解正文' }}
-              </button>
-            </div>
-          </div>
-          <div class="sec-head"><span class="sec-kicker">最近拆解</span></div>
-          <div v-if="viralQuery.isLoading.value" class="sheet-block">
-            <div class="state-stack"><div v-for="i in 3" :key="i" class="state-row"><span class="state-line" :style="{ width: `${60 - i * 6}%` }" /></div></div>
-          </div>
-          <div v-else-if="!viralReports.length" class="empty-manuscript">
-            <h3>还没有拆解报告</h3>
-            <p>把一篇爆款的链接粘到上面，拆出它的结构、角度与可复用的写法。</p>
-          </div>
-          <div v-else class="sheet-block">
-            <div class="ledger">
-              <div v-for="r in viralReports" :key="r.id" class="ledger-row lg-discover" :data-row-id="r.id" @click="openViral(r.id)">
-                <div class="row-main">
-                  <div class="entry-title">{{ r.title || '未命名拆解' }}</div>
-                  <div class="entry-meta">
-                    <span>{{ r.platform }}</span><span class="sep">·</span>
-                    <span>{{ relativeTime(r.created_at) }}</span><span class="sep">·</span>
-                    <span>{{ r.angles_count }} 个角度</span>
-                    <template v-if="r.tier"><span class="sep">·</span><span>{{ r.tier }}</span></template>
-                    <template v-if="r.viral_score != null"><span class="sep">·</span><span>爆款分 {{ Math.round(r.viral_score) }}</span></template>
-                  </div>
-                </div>
-                <div class="row-action"><button class="btn btn--inline" @click.stop="openViral(r.id)">查看</button></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <!-- 作者 -->
         <div v-else>
           <div class="query">
@@ -341,8 +272,6 @@ function openAuthor(id: string) {
 </template>
 
 <style scoped>
-.viral-paste { max-width: 720px; margin: 0 0 var(--s4-5); padding-top: var(--s3-5); }
-.viral-paste .field { margin-bottom: var(--s3-5); }
 
 .avatar-letter {
   width: 28px;

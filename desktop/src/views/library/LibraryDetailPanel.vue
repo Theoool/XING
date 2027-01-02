@@ -11,7 +11,7 @@ const controller = inject(LIBRARY_CONTEXT)
 if (!controller) throw new Error('LibraryDetailPanel must be used inside LibraryView')
 const {
   KIND_LABEL, TITLE_STYLE_LABEL, TYPE_LABEL, app, archiveCurrent, canWrite, checks, collectionMoveOptions,
-  conflictCount, contentSegments, copyTitle, detail, detailTab, detachVariantRow, doReady, doTrash,
+  conflictCount, contentSegments, copyTitle, detail, detailTab, doReady, doTrash,
   exportOne, exporting, extraBusy, fullDate, illustrationOpen, illustrationRefreshKey, isSocialVariant, moveToCollection,
   openAssetPermissions, openStudio, openTags, openVariants, openVersions, regenerateTitles, reindexCurrent, restoreCurrent,
   reviseCurrent, router, selectTitle, startWorkFromContent, titleBusy, titleCandidates, variantLoading, variantPlatformLabel,
@@ -178,7 +178,6 @@ const detailTabValue = computed({
             <p v-if="item.summary" class="entry-sub">{{ item.summary }}</p>
             <div class="row gap-2" style="margin-top: var(--s2)">
               <button class="btn btn--inline" @click="router.push(`/library/${item.id}`)">打开</button>
-              <button class="btn btn--text btn--sm" :disabled="!canWrite" @click="detachVariantRow(item)">脱钩</button>
             </div>
           </article>
         </div>
